@@ -5,6 +5,7 @@ class ChatGPT
     private static $apiKey = 'REMOVED_HISTORICAL_SECRET'; // Replace this with your actual API key
     private static $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static $imageURL = 'https://api.openai.com/v1/images';
+
 	public static function query($prompt, $fixedPrompt = '') {
 		
 		$data = array(
@@ -19,36 +20,42 @@ class ChatGPT
 			        "content" => $prompt
 				],
             ],
-			"max_tokens" => 1024,
+			"max_tokens" => 4024,
 			"top_p" => 1,
 			"frequency_penalty" => 0,
 			"presence_penalty" => 0
 		);
 		self::log($data);
-		
-		$headers = array(
-			'Content-Type: application/json',
-			'Authorization: Bearer ' . self::$apiKey
+		$response = static::call(self::$apiURL, $data);
+		return $response['choices'][0]['message']['content'];
+	}
+
+	public static function uploadImage($image, $fixedPrompt = '') {
+
+		$data = array(
+			'model' => 'gpt-4o',
+			"messages" => [
+				[
+					"role" => "user",
+			        "content" => [
+						[
+							"type" => "text",
+							"text" => $fixedPrompt
+						],
+						[
+							"type" =>"image_url",
+							"image_url" => [
+								"url" => "data:image/jpeg;base64,".base64_encode($image),
+							]
+						]
+					]
+				]
+            ],
+			"max_tokens" => 1024
 		);
-		
-		$ch = curl_init(self::$apiURL);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_POST, true);
-		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-		
-		$response = curl_exec($ch);
-		
-		curl_close($ch);
-		
-		if ($response === false) {
-			return 'Error: ' . curl_error($ch);
-		} else {
-			$response = json_decode($response, true);
-			self::log($response);
-			return $response['choices'][0]['message']['content'];
-			//return json_encode(json_decode($response), JSON_PRETTY_PRINT);
-		}
+		self::log($data);
+		$response = static::call(self::$apiURL, $data);
+		return $response['choices'][0]['message']['content'];
 	}
 
     public static function imageEdit($prompt = '') {
@@ -67,21 +74,7 @@ class ChatGPT
             'Authorization: Bearer ' . self::$apiKey
         );
 
-        $ch = curl_init(self::$imageURL.'/edits');
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-
-        $response = curl_exec($ch);
-
-        curl_close($ch);
-var_dump($response);
-        if ($response === false) {
-            return 'Error: ' . curl_error($ch);
-        } else {
-            return json_encode(json_decode($response), JSON_PRETTY_PRINT);
-        }
+        return static::call(self::$imageURL.'/edits', $data);
     }
 
     public static function imageCreate($prompt = '') {
@@ -93,28 +86,33 @@ var_dump($response);
             "n" => 1,
             "size" => "1024x1024"
         );
-
-        $headers = array(
-            'Content-Type: application/json',
-            'Authorization: Bearer ' . self::$apiKey
-        );
-
-        $ch = curl_init(self::$imageURL.'/generations');
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-
-        $response = curl_exec($ch);
-
-        curl_close($ch);
-        if ($response === false) {
-            return 'Error: ' . curl_error($ch);
-        } else {
-            //echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
-            return json_decode($response);
-        }
+		return static::call(self::$imageURL.'/generations', $data);
     }
+
+	private static function call( $url, $data) {
+
+		$headers = array(
+			'Content-Type: application/json',
+			'Authorization: Bearer ' . self::$apiKey
+		);
+
+		$ch = curl_init($url);
+		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+		curl_setopt($ch, CURLOPT_POST, true);
+		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
+		$response = curl_exec($ch);
+
+		curl_close($ch);
+		if ($response === false) {
+			return 'Error: ' . curl_error($ch);
+		} else {
+			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
+			self::log($response);
+			return json_decode($response, true);
+		}
+	}
 
 	private static function log($array) {
 		$filename = "logs/gptLog_" . date("Y-m") . ".txt";

@@ -52,6 +52,7 @@ class Bot {
 
 		$this->UserId = $this->IncomingMessage->Data["message"]["from"]["id"]; // Absender-ID
 		$this->ChatId = $this->IncomingMessage->Data["message"]["chat"]["id"]; // Chat-Kanal-ID
+		$this->MessageId = $this->IncomingMessage->Data["message"]["message_id"]; // Message Id
 		if (isset($this->IncomingMessage->Data["message"]["from"]["username"])) {
 			$this->UserName = $this->IncomingMessage->Data["message"]["from"]["username"]; // Username
 		} else {
@@ -87,6 +88,7 @@ class Bot {
 		$this->log($this->IncomingMessage->DataString); // Loggen der von Telegram übermittelten json-daten.
 
 		$this->Work(); // Let the baby dance!
+        return true;
 	}
 
 
@@ -110,7 +112,8 @@ class Bot {
 				]);
 				$this->sendMessage("New User: ".
 					$this->IncomingMessage->Data["message"]["from"]["username"].
-					"(".($this->IncomingMessage->Data["message"]["from"]["first_name"]?:'')." ".($this->IncomingMessage->Data["message"]["from"]["last_name"]?:''). ")" .
+					"(".($this->IncomingMessage->Data["message"]["from"]["first_name"]?:'')." ".
+					(!empty($this->IncomingMessage->Data["message"]["from"]["last_name"])? $this->IncomingMessage->Data["message"]["from"]["last_name"] :''). ")" .
 					"\n/settings_query_user_".
 					$this->IncomingMessage->Data["message"]["from"]["id"]
 					, ['chatId'=>810000036]);
@@ -135,7 +138,7 @@ class Bot {
 	// Kommandohandling
 	public function work() {
 
-		if ($this->IncomingMessage->Type == 'TEXT') {
+		if ($this->IncomingMessage->Type == 'TEXT' || $this->IncomingMessage->Type == 'bot_command') {
 			$TextLine = $this->IncomingMessage->Data['message']['text'];
 			if (substr($TextLine, 0, 1) == '/') {
 
@@ -176,13 +179,72 @@ class Bot {
 						$this->function_chat($Param);
 						break;
 
+					case '/game';
+						$this->function = 'game';
+						$this->function_game();
+						break;
+
+					case '/game_secret';
+						$this->function = 'game_secret';
+						$this->function_game_secret($Param);
+						break;
+
 					default;
 //                            $this->SendMessage($this->IncomingMessage->Data['message']['text']);
 				}
 
 			}
+		} else if(isset($this->IncomingMessage->Data['message']['photo'])) {
+			if($this->get_state('game') == 'running') {
+				$photo = $this->getPhoto($this->IncomingMessage->Data['message']['photo']);
+				$this->gameCompare($photo);
+				$this->log($this->IncomingMessage->Data);
+			}
+		} else if( isset($this->IncomingMessage->Data['message']['new_chat_members'])) {
+			$new_members = $this->IncomingMessage->Data['message']['new_chat_members'];
+			foreach ($new_members as $new_member) {
+				$first_name = $new_member['first_name'];
+				$username = isset($new_member['username']) ? '@' . $new_member['username'] : '';
+				$mention = empty($username) ? "<a href='tg://user?id=" . $new_member['id'] . "'>" . htmlspecialchars($first_name) . "</a>" : $username;
+				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
+			}
+			$this->log($this->IncomingMessage->Data);
+		} else {
+			$this->log($this->IncomingMessage->Data);
 		}
 
+	}
+
+	private function getPhoto($photos) {
+		// Берем последнюю фотографию, которая обычно самая большая по разрешению
+		$file_id = end($photos)['file_id'];
+
+		// Получаем информацию о файле
+		$file_path = $this->getFilePath($file_id);
+
+		if ($file_path) {
+			// Ссылка для скачивания файла
+			$file_url = 'https://api.telegram.org/file/bot' . $this->BotApiToken . '/' . $file_path;
+
+			// Локальный путь для сохранения файла
+			$local_file_path = 'images/' . basename($file_path);
+			// Скачиваем файл и сохраняем на сервере
+			$file = file_get_contents($file_url);
+			file_put_contents($local_file_path, $file);
+			return $file;
+		}
+        return false;
+	}
+
+	private function getFilePath($file_id) {
+		// Функция для получения пути файла
+		$url = $this->UrlBase . '/getFile?file_id=' . $file_id;
+		$response = json_decode(file_get_contents($url), true);
+
+		if ($response['ok']) {
+			return $response['result']['file_path'];
+		}
+		return false;
 	}
 
 
@@ -306,6 +368,9 @@ class Bot {
 				$post_string = empty($param['nohtml']) ? "parse_mode=html&" : "";
 				$post_string .= "chat_id=".$chatId."&";
 				$post_string .= "text=".$text;
+				if(!empty($param['reply'])) {
+					$post_string .= "&reply_to_message_id=".$this->MessageId;
+				}
 				//$url = $UrlBase.'/sendmessage?&parse_mode=html&chat_id='.$chatId.'&text='.urlencode($text);
 				$url = $this->UrlBase."/sendMessage";
 				if(!empty($param['nopreview'])) $post_string .= "&disable_web_page_preview=1";
@@ -384,9 +449,9 @@ class Bot {
 						$Settings = $this->getSettings($UserId);
 						$Settings[$Function] = 1;
 						$this->updateSettings($UserId, $Settings);
-						$this->log('modify permissions: ' . $UserName . ' - ' . $Function. ' - ' . 'allow');
-						$this->sendMessage('Die Berechtigungen für '.$UserName.' auf Funktion ' . $Function . ' wurden gewährt.', ['nohtml'=>1]);
-						$this->function_settings(['query', 'user', $UserName]);
+						$this->log('modify permissions: ' . $this->UserName . ' - ' . $Function. ' - ' . 'allow');
+						$this->sendMessage('Die Berechtigungen für '.$this->UserName.' auf Funktion ' . $Function . ' wurden gewährt.', ['nohtml'=>1]);
+						$this->function_settings(['query', 'user', $this->UserName]);
 					}
 
 					break;
@@ -562,18 +627,61 @@ class Bot {
 	public function remove_setting($setting) {
 		$this->db->delete("bot_settings", ["AND"=>["bot_name"=>$this->Botname, "user_id"=>$this->UserId, "setting"=>$setting]]);
 	}
+	public function set_state($state, $value) {
+		if(!$this->db->has("bot_state", ["AND"=>["bot_name"=>$this->Botname, "state"=>$state]])) {
+			$this->db->insert("bot_state", ["bot_name"=>$this->Botname, "state"=>$state, "value"=>$value]);
+		} else {
+			$this->db->update("bot_state", ["value"=>$value], ["AND"=>["bot_name"=>$this->Botname, "state"=>$state]]);
+		}
+	}
+
+	public function get_state($state) {
+		$value = $this->db->get("bot_state", "value", ["AND"=>["bot_name"=>$this->Botname, "state"=>$state]]);
+		if($value) {
+			return $value;
+		} else {
+			return false;
+		}
+	}
 
 	public function function_chat($Param) {
+		if(!count($Param)) {
+            $Param = explode(' ', 'поворчи, как это сделал бы коба ');
+        }
+        include 'ChatGPT.php';
+        $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. Отвечай на том же языке, как к тебе обращаются. Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая что ты ИИ. Если вопрос слишком технический или вне сферы знаний BABYMETAL, то отшутись. Подписывай сообщение именем того, кто отвечал.';
+        $message = ChatGPT::query(implode(' ', $Param), $fixed);
+		$this->SendMessage($message, ['reply' => true]);
+	}
+
+	public function function_game() {
 		//if ($this->CheckPermissions('clan')) {
-		if(!empty($Param[0])) {
-			include 'ChatGPT.php';
-			$fixed = 'Ты одна из участниц группы BABYMETAL. Не упоминай об этои и не предлагай помочь как ИИ. Не здоровайся. Отвечай на том же языке, как к тебе обращаются. Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая что ты ИИ. Если вопрос слишком технический или вне сферы знаний BABYMETAL, то отшутись. Подписывай сообщение именем того, кто отвечал.';
-			$message = ChatGPT::query(implode(' ', $Param), $fixed);
+		$gameState = $this->get_state('game');
+		if($gameState == 'running') {
+			$this->set_state('game', 'stop');
+			$message = 'Игра остановлена!';
 		} else {
-			$message = 'Пожалуйста используйте формат /chat <code>&lt;вопрос&gt;</code>';
+			$this->set_state('game', 'running');
+			$message = 'Игра началась!';
 		}
 		$this->SendMessage($message);
 		//}
+	}
+
+	public function function_game_secret($params) {
+		//if ($this->CheckPermissions('clan')) {
+		$this->set_state('game_secret', implode(' ', $params));
+		$this->SendMessage("Песня загадана: <b>" . implode(' ', $params) . "</b>");
+		//}
+	}
+	public function gameCompare($photo) {
+		include 'ChatGPT.php';
+		$gameSecret = $this->get_state('game_secret');
+		$fixed = 'Какая песня BABYMETAL играет на этом скриншоте. Только название песни, никакого сопроводительного текста. Если название совпадёт с "' . $gameSecret . '". напиши "Угадано! <название песни>"' ;
+		$message = ChatGPT::uploadImage($photo, $fixed);
+		if(stripos($message, 'Угадано') !== false) {
+			$this->sendMessage($message, ['reply' => true]);
+		}
 	}
 
 	// Vorlage für eine Funktion
