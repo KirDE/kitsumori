@@ -123,8 +123,8 @@ class Bot {
 				// Datensatz aktualisieren
 				$this->db->update("bot_users", [
 					"user_first_name"=>$this->IncomingMessage->Data["message"]["from"]["first_name"],
-					"user_last_name"=>(isset($this->IncomingMessage->Data["message"]["from"]["last_name"])? $this->IncomingMessage->Data["message"]["from"]["last_name"] : ''),
-					"user_username"=>$this->IncomingMessage->Data["message"]["from"]["username"]
+					"user_last_name"=>isset($this->IncomingMessage->Data["message"]["from"]["last_name"])? $this->IncomingMessage->Data["message"]["from"]["last_name"] : '',
+					"user_username"=>isset($this->IncomingMessage->Data["message"]["from"]["username"])? $this->IncomingMessage->Data["message"]["from"]["username"] : '',
 				], [
 						"AND"=>["bot_name"=>$this->Botname, "user_id"=>$this->IncomingMessage->Data["message"]["from"]["id"]]
 					]
@@ -192,8 +192,18 @@ class Bot {
 					default;
 //                            $this->SendMessage($this->IncomingMessage->Data['message']['text']);
 				}
-
-			}
+			} else {
+                //if($this->IncomingMessage->Data["message"]["from"]["id"] == 810000036) {
+                    //chat message content detection
+                    if (stripos($TextLine, "🧠🧠🧠") !== FALSE) { //todo: check custom emoji id
+                        $this->function = 'chat';
+                        $this->function_chat(explode(' ', 'коротко поблагодари за личную похвалу, как это сделал бы Коба'));
+                    } else if (stripos($TextLine, "🧠🧠") !== FALSE) {
+                        $this->function = 'chat';
+                        $this->function_chat(explode(' ', 'коротко обидься на оскорбление, как это сделал бы Коба'));
+                    }
+                //}
+            }
 		} else if(isset($this->IncomingMessage->Data['message']['photo'])) {
 			if($this->get_state('game') == 'running') {
 				$photo = $this->getPhoto($this->IncomingMessage->Data['message']['photo']);
@@ -646,7 +656,7 @@ class Bot {
 
 	public function function_chat($Param) {
 		if(!count($Param)) {
-            $Param = explode(' ', 'поворчи, как это сделал бы коба ');
+            $Param = explode(' ', 'поворчи, как это сделал бы коба');
         }
         include 'ChatGPT.php';
         $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. Отвечай на том же языке, как к тебе обращаются. Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая что ты ИИ. Если вопрос слишком технический или вне сферы знаний BABYMETAL, то отшутись. Подписывай сообщение именем того, кто отвечал.';
