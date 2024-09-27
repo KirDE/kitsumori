@@ -195,12 +195,18 @@ class Bot {
 			} else {
                 //if($this->IncomingMessage->Data["message"]["from"]["id"] == 810000036) {
                     //chat message content detection
-                    if (stripos($TextLine, "🧠🧠🧠") !== FALSE) { //todo: check custom emoji id
+                    if (stripos($TextLine, "🧠🧠🧠") !== FALSE
+                        && in_array(5431817050165102289, $this->IncomingMessage->CustomEmojis)
+                        && in_array(5429364799932743953, $this->IncomingMessage->CustomEmojis)
+                        && in_array(5429159122538874556, $this->IncomingMessage->CustomEmojis))
+                    {
                         $this->function = 'chat';
                         $this->function_chat(explode(' ', 'коротко поблагодари за личную похвалу, как это сделал бы Коба'));
-                    } else if (stripos($TextLine, "🧠🧠") !== FALSE) {
+                    } else if (stripos($TextLine, "🧠🧠") !== FALSE
+                        && in_array(5431817050165102289, $this->IncomingMessage->CustomEmojis)
+                        && in_array(5429159122538874556, $this->IncomingMessage->CustomEmojis)) {
                         $this->function = 'chat';
-                        $this->function_chat(explode(' ', 'коротко обидься на оскорбление, как это сделал бы Коба'));
+                        $this->function_chat(explode(' ', 'коротко обидься на личное оскорбление, как это сделал бы Коба'));
                     }
                 //}
             }
@@ -713,9 +719,10 @@ class Bot {
 // Eingehende Nachricht
 class incomingMessage {
 	public $DataString;
-	public $Data = array();
+	public $Data = [];
 	public $Type = '';
 	public $BotName = '';
+	public $CustomEmojis = [];
 
 	public function __construct($BotName) {
 		$this->BotName = $BotName;
@@ -732,6 +739,13 @@ class incomingMessage {
 		} else if (isset($this->Data['message']['location'])) {
 			$this->Type = 'LOCATION';
 		}
+        if(!empty($this->Data['message']['entities'])) {
+            foreach ($this->Data['message']['entities'] as $entity) {
+                if(!empty($entity['custom_emoji_id'])) {
+                    $this->CustomEmojis[] = $entity['custom_emoji_id'];
+                }
+            }
+        }
 	}
 
 }
