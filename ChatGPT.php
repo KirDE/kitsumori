@@ -86,7 +86,9 @@ class ChatGPT
             "n" => 1,
             "size" => "1024x1024"
         );
-		return static::call(self::$imageURL.'/generations', $data);
+        self::log($data);
+        $response = static::call(self::$imageURL.'/generations', $data);
+        return $response['data'][0]['url'];
     }
 
 	private static function call( $url, $data) {
