@@ -469,12 +469,21 @@ class Bot {
         $this->send($url, $post);
     }
 
-    public function sendVideo($path, $param = []) {
+    public function sendVideo($video, $param = []) {
         $post = array('chat_id' => $this->ChatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->MessageId;
         }
-        $post['video'] = new CurlFile($path);
+        if(!empty($param['caption'])) {
+            $post['caption'] = $param['caption'];
+        }
+        if (filter_var($video, FILTER_VALIDATE_URL)) {
+            $post['video'] = $video;
+            $this->log($post);
+        } else {
+            $post['video'] = new CurlFile($video);
+        }
+
         $url = $this->UrlBase."/sendVideo";
         $this->send($url, $post);
     }
@@ -794,11 +803,13 @@ class Bot {
     public function instaDownload($message) {
         $urls = $this->extractUrls($message);
         include 'Instagram.php';
-        $instagram = new Instagram();
+
         foreach ($urls as $url) {
-            $video = $instagram->download($url);
+            $instagram = new Instagram($url);
+            $meta = $instagram->getMeta();
+            $video = $instagram->download();
             if($video){
-                $this->sendVideo($video, ['reply' => true]);
+                $this->sendVideo($video, ['reply' => true, 'caption' => $meta['title']]);
             }
         }
     }
