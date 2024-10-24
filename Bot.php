@@ -209,6 +209,10 @@ class Bot {
                 }
                 //mat check
                 $this->chatCheck($TextLine);
+                //instagram check
+                if(stripos($TextLine, 'instagram') !== FALSE) {
+                    $this->instaDownload($TextLine);
+                }
                 //chat message content detection
                 if (stripos($TextLine, "🧠🧠🧠") !== FALSE
                     && in_array(5431817050165102289, $this->IncomingMessage->CustomEmojis)
@@ -465,6 +469,16 @@ class Bot {
         $this->send($url, $post);
     }
 
+    public function sendVideo($path, $param = []) {
+        if(!empty($param['reply'])) {
+            $post['reply_to_message_id'] = $this->MessageId;
+        }
+        $post = array('chat_id' => $this->ChatId);
+        $post['video'] = new CurlFile($path);
+        $url = $this->UrlBase."/sendVideo";
+        $this->send($url, $post);
+    }
+
 
 	// Bot-Aktivität protokollieren
 	public function log($text) {
@@ -708,7 +722,7 @@ class Bot {
         $prompt = ChatGPT::query($request, $fixed);
         $imageUrl = ChatGPT::imageCreate($prompt);
         $image = file_get_contents($imageUrl);
-        $localPath = 'images/' . basename($imageUrl);
+        $localPath = 'images/' . basename($imageUrl).'.png';
         file_put_contents($localPath, $image);
 		$this->sendPhoto($localPath, ['reply' => true]);
 	}
@@ -777,7 +791,21 @@ class Bot {
         }
     }
 
-    function escapeMarkdownV2($text) {
+    public function instaDownload($message) {
+        $urls = $this->extractUrls($message);
+        include 'Instagram.php';
+        $instagram = new Instagram();
+        foreach ($urls as $url) {
+            $video = $instagram->download($url);
+            if($video){
+                $this->sendVideo($video, ['reply' => true]);
+            } else {
+                $this->sendMessage("download failed");
+            }
+        }
+    }
+
+    private function escapeMarkdownV2($text) {
         $special_chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!'];
 
         // Экранируем каждый спецсимвол, добавляя перед ним обратный слеш \
@@ -786,6 +814,17 @@ class Bot {
         }
 
         return $text;
+    }
+
+    private function extractUrls($text) {
+        // Регулярное выражение для поиска URL
+        $pattern = '/\bhttps?:\/\/[^\s]+/i';
+
+        // Используем preg_match_all для поиска всех URL в тексте
+        preg_match_all($pattern, $text, $matches);
+
+        // Возвращаем найденные URL
+        return $matches[0] ?? [];
     }
 
 	// Vorlage für eine Funktion
