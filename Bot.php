@@ -210,7 +210,7 @@ class Bot {
                 //mat check
                 $this->chatCheck($TextLine);
                 //instagram check
-                if(stripos($TextLine, 'instagram') !== FALSE) {
+                if(stripos($TextLine, 'instagram') !== FALSE || stripos($TextLine, 'youtu') !== FALSE ) {
                     $this->instaDownload($TextLine);
                 }
                 //chat message content detection
@@ -450,30 +450,30 @@ class Bot {
 	}
 
     public function sendDocument($path, $param = []) {
+        $post = array('chat_id' => $this->ChatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->MessageId;
         }
-        $post = array('chat_id' => $this->ChatId);
         $post['document'] = new CurlFile($path);
         $url = $this->UrlBase."/sendDocument";
         $this->send($url, $post);
     }
 
     public function sendPhoto($path, $param = []) {
+        $post = array('chat_id' => $this->ChatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->MessageId;
         }
-        $post = array('chat_id' => $this->ChatId);
         $post['photo'] = new CurlFile($path);
         $url = $this->UrlBase."/sendPhoto";
         $this->send($url, $post);
     }
 
     public function sendVideo($path, $param = []) {
+        $post = array('chat_id' => $this->ChatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->MessageId;
         }
-        $post = array('chat_id' => $this->ChatId);
         $post['video'] = new CurlFile($path);
         $url = $this->UrlBase."/sendVideo";
         $this->send($url, $post);
@@ -799,8 +799,6 @@ class Bot {
             $video = $instagram->download($url);
             if($video){
                 $this->sendVideo($video, ['reply' => true]);
-            } else {
-                $this->sendMessage("download failed");
             }
         }
     }

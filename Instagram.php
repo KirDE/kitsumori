@@ -56,6 +56,7 @@ class Instagram {
     }
 
 }
-
-//$inst = new Instagram();
-//$inst->download($_GET['url']);
+if(!empty($_GET['url'])) {
+    $inst = new Instagram();
+    $inst->download($_GET['url']);
+}
