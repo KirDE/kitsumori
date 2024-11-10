@@ -210,8 +210,12 @@ class Bot {
                 //mat check
                 $this->chatCheck($TextLine);
                 //instagram check
-                if(stripos($TextLine, 'instagram') !== FALSE || stripos($TextLine, 'youtu') !== FALSE ) {
+                if(stripos($TextLine, 'instagram') !== FALSE || stripos($TextLine, 'youtu') !== FALSE) {
                     $this->instaDownload($TextLine);
+                }
+                //spotify check
+                if(stripos($TextLine, 'spotify') !== FALSE) {
+                    $this->spotifyDownload($TextLine);
                 }
                 //chat message content detection
                 if (stripos($TextLine, "🧠🧠🧠") !== FALSE
@@ -487,6 +491,27 @@ class Bot {
         $url = $this->UrlBase."/sendVideo";
         $this->send($url, $post);
     }
+    public function sendAudio($audio, $param = []) {
+        $post = array('chat_id' => $this->ChatId);
+        if(!empty($param['reply'])) {
+            $post['reply_to_message_id'] = $this->MessageId;
+        }
+        if(!empty($param['title'])) {
+            $post['title'] = $param['title'];
+        }
+        if(!empty($param['performer'])) {
+            $post['performer'] = $param['performer'];
+        }
+        if (filter_var($audio, FILTER_VALIDATE_URL)) {
+            $post['audio'] = $audio;
+            $this->log($post);
+        } else {
+            $post['audio'] = new CurlFile($audio);
+        }
+
+        $url = $this->UrlBase."/sendAudio";
+        $this->send($url, $post);
+    }
 
 
 	// Bot-Aktivität protokollieren
@@ -727,7 +752,7 @@ class Bot {
 	public function function_image($Param) {
         $request = count($Param) ? implode(' ', $Param) : 'Случайная картинка о BABYMETAL';
         include 'ChatGPT.php';
-        $fixed = 'Create a prompt for DALL-E 3 for the image with BABYMETAL taking in count user request. Output only prompt without any additional text.';
+        $fixed = 'Create a prompt for DALL-E 3 for the image somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
         $prompt = ChatGPT::query($request, $fixed);
         $imageUrl = ChatGPT::imageCreate($prompt);
         $image = file_get_contents($imageUrl);
@@ -810,6 +835,24 @@ class Bot {
             $video = $instagram->download();
             if($video){
                 $this->sendVideo($video, ['reply' => true, 'caption' => $meta['title']]);
+            }
+        }
+    }
+    public function spotifyDownload($message) {
+        $urls = $this->extractUrls($message);
+        include 'Spotify.php';
+
+        foreach ($urls as $url) {
+            $spotify = new Spotify($url);
+            $meta = $spotify->getMeta();
+            $track = $spotify->download();
+            if($track){
+                $this->sendAudio($track, [
+                    'reply' => true,
+                    'title' => $meta['result']['title'],
+                    'performer' => $meta['result']['artists'],
+                    'duration' => $meta['result']['duration'],
+                ]);
             }
         }
     }

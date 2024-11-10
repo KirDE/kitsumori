@@ -80,3 +80,4 @@ fabric.properties
 # Project specific
 config.php
 .idea
+/vendor/
