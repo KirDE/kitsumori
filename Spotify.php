@@ -48,7 +48,7 @@ class Spotify {
             $track = file_get_contents($trackUrl);
             $localPath = 'images/' . $this->meta['result']['artists'].' - '.$this->meta['result']['title']. '.mp3';
             file_put_contents($localPath, $track);
-            $this->meta['result']['duration'] = $this->getMp3Duration($localPath);
+            $this->meta['result']['duration'] = self::getMp3Duration($localPath);
             return $localPath;
         } else {
             echo "<pre>";
@@ -56,7 +56,7 @@ class Spotify {
         }
     }
 
-    function getMp3Duration($localPath) {
+    public static function getId3($localPath) {
         // Убедитесь, что файл существует
         if (!file_exists($localPath)) {
             return null;
@@ -66,8 +66,12 @@ class Spotify {
         $getID3 = new getID3();
 
         // Анализируем файл
-        $fileInfo = $getID3->analyze($localPath);
-        $this->log($fileInfo);
+        return $getID3->analyze($localPath);
+    }
+
+    public static function getMp3Duration($localPath) {
+        $fileInfo = self::getId3($localPath);
+
         // Проверяем, удалось ли получить информацию о продолжительности
         if (isset($fileInfo['playtime_seconds'])) {
             return (int) $fileInfo['playtime_seconds'];

@@ -1,6 +1,8 @@
 <?php
 
 // Unicode-Zeichen: http://apps.timwhitlock.info/emoji/tables/unicode
+
+
 date_default_timezone_set('Europe/Berlin');
 include('medoo.php');
 set_time_limit (60);
@@ -188,6 +190,18 @@ class Bot {
 					case '/i';
 						$this->function = 'image';
 						$this->function_image($Param);
+						break;
+
+					case '/song';
+					case '/s';
+						$this->function = 'song';
+						$this->function_song($Param);
+						break;
+
+					case '/music';
+					case '/m';
+						$this->function = 'music';
+						$this->function_song_file($Param);
 						break;
 
 					case '/game';
@@ -502,6 +516,9 @@ class Bot {
         if(!empty($param['performer'])) {
             $post['performer'] = $param['performer'];
         }
+        if(!empty($param['duration'])) {
+            $post['duration'] = $param['duration'];
+        }
         if (filter_var($audio, FILTER_VALIDATE_URL)) {
             $post['audio'] = $audio;
             $this->log($post);
@@ -761,8 +778,35 @@ class Bot {
 		$this->sendPhoto($localPath, ['reply' => true]);
 	}
 
+    public function function_song($Param) {
+        include 'BabymetalSongs.php';
+        $message = BabymetalSongs::songName();
+        $this->sendMessage($message, ['reply' => true]);
+    }
+    public function function_song_file($Param) {
+        include 'BabymetalSongs.php';
+        include 'Helpers/Music.php';
+        $songs = new BabymetalSongs();
+        if(!count($Param)) {
+            $track = $songs->songFile();
+        } else {
+            $request = implode(' ', $Param);
+            $songList = BabymetalSongs::songFiles();
+            include 'ChatGPT.php';
+            $fixed = 'Find out the babymetal song from the user request in the following file list. 
+            Output only one filepath without any additional text and quotes. 
+            If there are multiple paths, choose one random' . json_encode($songList);
+            $track = ChatGPT::query($request, $fixed);
+        }
+        $music = new Helpers\Music($track);
+        $this->sendAudio($track, [
+            'reply' => true,
+            'title' => $music->getTitle(),
+            'performer' => $music->getArtist(),
+            'duration' => $music->getDuration(),
+        ]);
+    }
 	public function function_game() {
-		//if ($this->CheckPermissions('clan')) {
 		$gameState = $this->get_state('game');
 		if($gameState == 'running') {
 			$this->set_state('game', 'stop');
@@ -772,14 +816,11 @@ class Bot {
 			$message = 'Игра началась!';
 		}
 		$this->sendMessage($message);
-		//}
 	}
 
 	public function function_game_secret($params) {
-		//if ($this->CheckPermissions('clan')) {
-		$this->set_state('game_secret', implode(' ', $params));
+        $this->set_state('game_secret', implode(' ', $params));
 		$this->sendMessage("Песня загадана: <b>" . implode(' ', $params) . "</b>");
-		//}
 	}
 	public function gameCompare($photo) {
 		include 'ChatGPT.php';

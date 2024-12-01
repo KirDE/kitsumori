@@ -1,21 +1,24 @@
 {
-    "name": "kirde/kobametal-bot",
-    "description": "Telegram Bot KOBA METAL",
-    "type": "project",
-    "require": {
-        "james-heinrich/getid3": "2.0.x-dev"
-    },
-    "license": "GPL",
-    "autoload": {
-        "psr-4": {
-            "Kirillde\\KobametalBot\\": "src/"
-        }
-    },
-    "authors": [
-        {
-            "name": "KirDE",
-            "email": "KirDE@users.noreply.github.com"
-        }
-    ],
-    "minimum-stability": "dev"
+  "name": "kirde/kobametal-bot",
+  "description": "Telegram Bot KOBA METAL",
+  "type": "project",
+  "require": {
+    "james-heinrich/getid3": "2.0.x-dev",
+    "ext-curl": "*",
+    "ext-json": "*",
+    "ext-pdo": "*"
+  },
+  "license": "GPL",
+  "autoload": {
+    "psr-4": {
+      "Kirillde\\KobametalBot\\": "src/"
+    }
+  },
+  "authors": [
+    {
+      "name": "KirDE",
+      "email": "KirDE@users.noreply.github.com"
+    }
+  ],
+  "minimum-stability": "dev"
 }
