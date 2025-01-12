@@ -7,7 +7,7 @@ class Instagram {
     private $meta;
 
     public function __construct($url = '') {
-        $this->url = $url;
+        $this->url = str_replace('ddinstagram', 'instagram', $url);
     }
 
     public function getMeta() {
@@ -55,6 +55,10 @@ class Instagram {
         $videoUrl = $this->getUrl();
         if(!empty($videoUrl)) {
             $video = file_get_contents($videoUrl);
+            if ($video[0] === '{' || $video[0] === '[') {
+                $this->log($video);
+                return false;
+            }
             $localPath = 'images/' . $this->meta['r_id']. '.mp4';
             file_put_contents($localPath, $video);
             return $localPath;

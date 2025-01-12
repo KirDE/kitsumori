@@ -76,6 +76,7 @@ class BabymetalSongs {
         //'Kagerou [English Translation]',
         'The End',
         //'Karate/Painkiller/Breaking the Law (Live @ APMAs 2016)'
+        'Bekhauf',
     ];
 
     const SONGS_FOLDER = 'songs';
