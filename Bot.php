@@ -206,11 +206,11 @@ class Bot {
 						$this->function_song($Param);
 						break;
 
-					case '/music';
+					/*case '/music';
 					case '/m';
 						$this->function = 'music';
 						$this->function_song_file($Param);
-						break;
+						break;*/
 
 					case '/game';
 						$this->function = 'game';
