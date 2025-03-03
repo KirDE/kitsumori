@@ -5,19 +5,21 @@
 
 date_default_timezone_set('Europe/Berlin');
 include('medoo.php');
+
 set_time_limit (60);
 
 // " L O C A L   D A T A B A S E "
 function l_db() {
+    include('config.php');
 	return new medoo([
 		'database_type' => 'mysql',
 		'database_name' => 'ingress_missions',
 		'server' => 'localhost',
-		'username' => 'kir_db_u',
-		'password' => 'REDACTED_DB_PASSWORD',
+		'username' => $dbUser,
+		'password' => $dbPass,
 		'charset' => 'utf8',
-		'port' => 3306,
-		'prefix' => '3m6pq8r_',
+		'port' => $dbPort,
+		'prefix' => $dbPrefix,
 		'option' => [
 			PDO::ATTR_CASE => PDO::CASE_NATURAL
 		]
