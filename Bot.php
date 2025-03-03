@@ -38,7 +38,7 @@ class Bot {
 	public $UserId;
 	public $UserName;
 	public $Settings = array();
-	public $Functions = array('status', 'settings', 'online', 'clan');
+	public $Functions = array('chat', 'settings', 'image', 'song', 'music', 'game');
 	public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
