@@ -31,6 +31,7 @@ class Bot {
 	public $Botname;
 	public $BotApiToken;
 	public $UrlBase;
+	public $MessageId;
 	public $ChatId;
 	public $UserId;
 	public $UserName;
@@ -39,9 +40,9 @@ class Bot {
 	public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
+    public IncomingMessage $IncomingMessage;
 
-	// Vorbereitende Maßnahmen beim Erstellen des Botobjekts (=Aufruf durch Empfang einer Nachricht per Webhook)
-	public function __construct($BotName, $BotApiToken) {
+    public function __construct($BotName, $BotApiToken) {
 		$this->function = 'init';
 
 		$this->Botname = '@' . $BotName;
@@ -54,7 +55,7 @@ class Bot {
 
 		$this->UserId = $this->IncomingMessage->Data["message"]["from"]["id"]; // Absender-ID
 		$this->ChatId = $this->IncomingMessage->Data["message"]["chat"]["id"]; // Chat-Kanal-ID
-		$this->MessageId = $this->IncomingMessage->Data["message"]["message_id"]; // Message Id
+		$this->MessageId = $this->IncomingMessage->Data["message"]["message_id"]; // Message ID
 		if (isset($this->IncomingMessage->Data["message"]["from"]["username"])) {
 			$this->UserName = $this->IncomingMessage->Data["message"]["from"]["username"]; // Username
 		} else {
@@ -184,6 +185,12 @@ class Bot {
 					case '/q';
 						$this->function = 'chat';
 						$this->function_chat($Param);
+						break;
+
+					case '/summary';
+					case '/s';
+						$this->function = 'summary';
+						$this->function_summary();
 						break;
 
 					case '/image';
@@ -777,6 +784,54 @@ class Bot {
         file_put_contents($localPath, $image);
 		$this->sendPhoto($localPath, ['reply' => true]);
 	}
+
+    public function function_summary() {
+        $replyToMessage = empty($this->IncomingMessage->Data['message']['reply_to_message']['message_id'])? null : $this->IncomingMessage->Data['message']['reply_to_message']['message_id'];
+        if ($replyToMessage) {
+            $messages = $this->db->select("bot_messages", [
+                "[>]bot_users" => [
+                    "user_id" => "user_id",
+                    "bot_name" => "bot_name"
+                ]
+            ], "*", [
+                "AND" => [
+                    "bot_messages.bot_name" => $this->Botname,
+                    "bot_messages.chat_id" => $this->ChatId,
+                    "bot_messages.message_id[>=]" => $replyToMessage,
+                    "bot_messages.message[!~]" => "/%"
+                ]
+            ]);
+        } else {
+            $messages = $this->db->select("bot_messages", [
+                "[>]bot_users" => [
+                    "user_id" => "user_id",
+                    "bot_name" => "bot_name"
+                ]
+            ], "*", [
+                "AND" => [
+                    "bot_messages.bot_name" => $this->Botname,
+                    "bot_messages.chat_id" => $this->ChatId,
+                    "bot_messages.message[!~]" => "/%"
+                ],
+                "ORDER" => ["bot_messages.message_id" => "DESC"],
+                "LIMIT" => 100
+            ]);
+        }
+        if ($messages) {
+            $formattedMessages = [];
+
+            foreach ($messages as $message) {
+                $username = $message['user_username'] ?: trim($message['user_first_name'] . ' ' . $message['user_last_name']);
+                $formattedMessages[] = $username . ': ' . $message['message'];
+            }
+            include 'ChatGPT.php';
+            $fixed = 'Here is a chat snippet. Create a summary of this conversation in the language, used in the chat';
+            $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
+            $this->sendMessage($summary, ['reply' => true]);
+        } else {
+            $this->sendMessage('No messages for summary found', ['reply' => true]);
+        }
+    }
 
     public function function_song($Param) {
         include 'BabymetalSongs.php';
