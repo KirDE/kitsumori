@@ -200,7 +200,6 @@ class Bot {
 						break;
 
 					case '/song';
-					case '/s';
 						$this->function = 'song';
 						$this->function_song($Param);
 						break;
