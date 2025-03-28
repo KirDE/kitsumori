@@ -1,4 +1,7 @@
 <?php
+
+namespace kirde\KobametalBot;
+
 include 'config.php';
 class ChatGPT
 {
@@ -10,6 +13,7 @@ class ChatGPT
 		
 		$data = array(
 			'model' => 'gpt-4o',
+			//'model' => 'gpt-4.5-preview',
 			"messages" => [
                 [
 					"role" => "system",
@@ -20,7 +24,7 @@ class ChatGPT
 			        "content" => $prompt
 				],
             ],
-			"max_tokens" => 4024,
+			"max_tokens" => 10000,
 			"top_p" => 1,
 			"frequency_penalty" => 0,
 			"presence_penalty" => 0

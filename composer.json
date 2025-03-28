@@ -11,7 +11,7 @@
   "license": "GPL",
   "autoload": {
     "psr-4": {
-      "Kirillde\\KobametalBot\\": "src/"
+      "kirde\\KobametalBot\\": "."
     }
   },
   "authors": [

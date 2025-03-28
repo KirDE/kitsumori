@@ -1,9 +1,8 @@
 <?php
 
+namespace kirde\KobametalBot;
 
 use JamesHeinrich\GetID3\GetID3;
-
-
 
 class Spotify {
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';

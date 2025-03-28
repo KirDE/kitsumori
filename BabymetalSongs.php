@@ -1,5 +1,7 @@
 <?php
 
+namespace kirde\KobametalBot;
+
 class BabymetalSongs {
 
     // source: https://genius.com/artists/Babymetal/songs

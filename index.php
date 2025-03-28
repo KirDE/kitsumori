@@ -1,4 +1,7 @@
 <?php
+
+namespace kirde\KobametalBot;
+
 include 'config.php';
 include 'Bot.php';
 

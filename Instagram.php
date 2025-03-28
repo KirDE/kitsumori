@@ -1,5 +1,6 @@
 <?php
 
+namespace kirde\KobametalBot;
 
 class Instagram {
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
