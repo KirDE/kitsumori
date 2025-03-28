@@ -545,7 +545,6 @@ class Bot {
 
 	// Bot-Aktivität protokollieren
 	public function log($text) {
-		error_log('log!');
 		$filename = "logs/log_" . date("Y-m") . ".txt";
 		$text = is_array($text) ? print_r($text, true) : $text;
 		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ';' . $text . "\n";
