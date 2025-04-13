@@ -5,6 +5,7 @@ namespace kirde\KobametalBot;
 // Unicode-Zeichen: http://apps.timwhitlock.info/emoji/tables/unicode
 
 
+use CURLFile;
 use medoo;
 use PDO;
 
@@ -43,7 +44,7 @@ class Bot {
 	public $userId;
 	public $userName;
 	public $settings = array();
-	public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game');
+	public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary');
 	public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -57,6 +58,7 @@ class Bot {
 		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
 		$this->incomingMessage = new IncomingMessage($botName);
         $this->log($this->incomingMessage->dataString); // Loggen der von Telegram übermittelten json-daten.
+        $this->log(json_decode($this->incomingMessage->dataString, true)); // Loggen der von Telegram übermittelten json-daten.
 		if(empty($this->incomingMessage->data["message"])) {
 			return false;
 		}
@@ -210,6 +212,12 @@ class Bot {
 						$this->function_song($Param);
 						break;
 
+					case '/psycho';
+					case '/p';
+						$this->function = 'psycho';
+						$this->function_psycho($Param);
+						break;
+
 					/*case '/music';
 					case '/m';
 						$this->function = 'music';
@@ -256,6 +264,9 @@ class Bot {
                     && in_array(5429159122538874556, $this->incomingMessage->customEmojis)) {
                     $this->function = 'chat';
                     $this->function_chat(explode(' ', 'коротко обидься на личное оскорбление, как это сделал бы Коба'));
+                }
+                if(mb_strtolower($TextLine) == 'меркари' || mb_strtolower($TextLine) == 'mercari') {
+                    $this->sendMessage('https://telegra.ph/kak-pokupat-na-mercari-02-16', ['reply' => true]);
                 }
 
             }
@@ -474,7 +485,7 @@ class Bot {
 			$this->sendDocument($filename);
 		}
 		$this->log($this->db->log());
-		if($this->db->error()) {
+		if(!empty($this->db->error()[1])) {
 			$this->log($this->db->error());
 		}
 	}
@@ -547,7 +558,7 @@ class Bot {
 	public function log($text) {
 		$filename = "logs/log_" . date("Y-m") . ".txt";
 		$text = is_array($text) ? print_r($text, true) : $text;
-		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ';' . $text . "\n";
+		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ";\n" . $text . "\n";
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
 
@@ -777,6 +788,18 @@ class Bot {
         $message = ChatGPT::query(implode(' ', $Param), $fixed);
 		$this->sendMessage($message, ['reply' => true]);
 	}
+	public function function_psycho($Param) {
+		if(!count($Param)) {
+            $Param = explode(' ', BabymetalSongs::songName());
+        }
+        $fixed = 'Ты психолог, который специализируется на BABYMETAL. 
+        Тебе назовут примерно песню BABYMETAL или ту, где они принимали участие и ты должен проанализировать её содержимое и составить психологический портрет того, кому она нравится.
+        отвечай обращаясь к человеку на ты, не упоминай что ты ИИ. 
+        Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
+        Не предлагай ничего.';
+        $message = ChatGPT::query(implode(' ', $Param), $fixed);
+		$this->sendMessage($message, ['reply' => true]);
+	}
 	public function function_image($Param) {
         $request = count($Param) ? implode(' ', $Param) : 'Случайная картинка о BABYMETAL';
         include 'ChatGPT.php';
@@ -830,6 +853,7 @@ class Bot {
                 $username = $message['user_username'] ?: trim($message['user_first_name'] . ' ' . $message['user_last_name']);
                 $formattedMessages[] = $username . ': ' . $message['message'];
             }
+            $formattedMessages = array_reverse($formattedMessages);
             include 'ChatGPT.php';
             $fixed = 'Here is a chat snippet. Create a summary of this conversation in the language, used in the chat. Include all important details and facts in the summary.';
             $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
