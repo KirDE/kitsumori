@@ -78,7 +78,8 @@ class BabymetalSongs {
         //'Kagerou [English Translation]',
         'The End',
         //'Karate/Painkiller/Breaking the Law (Live @ APMAs 2016)'
-        'Bekhauf',
+        'Bekhauf (feat. Bloodywood)',
+        'From me to you (feat. Poppy)',
     ];
 
     const SONGS_FOLDER = 'songs';
