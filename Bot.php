@@ -828,7 +828,7 @@ class Bot {
                     "bot_messages.message[!~]" => "/%"
                 ],
                 "ORDER" => ["bot_messages.message_id" => "ASC"],
-                "LIMIT" => 1000
+                "LIMIT" => 10000
             ]);
         } else {
             $messages = $this->db->select("bot_messages", [
@@ -870,7 +870,6 @@ class Bot {
     }
     public function function_song_file($Param) {
         include 'BabymetalSongs.php';
-        include 'Helpers/Music.php';
         $songs = new BabymetalSongs();
         if(!count($Param)) {
             $track = $songs->songFile();

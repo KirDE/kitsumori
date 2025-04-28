@@ -11,8 +11,10 @@ class ChatGPT
 
 	public static function query($prompt, $fixedPrompt = '') {
 		
-		$data = array(
-			'model' => 'gpt-4o',
+		$data = [
+			//'model' => 'chatgpt-4o-latest',
+			'model' => 'gpt-4.1-2025-04-14',
+			//'model' => 'gpt-4o',
 			//'model' => 'gpt-4.5-preview',
 			"messages" => [
                 [
@@ -25,10 +27,11 @@ class ChatGPT
 				],
             ],
 			"max_tokens" => 10000,
+            "temperature" => 1.0,
 			"top_p" => 1,
 			"frequency_penalty" => 0,
 			"presence_penalty" => 0
-		);
+		];
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
 		return $response['choices'][0]['message']['content'];
@@ -36,8 +39,8 @@ class ChatGPT
 
 	public static function uploadImage($image, $fixedPrompt = '') {
 
-		$data = array(
-			'model' => 'gpt-4o',
+		$data = [
+			'model' => 'gpt-4.1-2025-04-14',
 			"messages" => [
 				[
 					"role" => "user",
@@ -56,7 +59,7 @@ class ChatGPT
 				]
             ],
 			"max_tokens" => 1024
-		);
+		];
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
 		return $response['choices'][0]['message']['content'];

@@ -1,7 +1,7 @@
 <?php
 
 
-namespace Helpers;
+namespace kirde\KobametalBot\Helpers;
 
 use JamesHeinrich\GetID3\GetID3;
 
