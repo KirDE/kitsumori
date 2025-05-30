@@ -2,6 +2,8 @@
 
 namespace kirde\KobametalBot;
 
+use kirde\KobametalBot\Helpers\StringsHelper;
+
 include 'config.php';
 class ChatGPT
 {
@@ -9,13 +11,9 @@ class ChatGPT
     private static $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static $imageURL = 'https://api.openai.com/v1/images';
 
-	public static function query($prompt, $fixedPrompt = '') {
-		
+	public static function query($prompt, $fixedPrompt = '', $model = 'gpt-4.1-2025-04-14') {
 		$data = [
-			//'model' => 'chatgpt-4o-latest',
-			'model' => 'gpt-4.1-2025-04-14',
-			//'model' => 'gpt-4o',
-			//'model' => 'gpt-4.5-preview',
+			'model' => $model,
 			"messages" => [
                 [
 					"role" => "system",
@@ -37,10 +35,10 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-	public static function uploadImage($image, $fixedPrompt = '') {
+	public static function uploadImage($image, $fixedPrompt = '', $model = 'gpt-4.1-2025-04-14') {
 
 		$data = [
-			'model' => 'gpt-4.1-2025-04-14',
+			'model' => $model,
 			"messages" => [
 				[
 					"role" => "user",
@@ -85,17 +83,23 @@ class ChatGPT
     }
 
     public static function imageCreate($prompt = '') {
-
-        $prompt = empty($prompt) ? "A sunlit indoor lounge area with a pool containing a flamingo" : $prompt;
+        $prompt = empty($prompt) ? "Babymetal in a real life" : $prompt;
         $data = array(
-            "model" => "dall-e-3",
+            "model" => "gpt-image-1",
             "prompt" => $prompt,
-            "n" => 1,
-            "size" => "1024x1024"
+            "moderation" => "low",
+            //"quality" => "auto",
+            //"size" => "auto",
         );
         self::log($data);
         $response = static::call(self::$imageURL.'/generations', $data);
-        return $response['data'][0]['url'];
+        if(!empty($response['data'][0]['b64_json'])) {
+            return ['data' => $response['data'][0]['b64_json']];
+        } else if(!empty($response['error'])) {
+            return ['error' => $response['error']];
+        } else {
+            return ['error' => 'No response'];
+        }
     }
 
 	private static function call( $url, $data) {
@@ -118,8 +122,17 @@ class ChatGPT
 			return 'Error: ' . curl_error($ch);
 		} else {
 			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
-			self::log($response);
-			return json_decode($response, true);
+            if(StringsHelper::isJson($response)) {
+                $responseLog = $response = json_decode($response, true);
+                if (isset($responseLog['data'][0]['b64_json'])) {
+                    $responseLog['data'][0]['b64_json'] = '';
+                }
+                self::log(json_encode($responseLog));
+                return $response;
+            } else {
+                self::log(json_encode($response));
+                return ['error' => $response];
+            }
 		}
 	}
 

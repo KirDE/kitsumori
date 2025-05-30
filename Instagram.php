@@ -30,7 +30,7 @@ class Instagram {
         return $this->meta;
     }
 
-    public function getUrl() {
+    /*public function getUrl() {
         $videoUrl = '';
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
         if(!empty($meta['links'])) {
@@ -48,25 +48,109 @@ class Instagram {
                     break;
                 }
             }
+            if(!empty($meta['links'])){
+                foreach($meta['links'] as $link) {
+                    if(isset($link['quality'])) {
+                        $qualitiesDebug[] = $link['quality'] ." - ". $link['contentLength'] / (1024 * 1024) ;
+                    }
+                }
+            }
         }
+        return $videoUrl;
+    }*/
+
+    public function getUrl() {
+        $videoUrl = '';
+        $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
+
+        if (!empty($meta['links'])) {
+            // Установка лимита по размеру (50 МБ)
+            $maxSize = 2 * 50 * 1024 * 1024;
+
+            foreach ($meta['links'] as $link) {
+                if (isset($link['quality']) && $link['quality'] === 'video_hd_original_0') {
+                    return $link['link'];
+                }
+                if (isset($link['quality']) && $link['quality'] === 'video_hd_original') {
+                    return $link['link'];
+                }
+                if (isset($link['quality']) && $link['quality'] === 'video_hd_0') {
+                    return $link['link'];
+                }
+            }
+
+            // Сначала оставляем только ссылки с quality video_render_*
+            $filteredLinks = array_filter($meta['links'], function ($link) {
+                return isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality']);
+            });
+
+            // Затем оставляем только те, которые не превышают 50 МБ
+            $filteredLinks = array_filter($filteredLinks, function ($link) use ($maxSize) {
+                return isset($link['contentLength']) && $link['contentLength'] <= $maxSize;
+            });
+
+
+            // Если после фильтрации есть доступные ссылки, сортируем по качеству
+            if (!empty($filteredLinks)) {
+                usort($filteredLinks, function ($a, $b) {
+                    $qualityA = isset($a['quality']) && preg_match('/video_render_(\d+)/', $a['quality'], $matchA) ? (int)$matchA[1] : 0;
+                    $qualityB = isset($b['quality']) && preg_match('/video_render_(\d+)/', $b['quality'], $matchB) ? (int)$matchB[1] : 0;
+                    return $qualityB - $qualityA; // Сортировка по убыванию качества
+                });
+
+                // Берем первую (самую качественную) ссылку
+                $bestLink = $filteredLinks[0];
+                $videoUrl = $bestLink['link'];
+            }
+        }
+
+        // Если нет подходящих ссылок, возвращаем пустую строку
         return $videoUrl;
     }
 
     public function download() {
         $videoUrl = $this->getUrl();
-        if(!empty($videoUrl)) {
-            $video = file_get_contents($videoUrl);
-            if ($video[0] === '{' || $video[0] === '[') {
-                $this->log($video);
-                return false;
+        if (!empty($videoUrl)) {
+            $maxAttempts = 5;
+            $waitSeconds = 5;
+            $attempt = 0;
+
+            while ($attempt < $maxAttempts) {
+                $video = file_get_contents($videoUrl);
+
+                // Проверяем код ответа сервера
+                $httpCode = 200;
+                if (isset($http_response_header)) {
+                    foreach ($http_response_header as $hdr) {
+                        if (preg_match('|HTTP/\S+ (\d+)|', $hdr, $match)) {
+                            $httpCode = (int)$match[1];
+                            break;
+                        }
+                    }
+                }
+                if ($video !== false && $httpCode < 400) {
+                    // Проверим, не пришла ли вместо видео ошибка в json/text
+                    if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
+                        $this->log($video);
+                        return false;
+                    }
+                    $localPath = 'images/' . $this->meta['r_id'] . '.mp4';
+                    file_put_contents($localPath, $video);
+                    return $localPath;
+                } elseif ($httpCode === 403 || $httpCode === 500) {
+                    $this->log("Attempt #" . ($attempt + 1) . ": Received HTTP $httpCode. Retrying in $waitSeconds seconds...");
+                    sleep($waitSeconds);
+                    $waitSeconds += 5;
+                } else {
+                    // Для других ошибок не пробуем дальше, логируем и выходим из цикла
+                    $this->log("Download failed with HTTP code $httpCode after attempt #" . ($attempt + 1));
+                    break;
+                }
+                $attempt++;
             }
-            $localPath = 'images/' . $this->meta['r_id']. '.mp4';
-            file_put_contents($localPath, $video);
-            return $localPath;
-        } else {
-            echo "<pre>";
-            return false;
+            $this->log('Download failed after all attempts.');
         }
+        return false;
     }
 
     public function log($text) {
@@ -78,6 +162,7 @@ class Instagram {
 
 }
 if(!empty($_GET['url'])) {
-    $inst = new Instagram();
-    $inst->download($_GET['url']);
+    echo '<pre>';
+    $inst = new Instagram($_GET['url']);
+    $inst->download();
 }

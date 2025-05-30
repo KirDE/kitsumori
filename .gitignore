@@ -81,6 +81,9 @@ fabric.properties
 config.php
 .idea
 /vendor/
-/songs/*       # Ignore all files and subdirectories in the folder with music
-!/songs/index.php  # Exclude index.php from being ignored
+
+# Ignore all files and subdirectories in the folder with music
+/songs/
+# Exclude index.php from being ignored
+!/songs/index.php
 

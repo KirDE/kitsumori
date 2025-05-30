@@ -16,9 +16,9 @@ class Spotify {
     public function getMeta() {
         $headers = [
             "X-RapidAPI-Key: ". self::API_KEY,
-            "X-RapidAPI-Host: spotify-downloader8.p.rapidapi.com"
+            "X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com"
         ];
-        $api_url = 'https://spotify-downloader8.p.rapidapi.com/api/spotify?apikey=5eb5f408&search=' . $this->url;
+        $api_url = 'https://spotify-downloader9.p.rapidapi.com/downloadSong?songId=' . $this->url;
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $api_url);
         curl_setopt($ch, CURLOPT_POST, 0);
@@ -27,7 +27,7 @@ class Spotify {
         curl_setopt($ch, CURLOPT_VERBOSE , true);
         $result = curl_exec($ch);
         curl_close($ch);
-        $this->meta =  json_decode($result, true);
+        $this->meta = json_decode($result, true);
         $this->log($this->meta);
         return $this->meta;
     }
@@ -35,8 +35,8 @@ class Spotify {
     public function getUrl() {
         $trackUrl = '';
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
-        if(!empty($meta['result']['download_link'])) {
-            $trackUrl = $meta['result']['download_link'];
+        if(!empty($meta['data']['downloadLink'])) {
+            $trackUrl = $meta['data']['downloadLink'];
         }
         return $trackUrl;
     }
@@ -45,9 +45,9 @@ class Spotify {
         $trackUrl = $this->getUrl();
         if(!empty($trackUrl)) {
             $track = file_get_contents($trackUrl);
-            $localPath = 'images/' . $this->meta['result']['artists'].' - '.$this->meta['result']['title']. '.mp3';
+            $localPath = 'images/' . $this->meta['data']['artist'].' - '.$this->meta['result']['title']. '.mp3';
             file_put_contents($localPath, $track);
-            $this->meta['result']['duration'] = self::getMp3Duration($localPath);
+            $this->meta['data']['duration'] = self::getMp3Duration($localPath);
             return $localPath;
         } else {
             echo "<pre>";
@@ -88,6 +88,6 @@ class Spotify {
 
 }
 if(!empty($_GET['url'])) {
-    $inst = new Instagram();
-    $inst->download($_GET['url']);
+    $inst = new Spotify($_GET['url']);
+    $inst->download();
 }

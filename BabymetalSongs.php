@@ -2,6 +2,9 @@
 
 namespace kirde\KobametalBot;
 
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
+
 class BabymetalSongs {
 
     // source: https://genius.com/artists/Babymetal/songs
@@ -79,7 +82,15 @@ class BabymetalSongs {
         'The End',
         //'Karate/Painkiller/Breaking the Law (Live @ APMAs 2016)'
         'Bekhauf (feat. Bloodywood)',
-        'From me to you (feat. Poppy)',
+        'from me to you (feat. Poppy)',
+        'Song 3 (with. Slaughter to Prevail)',
+        'My Queen (feat. Spiritbox)',
+        'KxAxWxAxIxI',
+        'White Flame -白炎-',
+        'Sunset Kiss',
+        'Algorism',
+        'Kon! Kon! (Feat Bloodywood)',
+        'TMG – ETERNAL FLAMES',
     ];
 
     const SONGS_FOLDER = 'songs';

@@ -7,7 +7,10 @@
     "ext-curl": "*",
     "ext-json": "*",
     "ext-pdo": "*",
-    "ext-mbstring": "*"
+    "ext-mbstring": "*",
+    "ext-zlib": "*",
+    "ext-libxml": "*",
+    "ext-dom": "*"
   },
   "license": "GPL",
   "autoload": {
