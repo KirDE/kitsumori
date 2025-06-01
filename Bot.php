@@ -50,6 +50,7 @@ class Bot {
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
     public IncomingMessage $incomingMessage;
+    public ChatActions $chatActions;
 
     public function __construct($botName, $botApiToken) {
 		$this->function = 'init';
@@ -104,7 +105,7 @@ class Bot {
 		$this->settings = $this->getSettings($this->userId); // Berechtigungen des Absenders ermitteln
 
 		$this->register(); // Benutzer registrieren
-
+        $this->chatActions = new ChatActions($this);
 		$this->Work(); // Let the baby dance!
         return true;
 	}
@@ -156,22 +157,22 @@ class Bot {
 	// Kommandohandling
 	public function work() {
 
-		if ($this->incomingMessage->type == 'text' || $this->incomingMessage->type == 'bot_command') {
-			$textLine = $this->incomingMessage->data['message']['text'];
-			if (substr($textLine, 0, 1) == '/') {
+		if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji'])) {
+			$textMessage = $this->incomingMessage->data['message']['text'];
+			if (substr($textMessage, 0, 1) == '/') {
 
-				$textLine = str_ireplace($this->botname, "", $textLine);
+				$textMessage = str_ireplace($this->botname, "", $textMessage);
 				// Kommando und Parameter trennen. Parameter in Array
 				// Parameter können auch mit '_' an das Kommando gehängt werden.
 				$Param = array();
-				if (strpos($textLine, ' ') === false) {
-					$TempArray = explode('_', $textLine, 2);
+				if (strpos($textMessage, ' ') === false) {
+					$TempArray = explode('_', $textMessage, 2);
 					$Cmd = $TempArray[0];
 					if (isset($TempArray[1])) {
 						$Param = explode('_', $TempArray[1], 3); // Bei verketteten Parametern fix 3 Stück, um Usernamen mit '_' zu unterstützen.
 					}
 				} else {
-					$TempArray = explode(' ', $textLine, 2);
+					$TempArray = explode(' ', $textMessage, 2);
 					$Cmd = $TempArray[0];
 					if (isset($TempArray[1])) {
 						$Param = explode(' ', $TempArray[1]); // Parameter nach Belieben
@@ -256,37 +257,24 @@ class Bot {
                     //TODO: debugging
                 }
                 //mat check
-                $this->chatCheck($textLine);
+                $this->chatActions->chatCheck($textMessage);
                 //instagram check
-                if(stripos($textLine, 'instagram') !== false
-                    || stripos($textLine, 'youtu') !== false
-                    || stripos($textLine, 'reel/') !== false
-                    || (stripos($textLine, 'facebook') !== false && stripos($textLine, 'videos') !== false)
-                    || stripos($textLine, 'tiktok') !== false) {
-                    $this->instaDownload($textLine);
+                if(stripos($textMessage, 'instagram') !== false
+                    || stripos($textMessage, 'youtu') !== false
+                    || stripos($textMessage, 'reel/') !== false
+                    || (stripos($textMessage, 'facebook') !== false && stripos($textMessage, 'videos') !== false)
+                    || stripos($textMessage, 'tiktok') !== false) {
+                    $this->instaDownload($textMessage);
                 }
                 //spotify check
-                if(stripos($textLine, 'spotify') !== false) {
+                if(stripos($textMessage, 'spotify') !== false) {
                     if($this->chatRestriction()) return;
-                    $this->spotifyDownload($textLine);
+                    $this->spotifyDownload($textMessage);
                 }
                 //chat message content detection
-                if (stripos($textLine, "🧠🧠🧠") !== false
-                    && in_array(5431817050165102289, $this->incomingMessage->customEmojis)
-                    && in_array(5429364799932743953, $this->incomingMessage->customEmojis)
-                    && in_array(5429159122538874556, $this->incomingMessage->customEmojis))
-                {
-                    $this->function = 'question';
-                    $this->function_question(explode(' ', 'коротко поблагодари за личную похвалу, как это сделал бы Коба'));
-                } else if (stripos($textLine, "🧠🧠") !== false
-                    && in_array(5431817050165102289, $this->incomingMessage->customEmojis)
-                    && in_array(5429159122538874556, $this->incomingMessage->customEmojis)) {
-                    $this->function = 'question';
-                    $this->function_question(explode(' ', 'коротко обидься на личное оскорбление, как это сделал бы Коба'));
-                }
-                if(mb_strtolower($textLine) == 'меркари' || mb_strtolower($textLine) == 'mercari') {
-                    $this->sendMessage('https://telegra.ph/kak-pokupat-na-mercari-02-16', ['reply' => true]);
-                }
+                $this->chatActions->emojiCheck($textMessage);
+                $this->chatActions->keywordCheck($textMessage);
+
             }
 		} else if(isset($this->incomingMessage->data['message']['photo'])) {
 			if($this->get_state('game') == 'running') {
@@ -304,26 +292,7 @@ class Bot {
 		}
         $this->log($this->incomingMessage->data);
         //кккомбо
-        $lastMessages = $this->db->select("bot_messages", "*", [
-            "AND" => [
-                "bot_name" => $this->botname,
-                "chat_id" => $this->chatId
-            ],
-            "ORDER" => ["message_id" => "DESC"],
-            "LIMIT" => 4
-        ]);
-        // Проверяем, есть ли вообще 3 сообщения
-        if (count($lastMessages) > 3) {
-            // Извлекаем значения поля 'message'
-            $msg1 = $lastMessages[1]['message'];
-            $msg2 = $lastMessages[2]['message'];
-            $msg3 = $lastMessages[3]['message'];
-
-            // Все три предыдущих одинаковые и текущее — не такое же
-            if ($msg1 === $msg2 && $msg2 === $msg3 && $this->incomingMessage->dbMessage !== $msg1) {
-                $this->sendMessage('Kkkombobreaker!😈😈😈', ['reply' => true]);
-            }
-        }
+        $this->chatActions->comboCheck();
 	}
 
 	private function getPhoto($photos) {
@@ -1008,44 +977,7 @@ class Bot {
 		}
 	}
 
-    public function chatCheck($message) {
-        if($this->chatRestriction(false)) return;
-        $pattern = '#(?<![а-яё])(?:(?:(?:у|[нз]а|(?:хитро|не)?вз?[ыьъ]|с[ьъ]|(?:и|ра)[зс]ъ?|(?:о[тб]|п[оа]д)[ьъ]?|(?:\S(?=[а-яё]))+?[оаеи-])-?)?(?:[её](?:б(?!о[рй]|рач)|п[уа](?:ц|тс))|и[пб][ае][тцд][ьъ]).*?|(?:(?:н[иеа]|(?:ра|и)[зс]|[зд]?[ао](?:т|дн[оа])?|с(?:м[еи])?|а[пб]ч|в[ъы]?|пр[еи])-?)?ху(?:[яйиеёю]|л+и(?!ган)).*?|бл(?:[эя]|еа?)(?:[дт][ьъ]?)?|сука|(?:(?:у|[нз]а|(?:хитро|не)?вз?[ыьъ]|с[ьъ]|(?:и|ра)[зс]ъ?|(?:о[тб]|п[оа]д)[ьъ]?|пр[еи])-?)?г[ао]ндон[а-яё]*|\S*?(?:п(?:[иеё]зд|ид[аое]?р|ед(?:р(?!о)|[аое]р|ик)|охую)|бля(?:[дбц]|тс)|[ое]ху[яйиеё]|хуйн).*?|(?:о[тб]?|про|на|вы)?м(?:анд(?:[ауеыи](?:л(?:и[сзщ])?[ауеиы])?|ой|[ао]в.*?|юк(?:ов|[ауи])?|е[нт]ь|ища)|уд(?:[яаиое].+?|е?н(?:[ьюия]|ей))|[ао]л[ао]ф[ьъ](?:[яиюе]|[еёо]й))|елд[ауые].*?|ля[тд]ь|(?:[нз]а|по)х)(?![а-яё])#ui';
-        if(preg_match($pattern, $message)) {
-            $phrases = [
-                "Обнаружено грубое выражение\\!",
-                "В тексте найдена нецензурная лексика\\!",
-                "Засекли мат\\!",
-                "Выявлено нецензурное слово\\!",
-                "Найдено грубое слово\\!",
-                "Матное выражение обнаружено\\!",
-                "Нецензурная лексика зафиксирована\\!",
-                "Грубое слово выявлено\\!",
-                "Найдено запрещённое выражение\\!",
-                "В тексте обнаружен мат\\!"
-            ];
-            $phrases2 = [
-                "Пока я не сказал админам, исправь вот так:",
-                "Исправь это, пока я не сообщил админам:",
-                "Быстрее исправляй, пока админы не узнали:",
-                "До того, как админы узнают, исправь это:",
-                "Есть шанс исправить до того, как админы узнают:",
-                "Исправь немедленно, пока админы не в курсе:",
-                "Тебе лучше исправить это, пока я не сказал админам:",
-                "Давай, пока админы не в курсе, исправляй это:",
-                "Пока админы не узнали, сделай так, как нужно:",
-                "У тебя есть время исправить до того, как я скажу админам:"
-            ];
-            $fixed = "Еслит сообщение явно оскорбительного характера, то перепиши его без мата. 
-            Если не возможно переписать, то напиши короткое милое предложение от певого лица, описывающее себя.
-            В сообщении может быть транслит, не являющийся оскорбительным но пишушийся похоже.
-            Если сообщение нормальное - напиши 'false'";
-            $reply = ChatGPT::query($message, $fixed);
-            if($reply !== 'false') {
-                $this->sendMessage($phrases[array_rand($phrases)] . "\n" . $phrases2[array_rand($phrases)] . "\n||" . $this->escapeMarkdownV2($reply) . "||", ['reply' => true, 'parse_mode' => 'MarkdownV2']);
-            }
-        }
-    }
+
 
     public function instaDownload($message) {
         $urls = $this->extractUrls($message);
@@ -1076,7 +1008,7 @@ class Bot {
         }
     }
 
-    private function escapeMarkdownV2($text) {
+    public function escapeMarkdownV2($text) {
         $special_chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!'];
 
         // Экранируем каждый спецсимвол, добавляя перед ним обратный слеш \
@@ -1098,7 +1030,7 @@ class Bot {
         return $matches[0] ?? [];
     }
 
-    private function chatRestriction($reply = true): bool {
+    public function chatRestriction($reply = true): bool {
         if($this->chatId != -1009000000001) {
             $reply ?? $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
             return true;
