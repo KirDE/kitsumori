@@ -249,6 +249,12 @@ class Bot {
 						$this->function_game_secret($Param);
 						break;
 
+					case '/u';
+					case '/user';
+						$this->function = 'user';
+						$this->function_user($Param);
+						break;
+
 					default;
 //                            $this->sendMessage($this->IncomingMessage->Data['message']['text']);
 				}
@@ -924,6 +930,47 @@ class Bot {
             $this->sendMessage($summary, ['reply' => true]);
         } else {
             $this->sendMessage('No messages for summary found', ['reply' => true]);
+        }
+    }
+
+    public function function_user($param) {
+        if(!in_array($this->userId, $this->adminIds) || !$this->chatId == -1009000000002) {
+            return;
+        }
+        $user = $this->db->get("bot_users", "*", [
+            "AND" => [
+                "bot_name" => $this->botname,
+                "user_username" => str_replace('@', '', $param)
+            ]
+        ]);
+        if($user) {
+            $messages = $this->db->select("bot_messages", "*", [
+                "AND" => [
+                    "bot_name"   => $this->botname,
+                    "chat_id"    => -1009000000001, //$this->chatId,
+                    "user_id"    => $user['user_id'],
+                    "type"       => "text"
+                ],
+                "ORDER" => ["message_id" => "ASC"],
+                "LIMIT" => 10000
+            ]);
+
+            if ($messages) {
+                $formattedMessages = [];
+                foreach ($messages as $message) {
+                    $formattedMessages[] = $message['message'];
+                }
+                $fixed = 'Это все сообщения от одного пользователя. Проанализируй их и составь наиболее подробное его описание. Личные данные (имя, возраст, расположение), увлечения, желания итд.
+                    Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
+                    Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
+                    ';
+                $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
+                $this->sendMessage($summary, ['reply' => true]);
+            } else {
+                $this->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
+            }
+        } else {
+            $this->sendMessage('Пользователь не найден', ['reply' => true]);
         }
     }
 
