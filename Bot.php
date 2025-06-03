@@ -52,12 +52,18 @@ class Bot {
     public IncomingMessage $incomingMessage;
     public ChatActions $chatActions;
 
-    public function __construct($botName, $botApiToken) {
+    public function __construct($botName, $botApiToken, $testMessage = null, $testChat = null) {
 		$this->function = 'init';
 
 		$this->botname = '@' . $botName;
 		$this->botApiToken = $botApiToken;
 		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
+        if(!empty($testMessage) && !empty($testChat)) {
+            $this->chatId = $testChat;
+            $this->sendMessage($testMessage, ['chatId' => $testChat]);
+            return true;
+        }
+
 		$this->incomingMessage = new IncomingMessage($botName);
         $this->log($this->incomingMessage->dataString); // Loggen der von Telegram übermittelten json-daten.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Loggen der von Telegram übermittelten json-daten.
@@ -441,13 +447,15 @@ class Bot {
 
 	// Nachricht in den Chat-Kanal senden
 	public function sendMessage($text, $param = []) {
+        $text = StringsHelper::sanitizeTelegramHtml($text);
+        $this->log("SanitizedBeforeSplit" . $text);
 		$messages = StringsHelper::splitTelegramHtmlMessage($text);
 		if(empty($param['chatId'])) {
 			$chatId = $this->chatId;
 		} else {
 			$chatId = $param['chatId'];
 		}
-        error_log(json_encode($messages));
+        $this->log("messages:" . json_encode($messages));
 		if(count($messages) > 1 && empty($param['allowfile']) || count($messages) == 1) {
 			foreach ($messages as $text) {
 				$param['tryCount'] = empty($param['tryCount']) ? 0 : $param['tryCount'];

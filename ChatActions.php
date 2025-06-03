@@ -124,7 +124,7 @@ class ChatActions {
         // Проверяем: отправленное сейчас сообщение прервало цепочку?
         if (
             $messages[0]['message'] !== $comboText
-            && $comboCount >= 2 // цепь из хотя бы двух разных
+            && $comboCount > 2 // цепь из хотя бы трёх разных
         ) {
             $usersCount = count(array_unique($comboUsers));
             $this->bot->sendMessage(
