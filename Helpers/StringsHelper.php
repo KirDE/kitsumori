@@ -168,7 +168,7 @@ class StringsHelper {
 
                     // Remove all disallowed attributes
                     foreach (iterator_to_array($child->attributes) as $attr) {
-                        if (!in_array($attr->name, $allowedTags[$tag])) {
+                        if (empty($allowedTags[$tag]) || !in_array($attr->name, $allowedTags[$tag])) {
                             $child->removeAttribute($attr->name);
                         }
                     }

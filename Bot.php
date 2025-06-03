@@ -448,14 +448,12 @@ class Bot {
 	// Nachricht in den Chat-Kanal senden
 	public function sendMessage($text, $param = []) {
         $text = StringsHelper::sanitizeTelegramHtml($text);
-        $this->log("SanitizedBeforeSplit" . $text);
 		$messages = StringsHelper::splitTelegramHtmlMessage($text);
 		if(empty($param['chatId'])) {
 			$chatId = $this->chatId;
 		} else {
 			$chatId = $param['chatId'];
 		}
-        $this->log("messages:" . json_encode($messages));
 		if(count($messages) > 1 && empty($param['allowfile']) || count($messages) == 1) {
 			foreach ($messages as $text) {
 				$param['tryCount'] = empty($param['tryCount']) ? 0 : $param['tryCount'];
