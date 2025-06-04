@@ -448,6 +448,7 @@ class Bot {
 	// Nachricht in den Chat-Kanal senden
 	public function sendMessage($text, $param = []) {
         $text = StringsHelper::sanitizeTelegramHtml($text);
+        $this->log("SanitizedBeforeSplit" . $text);
 		$messages = StringsHelper::splitTelegramHtmlMessage($text);
 		if(empty($param['chatId'])) {
 			$chatId = $this->chatId;

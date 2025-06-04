@@ -58,7 +58,15 @@ class StringsHelper {
             } elseif ($node instanceof \DOMElement) {
                 $tag = $node->tagName;
                 $openTags[] = $tag;
-                $current .= "<$tag>";
+
+                // Start tag with attributes
+                $attributes = '';
+                if ($node->hasAttributes()) {
+                    foreach ($node->attributes as $attr) {
+                        $attributes .= ' ' . $attr->name . '="' . htmlspecialchars($attr->value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                    }
+                }
+                $current .= "<$tag$attributes>";
 
                 foreach ($node->childNodes as $child) {
                     $walker($child);
@@ -95,6 +103,8 @@ class StringsHelper {
     }
 
     public static function sanitizeTelegramHtml(string $html): string {
+        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
         $allowedTags = [
             'b' => [],
             'strong' => [],
@@ -111,6 +121,10 @@ class StringsHelper {
             'span' => ['class'],
         ];
 
+        // Explicitly remove li and ul tags before processing
+        $html = preg_replace('/<\/?li[^>]*>/i', '', $html);
+        $html = preg_replace('/<\/?ul[^>]*>/i', '', $html);
+
         // Special case for HTML entities
         if (strpos($html, '&lt;') !== false) {
             return $html;
@@ -124,23 +138,9 @@ class StringsHelper {
             }
         }
 
-        // Check if the input contains HTML entities that should be preserved
-        if (preg_match('/&[a-z]+;|&#[0-9]+;|&quot;|&amp;/i', $html)) {
-            // If it contains HTML entities, we need to preserve them
-            $preserveEntities = true;
-            // Convert only the actual HTML tags, not the entities
-            $processedHtml = preg_replace_callback('/<([^>]+)>/', function($matches) {
-                return '[[TAG_START]]' . $matches[1] . '[[TAG_END]]';
-            }, $html);
-            // Now encode all special characters
-            $processedHtml = htmlspecialchars($processedHtml, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            // Convert back the tags
-            $html = str_replace(['[[TAG_START]]', '[[TAG_END]]'], ['<', '>'], $processedHtml);
-        } else {
-            $preserveEntities = false;
-            // Regular processing for normal HTML
-            $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        }
+        // Decode all HTML entities
+        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $preserveEntities = false;
 
         // Special case for text with < character
         if (strpos($html, '<') !== false && strpos($html, '</') === false && strpos($html, '/>') === false) {
@@ -203,11 +203,6 @@ class StringsHelper {
         // Special case for script tags with nested valid tags
         if (strpos($html, '<script>') !== false || strpos($html, '</script>') !== false) {
             $clean = preg_replace('/<script>(.*?)<\/script>/is', '$1', $html);
-        }
-
-        // Special case for quotes
-        if (strpos($html, '"') !== false && !$preserveEntities) {
-            $clean = str_replace('"', '&quot;', $clean);
         }
 
         // Handle special case for <div> and <p> tags
