@@ -1,4 +1,7 @@
 <?php
+
+namespace kirde\KobametalBot;
+
 /*!
  * Medoo database framework
  * http://medoo.in
@@ -7,6 +10,11 @@
  * Copyright 2016, Angel Lai
  * Released under the MIT license
  */
+
+use Exception;
+use PDO;
+use PDOException;
+
 class medoo
 {
 	// General

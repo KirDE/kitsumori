@@ -7,31 +7,8 @@ namespace kirde\KobametalBot;
 
 use CURLFile;
 use kirde\KobametalBot\Helpers\StringsHelper;
-use medoo;
 use PDO;
-
-date_default_timezone_set('Europe/Berlin');
-include('medoo.php');
-
-set_time_limit (60);
-
-// " L O C A L   D A T A B A S E "
-function l_db() {
-    include('config.php');
-	return new medoo([
-		'database_type' => 'mysql',
-		'database_name' => 'ingress_missions',
-		'server' => 'localhost',
-		'username' => $dbUser,
-		'password' => $dbPass,
-		'charset' => 'utf8mb4',
-		'port' => $dbPort,
-		'prefix' => $dbPrefix,
-		'option' => [
-			PDO::ATTR_CASE => PDO::CASE_NATURAL
-		]
-	]);
-}
+set_time_limit (600);
 
 // Klassenobjekt für Telegram-Bot
 class Bot {
@@ -53,8 +30,8 @@ class Bot {
     public ChatActions $chatActions;
 
     public function __construct($botName, $botApiToken, $testMessage = null, $testChat = null) {
+        include('config.php');
 		$this->function = 'init';
-
 		$this->botname = '@' . $botName;
 		$this->botApiToken = $botApiToken;
 		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
@@ -84,7 +61,7 @@ class Bot {
 			exit;
 		}
 
-		$this->db = l_db();
+		$this->db = $this->l_db();
 		//check if a message exists
 		if(!$this->db->has("bot_messages",
             ["AND" => [
@@ -115,6 +92,24 @@ class Bot {
 		$this->Work(); // Let the baby dance!
         return true;
 	}
+
+    // " L O C A L   D A T A B A S E "
+    private function l_db() {
+        global $dbUser, $dbPass, $dbPort, $dbPrefix;
+        return new medoo([
+            'database_type' => 'mysql',
+            'database_name' => 'ingress_missions',
+            'server' => 'localhost',
+            'username' => $dbUser,
+            'password' => $dbPass,
+            'charset' => 'utf8mb4',
+            'port' => $dbPort,
+            'prefix' => $dbPrefix,
+            'option' => [
+                PDO::ATTR_CASE => PDO::CASE_NATURAL
+            ]
+        ]);
+    }
 
 
 	// Der User-Datensatz wird angelegt bzw. aktualisiert.
