@@ -1085,7 +1085,7 @@ class Bot {
     }
 
     public function chatRestriction($reply = true): bool {
-        if($this->chatId != -1009000000001) {
+        if($this->chatId != -1009000000004) {
             $reply ?? $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
             return true;
         }

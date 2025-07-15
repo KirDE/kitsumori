@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot;
 
 class Instagram {
+    // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
     public $url = '';
     private $meta;

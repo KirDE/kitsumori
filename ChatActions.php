@@ -54,14 +54,13 @@ class ChatActions {
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis))
         {
             $this->bot->function = 'question';
-            $this->bot->function_question(explode(' ', 'коротко поблагодари за личную похвалу, как это сделал бы Коба'));
+            $this->bot->function_question(explode(' ', 'Тебя назвали гением, поблагодари за личную похвалу, как это сделал бы Коба'));
         } else if (stripos($textMessage, "🧠🧠") !== false
             && in_array(5431817050165102289, $this->bot->incomingMessage->customEmojis)
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis)) {
             $this->bot->function = 'question';
-            $this->bot->function_question(explode(' ', 'коротко обидься на личное оскорбление, как это сделал бы Коба'));
+            $this->bot->function_question(explode(' ', 'Креативно обидься на личное оскорбление, тебя назвали геем или даже как то похлеще, как это сделал бы Коба'));
         }
-
     }
 
     public function keywordCheck($textMessage) {
