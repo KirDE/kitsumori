@@ -227,4 +227,14 @@ class StringsHelper {
         $parent->removeChild($node);
     }
 
+    /**
+     * Removes Hashtags from a string
+     *
+     * @param string $text
+     * @return string
+     */
+    public static function removeHashtags(string $text): string {
+        return preg_replace('/#[\p{L}\p{N}_]+/u', '', $text);
+    }
+
 }

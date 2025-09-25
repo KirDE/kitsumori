@@ -90,6 +90,11 @@ class BotAlerts {
                 $this->alert = 'hanabie';
                 $this->handleHanabieAlert();
                 $nopreview = 0;
+            }
+            if ($_GET['alert'] == 'hanabietest') {
+                $this->alert = 'hanabietest';
+                $this->handleHanabieAlert();
+                $nopreview = 0;
             } else {
                 $this->handleOtherAlert();
             }

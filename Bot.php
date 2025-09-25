@@ -790,7 +790,7 @@ class Bot {
         Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. 
         Отвечай на том же языке, как к тебе обращаются. 
         Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая что ты ИИ. 
-        Если вопрос слишком технический или вне сферы знаний BABYMETAL, то отшутись. 
+        Если вопрос слишком технический или вне сферы возможных знаний BABYMETAL, то отшутись. 
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
         $message = ChatGPT::query(implode(' ', $Param), $fixed);
@@ -1026,8 +1026,6 @@ class Bot {
 		}
 	}
 
-
-
     public function instaDownload($message) {
         $urls = $this->extractUrls($message);
         foreach ($urls as $url) {
@@ -1035,7 +1033,7 @@ class Bot {
             $meta = $instagram->getMeta();
             $video = $instagram->download();
             if($video){
-                $this->sendVideo($video, ['reply' => true, 'caption' => $meta['title']]);
+                $this->sendVideo($video, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'])]);
             }
         }
     }
@@ -1045,14 +1043,18 @@ class Bot {
         foreach ($urls as $url) {
             $spotify = new Spotify($url);
             $meta = $spotify->getMeta();
-            $track = $spotify->download();
-            if($track){
-                $this->sendAudio($track, [
-                    'reply' => true,
-                    'title' => $meta['data']['title'],
-                    'performer' => $meta['data']['artists'],
-                    'duration' => $meta['data']['duration'],
-                ]);
+            if($meta['success'] != 1) {
+                $this->sendMessage($meta['message'], ['reply' => true]);
+            } else {
+                $track = $spotify->download();
+                if ($track) {
+                    $this->sendAudio($track, [
+                        'reply' => true,
+                        'title' => $meta['data']['title'],
+                        'performer' => $meta['data']['artists'],
+                        'duration' => $meta['data']['duration'],
+                    ]);
+                }
             }
         }
     }
