@@ -154,6 +154,33 @@ class Instagram {
         return false;
     }
 
+    public function downloadImages() {
+        $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
+        $imageUrls = [];
+        if (!empty($meta['images']) && is_array($meta['images'])) {
+            $imageUrls = $meta['images'];
+        } elseif (!empty($meta['picture'])) {
+            $imageUrls = [$meta['picture']];
+        }
+        if (empty($imageUrls)) {
+            return false;
+        }
+        $saved = [];
+        $idx = 0;
+        foreach ($imageUrls as $imgUrl) {
+            $img = @file_get_contents($imgUrl);
+            if ($img !== false) {
+                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_' . $idx . '.jpg';
+                file_put_contents($path, $img);
+                $saved[] = $path;
+                $idx++;
+            } else {
+                $this->log('Failed to download image: ' . $imgUrl);
+            }
+        }
+        return count($saved) ? $saved : false;
+    }
+
     public function log($text) {
         $filename = "logs/instaLog_" . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;

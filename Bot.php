@@ -500,6 +500,9 @@ class Bot {
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->messageId;
         }
+        if(!empty($param['caption'])) {
+            $post['caption'] = $param['caption'];
+        }
         $post['photo'] = new CurlFile($path);
         $url = $this->urlBase."/sendPhoto";
         $this->send($url, $post);
@@ -523,6 +526,47 @@ class Bot {
         $url = $this->urlBase."/sendVideo";
         $this->send($url, $post);
     }
+
+    // Send one or multiple images in a single message. If multiple paths are provided,
+    // Telegram sendMediaGroup is used; if a single path is provided, sendPhoto is used.
+    public function sendImage($paths, $param = []) {
+        if (is_array($paths)) {
+            $count = count($paths);
+            if ($count === 0) return;
+            if ($count === 1) {
+                $this->sendPhoto($paths[0], $param);
+                return;
+            }
+            $this->sendMediaGroup($paths, $param);
+        } else if (is_string($paths)) {
+            $this->sendPhoto($paths, $param);
+        }
+    }
+
+    // Internal helper to send a media group of photos as one album message
+    protected function sendMediaGroup(array $paths, $param = []) {
+        $post = array('chat_id' => $this->chatId);
+        if(!empty($param['reply'])) {
+            $post['reply_to_message_id'] = $this->messageId;
+        }
+        $media = [];
+        foreach ($paths as $i => $path) {
+            $attachName = 'photo' . $i;
+            $item = [
+                'type' => 'photo',
+                'media' => 'attach://' . $attachName,
+            ];
+            if ($i === 0 && !empty($param['caption'])) {
+                $item['caption'] = $param['caption'];
+            }
+            $media[] = $item;
+            $post[$attachName] = new CurlFile($path);
+        }
+        $post['media'] = json_encode($media);
+        $url = $this->urlBase . "/sendMediaGroup";
+        $this->send($url, $post);
+    }
+
     public function sendAudio($audio, $param = []) {
         $post = array('chat_id' => $this->chatId);
         if(!empty($param['reply'])) {
@@ -1031,9 +1075,20 @@ class Bot {
         foreach ($urls as $url) {
             $instagram = new Instagram($url);
             $meta = $instagram->getMeta();
-            $video = $instagram->download();
-            if($video){
-                $this->sendVideo($video, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'])]);
+            if (!empty($meta['success']) && $meta['success'] != 1) {
+                $this->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true]);
+                continue;
+            }
+            if (stripos($url, '/p/') !== false) {
+                $images = $instagram->downloadImages();
+                if($images){
+                    $this->sendImage($images, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'] ?? '')]);
+                }
+            } else {
+                $video = $instagram->download();
+                if($video){
+                    $this->sendVideo($video, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'] ?? '')]);
+                }
             }
         }
     }
@@ -1082,7 +1137,7 @@ class Bot {
     }
 
     public function chatRestriction($reply = true): bool {
-        if($this->chatId != -1009000000004) {
+        if($this->chatId != -1009000000004 && !in_array($this->chatId, $this->adminIds)) {
             $reply ?? $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
             return true;
         }

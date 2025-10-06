@@ -45,7 +45,7 @@ class Spotify {
         $trackUrl = $this->getUrl();
         if(!empty($trackUrl)) {
             $track = file_get_contents($trackUrl);
-            $localPath = 'images/' . $this->meta['data']['artist'].' - '.$this->meta['result']['title']. '.mp3';
+            $localPath = 'images/' . $this->meta['data']['artist'].' - '.$this->meta['data']['title']. '.mp3';
             file_put_contents($localPath, $track);
             $this->meta['data']['duration'] = self::getMp3Duration($localPath);
             return $localPath;

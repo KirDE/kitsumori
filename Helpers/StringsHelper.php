@@ -102,7 +102,7 @@ class StringsHelper {
         return implode('', array_map(fn($tag) => "<$tag>", $tags));
     }
 
-    public static function sanitizeTelegramHtml(string $html): string {
+    public static function sanitizeTelegramHtml($html): string {
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         $allowedTags = [

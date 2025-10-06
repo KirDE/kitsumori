@@ -70,7 +70,7 @@ class BabymetalSongs {
         'シンコペーション (Syncopation)',
         'THE LEGEND',
         'META! メタ太郎 (META! Taro)',
-        'Kingslayer (Live in Tokyo)',
+        //'Kingslayer (Live in Tokyo)',
         '↑↓←→BBAB',
         'THE ONE',
         //'Megitsune (Air Vocal Ver.)',
@@ -79,18 +79,20 @@ class BabymetalSongs {
         //'Arkadia (English Translation)',
         //'BABYMETAL - Gimme Chocolate!! (Swedish Translation)',
         //'Kagerou [English Translation]',
-        'The End',
+        'The End (feat Lil Uzi Vert)',
+        'The End (feat Five Fingers Death Punch)',
         //'Karate/Painkiller/Breaking the Law (Live @ APMAs 2016)'
         'Bekhauf (feat. Bloodywood)',
-        'from me to you (feat. Poppy)',
+        'from me to u (feat. Poppy)',
         'Song 3 (with. Slaughter to Prevail)',
         'My Queen (feat. Spiritbox)',
         'KxAxWxAxIxI',
         'White Flame -白炎-',
         'Sunset Kiss',
         'Algorism',
-        'Kon! Kon! (Feat Bloodywood)',
+        'Kon! Kon! (feat Bloodywood)',
         'TMG – ETERNAL FLAMES',
+        //'From me to u (LIVE FROM THE O2)',
     ];
 
     const SONGS_FOLDER = 'songs';
