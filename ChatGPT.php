@@ -103,11 +103,16 @@ class ChatGPT
         );
         self::log($data);
         $response = static::call(self::$imageURL.'/generations', $data);
-        if(!empty($response['data'][0]['b64_json'])) {
+        if (!empty($response['data'][0]['b64_json'])) {
             return ['data' => $response['data'][0]['b64_json']];
-        } else if(!empty($response['error'])) {
-            return ['error' => $response['error']];
+        } elseif (!empty($response['error'])) {
+            // Return only the error message string
+            $message = !empty($response['error']['message'])
+                ? $response['error']['message']
+                : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+            return ['error' => $message];
         } else {
+            // Unknown error: return only message part
             return ['error' => 'No response'];
         }
     }
