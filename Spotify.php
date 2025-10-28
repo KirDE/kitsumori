@@ -10,7 +10,11 @@ class Spotify {
     private $meta;
 
     public function __construct($url = '') {
-        $this->url = $url;
+        if(stripos($url, 'link') !== false) {
+            $this->url = 'https://open.spotify.com/track/' . $this->getSpotifyTrackId($url);
+        } else {
+            $this->url = $url;
+        }
     }
 
     public function getMeta() {
@@ -77,6 +81,23 @@ class Spotify {
         }
 
         return null; // Возвращаем null, если продолжительность недоступна
+    }
+
+    public function getSpotifyTrackId($shortUrl) {
+        $ch = curl_init($shortUrl);
+        curl_setopt($ch, CURLOPT_HEADER, true);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_NOBODY, true);
+        curl_exec($ch);
+        $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+        curl_close($ch);
+
+        // Проверяем, содержит ли ссылка идентификатор трека
+        if (preg_match('/open\.spotify\.com\/track\/([A-Za-z0-9]+)/', $finalUrl, $matches)) {
+            return $matches[1];
+        }
+        return null;
     }
 
     public function log($text) {

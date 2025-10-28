@@ -516,6 +516,18 @@ class Bot {
         if(!empty($param['caption'])) {
             $post['caption'] = $param['caption'];
         }
+        if(!empty($param['width'])) {
+            $post['width'] = $param['width'];
+        }
+        if(!empty($param['height'])) {
+            $post['height'] = $param['height'];
+        }
+        if(!empty($param['duration'])) {
+            $post['duration'] = $param['duration'];
+        }
+        if(!empty($param['supports_streaming'])) {
+            $post['supports_streaming'] = $param['supports_streaming'];
+        }
         if (filter_var($video, FILTER_VALIDATE_URL)) {
             $post['video'] = $video;
             $this->log($post);
@@ -1086,9 +1098,27 @@ class Bot {
                 }
             } else {
                 $video = $instagram->download();
-                if($video){
-                    $this->sendVideo($video, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'] ?? '')]);
+                if (is_array($video) && !empty($video['error'])) {
+                    $this->sendMessage($video['error'], ['reply' => true]);
+                    continue;
+                } else if (empty($video) || !is_string($video)) {
+                    $this->sendMessage('Unknown error', ['reply' => true]);
+                    continue;
                 }
+                try {
+                    $dimensions = $instagram->getVideoDimensions($video);
+                } catch (\Throwable $e) {
+                    $this->sendMessage($e->getMessage() ?: 'Failed to analyze video', ['reply' => true]);
+                    continue;
+                }
+                $this->sendVideo($video, [
+                    'reply' => true,
+                    'caption' => StringsHelper::removeHashtags($meta['title'] ?? ''),
+                    'supports_streaming' => 'true',
+                    'width'  => (string)$dimensions['width'],
+                    'height' => (string)$dimensions['height'],
+                    'duration' => (string)$dimensions['duration'],
+                ]);
             }
         }
     }

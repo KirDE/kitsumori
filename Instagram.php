@@ -2,6 +2,8 @@
 
 namespace kirde\KobametalBot;
 
+use RuntimeException;
+
 class Instagram {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
@@ -30,35 +32,6 @@ class Instagram {
         $this->log($this->meta);
         return $this->meta;
     }
-
-    /*public function getUrl() {
-        $videoUrl = '';
-        $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
-        if(!empty($meta['links'])) {
-            foreach($meta['links'] as $link) {
-                if($link['quality'] == 'video_hd_original_0') {
-                    $videoUrl = $link['link'];
-                    break;
-                }
-                if($link['quality'] == 'video_render_1080p') {
-                    $videoUrl = $link['link'];
-                    break;
-                }
-                if($link['quality'] == 'video_render_1080p60') {
-                    $videoUrl = $link['link'];
-                    break;
-                }
-            }
-            if(!empty($meta['links'])){
-                foreach($meta['links'] as $link) {
-                    if(isset($link['quality'])) {
-                        $qualitiesDebug[] = $link['quality'] ." - ". $link['contentLength'] / (1024 * 1024) ;
-                    }
-                }
-            }
-        }
-        return $videoUrl;
-    }*/
 
     public function getUrl() {
         $videoUrl = '';
@@ -117,10 +90,10 @@ class Instagram {
             $attempt = 0;
 
             while ($attempt < $maxAttempts) {
-                $video = file_get_contents($videoUrl);
+                $video = @file_get_contents($videoUrl);
 
                 // Проверяем код ответа сервера
-                $httpCode = 200;
+                $httpCode = 0;
                 if (isset($http_response_header)) {
                     foreach ($http_response_header as $hdr) {
                         if (preg_match('|HTTP/\S+ (\d+)|', $hdr, $match)) {
@@ -129,16 +102,16 @@ class Instagram {
                         }
                     }
                 }
-                if ($video !== false && $httpCode < 400) {
+                if ($video !== false && $httpCode > 0 && $httpCode < 400) {
                     // Проверим, не пришла ли вместо видео ошибка в json/text
                     if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
                         $this->log($video);
-                        return false;
+                        return ['error' => 'Instagram returned an error instead of video.'];
                     }
-                    $localPath = 'images/' . $this->meta['r_id'] . '.mp4';
+                    $localPath = 'images/' . ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4';
                     file_put_contents($localPath, $video);
                     return $localPath;
-                } elseif ($httpCode === 403 || $httpCode === 500) {
+                } elseif (in_array($httpCode, [403, 429, 500, 502, 503, 504], true)) {
                     $this->log("Attempt #" . ($attempt + 1) . ": Received HTTP $httpCode. Retrying in $waitSeconds seconds...");
                     sleep($waitSeconds);
                     $waitSeconds += 5;
@@ -151,7 +124,7 @@ class Instagram {
             }
             $this->log('Download failed after all attempts.');
         }
-        return false;
+        return ['error' => 'Failed to download Instagram video. Please try again later.'];
     }
 
     public function downloadImages() {
@@ -180,6 +153,82 @@ class Instagram {
         }
         return count($saved) ? $saved : false;
     }
+
+    /**
+     * Получить «видимые» размеры видео для Telegram/iOS.
+     * Учитывает rotate и sample_aspect_ratio (SAR).
+     */
+    public function getVideoDimensions(string $path): array {
+        if (!is_file($path)) {
+            throw new RuntimeException("Input not found: $path");
+        }
+        $cmd = 'ffprobe -v error -print_format json -show_streams -show_format ' . escapeshellarg($path);
+        $out = shell_exec($cmd);
+        if (!$out) {
+            throw new RuntimeException("ffprobe failed");
+        }
+        $j = json_decode($out, true);
+        $v = null;
+        foreach (($j['streams'] ?? []) as $s) {
+            if (($s['codec_type'] ?? '') === 'video') { $v = $s; break; }
+        }
+        if (!$v) {
+            throw new RuntimeException("No video stream");
+        }
+
+        $w = (int)($v['width'] ?? 0);
+        $h = (int)($v['height'] ?? 0);
+        if ($w <= 0 || $h <= 0) {
+            throw new RuntimeException("Invalid width/height from ffprobe");
+        }
+
+        $duration = null;
+        if (!empty($v['duration'])) {
+            $duration = (int)round((float)$v['duration']);
+        } elseif (!empty($j['format']['duration'])) {
+            $duration = (int)round((float)$j['format']['duration']);
+        }
+
+        $rotate = 0;
+        if (!empty($v['tags']['rotate'])) {
+            $rotate = ((int)$v['tags']['rotate']) % 360;
+            if ($rotate < 0) $rotate += 360;
+        }
+
+        // SAR: 'a:b' -> float (по умолчанию 1.0)
+        $sarStr = $v['sample_aspect_ratio'] ?? '1:1';
+        $sar = 1.0;
+        if (strpos($sarStr, ':') !== false) {
+            [$a, $b] = array_map('floatval', explode(':', $sarStr, 2));
+            if ($b > 0) $sar = $a / $b;
+        }
+
+        // Эффективная "видимая" ширина с учётом SAR
+        $dispW = $w * $sar;
+        $dispH = $h;
+
+        // При повороте 90/270 меняем местами
+        if ($rotate === 90 || $rotate === 270) {
+            $tmp = $dispW; $dispW = $dispH; $dispH = $tmp;
+        }
+
+        // Округлим и приведём к чётным
+        $even = function (int $x): int { return $x - ($x % 2); };
+        $width  = $even((int)round($dispW));
+        $height = $even((int)round($dispH));
+
+        // Минимум 2x2 на всякий
+        $width  = max(2, $width);
+        $height = max(2, $height);
+
+        return [
+            'width'    => $width,
+            'height'   => $height,
+            'duration' => $duration,   // может быть null
+        ];
+    }
+
+
 
     public function log($text) {
         $filename = "logs/instaLog_" . date("Y-m") . ".txt";
