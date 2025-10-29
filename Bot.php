@@ -154,136 +154,16 @@ class Bot {
 		}
 	}
 
-
 	// Kommandohandling
 	public function work() {
 
 		if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji'])) {
 			$textMessage = $this->incomingMessage->data['message']['text'];
-			if (substr($textMessage, 0, 1) == '/') {
-
-				$textMessage = str_ireplace($this->botname, "", $textMessage);
-				// Kommando und Parameter trennen. Parameter in Array
-				// Parameter können auch mit '_' an das Kommando gehängt werden.
-				$Param = array();
-				if (strpos($textMessage, ' ') === false) {
-					$TempArray = explode('_', $textMessage, 2);
-					$Cmd = $TempArray[0];
-					if (isset($TempArray[1])) {
-						$Param = explode('_', $TempArray[1], 3); // Bei verketteten Parametern fix 3 Stück, um Usernamen mit '_' zu unterstützen.
-					}
-				} else {
-					$TempArray = explode(' ', $textMessage, 2);
-					$Cmd = $TempArray[0];
-					if (isset($TempArray[1])) {
-						$Param = explode(' ', $TempArray[1]); // Parameter nach Belieben
-					}
-				}
-
-
-				switch (strtolower($Cmd)) {
-					case '/start';
-					case '/help';
-						$this->function = 'help';
-						$this->function_help($Param);
-						break;
-
-					case '/settings';
-						$this->function = 'settings';
-						$this->function_settings($Param);
-						break;
-
-					case '/chat';
-					case '/c';
-						$this->function = 'chat';
-						$this->function_chat($Param);
-						break;
-
-					case '/question';
-					case '/q';
-						$this->function = 'question';
-						$this->function_question($Param);
-						break;
-
-					case '/summary';
-					case '/s';
-						$this->function = 'summary';
-						$this->function_summary();
-						break;
-
-					case '/image';
-					case '/i';
-						$this->function = 'image';
-						$this->function_image($Param);
-						break;
-
-
-					case '/creativity';
-						//$this->function = 'creativity';
-						//$this->function_creative();
-						break;
-
-					case '/song';
-						$this->function = 'song';
-						$this->function_song($Param);
-						break;
-
-					case '/psycho';
-					case '/p';
-						$this->function = 'psycho';
-						$this->function_psycho($Param);
-						break;
-
-					case '/music';
-					case '/m';
-						$this->function = 'music';
-						$this->function_song_file($Param);
-						break;
-
-					case '/game';
-						$this->function = 'game';
-						$this->function_game();
-						break;
-
-					case '/game_secret';
-						$this->function = 'game_secret';
-						$this->function_game_secret($Param);
-						break;
-
-					case '/u';
-					case '/user';
-						$this->function = 'user';
-						$this->function_user($Param);
-						break;
-
-					default;
-//                            $this->sendMessage($this->IncomingMessage->Data['message']['text']);
-				}
-			} else {
-                if($this->incomingMessage->data["message"]["from"]["id"] == 810000036) {
-                    //TODO: debugging
-                }
-                //mat check
-                $this->chatActions->chatCheck($textMessage);
-                //instagram check
-                if(stripos($textMessage, 'instagram') !== false
-                    || stripos($textMessage, 'youtu') !== false
-                    || stripos($textMessage, 'reel/') !== false
-                    || (stripos($textMessage, 'facebook') !== false && stripos($textMessage, 'videos') !== false)
-                    || stripos($textMessage, 'tiktok') !== false) {
-                    $this->instaDownload($textMessage);
-                }
-                //spotify check
-                if(stripos($textMessage, 'spotify') !== false) {
-                    if($this->chatRestriction()) return;
-                    $this->spotifyDownload($textMessage);
-                }
-                //chat message content detection
-                $this->chatActions->emojiCheck($textMessage);
-                $this->chatActions->keywordCheck($textMessage);
-
-            }
+            $this->processTextMessage($textMessage);
 		} else if(isset($this->incomingMessage->data['message']['photo'])) {
+            if(!empty($this->incomingMessage->data['message']['caption'])) {
+                $this->processTextMessage($this->incomingMessage->data['message']['caption']);
+            }
 			if($this->get_state('game') == 'running') {
 				$photo = $this->getPhoto($this->incomingMessage->data['message']['photo']);
 				$this->gameCompare($photo);
@@ -301,6 +181,130 @@ class Bot {
         //кккомбо
         $this->chatActions->comboCheck();
 	}
+
+    private function processTextMessage($textMessage) {
+        if (substr($textMessage, 0, 1) == '/') {
+
+            $textMessage = str_ireplace($this->botname, "", $textMessage);
+            // Kommando und Parameter trennen. Parameter in Array
+            // Parameter können auch mit '_' an das Kommando gehängt werden.
+            $Param = array();
+            if (strpos($textMessage, ' ') === false) {
+                $TempArray = explode('_', $textMessage, 2);
+                $Cmd = $TempArray[0];
+                if (isset($TempArray[1])) {
+                    $Param = explode('_', $TempArray[1], 3); // Bei verketteten Parametern fix 3 Stück, um Usernamen mit '_' zu unterstützen.
+                }
+            } else {
+                $TempArray = explode(' ', $textMessage, 2);
+                $Cmd = $TempArray[0];
+                if (isset($TempArray[1])) {
+                    $Param = explode(' ', $TempArray[1]); // Parameter nach Belieben
+                }
+            }
+
+            switch (strtolower($Cmd)) {
+                case '/start';
+                case '/help';
+                    $this->function = 'help';
+                    $this->function_help($Param);
+                    break;
+
+                case '/settings';
+                    $this->function = 'settings';
+                    $this->function_settings($Param);
+                    break;
+
+                case '/chat';
+                case '/c';
+                    $this->function = 'chat';
+                    $this->function_chat($Param);
+                    break;
+
+                case '/question';
+                case '/q';
+                    $this->function = 'question';
+                    $this->function_question($Param);
+                    break;
+
+                case '/summary';
+                case '/s';
+                    $this->function = 'summary';
+                    $this->function_summary();
+                    break;
+
+                case '/image';
+                case '/i';
+                    $this->function = 'image';
+                    $this->function_image($Param);
+                    break;
+
+
+                case '/creativity';
+                    //$this->function = 'creativity';
+                    //$this->function_creative();
+                    break;
+
+                case '/song';
+                    $this->function = 'song';
+                    $this->function_song($Param);
+                    break;
+
+                case '/psycho';
+                case '/p';
+                    $this->function = 'psycho';
+                    $this->function_psycho($Param);
+                    break;
+
+                case '/music';
+                case '/m';
+                    $this->function = 'music';
+                    $this->function_song_file($Param);
+                    break;
+
+                case '/game';
+                    $this->function = 'game';
+                    $this->function_game();
+                    break;
+
+                case '/game_secret';
+                    $this->function = 'game_secret';
+                    $this->function_game_secret($Param);
+                    break;
+
+                case '/u';
+                case '/user';
+                    $this->function = 'user';
+                    $this->function_user($Param);
+                    break;
+
+                default;
+            }
+        } else {
+            if($this->incomingMessage->data["message"]["from"]["id"] == 810000036) {
+                //TODO: debugging
+            }
+            //mat check
+            $this->chatActions->chatCheck($textMessage);
+            //instagram check
+            if(stripos($textMessage, 'instagram') !== false
+                || stripos($textMessage, 'youtu') !== false
+                || stripos($textMessage, 'reel/') !== false
+                || (stripos($textMessage, 'facebook') !== false && stripos($textMessage, 'videos') !== false)
+                || stripos($textMessage, 'tiktok') !== false) {
+                $this->instaDownload($textMessage);
+            }
+            //spotify check
+            if(stripos($textMessage, 'spotify') !== false) {
+                if($this->chatRestriction()) return;
+                $this->spotifyDownload($textMessage);
+            }
+            //chat message content detection
+            $this->chatActions->emojiCheck($textMessage);
+            $this->chatActions->keywordCheck($textMessage);
+
+        }
+    }
 
 	private function getPhoto($photos) {
 		$file_id = end($photos)['file_id'];
