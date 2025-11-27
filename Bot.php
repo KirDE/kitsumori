@@ -12,7 +12,10 @@ set_time_limit (600);
 
 // Klassenobjekt für Telegram-Bot
 class Bot {
-	const OFFLINE = false;
+    const OFFLINE = false;
+    const IMAGE_LIMIT = 3;
+    // Select AI provider for bot commands: 'chatgpt' or 'gemini'
+    const AI = 'chatgpt';
 
 	public $botname;
 	public $botApiToken;
@@ -89,9 +92,35 @@ class Bot {
 
 		$this->register(); // Benutzer registrieren
         $this->chatActions = new ChatActions($this);
-		$this->Work(); // Let the baby dance!
+        $this->Work(); // Let the baby dance!
         return true;
-	}
+    }
+
+    // --- AI provider helpers ---
+    private function aiProviderClass(): string {
+        switch (strtolower(self::AI)) {
+            case 'gemini':
+                return __NAMESPACE__ . '\\Gemini';
+            case 'chatgpt':
+            default:
+                return __NAMESPACE__ . '\\ChatGPT';
+        }
+    }
+
+    public function aiQuery($prompt, $fixedPrompt = '') {
+        $provider = $this->aiProviderClass();
+        return $provider::query($prompt, $fixedPrompt);
+    }
+
+    public function aiUploadImage($image, $fixedPrompt = '') {
+        $provider = $this->aiProviderClass();
+        return $provider::uploadImage($image, $fixedPrompt);
+    }
+
+    public function aiImageCreate($prompt = '') {
+        $provider = $this->aiProviderClass();
+        return $provider::imageCreate($prompt);
+    }
 
     // " L O C A L   D A T A B A S E "
     private function l_db() {
@@ -156,6 +185,9 @@ class Bot {
 
 	// Kommandohandling
 	public function work() {
+        $this->log($this->incomingMessage->data);
+        //кккомбо
+        $this->chatActions->comboCheck();
 
 		if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji'])) {
 			$textMessage = $this->incomingMessage->data['message']['text'];
@@ -177,9 +209,7 @@ class Bot {
 				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
 			}
 		}
-        $this->log($this->incomingMessage->data);
-        //кккомбо
-        $this->chatActions->comboCheck();
+
 	}
 
     private function processTextMessage($textMessage) {
@@ -836,10 +866,10 @@ class Bot {
             include 'ChatGPT.php';
             $fixed = 'You are ChatGPT, a helpful assistant.
             Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.';
-            $message = ChatGPT::query(implode(' ', $Param), $fixed);
+            $message = $this->aiQuery(implode(' ', $Param), $fixed);
             $this->sendMessage($message, ['reply' => true]);
         }
-	}
+    }
 
 	public function function_question($Param) {
 		if(!count($Param)) {
@@ -853,9 +883,9 @@ class Bot {
         Если вопрос слишком технический или вне сферы возможных знаний BABYMETAL, то отшутись. 
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
-        $message = ChatGPT::query(implode(' ', $Param), $fixed);
-		$this->sendMessage($message, ['reply' => true]);
-	}
+        $message = $this->aiQuery(implode(' ', $Param), $fixed);
+        $this->sendMessage($message, ['reply' => true]);
+    }
 	public function function_psycho($Param) {
 		if(!count($Param)) {
             $Param = explode(' ', BabymetalSongs::songName());
@@ -865,9 +895,9 @@ class Bot {
         отвечай обращаясь к человеку на ты, не упоминай что ты ИИ. 
         Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
         Не предлагай ничего.';
-        $message = ChatGPT::query(implode(' ', $Param), $fixed);
-		$this->sendMessage($message, ['reply' => true]);
-	}
+        $message = $this->aiQuery(implode(' ', $Param), $fixed);
+        $this->sendMessage($message, ['reply' => true]);
+    }
 	public function function_image($Param) {
         if ($this->chatRestriction()) return;
         $messages = $this->db->select("bot_messages", [
@@ -885,16 +915,16 @@ class Bot {
             ],
             "ORDER" => ["bot_messages.message_id" => "ASC"]
         ]);
-        if ($messages && count($messages) > 3) {
-            $this->sendMessage('6 hours limit reached (' . count($messages) . ' / 3), come back in 6 hrs', ['reply' => true]);
+        if ($messages && count($messages) > self::IMAGE_LIMIT) {
+            $this->sendMessage('6 hours limit reached (' . count($messages) . ' / ' . self::IMAGE_LIMIT . '), come back in 6 hrs', ['reply' => true]);
             return;
         }
         $request = count($Param) ? implode(' ', $Param) : 'Случайная картинка о BABYMETAL';
         include 'ChatGPT.php';
         $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
-        $prompt = ChatGPT::query($request, $fixed);
+        $prompt = $this->aiQuery($request, $fixed);
         //$this->sendMessage($prompt, ['reply' => true]);
-        $image = ChatGPT::imageCreate($prompt);
+        $image = $this->aiImageCreate($prompt);
         if (!empty($image['data'])) {
             $localPath = 'images/' . time() . '.png';
             file_put_contents($localPath, base64_decode($image['data']));
@@ -904,7 +934,7 @@ class Bot {
         } else {
             $this->sendMessage('Unknown error', ['reply' => true]);
         }
-	}
+    }
 
     public function function_creative() {
 
@@ -930,7 +960,7 @@ class Bot {
             }
             $formattedMessages = array_reverse($formattedMessages);
             $fixed = 'You get a lines of each separate request for image generation, related to Babymetal. Add to each line in the beginning the creativity index and return the list. 1 is not creative at all, 10 very creative.';
-            $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
+            $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
             $this->sendMessage($summary, ['reply' => true]);
         } else {
             $this->sendMessage('No messages for creativity check found', ['reply' => true]);
@@ -988,7 +1018,7 @@ class Bot {
             Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
             К некоторым топикам добавляй ссылки прямо в текст, не упоминая айди сообщения. Only for link generation use chat id: ' . str_replace('-100', '', $this->chatId) . ' and message id from the beginning of each message line.
             ';
-            $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
+            $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
             $this->sendMessage($summary, ['reply' => true]);
         } else {
             $this->sendMessage('No messages for summary found', ['reply' => true]);
@@ -1026,7 +1056,7 @@ class Bot {
                     Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
                     Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
                     ';
-                $summary = ChatGPT::query(implode("\n", $formattedMessages), $fixed);
+                $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
                 $this->sendMessage($summary, ['reply' => true]);
             } else {
                 $this->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
@@ -1051,7 +1081,7 @@ class Bot {
             $fixed = 'Find out the babymetal song from the user request in the following file list. 
             Output only one filepath without any additional text and quotes. 
             If there are multiple paths, choose one random' . json_encode($songList);
-            $track = ChatGPT::query($request, $fixed);
+            $track = $this->aiQuery($request, $fixed);
         }
         $music = new Helpers\Music($track);
         $this->sendAudio($track, [
@@ -1080,7 +1110,7 @@ class Bot {
 	public function gameCompare($photo) {
 		$gameSecret = $this->get_state('game_secret');
 		$fixed = 'Какая песня BABYMETAL играет на этом скриншоте. Только название песни, никакого сопроводительного текста. Если название совпадёт с "' . $gameSecret . '". напиши "Угадано! <название песни>"' ;
-		$message = ChatGPT::uploadImage($photo, $fixed);
+  $message = $this->aiUploadImage($photo, $fixed);
 		if(stripos($message, 'Угадано') !== false) {
 			$this->sendMessage($message, ['reply' => true]);
 		}

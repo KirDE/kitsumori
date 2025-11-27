@@ -124,7 +124,7 @@ class Instagram {
             }
             $this->log('Download failed after all attempts.');
         }
-        return ['error' => 'Failed to download Instagram video. Please try again later.'];
+        return ['error' => 'Failed to download video. Please try again later.'];
     }
 
     public function downloadImages() {

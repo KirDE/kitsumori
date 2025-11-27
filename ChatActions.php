@@ -40,7 +40,7 @@ class ChatActions {
             Если не возможно переписать, то напиши короткое милое предложение от паевого лица, описывающее себя.
             В сообщении может быть транслит, не являющийся оскорбительным но пишущийся похоже.
             Если сообщение нормальное - напиши 'false'";
-            $reply = ChatGPT::query($message, $fixed);
+            $reply = $this->bot->aiQuery($message, $fixed);
             if($reply !== 'false') {
                 $this->bot->sendMessage($phrases[array_rand($phrases)] . "\n" . $phrases2[array_rand($phrases)] . "\n||" . $this->bot->escapeMarkdownV2($reply) . "||", ['reply' => true, 'parse_mode' => 'MarkdownV2']);
             }

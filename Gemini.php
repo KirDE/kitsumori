@@ -1,0 +1,456 @@
+<?php
+
+namespace kirde\KobametalBot;
+
+use kirde\KobametalBot\Helpers\StringsHelper;
+
+include 'config.php';
+
+class Gemini
+{
+    // Provided by the user in the issue description
+    private static $apiKey = 'REMOVED_HISTORICAL_SECRET';
+    private static $apiBase = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-2.5-flash') {
+        // Use streaming endpoint per provided scheme
+        $url = self::modelUrl($model, 'streamGenerateContent');
+
+        $data = [
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => [
+                        ['text' => (string)$prompt]
+                    ]
+                ]
+            ],
+        ];
+
+        // Keep optional system instruction support for backward-compat
+        if (!empty($fixedPrompt)) {
+            $data['system_instruction'] = [
+                'role' => 'system',
+                'parts' => [ ['text' => (string)$fixedPrompt] ]
+            ];
+        }
+
+        self::log(self::sanitizeForLog($data));
+
+        // Call streaming API
+        $responseText = static::callStream($url, $data);
+        if (is_array($responseText) && isset($responseText['error'])) {
+            return is_string($responseText['error']) ? $responseText['error'] : json_encode($responseText['error'], JSON_UNESCAPED_SLASHES);
+        }
+
+        // Try to parse SSE stream for text
+        $text = self::extractTextFromStream($responseText);
+        if ($text !== '') {
+            return $text;
+        }
+
+        // Fallback: try to parse as non-stream JSON
+        if (StringsHelper::isJson($responseText)) {
+            $json = json_decode($responseText, true);
+            if (!empty($json['error'])) {
+                return !empty($json['error']['message']) ? $json['error']['message'] : (is_string($json['error']) ? $json['error'] : json_encode($json['error'], JSON_UNESCAPED_SLASHES));
+            }
+            return self::extractText($json);
+        }
+
+        // If nothing extracted, return generic error
+        return 'No response';
+    }
+
+    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-1.5-flash') {
+        $url = self::modelUrl($model, 'generateContent');
+
+        $parts = [];
+        if (!empty($fixedPrompt)) {
+            $parts[] = ['text' => (string)$fixedPrompt];
+        }
+        $parts[] = [
+            'inline_data' => [
+                'mime_type' => 'image/jpeg',
+                'data' => base64_encode($image)
+            ]
+        ];
+
+        $data = [
+            'contents' => [
+                [
+                    'role' => 'user',
+                    'parts' => $parts
+                ]
+            ],
+            'generationConfig' => [
+                'maxOutputTokens' => 1024
+            ]
+        ];
+
+        self::log(self::sanitizeForLog($data));
+        $response = static::call($url, $data);
+
+        if (isset($response['error'])) {
+            return isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+        }
+
+        return self::extractText($response);
+    }
+
+    // Gemini API (public v1beta) does not support direct image edits akin to DALL·E edits
+    public static function imageEdit($prompt = '') {
+        return ['error' => 'Gemini API does not support direct image editing in this endpoint'];
+    }
+
+    // Image generation using generateContent with x-goog-api-key header per Google's example
+    public static function imageCreate($prompt = '') {
+        $model = 'gemini-2.5-flash-image';
+        // Per example, use full URL and send API key via header, not as query param
+        $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
+
+        $prompt = empty($prompt) ? 'Generate an image somehow related to Babymetal.' : $prompt;
+
+        // Minimal payload as in the example
+        $data = [
+            'contents' => [
+                [
+                    'parts' => [ [ 'text' => $prompt ] ]
+                ]
+            ]
+        ];
+
+        self::log(self::sanitizeForLog($data));
+
+        $response = static::callWithApiKeyHeader($url, $data);
+
+        if (isset($response['error'])) {
+            $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+            $msg = self::removeUrlsFromText($msg);
+            return ['error' => $msg];
+        }
+
+        // If the model reports a finishMessage inside candidates (e.g., finishReason IMAGE_OTHER),
+        // surface that to the user as an error message.
+        if (isset($response['candidates']) && is_array($response['candidates'])) {
+            foreach ($response['candidates'] as $cand) {
+                if (!empty($cand['finishMessage']) && is_string($cand['finishMessage'])) {
+                    return ['error' => self::removeUrlsFromText($cand['finishMessage'])];
+                }
+            }
+        }
+        // Also handle case where response may be wrapped in an array
+        if (isset($response[0]['candidates']) && is_array($response[0]['candidates'])) {
+            foreach ($response[0]['candidates'] as $cand) {
+                if (!empty($cand['finishMessage']) && is_string($cand['finishMessage'])) {
+                    return ['error' => self::removeUrlsFromText($cand['finishMessage'])];
+                }
+            }
+        }
+
+        // Preferred extraction via candidates parts
+        $base64 = self::extractImageBase64($response);
+        if ($base64) {
+            return ['data' => $base64];
+        }
+
+        // Some responses may surface image as top-level data
+        if (isset($response['data']) && is_string($response['data'])) {
+            return ['data' => $response['data']];
+        }
+        if (isset($response[0]['data']) && is_string($response[0]['data'])) {
+            return ['data' => $response[0]['data']];
+        }
+
+        return ['error' => 'No image data in response'];
+    }
+
+    // Remove any URLs from human-facing error messages (including markdown links)
+    private static function removeUrlsFromText($text) {
+        if (!is_string($text) || $text === '') return $text;
+        // 1) Replace markdown links [title](http://...) -> title
+        $text = preg_replace('/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/i', '$1', $text);
+        // 2) Remove bare URLs
+        $text = preg_replace('/\bhttps?:\/\/\S+/i', '', $text);
+        // 3) Collapse multiple spaces created by removals
+        $text = preg_replace('/\s{2,}/', ' ', $text);
+        return trim($text);
+    }
+
+    private static function modelUrl($model, $method) {
+        // e.g., https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=API_KEY
+        $model = trim($model);
+        return self::$apiBase . '/' . rawurlencode($model) . ':' . $method . '?key=' . urlencode(self::$apiKey);
+    }
+
+    private static function call($url, $data) {
+        $headers = [
+            'Content-Type: application/json'
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
+        $response = curl_exec($ch);
+
+        if ($response === false) {
+            $err = 'Error: ' . curl_error($ch);
+            curl_close($ch);
+            self::log(json_encode($err));
+            return ['error' => $err];
+        }
+
+        curl_close($ch);
+
+        if (StringsHelper::isJson($response)) {
+            $decoded = json_decode($response, true);
+            $logCopy = $decoded;
+            // Strip any large inline base64 data from logs
+            /*if (isset($logCopy['candidates'])) {
+                $logCopy['candidates'] = '[omitted]';
+            }*/
+            self::log(json_encode($logCopy));
+            return $decoded;
+        } else {
+            self::log($response);
+            return ['error' => $response];
+        }
+    }
+
+    // Non-stream call that authenticates using x-goog-api-key header (no ?key in URL)
+    private static function callWithApiKeyHeader($url, $data) {
+        $headers = [
+            'Content-Type: application/json',
+            'x-goog-api-key: ' . self::$apiKey,
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+
+        $response = curl_exec($ch);
+        if ($response === false) {
+            $err = 'Error: ' . curl_error($ch);
+            curl_close($ch);
+            self::log($err);
+            return ['error' => $err];
+        }
+        curl_close($ch);
+
+        if (StringsHelper::isJson($response)) {
+            $decoded = json_decode($response, true);
+            $logCopy = $decoded;
+            /*if (isset($logCopy['candidates'])) {
+                $logCopy['candidates'] = '[omitted]';
+            }*/
+            self::log(json_encode($logCopy));
+            return $decoded;
+        }
+
+        self::log($response);
+        return ['error' => $response];
+    }
+
+    // Streaming call for image generation (SSE)
+    private static function callStream($url, $data) {
+        $headers = [
+            'Content-Type: application/json',
+            'Accept: text/event-stream'
+        ];
+
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        // Some servers require this to avoid buffering issues
+        curl_setopt($ch, CURLOPT_TIMEOUT, 60);
+
+        $response = curl_exec($ch);
+        if ($response === false) {
+            $err = 'Error: ' . curl_error($ch);
+            curl_close($ch);
+            self::log($err);
+            return ['error' => $err];
+        }
+        curl_close($ch);
+        // Log trimmed response without large data
+        $preview = substr($response, 0, 5000);
+        self::log('[SSE length=' . strlen($response) . '] ' . $preview);
+        return $response;
+    }
+
+    private static function extractText($response) {
+        // Accepts either a single response object or an array of chunk objects
+        // and concatenates all text parts in order.
+
+        $accumulateFromCandidates = function ($candContainer) {
+            $out = '';
+            if (!isset($candContainer['candidates'])) {
+                return $out;
+            }
+            // Iterate candidates in order (usually only index 0 is populated)
+            foreach ($candContainer['candidates'] as $cand) {
+                if (!isset($cand['content']['parts']) || !is_array($cand['content']['parts'])) continue;
+                foreach ($cand['content']['parts'] as $p) {
+                    if (isset($p['text'])) {
+                        $out .= $p['text'];
+                    }
+                }
+            }
+            return $out;
+        };
+
+        $out = '';
+        // Case 1: streaming returned an array of JSON objects
+        if (is_array($response) && array_keys($response) === range(0, count($response) - 1)) {
+            foreach ($response as $chunk) {
+                if (!is_array($chunk)) continue;
+                $out .= $accumulateFromCandidates($chunk);
+            }
+            return $out;
+        }
+
+        // Case 2: single JSON object with candidates
+        if (is_array($response)) {
+            return $accumulateFromCandidates($response);
+        }
+
+        return '';
+    }
+
+    // Extract image base64 out of JSON candidate structure
+    private static function extractImageBase64($json) {
+        if (empty($json)) return '';
+
+        // Sometimes response is a wrapper with candidates
+        $cands = [];
+        if (isset($json['candidates'])) {
+            $cands = $json['candidates'];
+        } elseif (isset($json[0]['candidates'])) {
+            $cands = $json[0]['candidates'];
+        }
+        foreach ($cands as $cand) {
+            if (!isset($cand['content']['parts'])) continue;
+            foreach ($cand['content']['parts'] as $part) {
+                // camelCase inlineData format (as in the issue example)
+                if (isset($part['inlineData']['data']) && isset($part['inlineData']['mimeType']) && strpos($part['inlineData']['mimeType'], 'image/') === 0) {
+                    return $part['inlineData']['data'];
+                }
+                // inline_data format
+                if (isset($part['inline_data']['data']) && isset($part['inline_data']['mime_type']) && strpos($part['inline_data']['mime_type'], 'image/') === 0) {
+                    return $part['inline_data']['data'];
+                }
+                // possible modelMedia/media variant
+                if (isset($part['modelMedia']['media']['data']) && isset($part['modelMedia']['media']['mimeType']) && strpos($part['modelMedia']['media']['mimeType'], 'image/') === 0) {
+                    return $part['modelMedia']['media']['data'];
+                }
+                if (isset($part['media']['data']) && isset($part['media']['mimeType']) && strpos($part['media']['mimeType'], 'image/') === 0) {
+                    return $part['media']['data'];
+                }
+            }
+        }
+        return '';
+    }
+
+    // Parse Server-Sent Events text and extract first image base64
+    private static function extractImageFromStream($sseText) {
+        if (!is_string($sseText) || $sseText === '') return '';
+        $base64 = '';
+        $lines = preg_split("/(\r?\n)/", $sseText);
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '' || stripos($line, 'event:') === 0) {
+                continue;
+            }
+            if (stripos($line, 'data:') === 0) {
+                $payload = trim(substr($line, 5));
+                if ($payload === '[DONE]') {
+                    break;
+                }
+                if (StringsHelper::isJson($payload)) {
+                    $json = json_decode($payload, true);
+                    $maybe = self::extractImageBase64($json);
+                    if ($maybe) {
+                        $base64 = $maybe;
+                        break;
+                    }
+                }
+            }
+        }
+        return $base64;
+    }
+
+    // Parse Server-Sent Events text and concatenate textual outputs
+    private static function extractTextFromStream($sseText) {
+        if (!is_string($sseText) || $sseText === '') return '';
+
+        // Some deployments of streamGenerateContent may return a single JSON array
+        // instead of text/event-stream. Handle that here.
+        if (StringsHelper::isJson($sseText)) {
+            $json = json_decode($sseText, true);
+            $txt = self::extractText($json);
+            if ($txt !== '') return $txt;
+        }
+
+        $acc = '';
+        $lines = preg_split("/(\r?\n)/", $sseText);
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '' || stripos($line, 'event:') === 0) {
+                continue;
+            }
+            if (stripos($line, 'data:') === 0) {
+                $payload = trim(substr($line, 5));
+                if ($payload === '[DONE]') {
+                    break;
+                }
+                if (StringsHelper::isJson($payload)) {
+                    $json = json_decode($payload, true);
+                    // Reuse extractText over each JSON chunk; append
+                    $chunk = self::extractText($json);
+                    if (!empty($chunk)) {
+                        $acc .= $chunk;
+                    }
+                }
+            }
+        }
+        return $acc;
+    }
+
+    private static function sanitizeForLog($data) {
+        // Deep copy and remove base64 inline data
+        $copy = $data;
+        if (isset($copy['contents']) && is_array($copy['contents'])) {
+            foreach ($copy['contents'] as &$content) {
+                if (isset($content['parts']) && is_array($content['parts'])) {
+                    foreach ($content['parts'] as &$part) {
+                        // snake_case
+                        if (isset($part['inline_data']['data'])) {
+                            $part['inline_data']['data'] = '[base64 omitted]';
+                        }
+                        // camelCase per new response format
+                        if (isset($part['inlineData']['data'])) {
+                            $part['inlineData']['data'] = '[base64 omitted]';
+                        }
+                    }
+                    unset($part);
+                }
+            }
+            unset($content);
+        }
+        return $copy;
+    }
+
+    private static function log($array) {
+        $filename = 'logs/geminiLog_' . date('Y-m') . '.txt';
+        $text = is_array($array) ? print_r($array, true) : $array;
+        $log = date('Y-m-d H:i:s') . ';' . $text . "\n";
+        file_put_contents($filename, $log, FILE_APPEND);
+    }
+}
