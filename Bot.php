@@ -269,6 +269,12 @@ class Bot {
                     $this->function_image($Param);
                     break;
 
+                case '/translate';
+                case '/t';
+                    $this->function = 'translate';
+                    $this->function_translate($Param);
+                    break;
+
 
                 case '/creativity';
                     //$this->function = 'creativity';
@@ -493,11 +499,13 @@ class Bot {
                 } else if (empty($param['nohtml'])) {
                     $post_string["parse_mode"] = "html";
                 }
-				$post_string["chat_id"] = $chatId;
-				$post_string["text"] = $text;
-				if(!empty($param['reply'])) {
-                    $post_string["reply_to_message_id"] = $this->messageId;
-				}
+    $post_string["chat_id"] = $chatId;
+    $post_string["text"] = $text;
+    if(!empty($param['reply_to_message_id'])) {
+                $post_string["reply_to_message_id"] = $param['reply_to_message_id'];
+            } else if(!empty($param['reply'])) {
+                $post_string["reply_to_message_id"] = $this->messageId;
+            }
 				//$url = $UrlBase.'/sendmessage?&parse_mode=html&chat_id='.$chatId.'&text='.urlencode($text);
 				$url = $this->urlBase."/sendMessage";
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;
@@ -635,6 +643,16 @@ class Bot {
         }
 
         $url = $this->urlBase."/sendAudio";
+        $this->send($url, $post);
+    }
+
+    // Delete a message by chat and message id
+    public function deleteMessage($chatId, $messageId) {
+        $post = [
+            'chat_id' => $chatId,
+            'message_id' => $messageId
+        ];
+        $url = $this->urlBase . "/deleteMessage";
         $this->send($url, $post);
     }
 
@@ -1022,6 +1040,56 @@ class Bot {
             $this->sendMessage($summary, ['reply' => true]);
         } else {
             $this->sendMessage('No messages for summary found', ['reply' => true]);
+        }
+    }
+
+    // /t or /translate
+    public function function_translate($Param) {
+        // Must be a reply to a message
+        $reply = $this->incomingMessage->data['message']['reply_to_message'] ?? null;
+        if (!$reply) {
+            $this->sendMessage('Use this command as a reply to the message you want to translate', ['reply' => true, 'nohtml' => 1]);
+            return;
+        }
+
+        // Determine source text to translate
+        $source = '';
+        if (!empty($reply['text'])) {
+            $source = $reply['text'];
+        } elseif (!empty($reply['caption'])) {
+            $source = $reply['caption'];
+        }
+        if (empty($source)) {
+            $this->sendMessage('There is no text to translate in the replied message', ['reply' => true, 'nohtml' => 1]);
+            return;
+        }
+
+        // Target language (default: Russian)
+        $targetLang = 'Russian';
+        if (!empty($Param)) {
+            $targetLang = trim(implode(' ', $Param));
+        }
+
+        // Build prompt similar to /q but for translation
+        include 'ChatGPT.php';
+        $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . '.\n'
+            . 'Keep the original tone and meaning, be concise and natural.\n'
+            . 'If the text already appears to be in ' . $targetLang . ', still rewrite it more naturally in ' . $targetLang . '.\n'
+            . 'Return only the translated text without any explanations, prefaces, or quotes.\n'
+            . 'Add a title in the beginning: "<b>Translated to <language></b>\n". Replace <language> with the language you translated to.\n'
+            . 'Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML‑сущности. Используй теги экономно.';
+
+        $translation = $this->aiQuery($source, $fixed);
+
+        // Reply to the original message, not to the command
+        $originalMessageId = $reply['message_id'];
+        $this->sendMessage($translation, ['reply_to_message_id' => $originalMessageId]);
+
+        // Delete the command message (/t ...)
+        try {
+            $this->deleteMessage($this->chatId, $this->messageId);
+        } catch (\Throwable $e) {
+            $this->log('Delete message failed: ' . $e->getMessage());
         }
     }
 
