@@ -881,7 +881,6 @@ class Bot {
 		if(!count($Param)) {
             $this->function_question($Param);
         } else {
-            include 'ChatGPT.php';
             $fixed = 'You are ChatGPT, a helpful assistant.
             Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.';
             $message = $this->aiQuery(implode(' ', $Param), $fixed);
@@ -893,7 +892,6 @@ class Bot {
 		if(!count($Param)) {
             $Param = explode(' ', 'поворчи, как это сделал бы коба');
         }
-        include 'ChatGPT.php';
         $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. 
         Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. 
         Отвечай на том же языке, как к тебе обращаются. 
@@ -938,7 +936,6 @@ class Bot {
             return;
         }
         $request = count($Param) ? implode(' ', $Param) : 'Случайная картинка о BABYMETAL';
-        include 'ChatGPT.php';
         $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
         $prompt = $this->aiQuery($request, $fixed);
         //$this->sendMessage($prompt, ['reply' => true]);
@@ -1071,7 +1068,6 @@ class Bot {
         }
 
         // Build prompt similar to /q but for translation
-        include 'ChatGPT.php';
         $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . '.\n'
             . 'Keep the original tone and meaning, be concise and natural.\n'
             . 'If the text already appears to be in ' . $targetLang . ', still rewrite it more naturally in ' . $targetLang . '.\n'
@@ -1145,7 +1141,6 @@ class Bot {
         } else {
             $request = implode(' ', $Param);
             $songList = BabymetalSongs::songFiles();
-            include 'ChatGPT.php';
             $fixed = 'Find out the babymetal song from the user request in the following file list. 
             Output only one filepath without any additional text and quotes. 
             If there are multiple paths, choose one random' . json_encode($songList);
