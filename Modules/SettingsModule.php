@@ -19,7 +19,7 @@ class SettingsModule extends Module
 
     public function getDescription(): string
     {
-        return 'Manage bot settings and permissions.';
+        return 'Управление настройками и правами бота.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -50,7 +50,7 @@ class SettingsModule extends Module
                     $settings[$function] = 1;
                     $this->bot->updateSettings($userId, $settings);
                     $this->bot->log('modify permissions: ' . $this->bot->userName . ' - ' . $function . ' - ' . 'allow');
-                    $this->bot->sendMessage('Die Berechtigungen für ' . $this->bot->userName . ' auf Funktion ' . $function . ' wurden gewährt.', ['nohtml' => 1]);
+                    $this->bot->sendMessage('Права для ' . $this->bot->userName . ' на функцию ' . $function . ' были предоставлены.', ['nohtml' => 1]);
                     // Recursively call for query user? Or just let it be.
                     // The original code called $this->function_settings(['query', 'user', ...]);
                     // We can just call processSettings again.
@@ -67,7 +67,7 @@ class SettingsModule extends Module
                     $settings[$function] = 0;
                     $this->bot->updateSettings($userId, $settings);
                     $this->bot->log('modify permissions: ' . $userName . ' - ' . $function . ' - ' . 'deny');
-                    $this->bot->sendMessage('Die Berechtigungen für ' . $userName . ' auf Funktion ' . $function . ' wurden entzogen.');
+                    $this->bot->sendMessage('Права для ' . $userName . ' на функцию ' . $function . ' были отозваны.');
                     $this->processSettings(['query', 'user', $userName]);
                 }
                 break;
@@ -82,7 +82,7 @@ class SettingsModule extends Module
                             if ($userId !== false) {
                                 $settings = $this->bot->getSettings($userId);
                                 // $settings = $this->bot->updateSettings($userId, $settings); // Ensure fields exist? Original code did this.
-                                $message = 'Berechtigungen für ' . $userName . ':' . "\n" . "\n";
+                                $message = 'Права для ' . $userName . ':' . "\n" . "\n";
                                 foreach (array_keys($settings) as $key) {
                                     $message .= ($settings[$key] ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
                                     $message .= ' ' . $key . ' - ';
@@ -120,7 +120,7 @@ class SettingsModule extends Module
                         // ... impl details ...
                         // For brevity, using simplified version or copying fully if needed.
                         // Copying simplified logic for now.
-                         $message = "Berechtigungen nach Funktion\n\n";
+                         $message = "Права по функциям\n\n";
                          // accessing functions list? Bot has public $functions.
                          foreach ($this->bot->functions as $function) {
                              $message .= "/settings_query_permissions_" . $function . "\n";
@@ -140,8 +140,8 @@ class SettingsModule extends Module
 
     private function sendHelp()
     {
-        $message = "/settings_query_user\nÜbersicht aller Bot-Benutzer.\n\n";
-        $message .= "/settings_query_permissions\nAbfragen vergebener Benutzerrechte.";
+        $message = "/settings_query_user\nОбзор всех пользователей бота.\n\n";
+        $message .= "/settings_query_permissions\nЗапрос назначенных прав пользователей.";
         $this->bot->sendMessage($message);
     }
 }

@@ -19,7 +19,7 @@ class ChatModule extends Module
 
     public function getDescription(): string
     {
-        return 'Chat with ChatGPT.';
+        return 'Общение с ChatGPT.';
     }
 
     public function handle(IncomingMessage $message, array $params): void

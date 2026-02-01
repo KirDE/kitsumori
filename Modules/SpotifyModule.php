@@ -20,7 +20,7 @@ class SpotifyModule extends Module
 
     public function getDescription(): string
     {
-        return 'Download Spotify tracks.';
+        return 'Загрузка треков из Spotify.';
     }
 
     public function shouldHandle(IncomingMessage $message): bool

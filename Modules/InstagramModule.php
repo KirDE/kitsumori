@@ -21,7 +21,7 @@ class InstagramModule extends Module
 
     public function getDescription(): string
     {
-        return 'Download Instagram videos/images.';
+        return 'Загрузка видео/фото из Instagram, YouTube, TikTok и Facebook.';
     }
 
     public function shouldHandle(IncomingMessage $message): bool

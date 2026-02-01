@@ -22,7 +22,7 @@ class ImageModule extends Module
 
     public function getDescription(): string
     {
-        return 'Generate an AI image.';
+        return 'Генерация изображений с помощью ИИ.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -38,12 +38,14 @@ class ImageModule extends Module
             // We use the message_id for idempotency.
             $orderId = (int)$message->data['message']['message_id'];
             
-            $spend = $walletModule->spendForImage(
+            $spend = $walletModule->spendTokens(
                 $this->bot->botName, 
                 $this->bot->chatId, 
                 $this->bot->userId, 
                 $orderId, 
-                $costMilli, 
+                $costMilli,
+                'IMAGE_GEN',
+                'ORDER', 
                 ['prompt' => implode(' ', $params)]
             );
 
@@ -57,7 +59,8 @@ class ImageModule extends Module
                             "user_id" => $this->bot->userId
                         ]
                     ]) / 1000;
-                    $error = "Недостаточно FoxCoins. Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalance, 2, '.', ' ') . "</b>";
+                    $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
+                    $error = "Недостаточно FoxCoins. " . $spendEmoji . " Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalance, 2, '.', ' ') . "</b>";
                 } elseif ($spend['error'] === 'NO_WALLET') {
                     $error = "У вас ещё нет кошелька. Напишите что-нибудь в чат, чтобы заработать первые FoxCoins!";
                 }

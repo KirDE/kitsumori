@@ -21,7 +21,7 @@ class MusicModule extends Module
 
     public function getDescription(): string
     {
-        return 'Get a music file.';
+        return 'Получить аудиофайл песни.';
     }
 
     public function handle(IncomingMessage $message, array $params): void

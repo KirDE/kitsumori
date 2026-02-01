@@ -9,20 +9,31 @@ class WalletModule extends Module
 {
     const FOX_SCALE = 1000;
 
+    const EMOJI_GROWTH = "5474302746398083206";
+    const EMOJI_EARN   = "5188429809075652179";
+    const EMOJI_SPEND  = "5474251756546331691";
+    const EMOJI_COIN   = "5474165603797340555";
+    const EMOJI_WALLET = "5474231875142721755";
+
     /**
      * Configuration for token rewards.
      * Values are in milli-tokens (1 token = 1000 milli-tokens).
      */
     protected array $rewardConfig = [
         'text_milli_per_char'   => 10,     // 100 chars = 1 token
-        'photo_fixed_milli'     => 500,    // 0.5 tokens
-        'video_fixed_milli'     => 1000,   // 1.0 tokens
-        'voice_fixed_milli'     => 200,    // 0.2 tokens
+        'photo_fixed_milli'     => 250,    // 0.25 tokens
+        'video_fixed_milli'     => 500,    // 0.5 tokens
+        'voice_fixed_milli'     => -100,    // -0.1 tokens
         'audio_fixed_milli'     => 500,    // 0.5 tokens
-        'sticker_fixed_milli'   => 50,     // 0.05 tokens
+        'sticker_fixed_milli'   => 100,    // 0.1 tokens
         'animation_fixed_milli' => 500,    // 0.5 tokens
         'document_fixed_milli'  => 500,    // 0.5 tokens
-        'emoji_fixed_milli'     => 20,     // 0.02 tokens
+        'emoji_fixed_milli'     => 100,    // 0.1 tokens
+        'dice_fixed_milli'      => 200,    // 0.2 tokens
+        'poll_fixed_milli'      => 500,    // 0.5 tokens
+        'video_note_fixed_milli'=> 250,    // 0.25 tokens
+        'location_fixed_milli'  => 300,    // 0.3 tokens
+        'contact_fixed_milli'   => 300,    // 0.3 tokens
         'max_reward_milli'      => 5000,   // Max 5 tokens per message
     ];
 
@@ -38,7 +49,7 @@ class WalletModule extends Module
 
     public function getDescription(): string
     {
-        return 'Manage and check your token balance.';
+        return 'Управление и проверка баланса FoxCoins.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -104,14 +115,16 @@ class WalletModule extends Module
         $balance = $balanceMilli / self::FOX_SCALE;
         $available = ($balanceMilli - $reservedMilli) / self::FOX_SCALE;
         
-        $text = "💰 <b>Кошелёк — Баланс</b>\n\n";
-        $text .= "У вас на счету: <code>" . number_format($balance, 2, '.', ' ') . "</code> <b>FoxCoins</b>\n";
+        $walletEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_WALLET . "\">💰</tg-emoji>";
+        $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
+        $text = $walletEmoji;
+        $text .= " У вас на счету: " . $coinEmoji . " <code>" . number_format($balance, 2, '.', ' ') . "</code> <b>FoxCoins</b>\n";
         if ($reservedMilli > 0) {
             $text .= "В резерве: <code>" . number_format($reservedMilli / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
             $text .= "Доступно: <code>" . number_format($available, 2, '.', ' ') . "</code>\n";
         }
         
-        $this->bot->sendMessage($text, ['reply' => true]);
+        $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
 
     /**
@@ -148,7 +161,7 @@ class WalletModule extends Module
             return;
         }
 
-        $text = "🏆 <b>Лидеры FoxCoins в этом чате:</b>\n\n";
+        $text = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🏆</tg-emoji> <b>Лидеры FoxCoins в этом чате:</b>\n\n";
         $index = 1;
         foreach ($topHolders as $holder) {
             $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
@@ -204,7 +217,7 @@ class WalletModule extends Module
             return;
         }
 
-        $text = "💸 <b>Топ транжир FoxCoins в этом чате:</b>\n\n";
+        $text = "<tg-emoji emoji-id=\"" . self::EMOJI_SPEND . "\">💸</tg-emoji> <b>Топ транжир FoxCoins в этом чате:</b>\n\n";
         $index = 1;
         foreach ($topSpenders as $spender) {
             $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
@@ -273,10 +286,15 @@ class WalletModule extends Module
             }
         }
 
-        $text = "📊 <b>Детализация FoxCoins</b>\n\n";
+        $growthEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_GROWTH . "\">📊</tg-emoji>";
+        $text = $growthEmoji . " <b>Детализация FoxCoins</b>\n\n";
+
+        $earningEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_EARN . "\">🪙</tg-emoji>";
+        $spendingEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_SPEND . "\">🔥</tg-emoji>";
+        $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
 
         if (!empty($earnings)) {
-            $text .= "📈 <b>Заработано:</b>\n";
+            $text .= $earningEmoji . " <b>Заработано:</b>\n";
             foreach ($earnings as $label => $sum) {
                 $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
             }
@@ -284,7 +302,7 @@ class WalletModule extends Module
         }
 
         if (!empty($spendings)) {
-            $text .= "📉 <b>Потрачено:</b>\n";
+            $text .= $spendingEmoji . " <b>Потрачено:</b>\n";
             foreach ($spendings as $label => $sum) {
                 $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
             }
@@ -292,9 +310,9 @@ class WalletModule extends Module
         }
 
         $balance = ($totalEarned - $totalSpent) / self::FOX_SCALE;
-        $text .= "💰 <b>Чистый баланс:</b> <code>" . number_format($balance, 2, '.', ' ') . "</code>";
+        $text .= $coinEmoji . " <b>Чистый баланс:</b> <code>" . number_format($balance, 2, '.', ' ') . "</code>";
 
-        $this->bot->sendMessage($text, ['reply' => true]);
+        $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
 
     private function getDisplayType(string $type, string $reason): string
@@ -309,8 +327,16 @@ class WalletModule extends Module
             'sticker' => 'Стикеры',
             'document' => 'Документы',
             'emoji' => 'Эмодзи',
+            'dice' => 'Кубики / Игры',
+            'poll' => 'Опросы',
+            'video_note' => 'Видеосообщения',
+            'location' => 'Геолокация',
+            'contact' => 'Контакты',
             'IMAGE_GEN' => 'Генерация картинок',
-            'CHAT_CHECK_VIOLATION' => 'Штраф за грубость'
+            'CHAT_CHECK_VIOLATION' => 'Штраф за грубость',
+            'COMBO_BREAK_PENALTY' => 'Прерывание комбо (штраф)',
+            'COMBO_STREAK_REWARD' => 'Участие в комбо (награда)',
+            'CHAT_REWARD' => 'Прочее общение'
         ];
 
         return $map[$type] ?? ($map[$reason] ?? $type);
@@ -342,6 +368,21 @@ class WalletModule extends Module
             case 'photo':
                 $amountMilli = $this->rewardConfig['photo_fixed_milli'] + (mb_strlen($text) * $this->rewardConfig['text_milli_per_char']);
                 break;
+            case 'dice':
+                $amountMilli = $this->rewardConfig['dice_fixed_milli'];
+                break;
+            case 'poll':
+                $amountMilli = $this->rewardConfig['poll_fixed_milli'];
+                break;
+            case 'video_note':
+                $amountMilli = $this->rewardConfig['video_note_fixed_milli'];
+                break;
+            case 'location':
+                $amountMilli = $this->rewardConfig['location_fixed_milli'];
+                break;
+            case 'contact':
+                $amountMilli = $this->rewardConfig['contact_fixed_milli'];
+                break;
             case 'video':
             case 'animation':
             case 'document':
@@ -361,7 +402,7 @@ class WalletModule extends Module
         // Apply global limit
         $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
 
-        if ($amountMilli > 0) {
+        if ($amountMilli != 0) {
             $this->awardForMessage($this->bot->botName, $chatId, $messageId, $userId, (int)$amountMilli, $meta);
         }
     }
@@ -418,17 +459,28 @@ class WalletModule extends Module
                 ]);
 
                 if (!$walletExists) {
+                    $newBalance = max(0, $rewardMilli);
                     $db->insert("bot_wallets", [
                         "bot_name" => $botName,
                         "chat_id" => $chatId,
                         "user_id" => $userId,
-                        "balance_milli" => $rewardMilli,
+                        "balance_milli" => $newBalance,
                         "reserved_milli" => 0
                     ]);
-                    $result['balance'] = $rewardMilli;
+                    $result['balance'] = $newBalance;
                 } else {
+                    // Update balance but cap at 0 if negative
+                    $current = (int)$db->get("bot_wallets", "balance_milli", [
+                        "AND" => [
+                            "bot_name" => $botName,
+                            "chat_id" => $chatId,
+                            "user_id" => $userId
+                        ]
+                    ]);
+                    $newBalance = max(0, $current + $rewardMilli);
+                    
                     $db->update("bot_wallets", [
-                        "balance_milli[+]" => $rewardMilli
+                        "balance_milli" => $newBalance
                     ], [
                         "AND" => [
                             "bot_name" => $botName,
@@ -436,14 +488,7 @@ class WalletModule extends Module
                             "user_id" => $userId
                         ]
                     ]);
-                    // Re-fetch balance for the result
-                    $result['balance'] = (int)$db->get("bot_wallets", "balance_milli", [
-                        "AND" => [
-                            "bot_name" => $botName,
-                            "chat_id" => $chatId,
-                            "user_id" => $userId
-                        ]
-                    ]);
+                    $result['balance'] = $newBalance;
                 }
 
                 $result['awarded'] = true;
@@ -457,44 +502,46 @@ class WalletModule extends Module
     }
 
     /**
-     * 2) spendForImage / spendTokens
+     * 2) spendTokens
      * Lock wallet row FOR UPDATE, Verify funds, Insert Ledger, Update Wallet.
      */
-    public function spendForImage(string $botName, int $chatId, int $userId, $orderId, int $costMilli, array $meta = []): array
+    public function spendTokens(string $botName, int $chatId, int $userId, $refId, int $costMilli, string $reason, string $refType = 'ORDER', array $meta = [], bool $allowPartial = false): array
     {
-        $idemStr = $botName . ":order:" . $chatId . ":" . $orderId . ":" . $userId;
+        // idem_str = bot_name + ":" + refType + ":" + chat_id + ":" + refId + ":" + user_id
+        $idemStr = $botName . ":" . strtolower($refType) . ":" . $chatId . ":" . $refId . ":" . $userId;
         $idemKey = hash('sha256', $idemStr, true);
 
-        $result = ['spent' => false, 'error' => null];
+        $result = ['spent' => false, 'error' => null, 'spent_milli' => 0];
 
         try {
-            $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $orderId, $costMilli, $idemKey, $meta, &$result) {
+            $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $refId, $costMilli, $reason, $refType, $idemKey, $meta, $allowPartial, &$result) {
                 // Idempotency check
                 if ($db->has("bot_token_ledger", ["idem_key" => $idemKey])) {
                     $result['spent'] = true; // Already processed
+                    // We can't easily know the past spent_milli here without another query, 
+                    // but usually idempotency is for retries.
                     return;
                 }
 
                 // Lock wallet row FOR UPDATE
-                // Medoo doesn't have native FOR UPDATE in get(), using raw query or forcing it.
                 $pdo = $db->pdo;
                 $stmt = $pdo->prepare("SELECT balance_milli, reserved_milli FROM " . $this->bot->getDbPrefix() . "bot_wallets WHERE bot_name = ? AND chat_id = ? AND user_id = ? FOR UPDATE");
                 $stmt->execute([$botName, $chatId, $userId]);
                 $wallet = $stmt->fetch(PDO::FETCH_ASSOC);
 
-                if (!$wallet) {
-                    $result['spent'] = false;
-                    $result['error'] = 'NO_WALLET';
-                    return false; // Rollback
-                }
+                $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
+                $reserved = $wallet ? (int)$wallet['reserved_milli'] : 0;
+                $available = $balance - $reserved;
 
-                $balance = (int)$wallet['balance_milli'];
-                $reserved = (int)$wallet['reserved_milli'];
-
-                if (($balance - $reserved) < $costMilli) {
-                    $result['spent'] = false;
-                    $result['error'] = 'INSUFFICIENT_FUNDS';
-                    return false; // Rollback
+                $actualSpendMilli = $costMilli;
+                if ($available < $costMilli) {
+                    if ($allowPartial && $available > 0) {
+                        $actualSpendMilli = $available;
+                    } else {
+                        $result['spent'] = false;
+                        $result['error'] = 'INSUFFICIENT_FUNDS';
+                        return false; // Rollback
+                    }
                 }
 
                 // Insert negative into ledger
@@ -502,17 +549,17 @@ class WalletModule extends Module
                     "bot_name" => $botName,
                     "chat_id" => $chatId,
                     "user_id" => $userId,
-                    "amount_milli" => -$costMilli,
-                    "reason" => 'IMAGE_GEN',
-                    "ref_type" => 'ORDER',
-                    "ref_id" => $orderId,
+                    "amount_milli" => -$actualSpendMilli,
+                    "reason" => $reason,
+                    "ref_type" => $refType,
+                    "ref_id" => $refId,
                     "idem_key" => $idemKey,
                     "meta" => json_encode($meta)
                 ]);
 
                 // Update wallet
                 $db->update("bot_wallets", [
-                    "balance_milli[-]" => $costMilli
+                    "balance_milli[-]" => $actualSpendMilli
                 ], [
                     "AND" => [
                         "bot_name" => $botName,
@@ -522,9 +569,10 @@ class WalletModule extends Module
                 ]);
 
                 $result['spent'] = true;
+                $result['spent_milli'] = $actualSpendMilli;
             });
         } catch (\Exception $e) {
-            $this->bot->log("spendForImage Error: " . $e->getMessage());
+            $this->bot->log("spendTokens Error: " . $e->getMessage());
             $result['error'] = 'DB_ERROR';
         }
 

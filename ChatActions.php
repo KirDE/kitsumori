@@ -55,17 +55,21 @@ class ChatActions
 
                 if ($walletModule) {
                     $orderId = (int)$this->bot->incomingMessage->data['message']['message_id'];
-                    $spend = $walletModule->spendForImage( // Using spendForImage as it's the generic spend method we have
+                    $spend = $walletModule->spendTokens(
                         $this->bot->botName,
                         $this->bot->chatId,
                         $this->bot->userId,
                         $orderId,
                         $costMilli,
-                        ['reason' => 'CHAT_CHECK_VIOLATION', 'original_message' => $message]
+                        'CHAT_CHECK_VIOLATION',
+                        'MESSAGE',
+                        ['original_message' => $message],
+                        true // allowPartial
                     );
                     
                     if ($spend['spent']) {
-                        $deductionMessage = "\n\n💸 Списано: <b>" . ($costMilli / 1000) . "</b> FoxCoins за допущенную грубость.";
+                        $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
+                        $deductionMessage = "\n\n" . $spendEmoji . " Списано: <b>" . ($costMilli / 1000) . "</b> FoxCoins за допущенную грубость.";
                     }
                 }
 
@@ -126,7 +130,7 @@ class ChatActions
 
     public function comboCheck()
     {
-        // Get up to 300 recent messages (the latest [0] was just sent)
+        // Get up to 300 recent messages
         $messages = $this->bot->db->select("bot_messages", [
             "message_id",
             "user_id",
@@ -136,48 +140,133 @@ class ChatActions
                 "bot_name" => $this->bot->botName,
                 "chat_id" => $this->bot->chatId
             ],
-            "ORDER" => ["message_id" => "DESC"],
+            "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => 300
         ]);
 
         if (count($messages) < 2) {
-            // Not enough data for analysis
             return;
         }
 
-        // Take the previous text from the chain (to understand if there was a chain)
         $comboText = $messages[1]['message'];
-        $comboCount = 1; // Number of user participants in the chain
-        $comboUsers = [$messages[1]['user_id']];
+        $comboCount = 1; 
+        $participants = [$messages[1]['user_id']];
         $lastUser = $messages[1]['user_id'];
 
-        // Iterate through history, starting from the second previous (to look back in the chain)
         for ($i = 2; $i < count($messages); $i++) {
             $msg = $messages[$i];
-            // If the message text matches
             if ($msg['message'] === $comboText) {
                 if ($msg['user_id'] !== $lastUser) {
-                    // New user, increment counter
                     $comboCount++;
-                    $comboUsers[] = $msg['user_id'];
+                    $participants[] = $msg['user_id'];
                     $lastUser = $msg['user_id'];
                 }
-                // If the user is the same, skip (don't increment comboCount, keep lastUser)
             } else {
-                // As soon as the text differs, the chain ends
                 break;
             }
         }
 
-        // Check: did the currently sent message break the chain?
+        $uniqueParticipantsIds = array_unique($participants);
+
         if (
             $messages[0]['message'] !== $comboText
-            && $comboCount > 2 // chain of at least three different people
+            && count($uniqueParticipantsIds) > 2 
         ) {
-            $usersCount = count(array_unique($comboUsers));
+            $usersCount = count($uniqueParticipantsIds);
+            
+            // Now fetch names for the breakdown since we actually have a combo break
+            $usersData = $this->bot->db->select("bot_users", [
+                "user_id",
+                "user_username",
+                "user_first_name"
+            ], [
+                "AND" => [
+                    "bot_name" => $this->bot->botName,
+                    "user_id" => $uniqueParticipantsIds
+                ]
+            ]);
+            
+            $participantsDataMap = [];
+            foreach ($usersData as $ud) {
+                $participantsDataMap[$ud['user_id']] = [
+                    'username' => $ud['user_username'],
+                    'first_name' => $ud['user_first_name']
+                ];
+            }
+            
+            $walletModule = $this->bot->getModule('wallet');
+            $transactionInfo = "";
+
+            if ($walletModule) {
+                $breakerId = $this->bot->userId;
+                $chatId = $this->bot->chatId;
+                $botName = $this->bot->botName;
+                $breakerMsgId = (int)$this->bot->incomingMessage->data['message']['message_id'];
+
+                // Deduct from breaker
+                $penaltyMilli = $usersCount * 1000;
+                $spend = $walletModule->spendTokens(
+                    $botName,
+                    $chatId,
+                    $breakerId,
+                    $breakerMsgId,
+                    $penaltyMilli,
+                    'COMBO_BREAK_PENALTY',
+                    'MESSAGE',
+                    ['participants_count' => $usersCount],
+                    true // allowPartial
+                );
+
+                // Get breaker info
+                $breakerName = !empty($this->bot->userName) ? "@" . $this->bot->userName : $this->bot->incomingMessage->data['message']['from']['first_name'];
+                $breakerName = htmlspecialchars($breakerName);
+
+                if ($spend['spent'] && $spend['spent_milli'] > 0) {
+                    $actualSpentMilli = (int)$spend['spent_milli'];
+                    $actualSpent = $actualSpentMilli / 1000;
+                    
+                    $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
+                    $alertEmoji = "<tg-emoji emoji-id=\"5474302746398083206\">🚨</tg-emoji>";
+                    
+                    $transactionInfo .= "\n\n" . $alertEmoji . " <b>Штраф за прерывание:</b>\n";
+                    $transactionInfo .= $spendEmoji . " <code>{$breakerName}</code> — <code>" . number_format($actualSpent, 2, '.', ' ') . "</code> FoxCoins";
+                    if ($actualSpentMilli < $penaltyMilli) {
+                        $transactionInfo .= " <i>(изъят весь остаток)</i>";
+                    }
+
+                    // Award to participants
+                    // Reward should not be higher than deducted amount.
+                    $rewardPerParticipantMilli = (int)floor($actualSpentMilli / $usersCount);
+                    
+                    if ($rewardPerParticipantMilli > 0) {
+                        $earnEmoji = "<tg-emoji emoji-id=\"5188429809075652179\">🎁</tg-emoji>";
+                        $starEmoji = "<tg-emoji emoji-id=\"5474165603797340555\">⭐</tg-emoji>";
+                        
+                        $transactionInfo .= "\n\n" . $earnEmoji . " <b>Награды участникам страйка:</b>\n";
+                        foreach ($uniqueParticipantsIds as $participantId) {
+                            $pData = $participantsDataMap[$participantId] ?? ['username' => '', 'first_name' => 'Участник'];
+                            $award = $walletModule->awardForMessage(
+                                $botName,
+                                $chatId,
+                                $breakerMsgId,
+                                (int)$participantId,
+                                $rewardPerParticipantMilli,
+                                ['reason' => 'COMBO_STREAK_REWARD', 'breaker_user_id' => $breakerId]
+                            );
+                            
+                            if ($award['awarded']) {
+                                $pName = !empty($pData['username']) ? "@" . $pData['username'] : $pData['first_name'];
+                                $pName = htmlspecialchars($pName);
+                                $transactionInfo .= $starEmoji . " <code>{$pName}</code> + <code>" . number_format($rewardPerParticipantMilli / 1000, 2, '.', ' ') . "</code>\n";
+                            }
+                        }
+                    }
+                }
+            }
+
             $this->bot->sendMessage(
-                "😈 Кккомбо из {$comboCount} сообщений от {$usersCount} участников прервано!",
-                ['reply' => true]
+                "😈 <b>Кккомбо из {$comboCount} сообщений от {$usersCount} участников прервано!</b>" . $transactionInfo,
+                ['reply' => true, 'parse_mode' => 'html']
             );
         }
     }

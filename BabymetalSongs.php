@@ -100,8 +100,7 @@ class BabymetalSongs
 
     const SONGS_FOLDER = 'songs';
 
-    public static function songName()
-    {
+    public static function randomSongName(): string {
         return self::SONGS[array_rand(self::SONGS)];
     }
 

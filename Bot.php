@@ -46,7 +46,7 @@ class Bot
         $this->botName = '@' . ($this->config['botName'] ?? '');
         $this->botApiToken = $this->config['botApiToken'];
 
-		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
+		$this->urlBase = 'http://127.0.0.1:8081/bot' . $this->botApiToken;
         if(!empty($testMessage) && !empty($testChat) && empty($testInput)) {
             $this->chatId = $testChat;
             $this->sendMessage($testMessage, ['chatId' => $testChat]);
@@ -187,16 +187,25 @@ class Bot
                     (!empty($this->incomingMessage->data['message']['from']['last_name']) ? $this->incomingMessage->data['message']['from']['last_name'] : '') . ")", ['chatId' => 810000036]);
 
             } else {
+                // Update record only if data changed
+                $user = $this->db->get("bot_users", ["user_first_name", "user_last_name", "user_username"], [
+                    "AND" => ["bot_name" => $this->botName, "user_id" => $this->incomingMessage->data['message']['from']['id']]
+                ]);
 
-                // Update record
-                $this->db->update("bot_users", [
-                    "user_first_name" => $this->incomingMessage->data['message']['from']['first_name'],
+                $newData = [
+                    "user_first_name" => $this->incomingMessage->data['message']['from']['first_name'] ?: '',
                     "user_last_name" => $this->incomingMessage->data['message']['from']['last_name'] ?? '',
-                    "user_username" => $this->incomingMessage->data['message']['from']['username'] ?? '',
-                ], [
+                    "user_username" => $this->incomingMessage->data['message']['from']['username'] ?? null
+                ];
+
+                if ($user['user_first_name'] !== $newData['user_first_name'] || 
+                    $user['user_last_name'] !== $newData['user_last_name'] || 
+                    $user['user_username'] !== $newData['user_username']) {
+                    
+                    $this->db->update("bot_users", $newData, [
                         "AND" => ["bot_name" => $this->botName, "user_id" => $this->incomingMessage->data['message']['from']['id']]
-                    ]
-                );
+                    ]);
+                }
 
             }
         }

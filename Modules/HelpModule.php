@@ -19,23 +19,44 @@ class HelpModule extends Module
 
     public function getDescription(): string
     {
-        return 'Shows help information.';
+        return 'Показать справку по командам.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
         $this->bot->log('Request help');
 
-        $text = "Я Коба великий и усатый!\n\n";
-        $text .= "/help\nShows this text.\n";
+        $text = "<b>Я Коба — великий и усатый!</b> 🦊🤘\n\n";
+        $text .= "Вот что я умею:\n\n";
 
-        if ($this->bot->checkPermissions('admin')) {
-             $text .= "/settings\nSetting management of the bot!\n\n";
+        $modules = $this->bot->getModules();
+        $commandEntries = [];
+
+        foreach ($modules as $module) {
+            // Check if user has permission to use this module
+            if (!$module->isEnabledForUser($this->bot->userId)) {
+                continue;
+            }
+
+            $commands = $module->getCommands();
+            if (empty($commands)) {
+                // Skip modules without commands in help list (like Instagram/Spotify which are passive)
+                continue;
+            }
+
+            $description = $module->getDescription();
+            // Format commands: /cmd1, /cmd2
+            $commandsStr = implode(' ', array_map(fn($c) => "<code>$c</code>", $commands));
+            $commandEntries[] = "🔹 " . $commandsStr . "\n" . "└ <i>" . $description . "</i>";
         }
-        
-        // Dynamic help from other modules can be added here if we iterate over them in Bot and pass them, 
-        // or we just keep it simple for now.
-        
-        $this->bot->sendMessage($text);
+
+        if (!empty($commandEntries)) {
+            $text .= implode("\n\n", $commandEntries);
+            $text .= "\n\n" . "<i>Просто отправь мне ссылку на Instagram, YouTube или TikTok, и я попробую скачать видео!</i>";
+        } else {
+            $text .= "У вас нет доступных команд.";
+        }
+
+        $this->bot->sendMessage($text, ['parse_mode' => 'html']);
     }
 }

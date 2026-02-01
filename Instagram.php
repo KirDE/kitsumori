@@ -52,27 +52,47 @@ class Instagram
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
 
         if (!empty($meta['links'])) {
-            // Set size limit (50 MB)
-            $maxSize = 2 * 50 * 1024 * 1024;
+            // Set size limit (1.9 GB)
+            $maxSize = 1.9 * 1024 * 1024 * 1024;
 
-            foreach ($meta['links'] as $link) {
-                if (isset($link['quality']) && $link['quality'] === 'video_hd_original_0') {
-                    return $link['link'];
-                }
-                if (isset($link['quality']) && $link['quality'] === 'video_hd_original') {
-                    return $link['link'];
-                }
-                if (isset($link['quality']) && $link['quality'] === 'video_hd_0') {
-                    return $link['link'];
+            // 1. First priority: High quality direct links (video+audio)
+            $priorityQualities = [
+                'video_hd_original_0',
+                'video_hd_original',
+                'video_hd_0',
+                'video_sd_original'
+            ];
+
+            foreach ($priorityQualities as $q) {
+                foreach ($meta['links'] as $link) {
+                    if (isset($link['quality']) && $link['quality'] === $q) {
+                        return $link['link'];
+                    }
                 }
             }
 
+            // 2. Second priority: Any direct link that has video+audio and fits size
+            // This captures "video_sd_360p (video+audio)" etc.
+            foreach ($meta['links'] as $link) {
+                if (isset($link['quality']) && strpos($link['quality'], '(video+audio)') !== false 
+                    && strpos($link['quality'], 'video_render') === false) {
+                    if (isset($link['contentLength']) && $link['contentLength'] <= $maxSize) {
+                        return $link['link'];
+                    }
+                    // If no contentLength, assume it fits for now or let download loop handle it
+                    if (!isset($link['contentLength'])) {
+                        return $link['link'];
+                    }
+                }
+            }
+
+            // 3. Third priority: Rendered links (server-side merging)
             // First, keep only links with quality video_render_*
             $filteredLinks = array_filter($meta['links'], function ($link) {
                 return isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality']);
             });
 
-            // Then keep only those that do not exceed 50 MB
+            // Then keep only those that do not exceed 1.9 GB
             $filteredLinks = array_filter($filteredLinks, function ($link) use ($maxSize) {
                 return isset($link['contentLength']) && $link['contentLength'] <= $maxSize;
             });
@@ -103,6 +123,7 @@ class Instagram
             $maxAttempts = 5;
             $waitSeconds = 5;
             $attempt = 0;
+            $lastHttpCode = 0;
 
             while ($attempt < $maxAttempts) {
                 $video = @file_get_contents($videoUrl);
@@ -117,6 +138,8 @@ class Instagram
                         }
                     }
                 }
+                $lastHttpCode = $httpCode;
+
                 if ($video !== false && $httpCode > 0 && $httpCode < 400) {
                     // Check if an error in JSON/text came instead of video
                     if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
@@ -130,7 +153,7 @@ class Instagram
                     $localPath = 'images/' . ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4';
                     file_put_contents($localPath, $video);
                     return $localPath;
-                } elseif (in_array($httpCode, [403, 429, 500, 502, 503, 504], true)) {
+                } elseif (in_array($httpCode, [403, 408, 429, 500, 502, 503, 504], true)) {
                     $this->log("Attempt #" . ($attempt + 1) . ": Received HTTP $httpCode. Retrying in $waitSeconds seconds...");
                     sleep($waitSeconds);
                     $waitSeconds += 5;
@@ -142,6 +165,7 @@ class Instagram
                 $attempt++;
             }
             $this->log('Download failed after all attempts.');
+            return ['error' => "Failed to download video after $maxAttempts attempts. Server returned HTTP $lastHttpCode."];
         }
         return ['error' => 'Failed to download video. No links within specs available.'];
     }

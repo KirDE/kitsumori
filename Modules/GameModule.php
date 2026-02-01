@@ -19,7 +19,7 @@ class GameModule extends Module
 
     public function getDescription(): string
     {
-        return 'Guess the song game.';
+        return 'Игра «Угадай песню».';
     }
 
     public function handle(IncomingMessage $message, array $params): void

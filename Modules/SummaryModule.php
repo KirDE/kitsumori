@@ -19,7 +19,7 @@ class SummaryModule extends Module
 
     public function getDescription(): string
     {
-        return 'Create a summary of the chat conversation.';
+        return 'Создать краткий пересказ чата.';
     }
 
     public function handle(IncomingMessage $message, array $params): void

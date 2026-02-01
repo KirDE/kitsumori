@@ -20,20 +20,21 @@ class PsychoModule extends Module
 
     public function getDescription(): string
     {
-        return 'Analyze personality based on a BABYMETAL song.';
+        return 'Психологический анализ по песне BABYMETAL.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
         if (empty($params)) {
-             $params = explode(' ', BabymetalSongs::songName());
+             $params = explode(' ', BabymetalSongs::randomSongName());
         }
 
         $fixed = 'Ты психолог, который специализируется на BABYMETAL. 
         Тебе назовут примерно песню BABYMETAL или ту, где они принимали участие и ты должен проанализировать её содержимое и составить психологический портрет того, кому она нравится.
         отвечай обращаясь к человеку на ты, не упоминай что ты ИИ. 
         Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
-        Не предлагай ничего.';
+        Не предлагай ничего.
+        Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.';
         
         $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
         $this->bot->sendMessage($response, ['reply' => true]);

@@ -19,7 +19,7 @@ class TranslateModule extends Module
 
     public function getDescription(): string
     {
-        return 'Translate a replied message.';
+        return 'Перевод сообщения, на которое вы ответили.';
     }
 
     public function handle(IncomingMessage $message, array $params): void

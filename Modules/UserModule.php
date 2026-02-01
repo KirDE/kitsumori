@@ -19,7 +19,7 @@ class UserModule extends Module
 
     public function getDescription(): string
     {
-        return 'Analyze user messages (Admin only).';
+        return 'Анализ сообщений пользователя (только для админов).';
     }
 
     public function handle(IncomingMessage $message, array $params): void

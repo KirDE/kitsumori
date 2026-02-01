@@ -19,12 +19,12 @@ class SongModule extends Module
 
     public function getDescription(): string
     {
-        return 'Get a random BABYMETAL song name.';
+        return 'Получить случайное название песни BABYMETAL.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        $text = BabymetalSongs::songName();
+        $text = BabymetalSongs::randomSongName();
         $this->bot->sendMessage($text, ['reply' => true]);
     }
 }

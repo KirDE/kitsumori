@@ -19,7 +19,7 @@ class QuestionModule extends Module
 
     public function getDescription(): string
     {
-        return 'Ask a question to the bot (roleplay).';
+        return 'Задать вопрос боту (ролевая игра).';
     }
 
     public function handle(IncomingMessage $message, array $params): void
