@@ -1,0 +1,36 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\BabymetalSongs;
+
+class PsychoModule extends Module {
+
+    public function getName(): string {
+        return 'psycho';
+    }
+
+    public function getCommands(): array {
+        return ['/psycho', '/p'];
+    }
+
+    public function getDescription(): string {
+        return 'Analyze personality based on a BABYMETAL song.';
+    }
+
+    public function handle(IncomingMessage $message, array $params): void {
+        if (empty($params)) {
+             $params = explode(' ', BabymetalSongs::songName());
+        }
+
+        $fixed = 'Ты психолог, который специализируется на BABYMETAL. 
+        Тебе назовут примерно песню BABYMETAL или ту, где они принимали участие и ты должен проанализировать её содержимое и составить психологический портрет того, кому она нравится.
+        отвечай обращаясь к человеку на ты, не упоминай что ты ИИ. 
+        Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
+        Не предлагай ничего.';
+        
+        $response = $this->bot->aiQuery(implode(' ', $params), $fixed);
+        $this->bot->sendMessage($response, ['reply' => true]);
+    }
+}

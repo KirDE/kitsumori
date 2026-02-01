@@ -4,12 +4,13 @@ namespace kirde\KobametalBot;
 
 // Unicode-Zeichen: http://apps.timwhitlock.info/emoji/tables/unicode
 
-
 use CURLFile;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\ImageHelper;
+use ReflectionClass;
 use Medoo\Medoo;
 use PDO;
+
 set_time_limit (600);
 
 // Klassenobjekt für Telegram-Bot
@@ -29,26 +30,29 @@ class Bot {
 	public $userId;
 	public $userName;
 	public $settings = array();
-	public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary');
+	public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin'); // Added new modules keys
 	public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
     public IncomingMessage $incomingMessage;
     public ChatActions $chatActions;
 
-    public function __construct($botName, $botApiToken, $testMessage = null, $testChat = null) {
+    /** @var \kirde\KobametalBot\Modules\Module[] */
+    private $modules = [];
+
+    public function __construct($botName, $botApiToken, $testMessage = null, $testChat = null, $testInput = null) {
         include('config.php');
 		$this->function = 'init';
 		$this->botname = '@' . $botName;
 		$this->botApiToken = $botApiToken;
 		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
-        if(!empty($testMessage) && !empty($testChat)) {
+        if(!empty($testMessage) && !empty($testChat) && empty($testInput)) {
             $this->chatId = $testChat;
             $this->sendMessage($testMessage, ['chatId' => $testChat]);
             return true;
         }
 
-		$this->incomingMessage = new IncomingMessage($botName);
+		$this->incomingMessage = new IncomingMessage($botName, $testInput);
         $this->log($this->incomingMessage->dataString); // Loggen der von Telegram übermittelten json-daten.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Loggen der von Telegram übermittelten json-daten.
 		if(empty($this->incomingMessage->data['message'])) {
@@ -90,14 +94,26 @@ class Bot {
 			exit;
 		}
 
-
-
 		$this->settings = $this->getSettings($this->userId); // Berechtigungen des Absenders ermitteln
 
 		$this->register(); // Benutzer registrieren
         $this->chatActions = new ChatActions($this);
+        $this->registerModules();
         $this->Work(); // Let the baby dance!
         return true;
+    }
+
+    private function registerModules() {
+        $moduleFiles = glob(__DIR__ . '/Modules/*.php');
+        foreach ($moduleFiles as $file) {
+            $className = 'kirde\\KobametalBot\\Modules\\' . basename($file, '.php');
+            if (class_exists($className)) {
+                $reflector = new ReflectionClass($className);
+                if (!$reflector->isAbstract() && $reflector->isSubclassOf('kirde\\KobametalBot\\Modules\\Module')) {
+                    $this->modules[] = new $className($this);
+                }
+            }
+        }
     }
 
     // --- AI provider helpers ---
@@ -132,7 +148,7 @@ class Bot {
     }
 
     // " L O C A L   D A T A B A S E "
-    private function l_db() {
+    protected function l_db() {
         global $dbUser, $dbPass, $dbPort, $dbPrefix;
         return new Medoo([
             'type' => 'mysql',
@@ -201,17 +217,63 @@ class Bot {
 
 		if ($this->incomingMessage->type === 'callback_query') {
             $this->processCallbackQuery();
-        } else if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji'])) {
-			$textMessage = $this->incomingMessage->data['message']['text'];
-            $this->processTextMessage($textMessage);
-		} else if(isset($this->incomingMessage->data['message']['photo'])) {
-            if(!empty($this->incomingMessage->data['message']['caption'])) {
-                $this->processTextMessage($this->incomingMessage->data['message']['caption']);
+            return;
+        } 
+        
+        $textMessage = $this->incomingMessage->data['message']['text'] ?? $this->incomingMessage->data['message']['caption'] ?? '';
+        
+        // Check text message logic
+        if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji']) || !empty($textMessage)) {
+             // Dispatch to modules
+             $handled = $this->dispatchToModules($textMessage);
+             if ($handled) {
+                // If handled by a module, we can stop? Or continue with checks?
+                // Original code had a big switch, then fallback to checks.
+                // If it matched a command, it executed and broke.
+                // If I return here, I might skip checks if checks were in 'default'.
+                // Original: switch($Cmd) { ... } else { check checks }
+                // So if command matched, checks were skipped.
+                return;
+             }
+             
+             // If not handled as command, run checks
+            if($this->incomingMessage->data['message']['from']['id'] == 810000036) {
+                //TODO: debugging
             }
-			if($this->get_state('game') == 'running') {
-				$photo = $this->getPhoto($this->incomingMessage->data['message']['photo']);
-				$this->gameCompare($photo);
-			}
+            //mat check
+            $this->chatActions->chatCheck($textMessage);
+            // Passive modules check (Instagram, Spotify)
+             foreach ($this->modules as $module) {
+                 if ($module->shouldHandle($this->incomingMessage)) {
+                     // Pass logic handled in handle() if params not needed, 
+                     // OR we should call handle with empty params?
+                     // Modules expect handle to be called properly.
+                     // The passive modules (Insta/Spotify) implement shouldHandle.
+                     $module->handle($this->incomingMessage, []);
+                 }
+             }
+
+            //chat message content detection
+            $this->chatActions->emojiCheck($textMessage);
+            $this->chatActions->keywordCheck($textMessage);
+            $this->chatActions->stringCheck($textMessage);
+
+		} else if(isset($this->incomingMessage->data['message']['photo'])) {
+            // Already handled in dispatchToModules if caption? No, caption handling added above.
+            // Game logic for photo uploads
+            foreach ($this->modules as $module) {
+               // GameModule implements passive check for photos essentially 
+               // via shouldHandle or we invoke it here?
+               // GameModule currently checks for 'photo' in `shouldHandle`
+               if ($module->shouldHandle($this->incomingMessage)) {
+                   if (method_exists($module, 'handlePassive')) {
+                       $module->handlePassive($this->incomingMessage);
+                   } else {
+                       $module->handle($this->incomingMessage, []);
+                   }
+               }
+            }
+
 		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
 			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
 			foreach ($new_members as $new_member) {
@@ -223,147 +285,40 @@ class Bot {
 		}
 
 	}
-
-    private function processTextMessage($textMessage) {
+    
+    // Core Dispatcher
+    private function dispatchToModules($textMessage) {
         if (substr($textMessage, 0, 1) == '/') {
-
             $textMessage = str_ireplace($this->botname, "", $textMessage);
-            // Kommando und Parameter trennen. Parameter in Array
-            // Parameter können auch mit '_' an das Kommando gehängt werden.
             $param = array();
             if (strpos($textMessage, ' ') === false) {
                 $TempArray = explode('_', $textMessage, 2);
                 $Cmd = $TempArray[0];
                 if (isset($TempArray[1])) {
-                    $param = explode('_', $TempArray[1], 3); // Bei verketteten Parametern fix 3 Stück, um Usernamen mit '_' zu unterstützen.
+                    $param = explode('_', $TempArray[1], 3); 
                 }
             } else {
                 $TempArray = explode(' ', $textMessage, 2);
                 $Cmd = $TempArray[0];
                 if (isset($TempArray[1])) {
-                    $param = explode(' ', $TempArray[1]); // Parameter nach Belieben
+                    $param = explode(' ', $TempArray[1]); 
                 }
             }
-
-            switch (strtolower($Cmd)) {
-                case '/start';
-                case '/help';
-                    $this->function = 'help';
-                    $this->function_help($param);
-                    break;
-
-                case '/settings';
-                    $this->function = 'settings';
-                    $this->function_settings($param);
-                    break;
-
-                case '/chat';
-                case '/c';
-                    $this->function = 'chat';
-                    $this->function_chat($param);
-                    break;
-
-                case '/question';
-                case '/q';
-                    $this->function = 'question';
-                    $this->function_question($param);
-                    break;
-
-                case '/summary';
-                case '/s';
-                    $this->function = 'summary';
-                    $this->function_summary();
-                    break;
-
-                case '/image';
-                case '/i';
-                    $this->function = 'image';
-                    $this->function_image($param);
-                    break;
-
-                case '/ic';
-                    $this->function = 'image';
-                    $this->function_image($param, self::CHATGPT);
-                    break;
-
-                case '/ig';
-                    $this->function = 'image';
-                    $this->function_image($param, self::GEMINI);
-                    break;
-
-                case '/translate';
-                case '/t';
-                    $this->function = 'translate';
-                    $this->function_translate($param);
-                    break;
-
-
-                case '/creativity';
-                    //$this->function = 'creativity';
-                    //$this->function_creative();
-                    break;
-
-                case '/song';
-                    $this->function = 'song';
-                    $this->function_song($param);
-                    break;
-
-                case '/psycho';
-                case '/p';
-                    $this->function = 'psycho';
-                    $this->function_psycho($param);
-                    break;
-
-                case '/music';
-                case '/m';
-                    $this->function = 'music';
-                    $this->function_song_file($param);
-                    break;
-
-                case '/game';
-                    $this->function = 'game';
-                    $this->function_game();
-                    break;
-
-                case '/game_secret';
-                    $this->function = 'game_secret';
-                    $this->function_game_secret($param);
-                    break;
-
-                case '/u';
-                case '/user';
-                    $this->function = 'user';
-                    $this->function_user($param);
-                    break;
-
-                default;
+            
+            $cmdLower = strtolower($Cmd);
+            
+            foreach ($this->modules as $module) {
+                if (in_array($cmdLower, $module->getCommands())) {
+                    if ($module->isEnabledForUser($this->userId)) {
+                         $this->function = $module->getName(); // For logging
+                         $module->handle($this->incomingMessage, $param);
+                         return true;
+                    } 
+                    // If disabled, maybe silent fail or message? default silent.
+                }
             }
-        } else {
-            if($this->incomingMessage->data['message']['from']['id'] == 810000036) {
-                //TODO: debugging
-            }
-            //mat check
-            $this->chatActions->chatCheck($textMessage);
-            //instagram check
-            if(stripos($textMessage, 'instagram') !== false
-                || stripos($textMessage, 'youtu') !== false
-                || stripos($textMessage, 'reel/') !== false
-                || (stripos($textMessage, 'facebook') !== false && stripos($textMessage, 'videos') !== false)
-                || stripos($textMessage, 'tiktok') !== false) {
-                $this->instaDownload($textMessage);
-            }
-            //spotify check
-            if(stripos($textMessage, 'spotify') !== false) {
-                if($this->chatRestriction()) return;
-                $this->spotifyDownload($textMessage);
-            }
-            //chat message content detection
-            $this->chatActions->emojiCheck($textMessage);
-            $this->chatActions->keywordCheck($textMessage);
-            $this->chatActions->stringCheck($textMessage);
-
-
         }
+        return false;
     }
 
     public function answerCallbackQuery($callbackQueryId, $text = null, $showAlert = false) {
@@ -389,48 +344,40 @@ class Bot {
 
         // Acknowledge the callback
         $this->answerCallbackQuery($callbackQueryId);
-
+        
+        // This specific legacy logic could be moved to InstagramModule if possible,
+        // but it requires handling callback queries.
+        // For now keep it here or expose a method in InstagramModule.
+        // I will keep it here to reduce risk, as callback routing is not yet in Module interface.
         if ($callbackData === 'retry_insta') {
-            if (!empty($message['reply_to_message'])) {
-                // Update messageId so that replies go to the original message
-                if (isset($message['reply_to_message']['message_id'])) {
-                    $this->messageId = $message['reply_to_message']['message_id'];
-                }
-
-                $originalText = $message['reply_to_message']['text'] ?? $message['reply_to_message']['caption'] ?? '';
-                if ($originalText) {
-                    // Delete the error message
-                    if (isset($message['chat']['id']) && isset($message['message_id'])) {
-                        $this->deleteMessage($message['chat']['id'], $message['message_id']);
+            // Find InstagramModule to call instaDownload?
+            // Actually it calls instaDownload on text.
+            // I'll manually instantiate or use the loaded module
+            foreach ($this->modules as $module) {
+                if ($module->getName() === 'instagram') {
+                     if (!empty($message['reply_to_message'])) {
+                        if (isset($message['reply_to_message']['message_id'])) {
+                            $this->messageId = $message['reply_to_message']['message_id'];
+                        }
+                        $originalText = $message['reply_to_message']['text'] ?? $message['reply_to_message']['caption'] ?? '';
+                        if ($originalText) {
+                            if (isset($message['chat']['id']) && isset($message['message_id'])) {
+                                $this->deleteMessage($message['chat']['id'], $message['message_id']);
+                            }
+                            $module->instaDownload($originalText);
+                        } else {
+                            $this->sendMessage("Original message text not found.", ['reply' => true]);
+                        }
+                    } else {
+                        $this->sendMessage("Original message not found.", ['chatId' => $message['chat']['id']]);
                     }
-                    // Retry download
-                    $this->instaDownload($originalText);
-                } else {
-                    $this->sendMessage("Original message text not found.", ['reply' => true]);
+                    break;
                 }
-            } else {
-                $this->sendMessage("Original message not found.", ['chatId' => $message['chat']['id']]);
             }
         }
     }
 
-	private function getPhoto($photos) {
-		$file_id = end($photos)['file_id'];
-
-		$file_path = $this->getFilePath($file_id);
-
-		if ($file_path) {
-			$file_url = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' . $file_path;
-
-			$local_file_path = 'images/' . basename($file_path);
-			$file = file_get_contents($file_url);
-			file_put_contents($local_file_path, $file);
-			return $file;
-		}
-        return false;
-	}
-
-	private function getFilePath($file_id) {
+	public function getFilePath($file_id) {
 		$url = $this->urlBase . '/getFile?file_id=' . $file_id;
 		$response = json_decode(file_get_contents($url), true);
 
@@ -575,8 +522,10 @@ class Bot {
     $post_string["text"] = $text;
     if(!empty($param['reply_to_message_id'])) {
                 $post_string["reply_to_message_id"] = $param['reply_to_message_id'];
-            } else if(!empty($param['reply'])) {
-                $post_string["reply_to_message_id"] = $this->messageId;
+             } else if(!empty($param['reply'])) {
+                 if (isset($this->messageId)) {
+                    $post_string["reply_to_message_id"] = $this->messageId;
+                 }
             }
 				//$url = $UrlBase.'/sendmessage?&parse_mode=html&chat_id='.$chatId.'&text='.urlencode($text);
 				$url = $this->urlBase."/sendMessage";
@@ -594,8 +543,8 @@ class Bot {
 			$this->sendDocument($filename);
 		}
 		$this->log($this->db->log());
-		if(!empty($this->db->error()[1])) {
-			$this->log($this->db->error());
+		if(!empty($this->db->pdo->errorInfo()[1])) {
+			$this->log($this->db->pdo->errorInfo());
 		}
 	}
 
@@ -620,6 +569,22 @@ class Bot {
         $post['photo'] = new CurlFile($path);
         $url = $this->urlBase."/sendPhoto";
         $this->send($url, $post);
+    }
+
+    public function runModule($moduleName, $params = []) {
+        foreach ($this->modules as $module) {
+            if ($module->getName() === $moduleName) {
+                // Check simple permission? Or assume internal calls are safe/checked by caller?
+                // ChatActions logic implies it decides when to run it.
+                // But we can check enabled status just in case.
+                // if ($module->isEnabledForUser($this->userId)) { // Optional
+                     $this->function = $moduleName; 
+                     $module->handle($this->incomingMessage, $params);
+                     return true;
+                // }
+            }
+        }
+        return false;
     }
 
     public function sendVideo($video, $param = []) {
@@ -653,8 +618,7 @@ class Bot {
         $this->send($url, $post);
     }
 
-    // Send one or multiple images in a single message. If multiple paths are provided,
-    // Telegram sendMediaGroup is used; if a single path is provided, sendPhoto is used.
+    // Send one or multiple images in a single message.
     public function sendImage($paths, $param = []) {
         if (is_array($paths)) {
             $count = count($paths);
@@ -669,7 +633,6 @@ class Bot {
         }
     }
 
-    // Internal helper to send a media group of photos as one album message
     protected function sendMediaGroup(array $paths, $param = []) {
         $post = array('chat_id' => $this->chatId);
         if(!empty($param['reply'])) {
@@ -718,7 +681,6 @@ class Bot {
         $this->send($url, $post);
     }
 
-    // Delete a message by chat and message id
     public function deleteMessage($chatId, $messageId) {
         $post = [
             'chat_id' => $chatId,
@@ -728,7 +690,6 @@ class Bot {
         $this->send($url, $post);
     }
 
-
 	// Bot-Aktivität protokollieren
 	public function log($text) {
 		$filename = "logs/log_" . date("Y-m") . ".txt";
@@ -737,154 +698,18 @@ class Bot {
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
 
-
-	// Bot-Berechtigungen anpassen
-	// Diese Funktion lässt sich nur mit der Berechtigungn 'admin' ausführen
-	// Als Notfall ist UserId 810000015 hardcoded admin.
-	public function function_settings($param) {
-
-		if ($this->checkPermissions('admin') or in_array($this->incomingMessage->data['message']['from']['id'], $this->adminIds)) {
-
-			switch ($param[0]) {
-				case 'allow';
-
-					$function = $param[1];
-					$userId = $param[2];
-					if ($userId !== false) {
-						$settings = $this->getSettings($userId);
-						$settings[$function] = 1;
-						$this->updateSettings($userId, $settings);
-						$this->log('modify permissions: ' . $this->userName . ' - ' . $function. ' - ' . 'allow');
-						$this->sendMessage('Die Berechtigungen für '.$this->userName.' auf Funktion ' . $function . ' wurden gewährt.', ['nohtml'=>1]);
-						$this->function_settings(['query', 'user', $this->userName]);
-					}
-
-					break;
-				case 'deny';
-
-					// Berechtigungen entziehen
-
-					$function = $param[1];
-					$userName = $param[2];
-					$userId = $this->getUserId($userName);
-					if ($userId !== false) {
-						$settings = $this->getSettings($userId);
-						$settings[$function] = 0;
-						$this->updateSettings($userId, $settings);
-						$this->log('modify permissions: ' . $userName . ' - ' . $function. ' - ' . 'deny');
-						$this->sendMessage('Die Berechtigungen für '.$userName.' auf Funktion ' . $function . ' wurden entzogen.');
-						$this->function_settings(['query', 'user', $userName]);
-					}
-
-					break;
-				case 'query';
-					// Berechtigungen abfragen
-
-					switch ($param[1]) {
-						case 'user';
-
-							if (isset($param[2])) {
-
-								// 'Einzelner Benutzer
-								$userName = $param[2];
-								$userId = $this->getUserId($userName);
-								if ($userId !== false) {
-									$settings = $this->getSettings($userId);
-									$settings = $this->updateSettings($userId, $settings);
-									$message = 'Berechtigungen für '.$userName.':'."\n"."\n";
-									foreach (array_keys($settings) as $key) {
-										$message .= ($settings[$key] ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
-										$message .= ' ' . $key . ' - ';
-										if ($settings[$key] == 0) {
-											$message .= '/settings_allow_'.$key.'_'.$userName;
-										} else {
-											$message .= '/settings_deny_'.$key.'_'.$userName;
-										}
-										$message .= "\n";
-									}
-									$this->sendMessage($message, ['nohtml'=>1]);
-								}
-							} else {
-
-								// Benutzerübersicht
-								$result = $this->db->select("bot_users", [
-									"user_username"
-								], [
-										"bot_name" => $this->botname,
-										"ORDER"=>"user_username"
-									]
-								);
-								$message = '';
-								foreach ($result as $userId) {
-									$message .= $userId['user_username'] . ' /settings_query_user_' . $userId['user_username'] . "\n";
-								}
-								$this->sendMessage($message);
-							}
-							break;
-
-						// Abfragen berechtigter Personen nach Funktion
-						case 'permissions';
-							if (isset($param[2])) {
-								$function = $param[2];
-
-								// Berechtigungsabfrage nur durchführen, wenn die Funktion auch bekannt ist.
-								if (array_search($function, $this->functions, TRUE) !== false) {
-									$result = $this->db->select("bot_users", [
-										"user_id",
-										"user_username"
-									],
-										[
-											"bot_name" => $this->botname,
-											"ORDER"=>"user_username"
-										]
-									);
-									$message = '';
-									foreach ($result as $dataset) {
-										$settings = $this->getSettings($dataset['user_id']);
-										if (isset($settings)) {
-											$message .= ($settings[$function] ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
-											$message .= ' ' . $dataset['user_username'] . ' ';
-											$message .= ($settings[$function] ? '/settings_deny_' : '/settings_allow_');
-											$message .= $function . '_' . $dataset['user_username'] . "\n";
-										}
-									}
-									$this->sendMessage($message);
-								} else {
-									$message = "Berechtigungen nach Funktion\n\n";
-									foreach ($this->functions as $function) {
-										$message .= "/settings_query_permissions_" . $function . "\n";
-									}
-									$this->sendMessage($message);
-								}
-
-							} else {
-								$message = "Berechtigungen nach Funktion\n\n";
-								foreach ($this->functions as $function) {
-									$message .= "/settings_query_permissions_" . $function . "\n";
-								}
-								$this->sendMessage($message);
-							}
-
-							break;
-
-						default;
-							$message = "Abfragen von Berechtigungen\n\n";
-							$message .= "";
-							$this->sendMessage($message);
-
-					}
-					break;
-				default;
-					$message = "/settings_query_user\nÜbersicht aller Bot-Benutzer.\n\n";
-					$message .= "/settings_query_permissions\nAbfragen vergebener Benutzerrechte.";
-					$this->sendMessage($message);
-			}
-		}
-	}
-
-
 	// Prüfen, ob die Berechtigungen für eine bestimmte Funktion vorhanden sind.
-	public function checkPermissions($Function) {
+	public function checkPermissions($Function, $userId = null) {
+        // Updated to support userId check but fallback to $this->settings for current user
+        if ($userId && $userId != $this->userId) {
+             // Load settings for that user
+             $s = $this->getSettings($userId);
+             if (isset($s[$Function]) && $s[$Function] == 1) {
+                 return true;
+             }
+             return false;
+        }
+        
 		$PermissionSet = false;
 		if (isset($this->settings[$Function])) {
 			if ($this->settings[$Function] == 1) {
@@ -892,24 +717,6 @@ class Bot {
 			}
 		}
 		return $PermissionSet;
-	}
-
-
-	// Hilfe
-	// Basisfunktion
-	public function function_help($param) {
-
-		$this->log('Request help');
-
-		$Message = "Я Коба великий и усатый!\n\n";
-
-		$Message .= "/help\nShows this text.\n";
-
-		if ($this->checkPermissions('admin')) {
-			$Message .= "/settings\nSetting management of the bot!\n\n";
-		}
-
-		$this->sendMessage($Message);
 	}
 
 	public function set_setting($setting, $value) {
@@ -948,420 +755,26 @@ class Bot {
 		}
 	}
 
-	public function function_chat($param) {
-		if(!count($param)) {
-            $this->function_question($param);
-        } else {
-            $fixed = 'You are ChatGPT, a helpful assistant.
-            Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.';
-            $message = $this->aiQuery(implode(' ', $param), $fixed);
-            $this->sendMessage($message, ['reply' => true]);
-        }
-    }
-
-	public function function_question($param) {
-		if(!count($param)) {
-            $param = explode(' ', 'поворчи, как это сделал бы коба');
-        }
-        $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. 
-        Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. 
-        Отвечай на том же языке, как к тебе обращаются. 
-        Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая, что ты ИИ. 
-        Старайся не предлагать follow-up-actions, кроме случаев, если это необходимо для ответа. 
-        Если вопрос слишком технический или вне сферы возможных знаний BABYMETAL, то отшутись. 
-        Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
-        Подписывай сообщение именем того, кто отвечал.';
-        $message = $this->aiQuery(implode(' ', $param), $fixed);
-        $this->sendMessage($message, ['reply' => true]);
-    }
-	public function function_psycho($param) {
-		if(!count($param)) {
-            $param = explode(' ', BabymetalSongs::songName());
-        }
-        $fixed = 'Ты психолог, который специализируется на BABYMETAL. 
-        Тебе назовут примерно песню BABYMETAL или ту, где они принимали участие и ты должен проанализировать её содержимое и составить психологический портрет того, кому она нравится.
-        отвечай обращаясь к человеку на ты, не упоминай что ты ИИ. 
-        Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
-        Не предлагай ничего.';
-        $message = $this->aiQuery(implode(' ', $param), $fixed);
-        $this->sendMessage($message, ['reply' => true]);
-    }
-	public function function_image($param, $forcedProvider = self::GEMINI) {
-        if ($this->chatRestriction()) return;
-        $messages = $this->db->select("bot_messages", [
-            "[>]bot_users" => [
-                "user_id" => "user_id",
-                "bot_name" => "bot_name"
-            ]
-        ], "*", [
-            "AND" => [
-                "bot_messages.user_id" => $this->userId,
-                "bot_messages.bot_name" => $this->botname,
-                "bot_messages.chat_id" => $this->chatId,
-                "bot_messages.date[>=]" => date('Y-m-d H:i:s', strtotime('-6 hours')),
-                "bot_messages.message[~]" => "/i"
-            ],
-            "ORDER" => ["bot_messages.message_id" => "ASC"]
-        ]);
-        if ($messages && count($messages) > self::IMAGE_LIMIT) {
-            $this->sendMessage('6 hours limit reached (' . count($messages) . ' / ' . self::IMAGE_LIMIT . '), come back in 6 hrs', ['reply' => true]);
-            return;
-        }
-        $request = count($param) ? implode(' ', $param) : 'Случайная картинка о BABYMETAL';
-        $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
-        $prompt = $this->aiQuery($request, $fixed);
-        //$this->sendMessage($prompt, ['reply' => true]);
-        $image = $this->aiImageCreate($prompt, $forcedProvider);
-        // Fallback: if Gemini cannot display the generated image, retry with ChatGPT
-        if (!empty($image['error']) && stripos($image['error'], 'Unable to show the generated image') !== false) {
-            $forcedProvider = self::CHATGPT;
-            $image = $this->aiImageCreate($prompt, $forcedProvider);
-        }
-        if (!empty($image['data'])) {
-            $localPath = 'images/' . time() . '_' . $forcedProvider . '.png';
-            file_put_contents($localPath, base64_decode($image['data']));
-            ImageHelper::addWatermark($localPath);
-            $this->sendPhoto($localPath, ['reply' => true]);
-        } else if (!empty($image['error'])) {
-            $this->sendMessage($image['error'], ['reply' => true]);
-        } else {
-            $this->sendMessage('Unknown error', ['reply' => true]);
-        }
-    }
-
-    public function function_creative() {
-
-        $messages = $this->db->select("bot_messages", [
-            "[>]bot_users" => [
-                "user_id" => "user_id",
-                "bot_name" => "bot_name"
-            ]
-        ], "*", [
-            "AND" => [
-                "bot_messages.bot_name" => $this->botname,
-                "bot_messages.chat_id" => $this->chatId,
-                "bot_messages.message[~]" => "/i"
-            ],
-            "ORDER" => ["bot_messages.message_id" => "DESC"],
-            "LIMIT" => 100
-        ]);
-        if ($messages) {
-            $formattedMessages = [];
-            foreach ($messages as $message) {
-                $username = $message['user_username'] ?: trim($message['user_first_name'] . ' ' . $message['user_last_name']);
-                $formattedMessages[] = $username . ': ' . $message['message'];
-            }
-            $formattedMessages = array_reverse($formattedMessages);
-            $fixed = 'You get a lines of each separate request for image generation, related to Babymetal. Add to each line in the beginning the creativity index and return the list. 1 is not creative at all, 10 very creative.';
-            $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
-            $this->sendMessage($summary, ['reply' => true]);
-        } else {
-            $this->sendMessage('No messages for creativity check found', ['reply' => true]);
-        }
-    }
-
-    public function function_summary() {
-        $replyToMessage = empty($this->incomingMessage->data['message']['reply_to_message']['message_id'])? null : $this->incomingMessage->data['message']['reply_to_message']['message_id'];
-        if ($replyToMessage) {
-            $messages = $this->db->select("bot_messages", [
-                "[>]bot_users" => [
-                    "user_id" => "user_id",
-                    "bot_name" => "bot_name"
-                ]
-            ], "*", [
-                "AND" => [
-                    "bot_messages.bot_name" => $this->botname,
-                    "bot_messages.chat_id" => $this->chatId,
-                    "bot_messages.message_id[>=]" => $replyToMessage,
-                    "bot_messages.type" => "text"
-                ],
-                "ORDER" => ["bot_messages.message_id" => "ASC"],
-                "LIMIT" => 10000
-            ]);
-        } else {
-            $messages = $this->db->select("bot_messages", [
-                "[>]bot_users" => [
-                    "user_id" => "user_id",
-                    "bot_name" => "bot_name"
-                ]
-            ], "*", [
-                "AND" => [
-                    "bot_messages.bot_name" => $this->botname,
-                    "bot_messages.chat_id" => $this->chatId,
-                    "bot_messages.type" => "text"
-                ],
-                "ORDER" => ["bot_messages.message_id" => "DESC"],
-                "LIMIT" => 100
-            ]);
-        }
-        if ($messages) {
-            //сортировка по возрастанию
-            usort($messages, function($a, $b) {
-                return $a['id'] <=> $b['id'];
-            });
-            $formattedMessages = [];
-            foreach ($messages as $message) {
-                $username = trim($message['user_first_name'] . ' ' . $message['user_last_name']);
-                $username = empty($username) ? $message['user_username'] : $username;
-                $formattedMessages[] = $message['message_id'] . ' | '.$username . ': ' . $message['message'];
-            }
-            $fixed = 'Here is a telegram chat snippet. 
-            Create a summary of this conversation in the language used in the chat. 
-            Group it by topics. Include all important details and facts in the summary.
-            Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
-            К некоторым топикам добавляй ссылки прямо в текст, не упоминая айди сообщения. Only for link generation use chat id: ' . str_replace('-100', '', $this->chatId) . ' and message id from the beginning of each message line.
-            ';
-            $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
-            $this->sendMessage($summary, ['reply' => true]);
-        } else {
-            $this->sendMessage('No messages for summary found', ['reply' => true]);
-        }
-    }
-
-    // /t or /translate
-    public function function_translate($param) {
-        // Must be a reply to a message
-        $reply = $this->incomingMessage->data['message']['reply_to_message'] ?? null;
-        if (!$reply) {
-            $this->sendMessage('Use this command as a reply to the message you want to translate', ['reply' => true, 'nohtml' => 1]);
-            return;
-        }
-
-        // Determine source text to translate
-        $source = '';
-        if (!empty($reply['text'])) {
-            $source = $reply['text'];
-        } elseif (!empty($reply['caption'])) {
-            $source = $reply['caption'];
-        }
-        if (empty($source)) {
-            $this->sendMessage('There is no text to translate in the replied message', ['reply' => true, 'nohtml' => 1]);
-            return;
-        }
-
-        // Target language (default: Russian)
-        $targetLang = 'Russian';
-        if (!empty($param)) {
-            $targetLang = trim(implode(' ', $param));
-        }
-
-        // Build prompt similar to /q but for translation
-        $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . '.\n'
-            . 'Keep the original tone and meaning, be concise and natural.\n'
-            . 'If the text already appears to be in ' . $targetLang . ', still rewrite it more naturally in ' . $targetLang . '.\n'
-            . 'Return only the translated text without any explanations, prefaces, or quotes.\n'
-            . 'Add a title in the beginning: "<i>Translated from <language> to <language></i>\n". Replace <language> with the language you translated from and to.\n'
-            . 'Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML‑сущности. Используй теги экономно.';
-
-        $translation = $this->aiQuery($source, $fixed);
-
-        // Reply to the original message, not to the command
-        $originalMessageId = $reply['message_id'];
-        $this->sendMessage($translation, ['reply_to_message_id' => $originalMessageId]);
-
-        // Delete the command message (/t ...)
-        try {
-            $this->deleteMessage($this->chatId, $this->messageId);
-        } catch (\Throwable $e) {
-            $this->log('Delete message failed: ' . $e->getMessage());
-        }
-    }
-
-    public function function_user($param) {
-        if(!in_array($this->userId, $this->adminIds) || !$this->chatId == -1009000000002) {
-            return;
-        }
-        $user = $this->db->get("bot_users", "*", [
-            "AND" => [
-                "bot_name" => $this->botname,
-                "user_username" => str_replace('@', '', $param)
-            ]
-        ]);
-        if($user) {
-            $messages = $this->db->select("bot_messages", "*", [
-                "AND" => [
-                    "bot_name"   => $this->botname,
-                    "chat_id"    => -1009000000001, //$this->chatId,
-                    "user_id"    => $user['user_id'],
-                    "type"       => "text"
-                ],
-                "ORDER" => ["message_id" => "ASC"],
-                "LIMIT" => 10000
-            ]);
-
-            if ($messages) {
-                $formattedMessages = [];
-                foreach ($messages as $message) {
-                    $formattedMessages[] = $message['message'];
-                }
-                $fixed = 'Это все сообщения от одного пользователя. Проанализируй их и составь наиболее подробное его описание. Личные данные (имя, возраст, расположение), увлечения, желания итд.
-                    Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
-                    Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
-                    ';
-                $summary = $this->aiQuery(implode("\n", $formattedMessages), $fixed);
-                $this->sendMessage($summary, ['reply' => true]);
-            } else {
-                $this->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
-            }
-        } else {
-            $this->sendMessage('Пользователь не найден', ['reply' => true]);
-        }
-    }
-
-    public function function_song($param) {
-        $message = BabymetalSongs::songName();
-        $this->sendMessage($message, ['reply' => true]);
-    }
-    public function function_song_file($param) {
-        $songs = new BabymetalSongs();
-        if(!count($param)) {
-            $track = $songs->songFile();
-        } else {
-            $request = implode(' ', $param);
-            $songList = BabymetalSongs::songFiles();
-            $fixed = 'Find out the babymetal song from the user request in the following file list. 
-            Output only one filepath without any additional text and quotes. 
-            If there are multiple paths, choose one random' . json_encode($songList);
-            $track = $this->aiQuery($request, $fixed);
-        }
-        $music = new Helpers\Music($track);
-        $this->sendAudio($track, [
-            'reply' => true,
-            'title' => $music->getTitle(),
-            'performer' => $music->getArtist(),
-            'duration' => $music->getDuration(),
-        ]);
-    }
-	public function function_game() {
-		$gameState = $this->get_state('game');
-		if($gameState == 'running') {
-			$this->set_state('game', 'stop');
-			$message = 'Игра остановлена!';
-		} else {
-			$this->set_state('game', 'running');
-			$message = 'Игра началась!';
-		}
-		$this->sendMessage($message);
-	}
-
-	public function function_game_secret($params) {
-        $this->set_state('game_secret', implode(' ', $params));
-		$this->sendMessage("Песня загадана: <b>" . implode(' ', $params) . "</b>");
-	}
-	public function gameCompare($photo) {
-		$gameSecret = $this->get_state('game_secret');
-		$fixed = 'Какая песня BABYMETAL играет на этом скриншоте. Только название песни, никакого сопроводительного текста. Если название совпадёт с "' . $gameSecret . '". напиши "Угадано! <название песни>"' ;
-  $message = $this->aiUploadImage($photo, $fixed);
-		if(stripos($message, 'Угадано') !== false) {
-			$this->sendMessage($message, ['reply' => true]);
-		}
-	}
-
-    public function instaDownload($message) {
-        $urls = $this->extractUrls($message);
-        foreach ($urls as $url) {
-            $instagram = new Instagram($url);
-            $meta = $instagram->getMeta();
-            if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-                $this->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true, 'reply_markup' => $keyboard]);
-                continue;
-            }
-            if (stripos($url, '/p/') !== false) {
-                $images = $instagram->downloadImages();
-                if($images){
-                    $this->sendImage($images, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'] ?? '')]);
-                }
-            } else {
-                $video = $instagram->download();
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-                if (is_array($video) && !empty($video['error'])) {
-                    $this->sendMessage($video['error'], ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
-                } else if (empty($video) || !is_string($video)) {
-                    $this->sendMessage('Unknown error', ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
-                }
-                try {
-                    $dimensions = $instagram->getVideoDimensions($video);
-                } catch (\Throwable $e) {
-                    $this->sendMessage($e->getMessage() ?: 'Failed to analyze video', ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
-                }
-                $this->sendVideo($video, [
-                    'reply' => true,
-                    'caption' => StringsHelper::removeHashtags($meta['title'] ?? ''),
-                    'supports_streaming' => 'true',
-                    'width'  => (string)$dimensions['width'],
-                    'height' => (string)$dimensions['height'],
-                    'duration' => (string)$dimensions['duration'],
-                ]);
-            }
-        }
-    }
-    public function spotifyDownload($message) {
-        $urls = $this->extractUrls($message);
-
-        foreach ($urls as $url) {
-            $spotify = new Spotify($url);
-            $meta = $spotify->getMeta();
-            if($meta['success'] != 1) {
-                $this->sendMessage($meta['message'], ['reply' => true]);
-            } else {
-                $track = $spotify->download();
-                if ($track) {
-                    $this->sendAudio($track, [
-                        'reply' => true,
-                        'title' => $meta['data']['title'],
-                        'performer' => $meta['data']['artists'],
-                        'duration' => $meta['data']['duration'],
-                    ]);
-                }
-            }
-        }
-    }
-
     public function escapeMarkdownV2($text) {
         $special_chars = ['_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!'];
-
-        // Экранируем каждый спецсимвол, добавляя перед ним обратный слеш \
         foreach ($special_chars as $char) {
             $text = str_replace($char, '\\' . $char, $text);
         }
-
         return $text;
     }
 
     private function extractUrls($text) {
-        // Регулярное выражение для поиска URL
         $pattern = '/\bhttps?:\/\/[^\s]+/i';
-
-        // Используем preg_match_all для поиска всех URL в тексте
         preg_match_all($pattern, $text, $matches);
-
-        // Возвращаем найденные URL
         return $matches[0] ?? [];
     }
 
     public function chatRestriction($reply = true): bool {
         if($this->chatId != -1009000000004 && !in_array($this->chatId, $this->adminIds)) {
-            $reply ?? $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
+            if ($reply) $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
             return true;
         }
         return false;
     }
-
-	// Vorlage für eine Funktion
-	/*        public function function_template($param) {
-				if ($this->CheckPermissions('template')) {
-					if (isset($param[0])) {
-						$Username = trim(implode('_', $param), '"');
-					} else {
-						$Username = $this->IncomingMessage->Data['message']['from']['username'];
-					}
-					$this->sendMessage('template für '.$Username);
-				}
-			}
-	*/
 
 } // class bot

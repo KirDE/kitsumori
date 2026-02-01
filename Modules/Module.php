@@ -1,0 +1,56 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\IncomingMessage;
+
+abstract class Module {
+    protected Bot $bot;
+
+    public function __construct(Bot $bot) {
+        $this->bot = $bot;
+    }
+
+    /**
+     * Get the unique name of the module.
+     * Used for settings and permissions.
+     */
+    abstract public function getName(): string;
+
+    /**
+     * Get the list of commands this module handles.
+     * e.g., ['/help', '/start']
+     */
+    abstract public function getCommands(): array;
+
+    /**
+     * Get the description of the module for help text.
+     */
+    abstract public function getDescription(): string;
+
+    /**
+     * Handle the incoming message.
+     * @param IncomingMessage $message
+     * @param array $params Command parameters
+     */
+    abstract public function handle(IncomingMessage $message, array $params): void;
+
+    /**
+     * Check if the module should handle a non-command message.
+     * Useful for passive listeners (like Instagram/Spotify links).
+     */
+    public function shouldHandle(IncomingMessage $message): bool {
+        return false;
+    }
+
+    /**
+     * Check if the module is enabled for the specific user.
+     * Defaults to true if no settings are found, or follows the bot's logic.
+     */
+    public function isEnabledForUser(int $userId): bool {
+        // Default to true to match legacy behavior where most commands were open.
+        // Specific modules can override this or check permissions inside handle().
+        return true; 
+    }
+}

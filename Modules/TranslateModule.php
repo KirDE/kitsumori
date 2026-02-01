@@ -1,0 +1,67 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\IncomingMessage;
+
+class TranslateModule extends Module {
+
+    public function getName(): string {
+        return 'translate';
+    }
+
+    public function getCommands(): array {
+        return ['/translate', '/t'];
+    }
+
+    public function getDescription(): string {
+        return 'Translate a replied message.';
+    }
+
+    public function handle(IncomingMessage $message, array $params): void {
+        // Must be a reply to a message
+        $reply = $message->data['message']['reply_to_message'] ?? null;
+        if (!$reply) {
+            $this->bot->sendMessage('Use this command as a reply to the message you want to translate', ['reply' => true, 'nohtml' => 1]);
+            return;
+        }
+
+        // Determine source text to translate
+        $source = '';
+        if (!empty($reply['text'])) {
+            $source = $reply['text'];
+        } elseif (!empty($reply['caption'])) {
+            $source = $reply['caption'];
+        }
+        if (empty($source)) {
+            $this->bot->sendMessage('There is no text to translate in the replied message', ['reply' => true, 'nohtml' => 1]);
+            return;
+        }
+
+        // Target language (default: Russian)
+        $targetLang = 'Russian';
+        if (!empty($params)) {
+             // params is array
+            $targetLang = trim(implode(' ', $params));
+        }
+
+        $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . '.\n'
+            . 'Keep the original tone and meaning, be concise and natural.\n'
+            . 'If the text already appears to be in ' . $targetLang . ', still rewrite it more naturally in ' . $targetLang . '.\n'
+            . 'Return only the translated text without any explanations, prefaces, or quotes.\n'
+            . 'Add a title in the beginning: "<i>Translated from <language> to <language></i>\n". Replace <language> with the language you translated from and to.\n'
+            . 'Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML‑сущности. Используй теги экономно.';
+
+        $translation = $this->bot->aiQuery($source, $fixed);
+
+        $originalMessageId = $reply['message_id'];
+        $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId]);
+
+        // Delete the command message (/t ...)
+        try {
+            $this->bot->deleteMessage($this->bot->chatId, $this->bot->messageId);
+        } catch (\Throwable $e) {
+            $this->bot->log('Delete message failed: ' . $e->getMessage());
+        }
+    }
+}

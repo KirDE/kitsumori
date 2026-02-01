@@ -8,12 +8,12 @@ include 'config.php';
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1-2025-04-14';
-    const CURRENT_MODEL = 'gpt-5.1-2025-11-13';
-    const MINI_MODEL = 'gpt-5-mini-2025-08-07';
+    const CURRENT_MODEL = 'gpt-5.2';
+    const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
-    private static $apiKey = 'REMOVED_HISTORICAL_SECRET'; // Replace this with your actual API key
-    private static $apiURL = 'https://api.openai.com/v1/chat/completions';
-    private static $imageURL = 'https://api.openai.com/v1/images';
+    private static string $apiKey = 'REMOVED_HISTORICAL_SECRET';
+    private static string $apiURL = 'https://api.openai.com/v1/chat/completions';
+    private static string $imageURL = 'https://api.openai.com/v1/images';
 
 	public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
         $data = [
@@ -50,7 +50,7 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-	public static function uploadImage($image, $fixedPrompt = '', $model = self::DEFAULT_MODEL) {
+	public static function uploadImage($image, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
 
 		$data = [
 			'model' => $model,
@@ -97,7 +97,7 @@ class ChatGPT
         return static::call(self::$imageURL.'/edits', $data);
     }
 
-    public static function imageCreate($prompt = '') {
+    public static function imageCreate($prompt = ''): array {
         $prompt = empty($prompt) ? "Babymetal in a real life" : $prompt;
         $data = array(
             "model" => self::CURRENT_IMAGE_MODEL,

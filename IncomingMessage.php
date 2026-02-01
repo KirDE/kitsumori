@@ -11,9 +11,9 @@ class IncomingMessage {
     public $customEmojis = [];
     public $dbMessage = '';
 
-    public function __construct($botName) {
+    public function __construct($botName, $inputData = null) {
         $this->botName = $botName;
-        $this->dataString = file_get_contents("php://input");
+        $this->dataString = $inputData ?? file_get_contents("php://input");
 
         // Text
     // Historical private update omitted.

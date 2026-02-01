@@ -53,13 +53,14 @@ class ChatActions {
             && in_array(5429364799932743953, $this->bot->incomingMessage->customEmojis)
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis))
         {
+
             $this->bot->function = 'question';
-            $this->bot->function_question(explode(' ', 'Тебя назвали гением, поблагодари за личную похвалу, как это сделал бы Коба'));
+            $this->bot->runModule('question', explode(' ', 'Тебя назвали гением, поблагодари за личную похвалу, как это сделал бы Коба'));
         } else if (stripos($textMessage, "🧠🧠") !== false
             && in_array(5431817050165102289, $this->bot->incomingMessage->customEmojis)
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis)) {
             $this->bot->function = 'question';
-            $this->bot->function_question(
+            $this->bot->runModule('question', 
                 explode(' ', 'Креативно обидься на личное оскорбление, тебя назвали геем или даже как то похлеще (если сообщение в конце пустое), как это сделал бы Коба. 
                 Не упоминай само оскорбление. вот сообщение (если оно есть можно упоминать): '.str_ireplace("🧠🧠", '', $textMessage.''))
             );
@@ -82,7 +83,7 @@ class ChatActions {
     public function stringCheck($string) {
         if(time() < strtotime('2026-01-01 12:00:00') && (stripos(mb_strtolower($string), 'новы') !== false || stripos(mb_strtolower($string), 'ново') !== false)) {
             $this->bot->function = 'question';
-            $this->bot->function_question(
+            $this->bot->runModule('question', 
                 explode(' ', 'Поздравь написавшего ('.$this->bot->userName.') с новым 2026 годом! . Если в сообщении что то особенное, то можно поздравить основываясь на это. вот сообщение: '.$string)
             );
         }
