@@ -4,16 +4,27 @@ namespace kirde\KobametalBot;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 
-include 'config.php';
+
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1-2025-04-14';
     const CURRENT_MODEL = 'gpt-5.2';
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
-    private static string $apiKey = 'REMOVED_HISTORICAL_SECRET';
+    private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static string $imageURL = 'https://api.openai.com/v1/images';
+
+    public function __construct() {
+        $config = include __DIR__ . '/config.php';
+        if (isset($config['chatGptApiKey'])) {
+            self::setApiKey($config['chatGptApiKey']);
+        }
+    }
+
+    public static function setApiKey(string $apiKey) {
+        self::$apiKey = $apiKey;
+    }
 
 	public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
         $data = [
@@ -163,3 +174,5 @@ class ChatGPT
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
 }
+
+

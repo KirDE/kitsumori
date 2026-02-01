@@ -2,7 +2,7 @@
 
 namespace kirde\KobametalBot;
 
-include 'config.php';
+
 class Perplex
 {
     private static $apiKey = 'REMOVED_HISTORICAL_SECRET'; // Replace this with your actual API key

@@ -39,12 +39,16 @@ class Bot {
 
     /** @var \kirde\KobametalBot\Modules\Module[] */
     private $modules = [];
+    private $config;
 
-    public function __construct($botName, $botApiToken, $testMessage = null, $testChat = null, $testInput = null) {
-        include('config.php');
+    public function __construct($testMessage = null, $testChat = null, $testInput = null) {
+        $this->config = include __DIR__ . '/config.php';
+        new ChatGPT();
+
 		$this->function = 'init';
-		$this->botname = '@' . $botName;
-		$this->botApiToken = $botApiToken;
+		$this->botname = '@' . $this->config['Botname'];
+		$this->botApiToken = $this->config['BotApiToken'];
+
 		$this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
         if(!empty($testMessage) && !empty($testChat) && empty($testInput)) {
             $this->chatId = $testChat;
@@ -52,7 +56,7 @@ class Bot {
             return true;
         }
 
-		$this->incomingMessage = new IncomingMessage($botName, $testInput);
+		$this->incomingMessage = new IncomingMessage($this->config['Botname'], $testInput);
         $this->log($this->incomingMessage->dataString); // Loggen der von Telegram übermittelten json-daten.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Loggen der von Telegram übermittelten json-daten.
 		if(empty($this->incomingMessage->data['message'])) {
@@ -149,16 +153,15 @@ class Bot {
 
     // " L O C A L   D A T A B A S E "
     protected function l_db() {
-        global $dbUser, $dbPass, $dbPort, $dbPrefix;
         return new Medoo([
             'type' => 'mysql',
             'database' => 'ingress_missions',
             'host' => 'localhost',
-            'username' => $dbUser,
-            'password' => $dbPass,
+            'username' => $this->config['dbUser'],
+            'password' => $this->config['dbPass'],
             'charset' => 'utf8mb4',
-            'port' => $dbPort,
-            'prefix' => $dbPrefix,
+            'port' => $this->config['dbPort'],
+            'prefix' => $this->config['dbPrefix'],
             'option' => [
                 PDO::ATTR_CASE => PDO::CASE_NATURAL
             ]

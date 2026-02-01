@@ -4,7 +4,7 @@ namespace kirde\KobametalBot;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 
-include 'config.php';
+
 
 class Gemini
 {
