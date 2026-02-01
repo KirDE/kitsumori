@@ -7,6 +7,12 @@ use RuntimeException;
 class Instagram {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
+    const USED_API_KEYS = [
+        'REMOVED_HISTORICAL_SECRET', // 29.01.2026 dead
+        'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
+        'REMOVED_HISTORICAL_SECRET',
+        'REMOVED_HISTORICAL_SECRET'
+        ];
     public $url = '';
     private $meta;
 
@@ -106,6 +112,10 @@ class Instagram {
                     // Проверим, не пришла ли вместо видео ошибка в json/text
                     if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
                         $this->log($video);
+                        $decoded = json_decode($video, true);
+                        if (is_array($decoded) && !empty($decoded['message'])) {
+                            return ['error' => $decoded['message']];
+                        }
                         return ['error' => 'Instagram returned an error instead of video.'];
                     }
                     $localPath = 'images/' . ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4';
@@ -124,7 +134,7 @@ class Instagram {
             }
             $this->log('Download failed after all attempts.');
         }
-        return ['error' => 'Failed to download video. Please try again later.'];
+        return ['error' => 'Failed to download video. No links within specs available.'];
     }
 
     public function downloadImages() {

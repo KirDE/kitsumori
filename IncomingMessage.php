@@ -35,6 +35,10 @@ class IncomingMessage {
     }
 
     private function detectType(): ?string {
+        if (isset($this->data['callback_query'])) {
+            return 'callback_query';
+        }
+
         if (!isset($this->data['message'])) {
             return null;
         }
@@ -76,6 +80,9 @@ class IncomingMessage {
         }
         if (isset($message['video'])) {
             return 'video';
+        }
+        if (isset($message['video_note'])) {
+            return 'video_note';
         }
         if (isset($message['sticker'])) {
             return 'sticker';
@@ -149,6 +156,10 @@ class IncomingMessage {
 
             case 'video':
                 $this->dbMessage = $message['video']['file_id'] ?? '';
+                break;
+
+            case 'video_note':
+                $this->dbMessage = $message['video_note']['file_id'] ?? '';
                 break;
 
             case 'sticker':

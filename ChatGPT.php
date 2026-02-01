@@ -7,11 +7,15 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 include 'config.php';
 class ChatGPT
 {
+    const OLD_MODEL = 'gpt-4.1-2025-04-14';
+    const CURRENT_MODEL = 'gpt-5.1-2025-11-13';
+    const MINI_MODEL = 'gpt-5-mini-2025-08-07';
+    const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
     private static $apiKey = 'REMOVED_HISTORICAL_SECRET'; // Replace this with your actual API key
     private static $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static $imageURL = 'https://api.openai.com/v1/images';
 
-	public static function query($prompt, $fixedPrompt = '', $model = 'gpt-4.1-2025-04-14') {
+	public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
         $data = [
             'model' => $model,
             "messages" => [
@@ -32,10 +36,11 @@ class ChatGPT
         ];
 
         switch ($model) {
-            case 'gpt-5-2025-08-07':
+            case self::MINI_MODEL:
+            case self::CURRENT_MODEL:
                 $data['max_completion_tokens'] = 10000;
                 break;
-            case 'gpt-4.1-2025-04-14':
+            case self::OLD_MODEL:
             default:
                 $data['max_tokens'] = 10000;
                 break;
@@ -45,7 +50,7 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-	public static function uploadImage($image, $fixedPrompt = '', $model = 'gpt-4.1-2025-04-14') {
+	public static function uploadImage($image, $fixedPrompt = '', $model = self::DEFAULT_MODEL) {
 
 		$data = [
 			'model' => $model,
@@ -95,7 +100,7 @@ class ChatGPT
     public static function imageCreate($prompt = '') {
         $prompt = empty($prompt) ? "Babymetal in a real life" : $prompt;
         $data = array(
-            "model" => "gpt-image-1",
+            "model" => self::CURRENT_IMAGE_MODEL,
             "prompt" => $prompt,
             "moderation" => "low",
             //"quality" => "auto",

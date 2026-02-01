@@ -12,7 +12,7 @@ class Gemini
     private static $apiKey = 'REMOVED_HISTORICAL_SECRET';
     private static $apiBase = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-2.5-flash') {
+    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-3-pro-preview') {
         // Use streaming endpoint per provided scheme
         $url = self::modelUrl($model, 'streamGenerateContent');
 
@@ -62,7 +62,7 @@ class Gemini
         return 'No response';
     }
 
-    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-1.5-flash') {
+    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-3-pro-preview') {
         $url = self::modelUrl($model, 'generateContent');
 
         $parts = [];
@@ -105,7 +105,7 @@ class Gemini
 
     // Image generation using generateContent with x-goog-api-key header per Google's example
     public static function imageCreate($prompt = '') {
-        $model = 'gemini-2.5-flash-image';
+        $model = 'gemini-3-pro-image-preview';
         // Per example, use full URL and send API key via header, not as query param
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 

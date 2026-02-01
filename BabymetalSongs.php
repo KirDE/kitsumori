@@ -92,6 +92,8 @@ class BabymetalSongs {
         'Algorism',
         'Kon! Kon! (feat Bloodywood)',
         'TMG – ETERNAL FLAMES',
+        'Get No Satisfied! (with Jam Project)',
+        'かすかなはな (Kasukana Hana) (feat. Tatsuya Kitani)',
         //'From me to u (LIVE FROM THE O2)',
     ];
 
