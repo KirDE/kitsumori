@@ -74,7 +74,7 @@ class SummaryModule extends Module
             К некоторым топикам добавляй ссылки прямо в текст, не упоминая айди сообщения. Only for link generation use chat id: ' . str_replace('-100', '', $this->bot->chatId) . ' and message id from the beginning of each message line.
             ';
             
-            $summary = $this->bot->aiQuery(implode("\n", $formattedMessages), $fixed);
+            $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
             $this->bot->sendMessage($summary, ['reply' => true]);
         } else {
             $this->bot->sendMessage('No messages for summary found', ['reply' => true]);

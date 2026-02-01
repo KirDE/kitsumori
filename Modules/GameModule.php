@@ -76,7 +76,7 @@ class GameModule extends Module
     {
         $gameSecret = $this->bot->getState('game_secret');
         $fixed = 'Какая песня BABYMETAL играет на этом скриншоте. Только название песни, никакого сопроводительного текста. Если название совпадёт с "' . $gameSecret . '". напиши "Угадано! <название песни>"';
-        $message = $this->bot->aiUploadImage($photo, $fixed);
+        $message = $this->bot->getModule('ai')->uploadImage($photo, $fixed);
         if (stripos($message, 'Угадано') !== false) {
             $this->bot->sendMessage($message, ['reply' => true]);
         }

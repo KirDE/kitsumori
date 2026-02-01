@@ -66,7 +66,7 @@ class UserModule extends Module
                     Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
                     Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
                     ';
-                $summary = $this->bot->aiQuery(implode("\n", $formattedMessages), $fixed);
+                $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
                 $this->bot->sendMessage($summary, ['reply' => true]);
             } else {
                 $this->bot->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);

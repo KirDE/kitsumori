@@ -5,6 +5,7 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\Modules\AiModule;
 
 class ImageModule extends Module
 {
@@ -31,13 +32,7 @@ class ImageModule extends Module
 
         // --- TOKEN COST CHECK ---
         $costMilli = 10000; // 10.0 tokens per image
-        $walletModule = null;
-        foreach ($this->bot->getModules() as $mod) {
-            if ($mod->getName() === 'wallet') {
-                $walletModule = $mod;
-                break;
-            }
-        }
+        $walletModule = $this->bot->getModule('wallet');
 
         if ($walletModule) {
             // We use the message_id for idempotency.
@@ -72,26 +67,27 @@ class ImageModule extends Module
         }
 
         $command = $message->data['message']['text'] ?? '';
-        $forcedProvider = Bot::GEMINI; // Default
+        $forcedProvider = AiModule::GEMINI; // Default
         
         // Determine provider based on command
         if (stripos($command, '/ic') === 0) {
-            $forcedProvider = Bot::CHATGPT;
+            $forcedProvider = AiModule::CHATGPT;
         } elseif (stripos($command, '/ig') === 0) {
-            $forcedProvider = Bot::GEMINI;
+            $forcedProvider = AiModule::GEMINI;
         }
 
         $request = !empty($params) ? implode(' ', $params) : 'Случайная картинка о BABYMETAL';
         $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
         
-        $prompt = $this->bot->aiQuery($request, $fixed);
+        $ai = $this->bot->getModule('ai');
+        $prompt = $ai->query($request, $fixed);
         
-        $image = $this->bot->aiImageCreate($prompt, $forcedProvider);
+        $image = $ai->imageCreate($prompt, $forcedProvider);
 
         // Fallback: if Gemini cannot display the generated image, retry with ChatGPT
         if (!empty($image['error']) && stripos($image['error'], 'Unable to show the generated image') !== false) {
-            $forcedProvider = Bot::CHATGPT;
-            $image = $this->bot->aiImageCreate($prompt, $forcedProvider);
+            $forcedProvider = AiModule::CHATGPT;
+            $image = $ai->imageCreate($prompt, $forcedProvider);
         }
 
         if (!empty($image['data'])) {

@@ -45,19 +45,13 @@ class ChatActions
             Если невозможно переписать, то напиши короткое милое предложение от первого лица, описывающее тебя.
             В сообщении может быть транслит, не являющийся оскорбительным, но пишущийся похоже.
             Если сообщение нормальное - напиши 'false'";
-            $reply = $this->bot->aiQuery($message, $fixed);
+            $reply = $this->bot->getModule('ai')->query($message, $fixed);
             if ($reply !== 'false') {
                 $deductionMessage = "";
                 $costMilli = 2000; // 2.0 FoxCoins
                 
                 // Try to deduct tokens
-                $walletModule = null;
-                foreach ($this->bot->getModules() as $mod) {
-                    if ($mod->getName() === 'wallet') {
-                        $walletModule = $mod;
-                        break;
-                    }
-                }
+                $walletModule = $this->bot->getModule('wallet');
 
                 if ($walletModule) {
                     $orderId = (int)$this->bot->incomingMessage->data['message']['message_id'];

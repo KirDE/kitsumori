@@ -57,7 +57,7 @@ class TranslateModule extends Module
             . 'Add a title in the beginning: "<i>Translated from <language> to <language></i>\n". Replace <language> with the language you translated from and to.\n'
             . 'Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML‑сущности. Используй теги экономно.';
 
-        $translation = $this->bot->aiQuery($source, $fixed);
+        $translation = $this->bot->getModule('ai')->query($source, $fixed);
 
         $originalMessageId = $reply['message_id'];
         $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId]);

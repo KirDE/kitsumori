@@ -35,7 +35,7 @@ class PsychoModule extends Module
         Если песня не не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
         Не предлагай ничего.';
         
-        $response = $this->bot->aiQuery(implode(' ', $params), $fixed);
+        $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
         $this->bot->sendMessage($response, ['reply' => true]);
     }
 }

@@ -35,7 +35,7 @@ class MusicModule extends Module
             $fixed = 'Find out the babymetal song from the user request in the following file list. 
             Output only one filepath without any additional text and quotes. 
             If there are multiple paths, choose one random' . json_encode($songList);
-            $track = $this->bot->aiQuery($request, $fixed);
+            $track = $this->bot->getModule('ai')->query($request, $fixed);
         }
         
         // Validation of track path could be useful here to avoid errors

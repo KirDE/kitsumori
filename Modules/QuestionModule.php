@@ -37,7 +37,7 @@ class QuestionModule extends Module
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
         
-        $response = $this->bot->aiQuery(implode(' ', $params), $fixed);
+        $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
         $this->bot->sendMessage($response, ['reply' => true]);
     }
 }

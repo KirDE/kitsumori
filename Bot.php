@@ -18,10 +18,6 @@ class Bot
 {
     const OFFLINE = false;
     const IMAGE_LIMIT = 30;
-    const CHATGPT = 'chatgpt';
-    const GEMINI = 'gemini';
-    // Select AI provider for bot commands: 'chatgpt' or 'gemini'
-    const AI = self::CHATGPT;
 
     public $botName;
     public $botApiToken;
@@ -31,7 +27,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet'); // Added new modules keys
+    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -45,9 +41,6 @@ class Bot
     public function __construct($testMessage = null, $testChat = null, $testInput = null)
     {
         $this->config = include __DIR__ . '/config.php';
-        new ChatGPT();
-        new Gemini();
-        new Perplex();
 
         $this->function = 'init';
         $this->botName = '@' . ($this->config['botName'] ?? '');
@@ -135,41 +128,17 @@ class Bot
         }
     }
 
-    // --- AI provider helpers ---
-    // Determine provider class by default setting or a forced override.
-    private function aiProviderClass(?string $forcedProvider = null): string
+    /**
+     * Get a module by its name.
+     */
+    public function getModule(string $name): ?\kirde\KobametalBot\Modules\Module
     {
-        $providerKey = $forcedProvider ?? self::AI;
-        switch (strtolower((string)$providerKey)) {
-            case 'gemini':
-                return __NAMESPACE__ . '\\Gemini';
-            case 'perplex':
-                return __NAMESPACE__ . '\\Perplex';
-            case 'chatgpt':
-            default:
-                return __NAMESPACE__ . '\\ChatGPT';
+        foreach ($this->modules as $module) {
+            if ($module->getName() === $name) {
+                return $module;
+            }
         }
-    }
-
-    // Ask the selected AI provider. Optionally force provider: 'chatgpt' or 'gemini'.
-    public function aiQuery($prompt, $fixedPrompt = '', ?string $forcedProvider = null)
-    {
-        $provider = $this->aiProviderClass($forcedProvider);
-        return $provider::query($prompt, $fixedPrompt);
-    }
-
-    // Upload an image for analysis to the AI provider. Optionally force provider.
-    public function aiUploadImage($image, $fixedPrompt = '', ?string $forcedProvider = null)
-    {
-        $provider = $this->aiProviderClass($forcedProvider);
-        return $provider::uploadImage($image, $fixedPrompt);
-    }
-
-    // Create an image with the AI provider. Optionally force provider.
-    public function aiImageCreate($prompt = '', ?string $forcedProvider = null)
-    {
-        $provider = $this->aiProviderClass($forcedProvider);
-        return $provider::imageCreate($prompt);
+        return null;
     }
 
     // " L O C A L   D A T A B A S E "
