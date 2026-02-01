@@ -4,26 +4,31 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class SummaryModule extends Module {
+class SummaryModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'summary';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/summary', '/s'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Create a summary of the chat conversation.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         $replyToMessageId = $message->data['message']['reply_to_message']['message_id'] ?? null;
-        
+
         $condition = [
             "AND" => [
-                "bot_messages.bot_name" => $this->bot->botname,
+                "bot_messages.bot_name" => $this->bot->botName,
                 "bot_messages.chat_id" => $this->bot->chatId,
                 "bot_messages.type" => "text"
             ]

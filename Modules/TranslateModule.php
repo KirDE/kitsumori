@@ -4,21 +4,26 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class TranslateModule extends Module {
+class TranslateModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'translate';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/translate', '/t'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Translate a replied message.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         // Must be a reply to a message
         $reply = $message->data['message']['reply_to_message'] ?? null;
         if (!$reply) {

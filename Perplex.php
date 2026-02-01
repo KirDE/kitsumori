@@ -5,11 +5,20 @@ namespace kirde\KobametalBot;
 
 class Perplex
 {
-    private static $apiKey = 'REMOVED_HISTORICAL_SECRET'; // Replace this with your actual API key
+    private static $apiKey = ''; // Replace this with your actual API key
     private static $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static $imageURL = 'https://api.openai.com/v1/images';
 
-	public static function query($prompt, $fixedPrompt = '') {
+    public function __construct()
+    {
+        $config = include __DIR__ . '/config.php';
+        if (isset($config['perplexApiKey'])) {
+            self::$apiKey = $config['perplexApiKey'];
+        }
+    }
+
+    public static function query($prompt, $fixedPrompt = '')
+    {
 		
 		$data = array(
 			'model' => 'gpt-4o',
@@ -33,7 +42,8 @@ class Perplex
 		return $response['choices'][0]['message']['content'];
 	}
 
-	public static function uploadImage($image, $fixedPrompt = '') {
+    public static function uploadImage($image, $fixedPrompt = '')
+    {
 
 		$data = array(
 			'model' => 'gpt-4o',
@@ -61,7 +71,8 @@ class Perplex
 		return $response['choices'][0]['message']['content'];
 	}
 
-    public static function imageEdit($prompt = '') {
+    public static function imageEdit($prompt = '')
+    {
 
         $prompt = empty($prompt) ? "A sunlit indoor lounge area with a pool containing a flamingo" : $prompt;
         $data = array(
@@ -80,7 +91,8 @@ class Perplex
         return static::call(self::$imageURL.'/edits', $data);
     }
 
-    public static function imageCreate($prompt = '') {
+    public static function imageCreate($prompt = '')
+    {
 
         $prompt = empty($prompt) ? "A sunlit indoor lounge area with a pool containing a flamingo" : $prompt;
         $data = array(
@@ -94,7 +106,8 @@ class Perplex
         return $response['data'][0]['url'];
     }
 
-	private static function call( $url, $data) {
+    private static function call($url, $data)
+    {
 
 		$headers = array(
 			'Content-Type: application/json',
@@ -119,7 +132,8 @@ class Perplex
 		}
 	}
 
-	private static function log($array) {
+    private static function log($array)
+    {
 		$filename = "logs/gptLog_" . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
 		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";

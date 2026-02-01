@@ -2,7 +2,7 @@
 
 namespace kirde\KobametalBot;
 
-include 'config.php';
+
 include 'BotAlerts.php';
 
 require 'vendor/autoload.php';

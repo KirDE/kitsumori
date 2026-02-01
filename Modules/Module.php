@@ -5,10 +5,12 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\Bot;
 use kirde\KobametalBot\IncomingMessage;
 
-abstract class Module {
+abstract class Module
+{
     protected Bot $bot;
 
-    public function __construct(Bot $bot) {
+    public function __construct(Bot $bot)
+    {
         $this->bot = $bot;
     }
 
@@ -40,7 +42,8 @@ abstract class Module {
      * Check if the module should handle a non-command message.
      * Useful for passive listeners (like Instagram/Spotify links).
      */
-    public function shouldHandle(IncomingMessage $message): bool {
+    public function shouldHandle(IncomingMessage $message): bool
+    {
         return false;
     }
 
@@ -48,7 +51,8 @@ abstract class Module {
      * Check if the module is enabled for the specific user.
      * Defaults to true if no settings are found, or follows the bot's logic.
      */
-    public function isEnabledForUser(int $userId): bool {
+    public function isEnabledForUser(int $userId): bool
+    {
         // Default to true to match legacy behavior where most commands were open.
         // Specific modules can override this or check permissions inside handle().
         return true; 

@@ -2,8 +2,9 @@
 
 namespace kirde\KobametalBot;
 
-// Eingehende Nachricht
-class IncomingMessage {
+// Incoming message
+class IncomingMessage
+{
     public $dataString;
     public $data = [];
     public $type = '';
@@ -11,7 +12,12 @@ class IncomingMessage {
     public $customEmojis = [];
     public $dbMessage = '';
 
-    public function __construct($botName, $inputData = null) {
+    public function __construct($botName = null, $inputData = null)
+    {
+        if ($botName === null) {
+            $config = include __DIR__ . '/config.php';
+            $botName = $config['botName'] ?? '';
+        }
         $this->botName = $botName;
         $this->dataString = $inputData ?? file_get_contents("php://input");
 
@@ -34,7 +40,8 @@ class IncomingMessage {
         $this->fillDbMessage();
     }
 
-    private function detectType(): ?string {
+    private function detectType(): ?string
+    {
         if (isset($this->data['callback_query'])) {
             return 'callback_query';
         }
@@ -57,9 +64,9 @@ class IncomingMessage {
                     }
                 }
             }
-            // Проверка: если только эмодзи — вернуть тип 'emoji'
+            // Check: if only emojis, return type 'emoji'
             $text = trim($message['text']);
-            // Регулярное выражение на исключительно эмодзи
+            // Regular expression for emojis only
             if ($this->isOnlyEmojis($text)) {
                 return 'emoji';
             }
@@ -106,7 +113,8 @@ class IncomingMessage {
         return null;
     }
 
-    private function fillDbMessage() {
+    private function fillDbMessage()
+    {
         $message = $this->data['message'] ?? [];
 
         switch ($this->type) {
@@ -137,7 +145,7 @@ class IncomingMessage {
                 break;
 
             case 'photo':
-                // photo — массив, лучшего качества последний элемент
+                // photo is an array, the last element is the best quality
                 if (!empty($message['photo']) && is_array($message['photo'])) {
                     $best = end($message['photo']);
                     $this->dbMessage = $best['file_id'] ?? '';
@@ -192,21 +200,24 @@ class IncomingMessage {
     }
 
     /**
-     * Проверяет, содержит ли строка ТОЛЬКО эмодзи (можно несколько подряд, пробелы игнорируются)
+     * Checks if the string contains ONLY emojis (multiple allowed, spaces ignored)
      */
-    private function isOnlyEmojis(string $text): bool {
+    private function isOnlyEmojis(string $text): bool
+    {
         $text = preg_replace('/\s+/u', '', $text);
-        if ($text === '') return false;
-        // Unicode диапазоны эмодзи (частично, можно дополнять)
-        $regex = '/^(?:[\x{1F1E6}-\x{1F1FF}]|' . // 🇦🇿 (флаги)
-            '[\x{1F300}-\x{1F5FF}]|' .           // 🎃 и прочее
-            '[\x{1F600}-\x{1F64F}]|' .           // 😄 и прочие смайлы
-            '[\x{1F680}-\x{1F6FF}]|' .           // 🚀 и прочие транспорт
-            '[\x{2600}-\x{26FF}]|' .             // ☀️ и т.п.
-            '[\x{2700}-\x{27BF}]|' .             // ✂️ и т.п.
-            '[\x{1F900}-\x{1F9FF}]|' .           // 🤖 и новые эмодзи
-            '[\x{1FA70}-\x{1FAFF}]|' .           // 🪀 и новые объекты
-            '[\x{1F650}-\x{1F67F}]' .            // старые символы
+        if ($text === '') {
+            return false;
+        }
+        // Unicode emoji ranges (partial, can be extended)
+        $regex = '/^(?:[\x{1F1E6}-\x{1F1FF}]|' . // flags
+            '[\x{1F300}-\x{1F5FF}]|' .           // symbols & animals
+            '[\x{1F600}-\x{1F64F}]|' .           // emoticons
+            '[\x{1F680}-\x{1F6FF}]|' .           // transport & map
+            '[\x{2600}-\x{26FF}]|' .             // miscellaneous symbols
+            '[\x{2700}-\x{27BF}]|' .             // dingbats
+            '[\x{1F900}-\x{1F9FF}]|' .           // additional emoticons
+            '[\x{1FA70}-\x{1FAFF}]|' .           // objects
+            '[\x{1F650}-\x{1F67F}]' .            // ornamental dingbats
             ')+$/u';
         return preg_match($regex, $text) === 1;
     }

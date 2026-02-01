@@ -6,21 +6,26 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Instagram;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
-class InstagramModule extends Module {
+class InstagramModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'instagram';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return [];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Download Instagram videos/images.';
     }
 
-    public function shouldHandle(IncomingMessage $message): bool {
+    public function shouldHandle(IncomingMessage $message): bool
+    {
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         return stripos($text, 'instagram') !== false
             || stripos($text, 'youtu') !== false
@@ -29,13 +34,15 @@ class InstagramModule extends Module {
             || stripos($text, 'tiktok') !== false;
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         $this->instaDownload($text);
     }
     
     // Logic from Bot::instaDownload
-    public function instaDownload($message) {
+    public function instaDownload($message)
+    {
         $urls = $this->extractUrls($message);
         foreach ($urls as $url) {
             $instagram = new Instagram($url);
@@ -78,7 +85,8 @@ class InstagramModule extends Module {
         }
     }
     
-    private function extractUrls($text) {
+    private function extractUrls($text)
+    {
         $pattern = '/\bhttps?:\/\/[^\s]+/i';
         preg_match_all($pattern, $text, $matches);
         return $matches[0] ?? [];

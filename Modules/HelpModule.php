@@ -4,21 +4,26 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class HelpModule extends Module {
+class HelpModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'help';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/help', '/start'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Shows help information.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         $this->bot->log('Request help');
 
         $text = "Я Коба великий и усатый!\n\n";

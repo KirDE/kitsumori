@@ -4,12 +4,19 @@ namespace kirde\KobametalBot;
 
 use JamesHeinrich\GetID3\GetID3;
 
-class Spotify {
+class Spotify
+{
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
     public $url = '';
     private $meta;
 
-    public function __construct($url = '') {
+    private $apiKey = '';
+
+    public function __construct($url = '')
+    {
+        $config = include __DIR__ . '/config.php';
+        $this->apiKey = $config['rapidApiKey'] ?? 'REMOVED_HISTORICAL_SECRET';
+
         if(stripos($url, 'link') !== false) {
             $this->url = 'https://open.spotify.com/track/' . $this->getSpotifyTrackId($url);
         } else {
@@ -17,14 +24,15 @@ class Spotify {
         }
     }
 
-    public function getMeta() {
+    public function getMeta()
+    {
         $headers = [
-            "X-RapidAPI-Key: ". self::API_KEY,
+            "X-RapidAPI-Key: " . $this->apiKey,
             "X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com"
         ];
-        $api_url = 'https://spotify-downloader9.p.rapidapi.com/downloadSong?songId=' . $this->url;
+        $apiUrl = 'https://spotify-downloader9.p.rapidapi.com/downloadSong?songId=' . $this->url;
         $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $api_url);
+        curl_setopt($ch, CURLOPT_URL, $apiUrl);
         curl_setopt($ch, CURLOPT_POST, 0);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
@@ -36,7 +44,8 @@ class Spotify {
         return $this->meta;
     }
 
-    public function getUrl() {
+    public function getUrl()
+    {
         $trackUrl = '';
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
         if(!empty($meta['data']['downloadLink'])) {
@@ -45,7 +54,8 @@ class Spotify {
         return $trackUrl;
     }
 
-    public function download() {
+    public function download()
+    {
         $trackUrl = $this->getUrl();
         if(!empty($trackUrl)) {
             $track = file_get_contents($trackUrl);
@@ -59,31 +69,34 @@ class Spotify {
         }
     }
 
-    public static function getId3($localPath) {
-        // Убедитесь, что файл существует
+    public static function getId3($localPath)
+    {
+        // Ensure the file exists
         if (!file_exists($localPath)) {
             return null;
         }
 
-        // Создаем экземпляр getID3
+        // Create a getID3 instance
         $getID3 = new getID3();
 
-        // Анализируем файл
+        // Analyze the file
         return $getID3->analyze($localPath);
     }
 
-    public static function getMp3Duration($localPath) {
+    public static function getMp3Duration($localPath)
+    {
         $fileInfo = self::getId3($localPath);
 
-        // Проверяем, удалось ли получить информацию о продолжительности
+        // Check if duration info was successfully retrieved
         if (isset($fileInfo['playtime_seconds'])) {
             return (int) $fileInfo['playtime_seconds'];
         }
 
-        return null; // Возвращаем null, если продолжительность недоступна
+        return null; // Return null if duration is unavailable
     }
 
-    public function getSpotifyTrackId($shortUrl) {
+    public function getSpotifyTrackId($shortUrl)
+    {
         $ch = curl_init($shortUrl);
         curl_setopt($ch, CURLOPT_HEADER, true);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
@@ -93,14 +106,15 @@ class Spotify {
         $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
         curl_close($ch);
 
-        // Проверяем, содержит ли ссылка идентификатор трека
+        // Check if the link contains a track ID
         if (preg_match('/open\.spotify\.com\/track\/([A-Za-z0-9]+)/', $finalUrl, $matches)) {
             return $matches[1];
         }
         return null;
     }
 
-    public function log($text) {
+    public function log($text)
+    {
         $filename = "logs/spotifyLog_" . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
         $log = date("Y-m-d H:i:s") . ';' . $text . "\n";

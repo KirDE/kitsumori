@@ -5,21 +5,26 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\BabymetalSongs;
 
-class PsychoModule extends Module {
+class PsychoModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'psycho';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/psycho', '/p'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Analyze personality based on a BABYMETAL song.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         if (empty($params)) {
              $params = explode(' ', BabymetalSongs::songName());
         }

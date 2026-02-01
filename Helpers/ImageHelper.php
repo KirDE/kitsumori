@@ -2,8 +2,10 @@
 
 namespace kirde\KobametalBot\Helpers;
 
-class ImageHelper {
-    public static function addWatermark($imagePath) {
+class ImageHelper
+{
+    public static function addWatermark($imagePath)
+    {
         $watermarkPath = 'images/watermark.png';
         if (!file_exists($watermarkPath)) {
             return;

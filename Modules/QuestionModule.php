@@ -4,23 +4,28 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class QuestionModule extends Module {
+class QuestionModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'question';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/question', '/q'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Ask a question to the bot (roleplay).';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         if (empty($params)) {
-             $params = explode(' ', 'поворчи, как это сделал бы коба');
+            $params = explode(' ', 'поворчи, как это сделал бы коба');
         }
 
         $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. 

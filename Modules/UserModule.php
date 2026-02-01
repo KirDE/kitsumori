@@ -4,21 +4,26 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class UserModule extends Module {
+class UserModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'user';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/user', '/u'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Analyze user messages (Admin only).';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         // Admin restriction check
         if (!in_array($this->bot->userId, $this->bot->adminIds) || !$this->bot->chatId == -1009000000002) {
              // -1009000000002 seems to be a hardcoded admin chat id?
@@ -35,7 +40,7 @@ class UserModule extends Module {
         $paramStr = implode(' ', $params);
         $user = $this->bot->db->get("bot_users", "*", [
             "AND" => [
-                "bot_name" => $this->bot->botname,
+                "bot_name" => $this->bot->botName,
                 "user_username" => str_replace('@', '', $paramStr)
             ]
         ]);
@@ -43,7 +48,7 @@ class UserModule extends Module {
         if ($user) {
             $messages = $this->bot->db->select("bot_messages", "*", [
                 "AND" => [
-                    "bot_name"   => $this->bot->botname,
+                    "bot_name"   => $this->bot->botName,
                     "chat_id"    => -1009000000001, // Hardcoded in original
                     "user_id"    => $user['user_id'],
                     "type"       => "text"

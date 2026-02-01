@@ -4,21 +4,26 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class SettingsModule extends Module {
+class SettingsModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'settings';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/settings'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Manage bot settings and permissions.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         // Reuse the logic from Bot::function_settings
         // We need to access $this->bot->function_settings($params) logic.
         // Since we are moving it, we should copy the logic here.
@@ -29,7 +34,8 @@ class SettingsModule extends Module {
         }
     }
 
-    private function processSettings(array $param) {
+    private function processSettings(array $param)
+    {
         if (empty($param)) {
             $this->sendHelp();
             return;
@@ -43,8 +49,8 @@ class SettingsModule extends Module {
                     $settings = $this->bot->getSettings($userId);
                     $settings[$function] = 1;
                     $this->bot->updateSettings($userId, $settings);
-                    $this->bot->log('modify permissions: ' . $this->bot->userName . ' - ' . $function. ' - ' . 'allow');
-                    $this->bot->sendMessage('Die Berechtigungen für '.$this->bot->userName.' auf Funktion ' . $function . ' wurden gewährt.', ['nohtml'=>1]);
+                    $this->bot->log('modify permissions: ' . $this->bot->userName . ' - ' . $function . ' - ' . 'allow');
+                    $this->bot->sendMessage('Die Berechtigungen für ' . $this->bot->userName . ' auf Funktion ' . $function . ' wurden gewährt.', ['nohtml' => 1]);
                     // Recursively call for query user? Or just let it be.
                     // The original code called $this->function_settings(['query', 'user', ...]);
                     // We can just call processSettings again.
@@ -60,8 +66,8 @@ class SettingsModule extends Module {
                     $settings = $this->bot->getSettings($userId);
                     $settings[$function] = 0;
                     $this->bot->updateSettings($userId, $settings);
-                    $this->bot->log('modify permissions: ' . $userName . ' - ' . $function. ' - ' . 'deny');
-                    $this->bot->sendMessage('Die Berechtigungen für '.$userName.' auf Funktion ' . $function . ' wurden entzogen.');
+                    $this->bot->log('modify permissions: ' . $userName . ' - ' . $function . ' - ' . 'deny');
+                    $this->bot->sendMessage('Die Berechtigungen für ' . $userName . ' auf Funktion ' . $function . ' wurden entzogen.');
                     $this->processSettings(['query', 'user', $userName]);
                 }
                 break;
@@ -76,7 +82,7 @@ class SettingsModule extends Module {
                             if ($userId !== false) {
                                 $settings = $this->bot->getSettings($userId);
                                 // $settings = $this->bot->updateSettings($userId, $settings); // Ensure fields exist? Original code did this.
-                                $message = 'Berechtigungen für '.$userName.':'."\n"."\n";
+                                $message = 'Berechtigungen für ' . $userName . ':' . "\n" . "\n";
                                 foreach (array_keys($settings) as $key) {
                                     $message .= ($settings[$key] ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
                                     $message .= ' ' . $key . ' - ';
@@ -94,7 +100,7 @@ class SettingsModule extends Module {
                              // Accessing DB directly from Bot. Bot needs to expose DB or a method.
                              // Bot has public $db.
                              $result = $this->bot->db->select("bot_users", "user_username", [
-                                 "bot_name" => $this->bot->botname,
+                                 "bot_name" => $this->bot->botName,
                                  "ORDER"=>"user_username"
                              ]);
                              $message = '';
@@ -132,7 +138,8 @@ class SettingsModule extends Module {
         }
     }
 
-    private function sendHelp() {
+    private function sendHelp()
+    {
         $message = "/settings_query_user\nÜbersicht aller Bot-Benutzer.\n\n";
         $message .= "/settings_query_permissions\nAbfragen vergebener Benutzerrechte.";
         $this->bot->sendMessage($message);

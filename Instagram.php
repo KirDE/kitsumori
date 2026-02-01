@@ -4,7 +4,8 @@ namespace kirde\KobametalBot;
 
 use RuntimeException;
 
-class Instagram {
+class Instagram
+{
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const API_KEY = 'REMOVED_HISTORICAL_SECRET';
     const USED_API_KEYS = [
@@ -16,18 +17,24 @@ class Instagram {
     public $url = '';
     private $meta;
 
-    public function __construct($url = '') {
+    private $apiKey = '';
+
+    public function __construct($url = '')
+    {
         $this->url = str_replace('ddinstagram', 'instagram', $url);
+        $config = include __DIR__ . '/config.php';
+        $this->apiKey = $config['rapidApiKey'] ?? 'REMOVED_HISTORICAL_SECRET';
     }
 
-    public function getMeta() {
+    public function getMeta()
+    {
         $headers = [
-            "X-RapidAPI-Key: ". self::API_KEY,
+            "X-RapidAPI-Key: " . $this->apiKey,
             "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
         ];
-        $api_url = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . $this->url . '&filename=download';
+        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . $this->url . '&filename=download';
         $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $api_url);
+        curl_setopt($ch, CURLOPT_URL, $apiUrl);
         curl_setopt($ch, CURLOPT_POST, 0);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
@@ -39,12 +46,13 @@ class Instagram {
         return $this->meta;
     }
 
-    public function getUrl() {
+    public function getUrl()
+    {
         $videoUrl = '';
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
 
         if (!empty($meta['links'])) {
-            // Установка лимита по размеру (50 МБ)
+            // Set size limit (50 MB)
             $maxSize = 2 * 50 * 1024 * 1024;
 
             foreach ($meta['links'] as $link) {
@@ -59,36 +67,37 @@ class Instagram {
                 }
             }
 
-            // Сначала оставляем только ссылки с quality video_render_*
+            // First, keep only links with quality video_render_*
             $filteredLinks = array_filter($meta['links'], function ($link) {
                 return isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality']);
             });
 
-            // Затем оставляем только те, которые не превышают 50 МБ
+            // Then keep only those that do not exceed 50 MB
             $filteredLinks = array_filter($filteredLinks, function ($link) use ($maxSize) {
                 return isset($link['contentLength']) && $link['contentLength'] <= $maxSize;
             });
 
 
-            // Если после фильтрации есть доступные ссылки, сортируем по качеству
+            // If there are available links after filtering, sort by quality
             if (!empty($filteredLinks)) {
                 usort($filteredLinks, function ($a, $b) {
                     $qualityA = isset($a['quality']) && preg_match('/video_render_(\d+)/', $a['quality'], $matchA) ? (int)$matchA[1] : 0;
                     $qualityB = isset($b['quality']) && preg_match('/video_render_(\d+)/', $b['quality'], $matchB) ? (int)$matchB[1] : 0;
-                    return $qualityB - $qualityA; // Сортировка по убыванию качества
+                    return $qualityB - $qualityA; // Sort by descending quality
                 });
 
-                // Берем первую (самую качественную) ссылку
+                // Take the first (highest quality) link
                 $bestLink = $filteredLinks[0];
                 $videoUrl = $bestLink['link'];
             }
         }
 
-        // Если нет подходящих ссылок, возвращаем пустую строку
+        // If no suitable links, return empty string
         return $videoUrl;
     }
 
-    public function download() {
+    public function download()
+    {
         $videoUrl = $this->getUrl();
         if (!empty($videoUrl)) {
             $maxAttempts = 5;
@@ -98,7 +107,7 @@ class Instagram {
             while ($attempt < $maxAttempts) {
                 $video = @file_get_contents($videoUrl);
 
-                // Проверяем код ответа сервера
+                // Check server response code
                 $httpCode = 0;
                 if (isset($http_response_header)) {
                     foreach ($http_response_header as $hdr) {
@@ -109,7 +118,7 @@ class Instagram {
                     }
                 }
                 if ($video !== false && $httpCode > 0 && $httpCode < 400) {
-                    // Проверим, не пришла ли вместо видео ошибка в json/text
+                    // Check if an error in JSON/text came instead of video
                     if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
                         $this->log($video);
                         $decoded = json_decode($video, true);
@@ -126,7 +135,7 @@ class Instagram {
                     sleep($waitSeconds);
                     $waitSeconds += 5;
                 } else {
-                    // Для других ошибок не пробуем дальше, логируем и выходим из цикла
+                    // For other errors, don't try further, log and exit loop
                     $this->log("Download failed with HTTP code $httpCode after attempt #" . ($attempt + 1));
                     break;
                 }
@@ -137,7 +146,8 @@ class Instagram {
         return ['error' => 'Failed to download video. No links within specs available.'];
     }
 
-    public function downloadImages() {
+    public function downloadImages()
+    {
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
         $imageUrls = [];
         if (!empty($meta['images']) && is_array($meta['images'])) {
@@ -165,10 +175,11 @@ class Instagram {
     }
 
     /**
-     * Получить «видимые» размеры видео для Telegram/iOS.
-     * Учитывает rotate и sample_aspect_ratio (SAR).
+     * Get "visible" video dimensions for Telegram/iOS.
+     * Takes into account rotate and sample_aspect_ratio (SAR).
      */
-    public function getVideoDimensions(string $path): array {
+    public function getVideoDimensions(string $path): array
+    {
         if (!is_file($path)) {
             throw new RuntimeException("Input not found: $path");
         }
@@ -205,30 +216,36 @@ class Instagram {
             if ($rotate < 0) $rotate += 360;
         }
 
-        // SAR: 'a:b' -> float (по умолчанию 1.0)
+        // SAR: 'a:b' -> float (defaults to 1.0)
         $sarStr = $v['sample_aspect_ratio'] ?? '1:1';
         $sar = 1.0;
         if (strpos($sarStr, ':') !== false) {
             [$a, $b] = array_map('floatval', explode(':', $sarStr, 2));
-            if ($b > 0) $sar = $a / $b;
+            if ($b > 0) {
+                $sar = $a / $b;
+            }
         }
 
-        // Эффективная "видимая" ширина с учётом SAR
+        // Effective "visible" width taking SAR into account
         $dispW = $w * $sar;
         $dispH = $h;
 
-        // При повороте 90/270 меняем местами
+        // On 90/270 rotation, swap places
         if ($rotate === 90 || $rotate === 270) {
-            $tmp = $dispW; $dispW = $dispH; $dispH = $tmp;
+            $tmp = $dispW;
+            $dispW = $dispH;
+            $dispH = $tmp;
         }
 
-        // Округлим и приведём к чётным
-        $even = function (int $x): int { return $x - ($x % 2); };
-        $width  = $even((int)round($dispW));
+        // Round and set to even numbers
+        $even = function (int $x): int {
+            return $x - ($x % 2);
+        };
+        $width = $even((int)round($dispW));
         $height = $even((int)round($dispH));
 
-        // Минимум 2x2 на всякий
-        $width  = max(2, $width);
+        // Minimum 2x2 just in case
+        $width = max(2, $width);
         $height = max(2, $height);
 
         return [
@@ -240,7 +257,8 @@ class Instagram {
 
 
 
-    public function log($text) {
+    public function log($text)
+    {
         $filename = "logs/instaLog_" . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
         $log = date("Y-m-d H:i:s") . ';' . $text . "\n";

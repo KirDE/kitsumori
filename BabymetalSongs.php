@@ -5,7 +5,8 @@ namespace kirde\KobametalBot;
 use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
-class BabymetalSongs {
+class BabymetalSongs
+{
 
     // source: https://genius.com/artists/Babymetal/songs
     const SONGS = [
@@ -99,16 +100,19 @@ class BabymetalSongs {
 
     const SONGS_FOLDER = 'songs';
 
-    public static function songName() {
+    public static function songName()
+    {
         return self::SONGS[array_rand(self::SONGS)];
     }
 
-    public static function songFile() {
+    public static function songFile()
+    {
         $songs = self::songFiles();
         return $songs[array_rand($songs)];
     }
 
-    public static function songFiles() {
+    public static function songFiles()
+    {
         $mp3Files = [];
         $directoryIterator = new RecursiveDirectoryIterator(self::SONGS_FOLDER);
         $iterator = new RecursiveIteratorIterator($directoryIterator);

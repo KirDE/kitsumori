@@ -6,29 +6,32 @@ use DOMDocument;
 use DOMElement;
 use DOMNode;
 
-class StringsHelper {
+class StringsHelper
+{
 
 
     /**
      * @param mixed $string
      * @return bool
      */
-    public static function isJson($string): bool {
+    public static function isJson($string): bool
+    {
         if (!is_string($string)) {
-            return false; // На случай, если входные данные не строка
+            return false; // In case the input is not a string
         }
 
         json_decode($string);
         return (json_last_error() === JSON_ERROR_NONE);
     }
 
-    public static function splitTelegramHtmlMessage($html, $limit = 4096): array {
+    public static function splitTelegramHtmlMessage($html, $limit = 4096): array
+    {
         $parts = [];
         $openTags = [];
         $current = ''; // Move $current outside the walker function to avoid static persistence
 
         $dom = new \DOMDocument();
-        libxml_use_internal_errors(true); // подавляем ошибки парсера
+        libxml_use_internal_errors(true); // suppress parser errors
         $dom->loadHTML(mb_convert_encoding('<div>' . $html . '</div>', 'HTML-ENTITIES', 'UTF-8'));
         libxml_clear_errors();
 
@@ -87,22 +90,25 @@ class StringsHelper {
             $parts[] = $current;
         }
 
-        // Если parts пустой, значит тегов не было — вернём сам текст
+        // If parts is empty, it means there were no tags — return the text itself
         if (empty($parts)) {
             return [$html];
         }
         return $parts;
     }
 
-    public static function closeOpenTags(array $tags): string {
+    public static function closeOpenTags(array $tags): string
+    {
         return implode('', array_map(fn($tag) => "</$tag>", array_reverse($tags)));
     }
 
-    public static function reopenTags(array $tags): string {
+    public static function reopenTags(array $tags): string
+    {
         return implode('', array_map(fn($tag) => "<$tag>", $tags));
     }
 
-    public static function sanitizeTelegramHtml($html): string {
+    public static function sanitizeTelegramHtml($html): string
+    {
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
         $allowedTags = [

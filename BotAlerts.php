@@ -11,7 +11,8 @@ use Medoo\Medoo;
  * 
  * @package kirde\KobametalBot
  */
-class BotAlerts {
+class BotAlerts
+{
     /**
      * @var Medoo Database connection
      */
@@ -25,7 +26,7 @@ class BotAlerts {
     /**
      * @var string Bot name
      */
-    private $botname;
+    private $botName;
 
     /**
      * @var string Bot API token
@@ -42,20 +43,21 @@ class BotAlerts {
      */
     private $text = '';
     private $alert = 'alert';
+    private $config;
 
     /**
      * Constructor
      * Initialize the class, set up database connection
      */
-    public function __construct() {
-        include('config.php');
+    public function __construct()
+    {
+        $this->config = include __DIR__ . '/config.php';
 
-        global $Botname, $BotApiToken;
-        $this->botname = '@' . $Botname;
-        $this->botApiToken = $BotApiToken;
+        $this->botName = '@' . ($this->config['botName'] ?? '');
+        $this->botApiToken = $this->config['botApiToken'];
         $this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
 
-        $this->dbs = $this->l_db();
+        $this->dbs = $this->initDatabase();
     }
 
     /**
@@ -63,17 +65,17 @@ class BotAlerts {
      * 
      * @return medoo Database connection
      */
-    private function l_db() {
-        global $dbUser, $dbPass, $dbPort, $dbPrefix;
+    private function initDatabase()
+    {
         return new Medoo([
             'type' => 'mysql',
             'database' => 'ingress_missions',
             'host' => '127.0.0.1',
-            'username' => $dbUser,
-            'password' => $dbPass,
+            'username' => $this->config['dbUser'],
+            'password' => $this->config['dbPass'],
             'charset' => 'utf8',
-            'port' => $dbPort,
-            'prefix' => $dbPrefix,
+            'port' => $this->config['dbPort'],
+            'prefix' => $this->config['dbPrefix'],
             'option' => [
                 PDO::ATTR_CASE => PDO::CASE_NATURAL
             ]
@@ -83,7 +85,8 @@ class BotAlerts {
     /**
      * Process the alert based on the GET parameter
      */
-    public function processAlert() {
+    public function processAlert()
+    {
         if (isset($_GET['alert'])) {
             $nopreview = 1;
 
@@ -107,7 +110,8 @@ class BotAlerts {
     /**
      * Handle Hanabie alerts specifically
      */
-    private function handleHanabieAlert() {
+    private function handleHanabieAlert()
+    {
         $hanabie = new Hanabie();
         $newProducts = $hanabie->checkForNewProducts();
 
@@ -119,7 +123,8 @@ class BotAlerts {
     /**
      * Handle other types of alerts
      */
-    private function handleOtherAlert() {
+    private function handleOtherAlert()
+    {
         var_dump($_REQUEST);
         $this->text = $_REQUEST['text'];
         var_dump($this->text);
@@ -130,12 +135,13 @@ class BotAlerts {
      * 
      * @param int $nopreview Whether to disable link previews
      */
-    private function sendNotifications($nopreview) {
+    private function sendNotifications($nopreview)
+    {
         $alert_receiver = $this->dbs->select(
-            "bot_settings", 
-            "user_id", 
+            "bot_settings",
+            "user_id",
             ["AND" => [
-                "bot_name" => $this->botname, 
+                "bot_name" => $this->botName,
                 "setting" => $this->alert,
                 "value" => 1
             ]]
@@ -162,7 +168,8 @@ class BotAlerts {
      * @param string $text Message text
      * @param array $param Additional parameters
      */
-    public function send($text, $param = []) {
+    public function send($text, $param = [])
+    {
         if (!empty($param['chat_id'])) {
             $this->chatId = $param['chat_id'];
         }

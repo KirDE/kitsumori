@@ -6,21 +6,26 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
 
-class ImageModule extends Module {
+class ImageModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'image';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/image', '/i', '/ic', '/ig'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Generate an AI image.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         // Chat restriction check
         if ($this->bot->chatRestriction()) return;
 
@@ -33,7 +38,7 @@ class ImageModule extends Module {
         ], "*", [
             "AND" => [
                 "bot_messages.user_id" => $this->bot->userId,
-                "bot_messages.bot_name" => $this->bot->botname,
+                "bot_messages.bot_name" => $this->bot->botName,
                 "bot_messages.chat_id" => $this->bot->chatId,
                 "bot_messages.date[>=]" => date('Y-m-d H:i:s', strtotime('-6 hours')),
                 "bot_messages.message[~]" => "/i"

@@ -2,7 +2,8 @@
 
 namespace kirde\KobametalBot;
 
-class Hanabie {
+class Hanabie
+{
     const SONY_MUSIC_SHOP_URL = 'https://www.sonymusicshop.jp/m/sear/groupShw.php?cd=G001377';
     const DATA_FILE = 'dumps/hanabie_products.json';
     private $products = [];
@@ -12,7 +13,8 @@ class Hanabie {
     /**
      * Constructor
      */
-    public function __construct() {
+    public function __construct()
+    {
         $this->ensureDataDirectoryExists();
         $this->loadPreviousProducts();
     }
@@ -20,7 +22,8 @@ class Hanabie {
     /**
      * Ensure the data directory exists
      */
-    private function ensureDataDirectoryExists() {
+    private function ensureDataDirectoryExists()
+    {
         if (!file_exists(dirname(self::DATA_FILE))) {
             mkdir(dirname(self::DATA_FILE), 0777, true);
         }
@@ -29,7 +32,8 @@ class Hanabie {
     /**
      * Load previous products from the data file
      */
-    private function loadPreviousProducts() {
+    private function loadPreviousProducts()
+    {
         if (file_exists(self::DATA_FILE)) {
             $data = file_get_contents(self::DATA_FILE);
             $this->previousProducts = json_decode($data, true) ?: [];
@@ -41,7 +45,8 @@ class Hanabie {
      * 
      * @return array Array of products
      */
-    public function fetchProducts() {
+    public function fetchProducts()
+    {
         $html = $this->fetchWebpage(self::SONY_MUSIC_SHOP_URL);
         if (!$html) {
             $this->log('Failed to fetch webpage');
@@ -60,7 +65,8 @@ class Hanabie {
      * @param string $url URL to fetch
      * @return string|false Webpage content or false on failure
      */
-    private function fetchWebpage($url) {
+    private function fetchWebpage($url)
+    {
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -78,7 +84,8 @@ class Hanabie {
      * @param string $html HTML content
      * @return array Array of products
      */
-    private function extractProducts($html) {
+    private function extractProducts($html)
+    {
         $products = [];
 
         // Log a sample of the HTML for debugging
@@ -106,7 +113,8 @@ class Hanabie {
      * @param string $itemHtml Item HTML
      * @return array|null Product information or null if extraction failed
      */
-    private function extractProductInfo($itemHtml) {
+    private function extractProductInfo($itemHtml)
+    {
         $product = [];
 
         // Extract product ID
@@ -167,7 +175,8 @@ class Hanabie {
     /**
      * Save products to the data file
      */
-    private function saveProducts() {
+    private function saveProducts()
+    {
         file_put_contents(self::DATA_FILE, json_encode($this->products, JSON_PRETTY_PRINT));
     }
 
@@ -176,7 +185,8 @@ class Hanabie {
      * 
      * @return array Array of new products
      */
-    public function checkForNewProducts() {
+    public function checkForNewProducts()
+    {
         $this->fetchProducts();
         $this->newProducts = [];
 
@@ -194,7 +204,8 @@ class Hanabie {
      * 
      * @return array|string Array of notification messages or a single message if no products found
      */
-    public function getNotificationMessage() {
+    public function getNotificationMessage()
+    {
         if (empty($this->newProducts)) {
             return "No new HANABIE products found.";
         }
@@ -235,7 +246,8 @@ class Hanabie {
      * 
      * @param mixed $text Text to log
      */
-    public function log($text) {
+    public function log($text)
+    {
         $filename = "logs/hanabie_log_" . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
         $log = date("Y-m-d H:i:s") . "; " . $text . "\n";

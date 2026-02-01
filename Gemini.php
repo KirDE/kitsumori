@@ -8,11 +8,19 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 
 class Gemini
 {
-    // Provided by the user in the issue description
-    private static $apiKey = 'REMOVED_HISTORICAL_SECRET';
+    private static $apiKey = '';
     private static $apiBase = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-3-pro-preview') {
+    public function __construct()
+    {
+        $config = include __DIR__ . '/config.php';
+        if (isset($config['geminiApiKey'])) {
+            self::$apiKey = $config['geminiApiKey'];
+        }
+    }
+
+    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-3-pro-preview')
+    {
         // Use streaming endpoint per provided scheme
         $url = self::modelUrl($model, 'streamGenerateContent');
 
@@ -62,7 +70,8 @@ class Gemini
         return 'No response';
     }
 
-    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-3-pro-preview') {
+    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-3-pro-preview')
+    {
         $url = self::modelUrl($model, 'generateContent');
 
         $parts = [];
@@ -99,12 +108,14 @@ class Gemini
     }
 
     // Gemini API (public v1beta) does not support direct image edits akin to DALL·E edits
-    public static function imageEdit($prompt = '') {
+    public static function imageEdit($prompt = '')
+    {
         return ['error' => 'Gemini API does not support direct image editing in this endpoint'];
     }
 
     // Image generation using generateContent with x-goog-api-key header per Google's example
-    public static function imageCreate($prompt = '') {
+    public static function imageCreate($prompt = '')
+    {
         $model = 'gemini-3-pro-image-preview';
         // Per example, use full URL and send API key via header, not as query param
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
@@ -177,13 +188,15 @@ class Gemini
         return trim($text);
     }
 
-    private static function modelUrl($model, $method) {
+    private static function modelUrl($model, $method)
+    {
         // e.g., https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=API_KEY
         $model = trim($model);
         return self::$apiBase . '/' . rawurlencode($model) . ':' . $method . '?key=' . urlencode(self::$apiKey);
     }
 
-    private static function call($url, $data) {
+    private static function call($url, $data)
+    {
         $headers = [
             'Content-Type: application/json'
         ];
@@ -221,7 +234,8 @@ class Gemini
     }
 
     // Non-stream call that authenticates using x-goog-api-key header (no ?key in URL)
-    private static function callWithApiKeyHeader($url, $data) {
+    private static function callWithApiKeyHeader($url, $data)
+    {
         $headers = [
             'Content-Type: application/json',
             'x-goog-api-key: ' . self::$apiKey,
@@ -257,7 +271,8 @@ class Gemini
     }
 
     // Streaming call for image generation (SSE)
-    private static function callStream($url, $data) {
+    private static function callStream($url, $data)
+    {
         $headers = [
             'Content-Type: application/json',
             'Accept: text/event-stream'
@@ -285,7 +300,8 @@ class Gemini
         return $response;
     }
 
-    private static function extractText($response) {
+    private static function extractText($response)
+    {
         // Accepts either a single response object or an array of chunk objects
         // and concatenates all text parts in order.
 
@@ -325,8 +341,11 @@ class Gemini
     }
 
     // Extract image base64 out of JSON candidate structure
-    private static function extractImageBase64($json) {
-        if (empty($json)) return '';
+    private static function extractImageBase64($json)
+    {
+        if (empty($json)) {
+            return '';
+        }
 
         // Sometimes response is a wrapper with candidates
         $cands = [];
@@ -359,7 +378,8 @@ class Gemini
     }
 
     // Parse Server-Sent Events text and extract first image base64
-    private static function extractImageFromStream($sseText) {
+    private static function extractImageFromStream($sseText)
+    {
         if (!is_string($sseText) || $sseText === '') return '';
         $base64 = '';
         $lines = preg_split("/(\r?\n)/", $sseText);
@@ -387,7 +407,8 @@ class Gemini
     }
 
     // Parse Server-Sent Events text and concatenate textual outputs
-    private static function extractTextFromStream($sseText) {
+    private static function extractTextFromStream($sseText)
+    {
         if (!is_string($sseText) || $sseText === '') return '';
 
         // Some deployments of streamGenerateContent may return a single JSON array
@@ -423,7 +444,8 @@ class Gemini
         return $acc;
     }
 
-    private static function sanitizeForLog($data) {
+    private static function sanitizeForLog($data)
+    {
         // Deep copy and remove base64 inline data
         $copy = $data;
         if (isset($copy['contents']) && is_array($copy['contents'])) {
@@ -447,7 +469,8 @@ class Gemini
         return $copy;
     }
 
-    private static function log($array) {
+    private static function log($array)
+    {
         $filename = 'logs/geminiLog_' . date('Y-m') . '.txt';
         $text = is_array($array) ? print_r($array, true) : $array;
         $log = date('Y-m-d H:i:s') . ';' . $text . "\n";

@@ -4,21 +4,26 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 
-class ChatModule extends Module {
+class ChatModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'chat';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/chat', '/c'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Chat with ChatGPT.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         if (empty($params)) {
              // Fallback to question module logic if implemented, or just ignore?
              // Original code called function_question($param) if empty.

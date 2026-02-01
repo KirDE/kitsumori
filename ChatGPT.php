@@ -15,18 +15,21 @@ class ChatGPT
     private static string $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static string $imageURL = 'https://api.openai.com/v1/images';
 
-    public function __construct() {
+    public function __construct()
+    {
         $config = include __DIR__ . '/config.php';
         if (isset($config['chatGptApiKey'])) {
             self::setApiKey($config['chatGptApiKey']);
         }
     }
 
-    public static function setApiKey(string $apiKey) {
+    public static function setApiKey(string $apiKey)
+    {
         self::$apiKey = $apiKey;
     }
 
-	public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
+    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL)
+    {
         $data = [
             'model' => $model,
             "messages" => [
@@ -61,7 +64,8 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-	public static function uploadImage($image, $fixedPrompt = '', $model = self::CURRENT_MODEL) {
+    public static function uploadImage($image, $fixedPrompt = '', $model = self::CURRENT_MODEL)
+    {
 
 		$data = [
 			'model' => $model,
@@ -89,7 +93,8 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-    public static function imageEdit($prompt = '') {
+    public static function imageEdit($prompt = '')
+    {
 
         $prompt = empty($prompt) ? "A sunlit indoor lounge area with a pool containing a flamingo" : $prompt;
         $data = array(
@@ -108,7 +113,8 @@ class ChatGPT
         return static::call(self::$imageURL.'/edits', $data);
     }
 
-    public static function imageCreate($prompt = ''): array {
+    public static function imageCreate($prompt = ''): array
+    {
         $prompt = empty($prompt) ? "Babymetal in a real life" : $prompt;
         $data = array(
             "model" => self::CURRENT_IMAGE_MODEL,
@@ -133,7 +139,8 @@ class ChatGPT
         }
     }
 
-	private static function call( $url, $data) {
+    private static function call($url, $data)
+    {
 
 		$headers = array(
 			'Content-Type: application/json',
@@ -167,7 +174,8 @@ class ChatGPT
 		}
 	}
 
-	private static function log($array) {
+    private static function log($array)
+    {
 		$filename = "logs/gptLog_" . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
 		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";

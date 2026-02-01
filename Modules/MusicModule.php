@@ -6,21 +6,26 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\BabymetalSongs;
 use kirde\KobametalBot\Helpers\Music;
 
-class MusicModule extends Module {
+class MusicModule extends Module
+{
 
-    public function getName(): string {
+    public function getName(): string
+    {
         return 'music';
     }
 
-    public function getCommands(): array {
+    public function getCommands(): array
+    {
         return ['/music', '/m'];
     }
 
-    public function getDescription(): string {
+    public function getDescription(): string
+    {
         return 'Get a music file.';
     }
 
-    public function handle(IncomingMessage $message, array $params): void {
+    public function handle(IncomingMessage $message, array $params): void
+    {
         $songs = new BabymetalSongs();
         if (empty($params)) {
             $track = $songs->songFile();
