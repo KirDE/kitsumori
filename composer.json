@@ -11,7 +11,8 @@
     "ext-zlib": "*",
     "ext-libxml": "*",
     "ext-dom": "*",
-    "ext-gd": "*"
+    "ext-gd": "*",
+    "catfan/medoo": "dev-master"
   },
   "license": "GPL",
   "autoload": {

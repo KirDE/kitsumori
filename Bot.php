@@ -8,6 +8,7 @@ namespace kirde\KobametalBot;
 use CURLFile;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\ImageHelper;
+use Medoo\Medoo;
 use PDO;
 set_time_limit (600);
 
@@ -133,10 +134,10 @@ class Bot {
     // " L O C A L   D A T A B A S E "
     private function l_db() {
         global $dbUser, $dbPass, $dbPort, $dbPrefix;
-        return new medoo([
-            'database_type' => 'mysql',
-            'database_name' => 'ingress_missions',
-            'server' => 'localhost',
+        return new Medoo([
+            'type' => 'mysql',
+            'database' => 'ingress_missions',
+            'host' => 'localhost',
             'username' => $dbUser,
             'password' => $dbPass,
             'charset' => 'utf8mb4',

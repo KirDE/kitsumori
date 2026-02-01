@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot;
 
 use PDO;
+use Medoo\Medoo;
 
 /**
  * Class BotAlerts
@@ -12,7 +13,7 @@ use PDO;
  */
 class BotAlerts {
     /**
-     * @var medoo Database connection
+     * @var Medoo Database connection
      */
     private $dbs;
 
@@ -64,10 +65,10 @@ class BotAlerts {
      */
     private function l_db() {
         global $dbUser, $dbPass, $dbPort, $dbPrefix;
-        return new medoo([
-            'database_type' => 'mysql',
-            'database_name' => 'ingress_missions',
-            'server' => '127.0.0.1',
+        return new Medoo([
+            'type' => 'mysql',
+            'database' => 'ingress_missions',
+            'host' => '127.0.0.1',
             'username' => $dbUser,
             'password' => $dbPass,
             'charset' => 'utf8',
