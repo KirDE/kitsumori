@@ -104,6 +104,11 @@ class BabymetalSongs
         return self::SONGS[array_rand(self::SONGS)];
     }
 
+    public static function allSongNames(): array
+    {
+        return self::SONGS;
+    }
+
     public static function songFile()
     {
         $songs = self::songFiles();
