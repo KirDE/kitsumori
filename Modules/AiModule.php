@@ -1,0 +1,83 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\ChatGPT;
+use kirde\KobametalBot\Gemini;
+use kirde\KobametalBot\Perplex;
+
+class AiModule extends Module
+{
+    const CHATGPT = 'chatgpt';
+    const GEMINI = 'gemini';
+    const PERPLEX = 'perplex';
+    
+    // Default provider
+    const DEFAULT_AI = self::CHATGPT;
+
+    public function __construct(Bot $bot)
+    {
+        parent::__construct($bot);
+        // Initialize AI providers to load their static API keys
+        new ChatGPT();
+        new Gemini();
+        new Perplex();
+    }
+
+    public function getName(): string
+    {
+        return 'ai';
+    }
+
+    public function getCommands(): array
+    {
+        return [];
+    }
+
+    public function getDescription(): string
+    {
+        return 'Внутренний модуль ИИ-провайдеров.';
+    }
+
+    public function handle(IncomingMessage $message, array $params): void
+    {
+        // Not used for direct command handling
+    }
+
+    /**
+     * Determine provider class by key or default.
+     */
+    public function getProviderClass(?string $forcedProvider = null): string
+    {
+        $providerKey = $forcedProvider ?? self::DEFAULT_AI;
+        switch (strtolower((string)$providerKey)) {
+            case 'gemini':
+                return 'kirde\\KobametalBot\\Gemini';
+            case 'perplex':
+                return 'kirde\\KobametalBot\\Perplex';
+            case 'chatgpt':
+            default:
+                return 'kirde\\KobametalBot\\ChatGPT';
+        }
+    }
+
+    public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null)
+    {
+        $provider = $this->getProviderClass($forcedProvider);
+        return $provider::query($prompt, $fixedPrompt);
+    }
+
+    public function uploadImage($image, $fixedPrompt = '', ?string $forcedProvider = null)
+    {
+        $provider = $this->getProviderClass($forcedProvider);
+        return $provider::uploadImage($image, $fixedPrompt);
+    }
+
+    public function imageCreate($prompt = '', ?string $forcedProvider = null)
+    {
+        $provider = $this->getProviderClass($forcedProvider);
+        return $provider::imageCreate($prompt);
+    }
+}

@@ -15,7 +15,7 @@ class Spotify
     public function __construct($url = '')
     {
         $config = include __DIR__ . '/config.php';
-        $this->apiKey = $config['rapidApiKey'] ?? 'REMOVED_HISTORICAL_SECRET';
+        $this->apiKey = $config['rapidApiSpotifyKey'] ?? 'REMOVED_HISTORICAL_SECRET';
 
         if(stripos($url, 'link') !== false) {
             $this->url = 'https://open.spotify.com/track/' . $this->getSpotifyTrackId($url);
