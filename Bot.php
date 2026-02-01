@@ -31,7 +31,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin'); // Added new modules keys
+    public $functions = array('chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -46,6 +46,8 @@ class Bot
     {
         $this->config = include __DIR__ . '/config.php';
         new ChatGPT();
+        new Gemini();
+        new Perplex();
 
         $this->function = 'init';
         $this->botName = '@' . ($this->config['botName'] ?? '');
@@ -109,7 +111,17 @@ class Bot
         return true;
     }
 
-    private function registerModules()
+    public function getModules(): array
+    {
+        return $this->modules;
+    }
+
+    public function getDbPrefix(): string
+    {
+        return $this->config['dbPrefix'] ?? '';
+    }
+
+    public function registerModules()
     {
         $moduleFiles = glob(__DIR__ . '/Modules/*.php');
         foreach ($moduleFiles as $file) {
@@ -131,6 +143,8 @@ class Bot
         switch (strtolower((string)$providerKey)) {
             case 'gemini':
                 return __NAMESPACE__ . '\\Gemini';
+            case 'perplex':
+                return __NAMESPACE__ . '\\Perplex';
             case 'chatgpt':
             default:
                 return __NAMESPACE__ . '\\ChatGPT';
@@ -159,7 +173,7 @@ class Bot
     }
 
     // " L O C A L   D A T A B A S E "
-    protected function initDatabase()
+    public function initDatabase()
     {
         return new Medoo([
             'type' => 'mysql',

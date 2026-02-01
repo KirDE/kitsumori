@@ -47,7 +47,41 @@ class ChatActions
             Если сообщение нормальное - напиши 'false'";
             $reply = $this->bot->aiQuery($message, $fixed);
             if ($reply !== 'false') {
-                $this->bot->sendMessage(htmlspecialchars($phrases[array_rand($phrases)]) . "\n" . htmlspecialchars($phrases2[array_rand($phrases)]) . "\n<span class=\"tg-spoiler\">" . htmlspecialchars($reply) . "</span>", ['reply' => true, 'parse_mode' => 'html']);
+                $deductionMessage = "";
+                $costMilli = 2000; // 2.0 FoxCoins
+                
+                // Try to deduct tokens
+                $walletModule = null;
+                foreach ($this->bot->getModules() as $mod) {
+                    if ($mod->getName() === 'wallet') {
+                        $walletModule = $mod;
+                        break;
+                    }
+                }
+
+                if ($walletModule) {
+                    $orderId = (int)$this->bot->incomingMessage->data['message']['message_id'];
+                    $spend = $walletModule->spendForImage( // Using spendForImage as it's the generic spend method we have
+                        $this->bot->botName,
+                        $this->bot->chatId,
+                        $this->bot->userId,
+                        $orderId,
+                        $costMilli,
+                        ['reason' => 'CHAT_CHECK_VIOLATION', 'original_message' => $message]
+                    );
+                    
+                    if ($spend['spent']) {
+                        $deductionMessage = "\n\n💸 Списано: <b>" . ($costMilli / 1000) . "</b> FoxCoins за допущенную грубость.";
+                    }
+                }
+
+                $this->bot->sendMessage(
+                    htmlspecialchars($phrases[array_rand($phrases)]) . "\n" . 
+                    htmlspecialchars($phrases2[array_rand($phrases)]) . "\n" .
+                    "<span class=\"tg-spoiler\">" . htmlspecialchars($reply) . "</span>" . 
+                    $deductionMessage, 
+                    ['reply' => true, 'parse_mode' => 'html']
+                );
             }
         }
     }
@@ -148,7 +182,7 @@ class ChatActions
         ) {
             $usersCount = count(array_unique($comboUsers));
             $this->bot->sendMessage(
-                "😈 C-c-combo of {$comboCount} messages from {$usersCount} participants broken!",
+                "😈 Кккомбо из {$comboCount} сообщений от {$usersCount} участников прервано!",
                 ['reply' => true]
             );
         }

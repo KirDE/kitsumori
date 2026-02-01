@@ -1,0 +1,567 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\IncomingMessage;
+use PDO;
+
+class WalletModule extends Module
+{
+    const FOX_SCALE = 1000;
+
+    /**
+     * Configuration for token rewards.
+     * Values are in milli-tokens (1 token = 1000 milli-tokens).
+     */
+    protected array $rewardConfig = [
+        'text_milli_per_char'   => 10,     // 100 chars = 1 token
+        'photo_fixed_milli'     => 500,    // 0.5 tokens
+        'video_fixed_milli'     => 1000,   // 1.0 tokens
+        'voice_fixed_milli'     => 200,    // 0.2 tokens
+        'audio_fixed_milli'     => 500,    // 0.5 tokens
+        'sticker_fixed_milli'   => 50,     // 0.05 tokens
+        'animation_fixed_milli' => 500,    // 0.5 tokens
+        'document_fixed_milli'  => 500,    // 0.5 tokens
+        'emoji_fixed_milli'     => 20,     // 0.02 tokens
+        'max_reward_milli'      => 5000,   // Max 5 tokens per message
+    ];
+
+    public function getName(): string
+    {
+        return 'wallet';
+    }
+
+    public function getCommands(): array
+    {
+        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bd', '/balancedetail', '/topspend'];
+    }
+
+    public function getDescription(): string
+    {
+        return 'Manage and check your token balance.';
+    }
+
+    public function handle(IncomingMessage $message, array $params): void
+    {
+        $cmd = strtolower($message->data['message']['text'] ?? '');
+        if ($cmd !== '' && strpos($cmd, '/rebuild_wallets') === 0) {
+             if (in_array($this->bot->userId, $this->bot->adminIds)) {
+                 $this->rebuildWallets();
+             }
+             return;
+        }
+
+        if ($message->type === 'bot_command') {
+            $cmdText = strtolower($message->data['message']['text'] ?? '');
+            if (strpos($cmdText, '/topcoins') === 0) {
+                $this->showTopHolders($message);
+            } elseif (strpos($cmdText, '/topspend') === 0) {
+                $this->showTopSpenders($message);
+            } elseif (strpos($cmdText, '/bd') === 0 || strpos($cmdText, '/balancedetail') === 0) {
+                $this->showBalanceDetail($message);
+            } else {
+                $this->showBalance($message);
+            }
+            return;
+        }
+
+        // Passive handling for all other messages
+        $this->processMessageReward($message);
+    }
+
+    public function shouldHandle(IncomingMessage $message): bool
+    {
+        // Don't reward commands or callback queries
+        if ($message->type === 'bot_command' || $message->type === 'callback_query') {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Display current balance for the user in the current chat.
+     */
+    private function showBalance(IncomingMessage $message): void
+    {
+        $userId = $message->data['message']['from']['id'];
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        $wallet = $this->bot->db->get("bot_wallets", [
+            "balance_milli",
+            "reserved_milli"
+        ], [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "user_id" => $userId
+            ]
+        ]);
+
+        $balanceMilli = $wallet ? (int)$wallet['balance_milli'] : 0;
+        $reservedMilli = $wallet ? (int)$wallet['reserved_milli'] : 0;
+        
+        $balance = $balanceMilli / self::FOX_SCALE;
+        $available = ($balanceMilli - $reservedMilli) / self::FOX_SCALE;
+        
+        $text = "💰 <b>Кошелёк — Баланс</b>\n\n";
+        $text .= "У вас на счету: <code>" . number_format($balance, 2, '.', ' ') . "</code> <b>FoxCoins</b>\n";
+        if ($reservedMilli > 0) {
+            $text .= "В резерве: <code>" . number_format($reservedMilli / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
+            $text .= "Доступно: <code>" . number_format($available, 2, '.', ' ') . "</code>\n";
+        }
+        
+        $this->bot->sendMessage($text, ['reply' => true]);
+    }
+
+    /**
+     * Show top 10 token holders in the current chat.
+     */
+    private function showTopHolders(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Join with bot_users to get usernames
+        $topHolders = $this->bot->db->select("bot_wallets", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_wallets.user_id",
+            "bot_wallets.balance_milli",
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_wallets.bot_name" => $botName,
+                "bot_wallets.chat_id" => $chatId,
+                "bot_wallets.user_id[!]" => 777000 // Exclude system user
+            ],
+            "ORDER" => ["bot_wallets.balance_milli" => "DESC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($topHolders)) {
+            $this->bot->sendMessage("В этом чате пока никто не заработал FoxCoins.");
+            return;
+        }
+
+        $text = "🏆 <b>Лидеры FoxCoins в этом чате:</b>\n\n";
+        $index = 1;
+        foreach ($topHolders as $holder) {
+            $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
+            $name = !empty($holder['user_username']) ? "@" . $holder['user_username'] : $holder['user_first_name'];
+            $name = htmlspecialchars($name);
+            
+            $medal = "";
+            if ($index === 1) $medal = "🥇 ";
+            elseif ($index === 2) $medal = "🥈 ";
+            elseif ($index === 3) $medal = "🥉 ";
+            else $medal = "<b>" . $index . ".</b> ";
+
+            $text .= $medal . "<code>" . $name . "</code> — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text);
+    }
+
+    /**
+     * Show top 10 spenders in the current chat.
+     */
+    private function showTopSpenders(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Query ledger for negative amounts, sum them up
+        $topSpenders = $this->bot->db->select("bot_token_ledger", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_token_ledger.user_id",
+            "total_spent_milli" => \Medoo\Medoo::raw("SUM(ABS(<amount_milli>))"),
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_token_ledger.bot_name" => $botName,
+                "bot_token_ledger.chat_id" => $chatId,
+                "bot_token_ledger.amount_milli[<]" => 0,
+                "bot_token_ledger.user_id[!]" => 777000
+            ],
+            "GROUP" => ["bot_token_ledger.user_id"],
+            "ORDER" => ["total_spent_milli" => "DESC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($topSpenders)) {
+            $this->bot->sendMessage("В этом чате пока никто не тратил FoxCoins.");
+            return;
+        }
+
+        $text = "💸 <b>Топ транжир FoxCoins в этом чате:</b>\n\n";
+        $index = 1;
+        foreach ($topSpenders as $spender) {
+            $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
+            $name = !empty($spender['user_username']) ? "@" . $spender['user_username'] : $spender['user_first_name'];
+            $name = htmlspecialchars($name);
+            
+            $medal = "";
+            if ($index === 1) $medal = "💰 ";
+            elseif ($index === 2) $medal = "💵 ";
+            elseif ($index === 3) $medal = "🪙 ";
+            else $medal = "<b>" . $index . ".</b> ";
+
+            $text .= $medal . "<code>" . $name . "</code> потратил — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text);
+    }
+
+    /**
+     * Show detailed breakdown of earnings/spendings for the current user.
+     */
+    private function showBalanceDetail(IncomingMessage $message): void
+    {
+        $userId = $message->data['message']['from']['id'];
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Fetch all activities for this user in this chat from the ledger
+        $activities = $this->bot->db->select("bot_token_ledger", [
+            "amount_milli",
+            "reason",
+            "meta"
+        ], [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "user_id" => $userId
+            ]
+        ]);
+
+        if (empty($activities)) {
+            $this->bot->sendMessage("У вас пока не было транзакций в этом чате.", ['reply' => true]);
+            return;
+        }
+
+        $earnings = [];
+        $spendings = [];
+        $totalEarned = 0;
+        $totalSpent = 0;
+
+        foreach ($activities as $act) {
+            $amount = (int)$act['amount_milli'];
+            $meta = json_decode($act['meta'] ?? '{}', true);
+            $type = $meta['type'] ?? $act['reason'];
+            
+            // Normalize names for display
+            $displayType = $this->getDisplayType($type, $act['reason']);
+
+            if ($amount > 0) {
+                $earnings[$displayType] = ($earnings[$displayType] ?? 0) + $amount;
+                $totalEarned += $amount;
+            } else {
+                $spendings[$displayType] = ($spendings[$displayType] ?? 0) + abs($amount);
+                $totalSpent += abs($amount);
+            }
+        }
+
+        $text = "📊 <b>Детализация FoxCoins</b>\n\n";
+
+        if (!empty($earnings)) {
+            $text .= "📈 <b>Заработано:</b>\n";
+            foreach ($earnings as $label => $sum) {
+                $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
+            }
+            $text .= "<b>Всего получено:</b> <code>" . number_format($totalEarned / self::FOX_SCALE, 2, '.', ' ') . "</code>\n\n";
+        }
+
+        if (!empty($spendings)) {
+            $text .= "📉 <b>Потрачено:</b>\n";
+            foreach ($spendings as $label => $sum) {
+                $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
+            }
+            $text .= "<b>Всего списано:</b> <code>" . number_format($totalSpent / self::FOX_SCALE, 2, '.', ' ') . "</code>\n\n";
+        }
+
+        $balance = ($totalEarned - $totalSpent) / self::FOX_SCALE;
+        $text .= "💰 <b>Чистый баланс:</b> <code>" . number_format($balance, 2, '.', ' ') . "</code>";
+
+        $this->bot->sendMessage($text, ['reply' => true]);
+    }
+
+    private function getDisplayType(string $type, string $reason): string
+    {
+        $map = [
+            'text' => 'Сообщения',
+            'photo' => 'Фотографии',
+            'video' => 'Видео',
+            'animation' => 'GIF / Анимации',
+            'voice' => 'Голосовые',
+            'audio' => 'Аудио',
+            'sticker' => 'Стикеры',
+            'document' => 'Документы',
+            'emoji' => 'Эмодзи',
+            'IMAGE_GEN' => 'Генерация картинок',
+            'CHAT_CHECK_VIOLATION' => 'Штраф за грубость'
+        ];
+
+        return $map[$type] ?? ($map[$reason] ?? $type);
+    }
+
+    /**
+     * Logic to calculate tokens and call awardForMessage
+     */
+    private function processMessageReward(IncomingMessage $message): void
+    {
+        $userId = $message->data['message']['from']['id'] ?? null;
+        $chatId = $message->data['message']['chat']['id'] ?? null;
+        $messageId = $message->data['message']['message_id'] ?? null;
+        
+        if (!$userId || !$chatId || !$messageId) return;
+
+        $amountMilli = 0;
+        $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
+        $type = $message->type;
+        $meta = ['type' => $type, 'len' => mb_strlen($text)];
+
+        switch ($type) {
+            case 'text':
+                $amountMilli = mb_strlen($text) * $this->rewardConfig['text_milli_per_char'];
+                break;
+            case 'emoji':
+                $amountMilli = !empty($text) ? mb_strlen($text) * $this->rewardConfig['text_milli_per_char'] : $this->rewardConfig['emoji_fixed_milli'];
+                break;
+            case 'photo':
+                $amountMilli = $this->rewardConfig['photo_fixed_milli'] + (mb_strlen($text) * $this->rewardConfig['text_milli_per_char']);
+                break;
+            case 'video':
+            case 'animation':
+            case 'document':
+                $amountMilli = $this->rewardConfig[$type . '_fixed_milli'] + (mb_strlen($text) * $this->rewardConfig['text_milli_per_char']);
+                break;
+            case 'voice':
+                $amountMilli = $this->rewardConfig['voice_fixed_milli'];
+                break;
+            case 'audio':
+                $amountMilli = $this->rewardConfig['audio_fixed_milli'];
+                break;
+            case 'sticker':
+                $amountMilli = $this->rewardConfig['sticker_fixed_milli'];
+                break;
+        }
+
+        // Apply global limit
+        $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
+
+        if ($amountMilli > 0) {
+            $this->awardForMessage($this->bot->botName, $chatId, $messageId, $userId, (int)$amountMilli, $meta);
+        }
+    }
+
+    /**
+     * 1) awardForMessage
+     * Implementation following instructions precisely.
+     */
+    public function awardForMessage(string $botName, int $chatId, int $messageId, int $userId, int $rewardMilli, array $meta = []): array
+    {
+        // idem_str = bot_name + ":msg:" + chat_id + ":" + message_id + ":" + user_id
+        $idemStr = $botName . ":msg:" . $chatId . ":" . $messageId . ":" . $userId;
+        $idemKey = hash('sha256', $idemStr, true);
+
+        $result = ['awarded' => false, 'balance' => 0];
+
+        try {
+            $this->bot->db->action(function($db) use ($botName, $chatId, $messageId, $userId, $rewardMilli, $idemKey, $meta, &$result) {
+                // Check if already processed (Idempotency)
+                if ($db->has("bot_token_ledger", ["idem_key" => $idemKey])) {
+                    $result['awarded'] = false;
+                    return;
+                }
+
+                // Get internal message ID if exists
+                $internalMsg = $db->get("bot_messages", "id", [
+                    "AND" => [
+                        "bot_name" => $botName,
+                        "chat_id" => $chatId,
+                        "message_id" => $messageId
+                    ]
+                ]);
+
+                // Insert into ledger
+                $db->insert("bot_token_ledger", [
+                    "bot_name" => $botName,
+                    "chat_id" => $chatId,
+                    "user_id" => $userId,
+                    "amount_milli" => $rewardMilli,
+                    "reason" => 'CHAT_REWARD',
+                    "ref_type" => 'MESSAGE',
+                    "ref_id" => $internalMsg ?: null,
+                    "idem_key" => $idemKey,
+                    "meta" => json_encode($meta)
+                ]);
+
+                // Upsert wallet
+                $walletExists = $db->has("bot_wallets", [
+                    "AND" => [
+                        "bot_name" => $botName,
+                        "chat_id" => $chatId,
+                        "user_id" => $userId
+                    ]
+                ]);
+
+                if (!$walletExists) {
+                    $db->insert("bot_wallets", [
+                        "bot_name" => $botName,
+                        "chat_id" => $chatId,
+                        "user_id" => $userId,
+                        "balance_milli" => $rewardMilli,
+                        "reserved_milli" => 0
+                    ]);
+                    $result['balance'] = $rewardMilli;
+                } else {
+                    $db->update("bot_wallets", [
+                        "balance_milli[+]" => $rewardMilli
+                    ], [
+                        "AND" => [
+                            "bot_name" => $botName,
+                            "chat_id" => $chatId,
+                            "user_id" => $userId
+                        ]
+                    ]);
+                    // Re-fetch balance for the result
+                    $result['balance'] = (int)$db->get("bot_wallets", "balance_milli", [
+                        "AND" => [
+                            "bot_name" => $botName,
+                            "chat_id" => $chatId,
+                            "user_id" => $userId
+                        ]
+                    ]);
+                }
+
+                $result['awarded'] = true;
+            });
+        } catch (\Exception $e) {
+            // Log error or handle
+            $this->bot->log("awardForMessage Error: " . $e->getMessage());
+        }
+
+        return $result;
+    }
+
+    /**
+     * 2) spendForImage / spendTokens
+     * Lock wallet row FOR UPDATE, Verify funds, Insert Ledger, Update Wallet.
+     */
+    public function spendForImage(string $botName, int $chatId, int $userId, $orderId, int $costMilli, array $meta = []): array
+    {
+        $idemStr = $botName . ":order:" . $chatId . ":" . $orderId . ":" . $userId;
+        $idemKey = hash('sha256', $idemStr, true);
+
+        $result = ['spent' => false, 'error' => null];
+
+        try {
+            $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $orderId, $costMilli, $idemKey, $meta, &$result) {
+                // Idempotency check
+                if ($db->has("bot_token_ledger", ["idem_key" => $idemKey])) {
+                    $result['spent'] = true; // Already processed
+                    return;
+                }
+
+                // Lock wallet row FOR UPDATE
+                // Medoo doesn't have native FOR UPDATE in get(), using raw query or forcing it.
+                $pdo = $db->pdo;
+                $stmt = $pdo->prepare("SELECT balance_milli, reserved_milli FROM " . $this->bot->getDbPrefix() . "bot_wallets WHERE bot_name = ? AND chat_id = ? AND user_id = ? FOR UPDATE");
+                $stmt->execute([$botName, $chatId, $userId]);
+                $wallet = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                if (!$wallet) {
+                    $result['spent'] = false;
+                    $result['error'] = 'NO_WALLET';
+                    return false; // Rollback
+                }
+
+                $balance = (int)$wallet['balance_milli'];
+                $reserved = (int)$wallet['reserved_milli'];
+
+                if (($balance - $reserved) < $costMilli) {
+                    $result['spent'] = false;
+                    $result['error'] = 'INSUFFICIENT_FUNDS';
+                    return false; // Rollback
+                }
+
+                // Insert negative into ledger
+                $db->insert("bot_token_ledger", [
+                    "bot_name" => $botName,
+                    "chat_id" => $chatId,
+                    "user_id" => $userId,
+                    "amount_milli" => -$costMilli,
+                    "reason" => 'IMAGE_GEN',
+                    "ref_type" => 'ORDER',
+                    "ref_id" => $orderId,
+                    "idem_key" => $idemKey,
+                    "meta" => json_encode($meta)
+                ]);
+
+                // Update wallet
+                $db->update("bot_wallets", [
+                    "balance_milli[-]" => $costMilli
+                ], [
+                    "AND" => [
+                        "bot_name" => $botName,
+                        "chat_id" => $chatId,
+                        "user_id" => $userId
+                    ]
+                ]);
+
+                $result['spent'] = true;
+            });
+        } catch (\Exception $e) {
+            $this->bot->log("spendForImage Error: " . $e->getMessage());
+            $result['error'] = 'DB_ERROR';
+        }
+
+        return $result;
+    }
+
+    /**
+     * Integrity check: rebuild wallets from ledger
+     */
+    public function rebuildWallets(): void
+    {
+        $this->bot->db->action(function($db) {
+            // Clear existing wallets to be safe, or just update? 
+            // Rebuild is simpler if we truncate or clear first.
+            $db->delete("bot_wallets", ["bot_name" => $this->bot->botName]);
+
+            // Sum by user/chat
+            $summaries = $db->select("bot_token_ledger", [
+                "chat_id",
+                "user_id",
+                "total" => \Medoo\Medoo::raw("SUM(amount_milli)")
+            ], [
+                "bot_name" => $this->bot->botName,
+                "GROUP" => ["chat_id", "user_id"]
+            ]);
+
+            foreach ($summaries as $row) {
+                $db->insert("bot_wallets", [
+                    "bot_name" => $this->bot->botName,
+                    "chat_id" => $row['chat_id'],
+                    "user_id" => $row['user_id'],
+                    "balance_milli" => $row['total'],
+                    "reserved_milli" => 0
+                ]);
+            }
+        });
+
+        $this->bot->sendMessage("✅ Wallets rebuilt successfully from ledger.", ['reply' => true]);
+    }
+}

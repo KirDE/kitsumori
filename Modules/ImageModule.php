@@ -29,26 +29,46 @@ class ImageModule extends Module
         // Chat restriction check
         if ($this->bot->chatRestriction()) return;
 
-        // Rate limiting logic
-        $messages = $this->bot->db->select("bot_messages", [
-            "[>]bot_users" => [
-                "user_id" => "user_id",
-                "bot_name" => "bot_name"
-            ]
-        ], "*", [
-            "AND" => [
-                "bot_messages.user_id" => $this->bot->userId,
-                "bot_messages.bot_name" => $this->bot->botName,
-                "bot_messages.chat_id" => $this->bot->chatId,
-                "bot_messages.date[>=]" => date('Y-m-d H:i:s', strtotime('-6 hours')),
-                "bot_messages.message[~]" => "/i"
-            ],
-            "ORDER" => ["bot_messages.message_id" => "ASC"]
-        ]);
+        // --- TOKEN COST CHECK ---
+        $costMilli = 10000; // 10.0 tokens per image
+        $walletModule = null;
+        foreach ($this->bot->getModules() as $mod) {
+            if ($mod->getName() === 'wallet') {
+                $walletModule = $mod;
+                break;
+            }
+        }
 
-        if ($messages && count($messages) > Bot::IMAGE_LIMIT) {
-            $this->bot->sendMessage('6 hours limit reached (' . count($messages) . ' / ' . Bot::IMAGE_LIMIT . '), come back in 6 hrs', ['reply' => true]);
-            return;
+        if ($walletModule) {
+            // We use the message_id for idempotency.
+            $orderId = (int)$message->data['message']['message_id'];
+            
+            $spend = $walletModule->spendForImage(
+                $this->bot->botName, 
+                $this->bot->chatId, 
+                $this->bot->userId, 
+                $orderId, 
+                $costMilli, 
+                ['prompt' => implode(' ', $params)]
+            );
+
+            if (!$spend['spent']) {
+                $error = 'Недостаточно FoxCoins.';
+                if ($spend['error'] === 'INSUFFICIENT_FUNDS') {
+                    $currentBalance = (int)$this->bot->db->get("bot_wallets", "balance_milli", [
+                        "AND" => [
+                            "bot_name" => $this->bot->botName,
+                            "chat_id" => $this->bot->chatId,
+                            "user_id" => $this->bot->userId
+                        ]
+                    ]) / 1000;
+                    $error = "Недостаточно FoxCoins. Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalance, 2, '.', ' ') . "</b>";
+                } elseif ($spend['error'] === 'NO_WALLET') {
+                    $error = "У вас ещё нет кошелька. Напишите что-нибудь в чат, чтобы заработать первые FoxCoins!";
+                }
+                $this->bot->sendMessage($error, ['reply' => true]);
+                return;
+            }
         }
 
         $command = $message->data['message']['text'] ?? '';

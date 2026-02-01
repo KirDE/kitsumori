@@ -34,6 +34,11 @@ class BotAlerts
     private $botApiToken;
 
     /**
+     * @var Bot Main bot instance
+     */
+    private Bot $bot;
+
+    /**
      * @var string|int Chat ID for sending messages
      */
     private $chatId;
@@ -45,42 +50,14 @@ class BotAlerts
     private $alert = 'alert';
     private $config;
 
-    /**
-     * Constructor
-     * Initialize the class, set up database connection
-     */
     public function __construct()
     {
-        $this->config = include __DIR__ . '/config.php';
-
-        $this->botName = '@' . ($this->config['botName'] ?? '');
-        $this->botApiToken = $this->config['botApiToken'];
-        $this->urlBase = 'https://api.telegram.org/bot' . $this->botApiToken;
-
-        $this->dbs = $this->initDatabase();
+        $this->bot = new Bot(null, null, '{}');
+        $this->bot->db = $this->bot->initDatabase();
+        $this->dbs = $this->bot->db;
     }
 
-    /**
-     * Create database connection
-     * 
-     * @return medoo Database connection
-     */
-    private function initDatabase()
-    {
-        return new Medoo([
-            'type' => 'mysql',
-            'database' => 'ingress_missions',
-            'host' => '127.0.0.1',
-            'username' => $this->config['dbUser'],
-            'password' => $this->config['dbPass'],
-            'charset' => 'utf8',
-            'port' => $this->config['dbPort'],
-            'prefix' => $this->config['dbPrefix'],
-            'option' => [
-                PDO::ATTR_CASE => PDO::CASE_NATURAL
-            ]
-        ]);
-    }
+
 
     /**
      * Process the alert based on the GET parameter
@@ -148,15 +125,11 @@ class BotAlerts
         );
 
         foreach ($alert_receiver as $receiver) {
-
             $text = array_filter(is_array($this->text) ? $this->text : [$this->text]);
-            var_dump($text);
             foreach ($text as $textItem) {
                 if (!empty($textItem)) {
-
-                    var_dump($textItem);
                     $this->send(trim($textItem), ['nopreview' => $nopreview, "chat_id" => $receiver]);
-                    usleep(200000);
+                    usleep(100000); // 100ms delay between messages
                 }
             }
         }
@@ -170,31 +143,16 @@ class BotAlerts
      */
     public function send($text, $param = [])
     {
-        if (!empty($param['chat_id'])) {
-            $this->chatId = $param['chat_id'];
-        }
+        $sendParams = [
+            'chatId' => $param['chat_id'] ?? null,
+            'nopreview' => $param['nopreview'] ?? false,
+        ];
 
-        $url = $this->urlBase . '/sendmessage?&parse_mode=html&chat_id=' . $this->chatId . '&text=' . urlencode($text);
-
-        if (!empty($param['nopreview'])) {
-            $url .= "&disable_web_page_preview=1";
-        }
-
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        $contents = curl_exec($ch);
-
-        if (curl_errno($ch)) {
-            $contents = '';
-        } else {
-            curl_close($ch);
-        }
+        $this->bot->sendMessage($text, $sendParams);
 
         // Log the message
         $logFile = "logs/alerts_log_" . date("Y-m") . ".txt";
-        $logMessage = date("Y-m-d H:i:s") . "; Alert: " . ($_GET['alert'] ?? 'unknown') . "; " . $text . "\n";
+        $logMessage = date("Y-m-d H:i:s") . "; Alert: " . ($_GET['alert'] ?? 'unknown') . "; Chat: " . ($param['chat_id'] ?? 'N/A') . "; " . $text . "\n";
         file_put_contents($logFile, $logMessage, FILE_APPEND);
     }
 }
