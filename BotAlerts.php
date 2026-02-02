@@ -2,7 +2,6 @@
 
 namespace kirde\KobametalBot;
 
-use PDO;
 use Medoo\Medoo;
 
 /**
@@ -19,36 +18,15 @@ class BotAlerts
     private $dbs;
 
     /**
-     * @var string Telegram API URL
-     */
-    private $urlBase;
-
-    /**
-     * @var string Bot name
-     */
-    private $botName;
-
-    /**
-     * @var string Bot API token
-     */
-    private $botApiToken;
-
-    /**
      * @var Bot Main bot instance
      */
     private Bot $bot;
-
-    /**
-     * @var string|int Chat ID for sending messages
-     */
-    private $chatId;
 
     /**
      * @var string|array Message text
      */
     private $text = '';
     private $alert = 'alert';
-    private $config;
 
     public function __construct()
     {
@@ -57,8 +35,6 @@ class BotAlerts
         $this->dbs = $this->bot->db;
     }
 
-
-
     /**
      * Process the alert based on the GET parameter
      */
@@ -66,16 +42,17 @@ class BotAlerts
     {
         if (isset($_GET['alert'])) {
             $nopreview = 1;
-
             if ($_GET['alert'] == 'hanabie') {
                 $this->alert = 'hanabie';
                 $this->handleHanabieAlert();
                 $nopreview = 0;
-            }
-            if ($_GET['alert'] == 'hanabietest') {
+            } elseif ($_GET['alert'] == 'hanabietest') {
                 $this->alert = 'hanabietest';
                 $this->handleHanabieAlert();
                 $nopreview = 0;
+            } elseif ($_GET['alert'] == 'stats') {
+                $this->alert = 'stats';
+                $this->handleStatsAlert();
             } else {
                 $this->handleOtherAlert();
             }
@@ -95,6 +72,15 @@ class BotAlerts
         if (!empty($newProducts)) {
             $this->text = $hanabie->getNotificationMessage();
         }
+    }
+
+    /**
+     * Handle stats alerts specifically
+     */
+    private function handleStatsAlert()
+    {
+        $stats = new Stats($this->dbs, $this->bot->botName);
+        $this->text = $stats->generateTopMessage(24, -1009000000004);
     }
 
     /**
@@ -118,7 +104,7 @@ class BotAlerts
             "bot_settings",
             "user_id",
             ["AND" => [
-                "bot_name" => $this->botName,
+                "bot_name" => $this->bot->botName,
                 "setting" => $this->alert,
                 "value" => 1
             ]]

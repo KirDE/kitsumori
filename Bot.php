@@ -748,7 +748,7 @@ class Bot
         if ($userId && $userId != $this->userId) {
              // Load settings for that user
              $s = $this->getSettings($userId);
-             if (isset($s[$Function]) && $s[$Function] == 1) {
+             if (isset($s[$function]) && $s[$function] == 1) {
                  return true;
              }
              return false;

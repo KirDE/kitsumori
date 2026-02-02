@@ -63,6 +63,9 @@ class WalletModule extends Module
         }
 
         if ($message->type === 'bot_command') {
+            if ($this->bot->chatRestriction(false)) {
+                return;
+            }
             $cmdText = strtolower($message->data['message']['text'] ?? '');
             if (strpos($cmdText, '/topcoins') === 0) {
                 $this->showTopHolders($message);
