@@ -24,8 +24,29 @@ class QuestionModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        // Check for reply-to message if params are empty
+        $reply = $message->data['message']['reply_to_message'] ?? null;
+        $replyToMessageId = null;
+        
         if (empty($params)) {
-            $params = explode(' ', 'поворчи, как это сделал бы коба');
+            if ($reply) {
+                // Use the replied message text as the question
+                $source = '';
+                if (!empty($reply['text'])) {
+                    $source = $reply['text'];
+                } elseif (!empty($reply['caption'])) {
+                    $source = $reply['caption'];
+                }
+                
+                if (!empty($source)) {
+                    $params = [$source];
+                    $replyToMessageId = $reply['message_id'];
+                } else {
+                    $params = explode(' ', 'поворчи, как это сделал бы коба');
+                }
+            } else {
+                $params = explode(' ', 'поворчи, как это сделал бы коба');
+            }
         }
 
         $fixed = 'Ты одна из участниц группы BABYMETAL или MOMO-Metal или Коба-метал. 
@@ -38,6 +59,19 @@ class QuestionModule extends Module
         Подписывай сообщение именем того, кто отвечал.';
         
         $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
-        $this->bot->sendMessage($response, ['reply' => true]);
+        
+        // Reply to the original message if we're responding to a reply
+        if ($replyToMessageId) {
+            $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId]);
+            
+            // Delete the command message (/q ...)
+            try {
+                $this->bot->deleteMessage($this->bot->chatId, $this->bot->messageId);
+            } catch (\Throwable $e) {
+                $this->bot->log('Delete message failed: ' . $e->getMessage());
+            }
+        } else {
+            $this->bot->sendMessage($response, ['reply' => true]);
+        }
     }
 }
