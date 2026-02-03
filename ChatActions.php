@@ -141,7 +141,8 @@ class ChatActions
         ], [
             "AND" => [
                 "bot_name" => $this->bot->botName,
-                "chat_id" => $this->bot->chatId
+                "chat_id" => $this->bot->chatId,
+                "type[!]" => "bot_command" //bot commands are excluded
             ],
             "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => 300
