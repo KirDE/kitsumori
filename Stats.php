@@ -47,15 +47,32 @@ class Stats
         $messages = $this->db->select("bot_messages", [
             "user_id",
             "type",
-            "message_id"
+            "message_id",
+            "message"
         ], $where);
 
         // Group by type and user
         $stats = [];
+        $urlPattern = '/\bhttps?:\/\/[^\s]+/i';
+
         foreach ($messages as $message) {
             $type = $message['type'];
             $userId = $message['user_id'];
+            $content = $message['message'] ?? '';
             
+            // Check for URLs in text/commands
+            if ($type === 'text' || $type === 'bot_command') {
+                if (preg_match($urlPattern, $content)) {
+                    if (!isset($stats['url'])) {
+                        $stats['url'] = [];
+                    }
+                    if (!isset($stats['url'][$userId])) {
+                        $stats['url'][$userId] = 0;
+                    }
+                    $stats['url'][$userId]++;
+                }
+            }
+
             if (!isset($stats[$type])) {
                 $stats[$type] = [];
             }
@@ -131,7 +148,8 @@ class Stats
             'dice' => '🎲',
             'location' => '📍',
             'contact' => '👤',
-            'video_note' => '🎥'
+            'video_note' => '🎥',
+            'url' => '🔗'
         ];
 
         // Type name mapping (Russian)
@@ -150,7 +168,8 @@ class Stats
             'dice' => 'Кубики',
             'location' => 'Геолокации',
             'contact' => 'Контакты',
-            'video_note' => 'Видеосообщения'
+            'video_note' => 'Видеосообщения',
+            'url' => 'Ссылки'
         ];
 
         // Sort types by total message count (descending)
