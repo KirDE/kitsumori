@@ -160,7 +160,7 @@ class TreatModule extends Module
             }
             $displayName = htmlspecialchars($displayName);
 
-            $beneficiaries[] = "<code>" . $displayName . "</code> (" . number_format($userSweetnessLevel, 2) . ")";
+            $beneficiaries[] = $displayName . " (" . number_format($userSweetnessLevel, 2) . ")";
         }
         
         // Update sweet users list
