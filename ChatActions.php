@@ -130,9 +130,10 @@ class ChatActions
 
     public function comboCheck()
     {
-        if ($this->bot->chatRestriction(false)) {
-            return;
-        }
+        // Restriction removed to allow combo checks in all chats, consistent with other passive modules
+        // if ($this->bot->chatRestriction(false)) {
+        //     return;
+        // }
         // Get up to 300 recent messages
         $messages = $this->bot->db->select("bot_messages", [
             "message_id",

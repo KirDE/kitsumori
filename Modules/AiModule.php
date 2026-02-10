@@ -63,9 +63,12 @@ class AiModule extends Module
         }
     }
 
-    public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null)
+    public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
         $provider = $this->getProviderClass($forcedProvider);
+        if ($model) {
+            return $provider::query($prompt, $fixedPrompt, $model);
+        }
         return $provider::query($prompt, $fixedPrompt);
     }
 

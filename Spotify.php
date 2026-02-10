@@ -58,7 +58,22 @@ class Spotify
     {
         $trackUrl = $this->getUrl();
         if(!empty($trackUrl)) {
-            $track = file_get_contents($trackUrl);
+            $track = @file_get_contents($trackUrl);
+            if ($track === false) {
+                $message = 'Unknown error';
+                if (isset($http_response_header) && isset($http_response_header[0])) {
+                    $message = $http_response_header[0];
+                } else {
+                    $error = error_get_last();
+                    $msg = $error['message'] ?? '';
+                    if (preg_match('/HTTP\/\d\.\d \d{3} .*/', $msg, $matches)) {
+                        $message = $matches[0];
+                    } else {
+                        $message = 'Connection failed'; 
+                    }
+                }
+                throw new \Exception($message);
+            }
             $localPath = 'images/' . $this->meta['data']['artist'].' - '.$this->meta['data']['title']. '.mp3';
             file_put_contents($localPath, $track);
             $this->meta['data']['duration'] = self::getMp3Duration($localPath);

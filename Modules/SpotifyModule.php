@@ -47,14 +47,18 @@ class SpotifyModule extends Module
             if($meta['success'] != 1) {
                 $this->bot->sendMessage($meta['message'], ['reply' => true]);
             } else {
-                $track = $spotify->download();
-                if ($track) {
-                    $this->bot->sendAudio($track, [
-                        'reply' => true,
-                        'title' => $meta['data']['title'],
-                        'performer' => $meta['data']['artists'],
-                        'duration' => $meta['data']['duration'],
-                    ]);
+                try {
+                    $track = $spotify->download();
+                    if ($track) {
+                        $this->bot->sendAudio($track, [
+                            'reply' => true,
+                            'title' => $meta['data']['title'],
+                            'performer' => $meta['data']['artists'],
+                            'duration' => $meta['data']['duration'],
+                        ]);
+                    }
+                } catch (\Exception $e) {
+                    $this->bot->sendMessage('Download Error: ' . $e->getMessage(), ['reply' => true]);
                 }
             }
         }

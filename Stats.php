@@ -98,6 +98,11 @@ class Stats
     {
         $stats = $this->countMessagesByTypeAndUser($hours, $chatId);
         
+        $treats = $this->countTreats($hours, $chatId);
+        if (!empty($treats)) {
+            $stats['treat'] = $treats;
+        }
+        
         if (empty($stats)) {
             return "📊 <b>Статистика за последние {$hours} ч.</b>\n\nНет сообщений за указанный период.";
         }
@@ -149,7 +154,8 @@ class Stats
             'location' => '📍',
             'contact' => '👤',
             'video_note' => '🎥',
-            'url' => '🔗'
+            'url' => '🔗',
+            'treat' => '🍬'
         ];
 
         // Type name mapping (Russian)
@@ -169,7 +175,8 @@ class Stats
             'location' => 'Геолокации',
             'contact' => 'Контакты',
             'video_note' => 'Видеосообщения',
-            'url' => 'Ссылки'
+            'url' => 'Ссылки',
+            'treat' => 'Угощения'
         ];
 
         // Sort types by total message count (descending)
@@ -201,6 +208,41 @@ class Stats
         }
 
         return $message;
+    }
+
+    /**
+     * Count treats by user for the given period
+     */
+    private function countTreats(int $hours, ?int $chatId): array
+    {
+        $timeThreshold = time() - ($hours * 3600);
+        $where = [
+            "AND" => [
+                "bot_name" => $this->botName,
+                "reason" => 'TREAT_SPEND',
+                "date[>=]" => date('Y-m-d H:i:s', $timeThreshold)
+            ]
+        ];
+
+        if ($chatId !== null) {
+            $where["AND"]["chat_id"] = $chatId;
+        }
+
+        $result = $this->db->select("bot_token_ledger", [
+             "user_id",
+             "count" => \Medoo\Medoo::raw("COUNT(*)")
+        ], [
+             "AND" => $where["AND"],
+             "GROUP" => ["user_id"]
+        ]);
+
+        $treatStats = [];
+        if ($result) {
+            foreach ($result as $row) {
+                $treatStats[$row['user_id']] = (int)$row['count'];
+            }
+        }
+        return $treatStats;
     }
 
     /**

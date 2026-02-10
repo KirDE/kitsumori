@@ -6,7 +6,6 @@ namespace kirde\KobametalBot;
 
 use CURLFile;
 use kirde\KobametalBot\Helpers\StringsHelper;
-use kirde\KobametalBot\Helpers\ImageHelper;
 use ReflectionClass;
 use Medoo\Medoo;
 use PDO;
@@ -822,7 +821,7 @@ class Bot
 
     public function chatRestriction($reply = true): bool
     {
-        if($this->chatId != -1009000000004 && !in_array($this->chatId, $this->adminIds)) {
+        if(!in_array($this->chatId, [-1009000000004, -1009000000003]) && !in_array($this->chatId, $this->adminIds)) {
             if ($reply) $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
             return true;
         }

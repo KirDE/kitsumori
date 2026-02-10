@@ -9,7 +9,7 @@ class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1-2025-04-14';
     const CURRENT_MODEL = 'gpt-5.2';
-    const MINI_MODEL = 'gpt-5-mini';
+    const MINI_MODEL = 'gpt-5-nano';
     const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
     private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/chat/completions';

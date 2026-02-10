@@ -1,0 +1,317 @@
+<?php
+
+namespace kirde\KobametalBot\Modules;
+
+use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\CacheHelper;
+
+class TreatModule extends Module
+{
+    private $cache;
+
+    public function __construct($bot)
+    {
+        parent::__construct($bot);
+        $this->cache = new CacheHelper();
+    }
+
+    public function getName(): string
+    {
+        return 'treat';
+    }
+
+    public function getCommands(): array
+    {
+        return ['/treat', '/sweetness'];
+    }
+
+    public function description(): string
+    {
+        return 'Угостить всех активных участников чата за монеты.';
+    }
+
+    public function handle(IncomingMessage $message, array $params): void
+    {
+        $cmd = strtolower($message->data['message']['text'] ?? '');
+        if (strpos($cmd, '/treat') === 0) {
+            $this->treat($message);
+        } elseif (strpos($cmd, '/sweetness') === 0) {
+            $this->showSweetness($message);
+        }
+    }
+    
+    public function getDescription(): string
+    {
+        return 'Угостить всех активных участников чата за монеты.';
+    }
+
+    /**
+     * Treat command logic
+     */
+    private function treat(IncomingMessage $message): void
+    {
+        $userId = $message->data['message']['from']['id'];
+        $chatId = $message->data['message']['chat']['id'];
+        $text = trim(substr($message->data['message']['text'], 6)); // Remove /treat
+        
+        if (empty($text)) {
+            $text = "угощает всех, кто сейчас активен! 🍬";
+        }
+
+        $activeUsers = $this->getActiveUsers($chatId);
+        
+        // Ensure sender is included
+        if (!in_array($userId, $activeUsers)) {
+             $activeUsers[] = $userId;
+        }
+
+        $isAlone = (count($activeUsers) === 1 && $activeUsers[0] == $userId);
+
+        if (empty($activeUsers)) {
+            $this->bot->sendMessage("Сейчас нет активных пользователей, чтобы угостить их. 😔", ['reply' => true]);
+            return;
+        }
+
+        $costPerUser = 1 * WalletModule::FOX_SCALE; // 1 Token
+        $totalCost = count($activeUsers) * $costPerUser;
+
+        // Check balance via DB directly or Wallet module?
+        // Let's query DB as WalletModule does.
+        $botName = $this->bot->botName;
+        $wallet = $this->bot->db->get("bot_wallets", ["balance_milli"], [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "user_id" => $userId
+            ]
+        ]);
+        $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
+
+        if ($balance < $totalCost) {
+            $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
+            $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxTokens.\n";
+            $msg .= "Одно угощение стоит 1.\n";
+            $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxTokens.\n";
+            $msg .= "Не хватает! 🦊";
+            
+            $this->bot->sendMessage($msg, ['reply' => true]);
+            return;
+        }
+
+        // Distribute Treats & Sweetness
+        $beneficiaries = [];
+        
+        // Count total treats made by THIS user (TREAT_SPEND)
+        $previousTreats = $this->bot->db->count("bot_token_ledger", [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "user_id" => $userId,
+                "reason" => 'TREAT_SPEND'
+            ]
+        ]);
+        $totalTreats = $previousTreats + 1; // +1 for current transaction
+
+        // Spend tokens via WalletModule
+        // Accessing WalletModule instance
+        $walletModule = $this->bot->getModule('wallet');
+        if (!$walletModule) {
+            $this->bot->sendMessage("Ошибка: модуль кошелька недоступен.");
+            return;
+        }
+
+        $spendResult = $walletModule->spendTokens(
+            $botName, 
+            $chatId, 
+            $userId, 
+            $message->data['message']['message_id'], 
+            $totalCost, 
+            'TREAT_SPEND', 
+            'TREAT'
+        );
+
+        if (!$spendResult['spent']) {
+            $this->bot->sendMessage("Ошибка при списании токенов. Попробуйте позже.");
+            return;
+        }
+        
+        foreach ($activeUsers as $targetUserId) {
+            // Apply multiplier for 10 minutes
+            // 0.3 sweetness adds 0.3 to multiplier level.
+            $walletModule->setUserMultiplier($chatId, $targetUserId, 0.3, 10 * 60);
+            
+            // Get the NEW multiplier to display
+            $newMultiplier = $walletModule->getUserMultiplier($chatId, $targetUserId);
+            
+            // Level = Multiplier - 1.0
+            $userSweetnessLevel = $newMultiplier - 1.0;
+
+            // Get User Name
+            $userData = $this->bot->db->get("bot_users", ["user_first_name", "user_username"], [
+                "AND" => ["bot_name" => $botName, "user_id" => $targetUserId]
+            ]);
+
+            if ($userData && !empty($userData['user_username'])) {
+                $displayName = "@" . $userData['user_username'];
+            } elseif ($userData && !empty($userData['user_first_name'])) {
+                $displayName = $userData['user_first_name'];
+            } else {
+                $displayName = "User#$targetUserId";
+            }
+            $displayName = htmlspecialchars($displayName);
+
+            $beneficiaries[] = "<code>" . $displayName . "</code> (" . number_format($userSweetnessLevel, 2) . ")";
+        }
+        
+        // Update sweet users list
+        $this->addToSweetList($chatId, $activeUsers);
+
+        // Final Output
+        $senderName = $message->data['message']['from']['username'] ? "@" . $message->data['message']['from']['username'] : $message->data['message']['from']['first_name'];
+        $newBalance = ($balance - $totalCost) / WalletModule::FOX_SCALE;
+        
+        // Deduction Message
+        $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
+        $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxTokens.\n";
+        $msg .= "Одно угощение стоит 1.\n";
+        $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxTokens.\n";
+        $msg .= "Тогда я это аккуратно забираю 🦊\n\n";
+
+        // Prepare AI Prompt based on situation
+        if ($isAlone) {
+             $prompt = "Напиши короткое, смешное сообщение в чат.\n" .
+                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.\n" .
+                      "Сделай акцент на одиночестве (forever alone), но с юмором.\n" .
+                      "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
+        } else {
+            $prompt = "Напиши короткое, веселое сообщение в чат.\n" .
+                      "Ситуация: Пользователь '$senderName' угощает всех участников чата.\n" .
+                      "Предмет угощения (или текст пользователя): '$text'.\n" .
+                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, разнообразно и весело.\n" .
+                      "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
+        }
+
+        // Using gemini-1.5-flash as the 'nano' fast model for both cases
+        // Assuming AiModule is available as 'ai'
+        $aiModule = $this->bot->getModule('ai');
+        $aiMsg = '';
+        if ($aiModule) {
+             $aiMsg = $aiModule->query($prompt, '', 'chatgpt', 'gpt-5-nano');
+        }
+        
+        if (!empty($aiMsg) && stripos($aiMsg, 'error') === false) {
+            $msg .= trim($aiMsg) . "\n\n";
+        } else {
+            // Fallbacks
+             if ($isAlone) {
+                $msg .= "$senderName $text\n\nНикого нет... Ну что ж, съем всё сам! 🦊🍕forever alone...\n\n";
+            } else {
+                $msg .= "Внимание всем!\n$senderName $text\nХватайте сладости!\n\n";
+            }
+        }
+        $msg .= "Уровень сладости:\n\n" . implode("\n", $beneficiaries) . "\n\n";
+        $msg .= "FoxTokens: <code>" . number_format($newBalance, 2, '.', ' ') . "</code>\n";
+        $msg .= "Угощений всего: $totalTreats";
+
+        $this->bot->sendMessage($msg, ['reply' => true]);
+    }
+
+    private function getActiveUsers(int $chatId): array
+    {
+        $key = "active_users_" . $chatId;
+        $activeMap = $this->cache->get($key) ?? [];
+        
+        // Filter out old
+        $now = time();
+        $cutoff = $now - (15 * 60);
+        $activeMap = array_filter($activeMap, function($ts) use ($cutoff) {
+            return $ts >= $cutoff;
+        });
+        
+        return array_keys($activeMap);
+    }
+    
+    // Hook into message processing to update active status
+    public function updateActivity(int $chatId, int $userId): void
+    {
+         $key = "active_users_" . $chatId;
+         $activeMap = $this->cache->get($key) ?? [];
+         $activeMap[$userId] = time();
+         $this->cache->set($key, $activeMap, 20 * 60);
+    }
+
+    private function showSweetness(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        
+        $walletModule = $this->bot->getModule('wallet');
+        if (!$walletModule) {
+             $this->bot->sendMessage("Ошибка: модуль кошелька недоступен.");
+             return;
+        }
+
+        $sweetUsersList = $this->getSweetList($chatId);
+        $displayList = [];
+        $newList = [];
+        
+        foreach ($sweetUsersList as $userId) {
+            $multiplier = $walletModule->getUserMultiplier($chatId, $userId);
+            if ($multiplier > 1.0) {
+                $sweetness = $multiplier - 1.0;
+                
+                // Keep in list
+                $newList[] = $userId;
+
+                // Get name
+                $userData = $this->bot->db->get("bot_users", ["user_first_name", "user_username"], [
+                    "AND" => ["bot_name" => $this->bot->botName, "user_id" => $userId]
+                ]);
+
+                if ($userData && !empty($userData['user_username'])) {
+                    $displayName = "@" . $userData['user_username'];
+                } elseif ($userData && !empty($userData['user_first_name'])) {
+                    $displayName = $userData['user_first_name'];
+                } else {
+                    $displayName = "User#$userId";
+                }
+                $displayName = htmlspecialchars($displayName);
+                
+                $displayList[] = "<code>" . $displayName . "</code> (" . number_format($sweetness, 2) . ")";
+            }
+        }
+        
+        // Update cache with pruned list
+        if (count($newList) !== count($sweetUsersList)) {
+             $this->cache->set("sweet_users_list_" . $chatId, $newList, 86400);
+        }
+        
+        if (empty($displayList)) {
+             $this->bot->sendMessage("В этом чате пока нет сладкоежек. 🍬", ['reply' => true]);
+        } else {
+             $msg = "🍬 <b>Уровень сладости участников:</b>\n\n" . implode("\n", $displayList);
+             $this->bot->sendMessage($msg, ['reply' => true, 'parse_mode' => 'html']);
+        }
+    }
+
+    private function getSweetList(int $chatId): array
+    {
+        $key = "sweet_users_list_" . $chatId;
+        return $this->cache->get($key) ?? [];
+    }
+
+    private function addToSweetList(int $chatId, array $userIds): void
+    {
+         $key = "sweet_users_list_" . $chatId;
+         $list = $this->cache->get($key) ?? [];
+         $updated = false;
+         foreach ($userIds as $uid) {
+             if (!in_array($uid, $list)) {
+                 $list[] = $uid;
+                 $updated = true;
+             }
+         }
+         if ($updated) {
+             $this->cache->set($key, $list, 86400);
+         }
+    }
+}

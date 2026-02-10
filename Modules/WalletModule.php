@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\CacheHelper;
 use PDO;
 
 class WalletModule extends Module
@@ -37,6 +38,105 @@ class WalletModule extends Module
         'max_reward_milli'      => 5000,   // Max 5 tokens per message
     ];
 
+    private $cache;
+
+    public function __construct($bot)
+    {
+        parent::__construct($bot);
+        $this->cache = new CacheHelper();
+    }
+
+    public function getUserMultiplier(int $chatId, int $userId): float
+    {
+        $key = "multiplier_" . $chatId . "_" . $userId;
+        $data = $this->cache->get($key);
+        
+        if (!$data) {
+            return 1.0;
+        }
+
+        // Support new format with last_update
+        if (isset($data['last_update'])) {
+            $value = $data['value'];
+            // Use original_base_time reference if available, otherwise fallback to last_update
+            $baseTime = $data['original_base_time'] ?? $data['last_update'];
+            
+            // Calculate decay: 0.1 at each 5-minute mark (00, 05, 10, 15...) relative to base time
+            $now = time();
+            $baseBound = floor($baseTime / 300);
+            $currentBound = floor($now / 300);
+            
+            $decaySteps = $currentBound - $baseBound;
+            $decay = $decaySteps * 0.1;
+
+            $currentValue = max(1.0, $value - $decay);
+            return $currentValue;
+        }
+
+        // Fallback for old format (expires)
+        if (isset($data['expires']) && $data['expires'] > time()) {
+            return $data['value'];
+        }
+
+        return 1.0;
+    }
+
+    public function setUserMultiplier(int $chatId, int $userId, float $value, int $durationSeconds = 600): void
+    {
+        $key = "multiplier_" . $chatId . "_" . $userId;
+        
+        // Get current decayed value
+        $current = $this->getUserMultiplier($chatId, $userId);
+        
+        // Add new value
+        $newValue = $current + $value;
+        
+        // Read existing data to preserve original_base_time
+        $data = $this->cache->get($key);
+        $originalBaseTime = $data['original_base_time'] ?? time();
+
+        // If current value (decayed) is back to 1.0, reset the base time to now
+        if ($current <= 1.0) {
+             $originalBaseTime = time();
+             $newValue = 1.0 + $value; // Add bonus to base 1.0
+        } else {
+             $newValue = $current + $value;
+        }
+        
+        // Save with original_base_time reference
+        $this->cache->set($key, [
+            'value' => $newValue, // stored value includes PREVIOUS + NEW. Need to account for previous decay?
+            // Wait. Simple model:
+            // Stored Value V_store at T_base.
+            // Decay D = f(T_now - T_base).
+            // Current V_curr = V_store - D.
+            // New Update V_new = V_curr + Bonus.
+            // We want to store V_new. But what about T_base?
+            // If we reset T_base to T_now, we lose the "partial" decay progress?
+            // Or conversely, if we keep T_base, we are just adding to the curve.
+            // V_new_store - f(T_now - T_base) = V_curr + Bonus
+            // So V_new_store = V_curr + Bonus + f(T_now - T_base) = (V_store - f(...)) + Bonus + f(...) = V_store + Bonus.
+            // YES! We just add bonus to the PREVIOUSLY STORED RAW VALUE, and keep T_base constant!
+            // BUT we must cap floor at 1.0. If V_curr hit 1.0, we should reset.
+            
+            // Re-eval logic:
+            // 1. Get raw stored data
+            // 2. Calculate current decayed value
+            // 3. If decayed value == 1.0, it means we fully reset. Start fresh: Value = 1.0 + Bonus, BaseTime = Now.
+            // 4. If decayed value > 1.0, we are mid-decay.
+            //    We want V_new_decayed at T_now = V_old_decayed + Bonus.
+            //    Our formula is V(t) = V_stored - steps(t, t_base) * 0.1
+            //    We want V(t_now) to jump up by Bonus.
+            //    V_new_stored - steps(t_now, t_base) * 0.1 = (V_old_stored - steps(t_now, t_base) * 0.1) + Bonus
+            //    => V_new_stored = V_old_stored + Bonus.
+            //    So we just add bonus to the raw stored value and KEEP t_base!
+        
+            'value' => ($current <= 1.0) ? (1.0 + $value) : ($data['value'] + $value),
+            'original_base_time' => ($current <= 1.0) ? time() : $originalBaseTime,
+            'last_update' => time() // just for reference/debug
+        ], 86400); 
+    }
+
     public function getName(): string
     {
         return 'wallet';
@@ -44,7 +144,7 @@ class WalletModule extends Module
 
     public function getCommands(): array
     {
-        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bd', '/balancedetail', '/topspend'];
+        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty'];
     }
 
     public function getDescription(): string
@@ -71,6 +171,9 @@ class WalletModule extends Module
                 $this->showTopHolders($message);
             } elseif (strpos($cmdText, '/topspend') === 0) {
                 $this->showTopSpenders($message);
+            } elseif (strpos($cmdText, '/toppenalty') === 0) {
+                $this->showTopPenalties($message);
+                $this->showTopPenalties($message);
             } elseif (strpos($cmdText, '/bd') === 0 || strpos($cmdText, '/balancedetail') === 0) {
                 $this->showBalanceDetail($message);
             } else {
@@ -241,6 +344,62 @@ class WalletModule extends Module
     }
 
     /**
+     * Show top 10 penalty payers in the current chat.
+     */
+    private function showTopPenalties(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Query ledger for specific penalty reasons, sum absolute amounts
+        $topPenalties = $this->bot->db->select("bot_token_ledger", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_token_ledger.user_id",
+            "total_penalty_milli" => \Medoo\Medoo::raw("SUM(ABS(<amount_milli>))"),
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_token_ledger.bot_name" => $botName,
+                "bot_token_ledger.chat_id" => $chatId,
+                "bot_token_ledger.reason" => ['CHAT_CHECK_VIOLATION', 'COMBO_BREAK_PENALTY'],
+                "bot_token_ledger.user_id[!]" => 777000
+            ],
+            "GROUP" => ["bot_token_ledger.user_id"],
+            "ORDER" => ["total_penalty_milli" => "DESC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($topPenalties)) {
+            $this->bot->sendMessage("В этом чате пока никого не штрафовали.");
+            return;
+        }
+
+        $text = "🚨 <b>Топ нарушителей в этом чате:</b>\n\n";
+        $index = 1;
+        foreach ($topPenalties as $penalty) {
+            $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
+            $name = !empty($penalty['user_username']) ? "@" . $penalty['user_username'] : $penalty['user_first_name'];
+            $name = htmlspecialchars($name);
+            
+            $medal = "";
+            if ($index === 1) $medal = "👹 ";
+            elseif ($index === 2) $medal = "👿 ";
+            elseif ($index === 3) $medal = "💀 ";
+            else $medal = "<b>" . $index . ".</b> ";
+
+            $text .= $medal . "<code>" . $name . "</code> оштрафован на — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text);
+    }
+
+    /**
      * Show detailed breakdown of earnings/spendings for the current user.
      */
     private function showBalanceDetail(IncomingMessage $message): void
@@ -339,7 +498,8 @@ class WalletModule extends Module
             'CHAT_CHECK_VIOLATION' => 'Штраф за грубость',
             'COMBO_BREAK_PENALTY' => 'Прерывание комбо (штраф)',
             'COMBO_STREAK_REWARD' => 'Участие в комбо (награда)',
-            'CHAT_REWARD' => 'Прочее общение'
+            'CHAT_REWARD' => 'Прочее общение',
+            'TREAT_SPEND' => 'Угощения'
         ];
 
         return $map[$type] ?? ($map[$reason] ?? $type);
@@ -355,6 +515,12 @@ class WalletModule extends Module
         $messageId = $message->data['message']['message_id'] ?? null;
         
         if (!$userId || !$chatId || !$messageId) return;
+
+        // Update Activity via TreatModule
+        $treatModule = $this->bot->getModule('treat');
+        if ($treatModule) {
+            $treatModule->updateActivity((int)$chatId, (int)$userId);
+        }
 
         $amountMilli = 0;
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
@@ -404,6 +570,12 @@ class WalletModule extends Module
 
         // Apply global limit
         $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
+
+        // Check for Sweetness Multiplier (Treat Effect)
+        $multiplier = $this->getUserMultiplier((int)$chatId, (int)$userId);
+        if ($multiplier > 1.0) {
+            $amountMilli = (int)($amountMilli * $multiplier);
+        }
 
         if ($amountMilli != 0) {
             $this->awardForMessage($this->bot->botName, $chatId, $messageId, $userId, (int)$amountMilli, $meta);
