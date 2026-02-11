@@ -88,7 +88,7 @@ class ImageModule extends Module
         $image = $ai->imageCreate($prompt, $forcedProvider);
 
         // Fallback: if Gemini cannot display the generated image, retry with ChatGPT
-        if (!empty($image['error']) && stripos($image['error'], 'Unable to show the generated image') !== false) {
+        if (!empty($image['error']) && (stripos($image['error'], 'Unable to show the generated image') !== false || stripos($image['error'], 'Internal error encountered') !== false)) {
             $forcedProvider = AiModule::CHATGPT;
             $image = $ai->imageCreate($prompt, $forcedProvider);
         }

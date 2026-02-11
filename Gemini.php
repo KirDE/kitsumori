@@ -133,13 +133,32 @@ class Gemini
 
         self::log(self::sanitizeForLog($data));
 
-        $response = static::callWithApiKeyHeader($url, $data);
+        $retryCount = 0;
+        $maxRetries = 5;
+        $authError = false;
 
-        if (isset($response['error'])) {
-            $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
-            $msg = self::removeUrlsFromText($msg);
-            return ['error' => $msg];
-        }
+        do {
+            $authError = false;
+            $response = static::callWithApiKeyHeader($url, $data);
+
+            if (isset($response['error'])) {
+                $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+                
+                // Check if it's the specific "Internal error encountered." message
+                if (stripos($msg, 'Internal error encountered') !== false) {
+                    $authError = true;
+                    $retryCount++;
+                    if ($retryCount < $maxRetries) {
+                        sleep(1); // Wait a bit before retrying
+                        continue;
+                    }
+                }
+
+                $msg = self::removeUrlsFromText($msg);
+                return ['error' => $msg];
+            }
+            break; 
+        } while ($retryCount < $maxRetries);
 
         // If the model reports a finishMessage inside candidates (e.g., finishReason IMAGE_OTHER),
         // surface that to the user as an error message.
