@@ -173,7 +173,6 @@ class WalletModule extends Module
                 $this->showTopSpenders($message);
             } elseif (strpos($cmdText, '/toppenalty') === 0) {
                 $this->showTopPenalties($message);
-                $this->showTopPenalties($message);
             } elseif (strpos($cmdText, '/bd') === 0 || strpos($cmdText, '/balancedetail') === 0) {
                 $this->showBalanceDetail($message);
             } else {
@@ -375,7 +374,7 @@ class WalletModule extends Module
         ]);
 
         if (empty($topPenalties)) {
-            $this->bot->sendMessage("В этом чате пока никого не штрафовали.");
+            $this->bot->sendMessage("В этом чате пока никого не штрафовали.", ['reply' => true]);
             return;
         }
 
@@ -396,7 +395,7 @@ class WalletModule extends Module
             $index++;
         }
 
-        $this->bot->sendMessage($text);
+        $this->bot->sendMessage($text, ['reply' => true]);
     }
 
     /**
