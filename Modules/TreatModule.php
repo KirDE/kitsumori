@@ -2,11 +2,13 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
 
 class TreatModule extends Module
 {
+    const TREAT_COST = 1;
     private $cache;
 
     public function __construct($bot)
@@ -72,7 +74,7 @@ class TreatModule extends Module
             return;
         }
 
-        $costPerUser = 1 * WalletModule::FOX_SCALE; // 1 Token
+        $costPerUser = self::TREAT_COST * WalletModule::FOX_SCALE; // 1 Token
         $totalCost = count($activeUsers) * $costPerUser;
 
         // Check balance via DB directly or Wallet module?
@@ -89,9 +91,9 @@ class TreatModule extends Module
 
         if ($balance < $totalCost) {
             $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
-            $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxTokens.\n";
-            $msg .= "Одно угощение стоит 1.\n";
-            $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxTokens.\n";
+            $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
+            $msg .= "Одно угощение стоит ".self::TREAT_COST.".\n";
+            $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE) . "</code> FoxCoins.\n";
             $msg .= "Не хватает! 🦊";
             
             $this->bot->sendMessage($msg, ['reply' => true]);
@@ -131,7 +133,7 @@ class TreatModule extends Module
         );
 
         if (!$spendResult['spent']) {
-            $this->bot->sendMessage("Ошибка при списании токенов. Попробуйте позже.");
+            $this->bot->sendMessage("Ошибка при списании коинов. Попробуйте позже.");
             return;
         }
         
@@ -172,31 +174,29 @@ class TreatModule extends Module
         
         // Deduction Message
         $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
-        $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxTokens.\n";
+        $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
         $msg .= "Одно угощение стоит 1.\n";
-        $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxTokens.\n";
+        $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxCoins.\n";
         $msg .= "Тогда я это аккуратно забираю 🦊\n\n";
 
-        // Prepare AI Prompt based on situation
+        // Prepare AI Prompt based on a situation
         if ($isAlone) {
              $prompt = "Напиши короткое, смешное сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.\n" .
-                      "Сделай акцент на одиночестве (forever alone), но с юмором.\n" .
+                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.  Контекст может быть связан с BABYMETAL.\n" .
+                      "Сделай акцент на одиночестве (forever alone), но с юмором и лёгким стёбом.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         } else {
             $prompt = "Напиши короткое, веселое сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' угощает всех участников чата.\n" .
+                      "Ситуация: Пользователь '$senderName' угощает всех участников чата. Контекст может быть связан с BABYMETAL.\n" .
                       "Предмет угощения (или текст пользователя): '$text'.\n" .
-                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, разнообразно и весело.\n" .
+                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, с юмором и лёгким стёбом.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         }
 
-        // Using gemini-1.5-flash as the 'nano' fast model for both cases
-        // Assuming AiModule is available as 'ai'
         $aiModule = $this->bot->getModule('ai');
         $aiMsg = '';
         if ($aiModule) {
-             $aiMsg = $aiModule->query($prompt, '', 'chatgpt', 'gpt-5-nano');
+             $aiMsg = $aiModule->query($prompt, '', AiModule::CHATGPT, ChatGPT::MINI_MODEL);
         }
         
         if (!empty($aiMsg) && stripos($aiMsg, 'error') === false) {
@@ -210,7 +210,7 @@ class TreatModule extends Module
             }
         }
         $msg .= "Уровень сладости:\n\n" . implode("\n", $beneficiaries) . "\n\n";
-        $msg .= "FoxTokens: <code>" . number_format($newBalance, 2, '.', ' ') . "</code>\n";
+        $msg .= "FoxCoins: <code>" . number_format($newBalance, 2, '.', ' ') . "</code>\n";
         $msg .= "Угощений всего: $totalTreats";
 
         $this->bot->sendMessage($msg, ['reply' => true]);

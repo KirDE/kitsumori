@@ -145,7 +145,7 @@ class Gemini
                 $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
                 
                 // Check if it's the specific "Internal error encountered." message
-                if (stripos($msg, 'Internal error encountered') !== false) {
+                if (stripos($msg, 'Internal error encountered') !== false || stripos($msg, 'Internal Error Encountered') !== false) {
                     $authError = true;
                     $retryCount++;
                     if ($retryCount < $maxRetries) {
@@ -239,12 +239,7 @@ class Gemini
 
         if (StringsHelper::isJson($response)) {
             $decoded = json_decode($response, true);
-            $logCopy = $decoded;
-            // Strip any large inline base64 data from logs
-            /*if (isset($logCopy['candidates'])) {
-                $logCopy['candidates'] = '[omitted]';
-            }*/
-            self::log(json_encode($logCopy));
+            self::log(json_encode(self::sanitizeForLog($decoded)));
             return $decoded;
         } else {
             self::log($response);
@@ -277,11 +272,7 @@ class Gemini
 
         if (StringsHelper::isJson($response)) {
             $decoded = json_decode($response, true);
-            $logCopy = $decoded;
-            /*if (isset($logCopy['candidates'])) {
-                $logCopy['candidates'] = '[omitted]';
-            }*/
-            self::log(json_encode($logCopy));
+            self::log(json_encode(self::sanitizeForLog($decoded)));
             return $decoded;
         }
 
@@ -313,9 +304,19 @@ class Gemini
             return ['error' => $err];
         }
         curl_close($ch);
+        
         // Log trimmed response without large data
-        $preview = substr($response, 0, 5000);
-        self::log('[SSE length=' . strlen($response) . '] ' . $preview);
+        // If it's a JSON array (sometimes happens with streamGenerateContent), sanitize it
+        if (StringsHelper::isJson($response)) {
+            $decoded = json_decode($response, true);
+            self::log('[JSON Stream] ' . json_encode(self::sanitizeForLog($decoded)));
+        } else {
+            $preview = substr($response, 0, 5000);
+            // If it looks like it contains base64/long data, maybe more aggressive truncation?
+            // For now, keep the 5000 char preview but mention length.
+            self::log('[SSE length=' . strlen($response) . '] ' . $preview);
+        }
+        
         return $response;
     }
 
@@ -465,27 +466,21 @@ class Gemini
 
     private static function sanitizeForLog($data)
     {
-        // Deep copy and remove base64 inline data
-        $copy = $data;
-        if (isset($copy['contents']) && is_array($copy['contents'])) {
-            foreach ($copy['contents'] as &$content) {
-                if (isset($content['parts']) && is_array($content['parts'])) {
-                    foreach ($content['parts'] as &$part) {
-                        // snake_case
-                        if (isset($part['inline_data']['data'])) {
-                            $part['inline_data']['data'] = '[base64 omitted]';
-                        }
-                        // camelCase per new response format
-                        if (isset($part['inlineData']['data'])) {
-                            $part['inlineData']['data'] = '[base64 omitted]';
-                        }
-                    }
-                    unset($part);
+        if (!is_array($data)) {
+            return $data;
+        }
+
+        foreach ($data as $key => &$value) {
+            if (is_array($value)) {
+                $value = self::sanitizeForLog($value);
+            } elseif ($key === 'data' && is_string($value) && strlen($value) > 100) {
+                // If it's a 'data' field and it's long, it's likely base64
+                if (isset($data['mimeType']) || isset($data['mime_type']) || isset($data['mime-type'])) {
+                    $value = '[base64 omitted]';
                 }
             }
-            unset($content);
         }
-        return $copy;
+        return $data;
     }
 
     private static function log($array)

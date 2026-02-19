@@ -378,20 +378,20 @@ class WalletModule extends Module
             return;
         }
 
-        $text = "🚨 <b>Топ нарушителей в этом чате:</b>\n\n";
+        $text = "🚨 <b>Топ злостных нарушителей</b>\n\n";
+        $text .= "<i>в FoxCoins</i>\n\n";
         $index = 1;
         foreach ($topPenalties as $penalty) {
             $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
             $name = !empty($penalty['user_username']) ? "@" . $penalty['user_username'] : $penalty['user_first_name'];
             $name = htmlspecialchars($name);
             
-            $medal = "";
             if ($index === 1) $medal = "👹 ";
             elseif ($index === 2) $medal = "👿 ";
             elseif ($index === 3) $medal = "💀 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . "<code>" . $name . "</code> оштрафован на — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . "<code>" . $name . "</code> — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 

@@ -24,26 +24,25 @@ class QuestionModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        // Check for reply-to message if params are empty
+        // Check for reply-to message
         $reply = $message->data['message']['reply_to_message'] ?? null;
         $replyToMessageId = null;
+        $context = '';
+
+        if ($reply) {
+            if (!empty($reply['text'])) {
+                $context = $reply['text'];
+            } elseif (!empty($reply['caption'])) {
+                $context = $reply['caption'];
+            }
+        }
         
         if (empty($params)) {
-            if ($reply) {
-                // Use the replied message text as the question
-                $source = '';
-                if (!empty($reply['text'])) {
-                    $source = $reply['text'];
-                } elseif (!empty($reply['caption'])) {
-                    $source = $reply['caption'];
-                }
-                
-                if (!empty($source)) {
-                    $params = [$source];
-                    $replyToMessageId = $reply['message_id'];
-                } else {
-                    $params = explode(' ', 'поворчи, как это сделал бы коба');
-                }
+            if (!empty($context)) {
+                $params = [$context];
+                $replyToMessageId = $reply['message_id'];
+                // Since specific context is used, we don't prepend it again to avoid duplication
+                $context = ''; 
             } else {
                 $params = explode(' ', 'поворчи, как это сделал бы коба');
             }
@@ -58,9 +57,15 @@ class QuestionModule extends Module
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
         
-        $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
+        $query = implode(' ', $params);
         
-        // Reply to the original message if we're responding to a reply
+        if (!empty($context)) {
+            $query = "Context:\n" . $context . "\n\nQuery:\n" . $query;
+        }
+
+        $response = $this->bot->getModule('ai')->query($query, $fixed);
+        
+        // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {
             $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId]);
             
