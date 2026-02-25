@@ -114,6 +114,9 @@ class ChatActions
             case 'pmc':
                 $reply = 'https://t.me/babymetal/4115';
                 break;
+            case 'foxcoin':
+                $reply = 'https://teletype.in/@demoobserver/Mc00FPLbGR4';
+                break;
         }
         !empty($reply) ? $this->bot->sendMessage($reply, ['reply' => true]) : false;
     }

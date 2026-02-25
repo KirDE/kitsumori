@@ -292,7 +292,18 @@ class Bot
 				$mention = empty($username) ? "<a href='tg://user?id=" . $new_member['id'] . "'>" . htmlspecialchars($first_name) . "</a>" : $username;
 				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
 			}
-		}
+		} else {
+            // Passive logic for other message types (voice, video, audio, etc. without captions)
+            foreach ($this->modules as $module) {
+                if ($module->shouldHandle($this->incomingMessage)) {
+                    if (method_exists($module, 'handlePassive')) {
+                        $module->handlePassive($this->incomingMessage);
+                    } else {
+                        $module->handle($this->incomingMessage, []);
+                    }
+                }
+            }
+        }
 
     }
     

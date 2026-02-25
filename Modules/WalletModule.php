@@ -35,7 +35,7 @@ class WalletModule extends Module
         'video_note_fixed_milli'=> 250,    // 0.25 tokens
         'location_fixed_milli'  => 300,    // 0.3 tokens
         'contact_fixed_milli'   => 300,    // 0.3 tokens
-        'max_reward_milli'      => 5000,   // Max 5 tokens per message
+        'max_reward_milli'      => 3000,   // Max 5 tokens per message
     ];
 
     private $cache;
@@ -494,6 +494,7 @@ class WalletModule extends Module
             'location' => 'Геолокация',
             'contact' => 'Контакты',
             'IMAGE_GEN' => 'Генерация картинок',
+            'IMAGE_EDIT' => 'Редактирование картинок',
             'CHAT_CHECK_VIOLATION' => 'Штраф за грубость',
             'COMBO_BREAK_PENALTY' => 'Прерывание комбо (штраф)',
             'COMBO_STREAK_REWARD' => 'Участие в комбо (награда)',
@@ -561,14 +562,14 @@ class WalletModule extends Module
                 break;
         }
 
-        // Apply global limit
-        $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
-
         // Check for Sweetness Multiplier (Treat Effect)
         $multiplier = $this->getUserMultiplier((int)$chatId, (int)$userId);
-        if ($multiplier > 1.0) {
+        if ($multiplier > 1.0 && $amountMilli > 0) {
             $amountMilli = (int)($amountMilli * $multiplier);
         }
+
+        // Apply global limit
+        $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
 
         if ($amountMilli != 0) {
             $this->awardForMessage($this->bot->botName, $chatId, $messageId, $userId, (int)$amountMilli, $meta);

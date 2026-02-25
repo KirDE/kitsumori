@@ -102,7 +102,7 @@ class TreatModule extends Module
         $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
 
         if ($balance < $totalCost) {
-            $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
+            $msg = "Ну что ж, давай посмотрим, хватит ли у тебя монеток на угощение...\n...\n...\n";
             $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
             $msg .= "Одно угощение стоит ".self::TREAT_COST.".\n";
             $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE) . "</code> FoxCoins.\n";
@@ -185,7 +185,7 @@ class TreatModule extends Module
         $newBalance = ($balance - $totalCost) / WalletModule::FOX_SCALE;
         
         // Deduction Message
-        $msg = "Ну что ж, давай посмотрим, хватит ли у тебя токенов на угощение...\n...\n...\n";
+        $msg = "Ну что ж, давай посмотрим, хватит ли у тебя монеток на угощение...\n...\n...\n";
         $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
         $msg .= "Одно угощение стоит 1.\n";
         $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxCoins.\n";
