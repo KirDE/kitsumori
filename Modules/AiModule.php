@@ -83,4 +83,10 @@ class AiModule extends Module
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::imageCreate($prompt);
     }
+
+    public function imageEdit($image, $prompt = '', ?string $forcedProvider = null)
+    {
+        $provider = $this->getProviderClass($forcedProvider);
+        return $provider::imageEdit($image, $prompt);
+    }
 }

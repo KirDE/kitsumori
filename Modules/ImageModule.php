@@ -30,39 +30,24 @@ class ImageModule extends Module
         // Chat restriction check
         if ($this->bot->chatRestriction()) return;
 
-        // --- TOKEN COST CHECK ---
         $costMilli = 10000; // 10.0 tokens per image
         $walletModule = $this->bot->getModule('wallet');
 
         if ($walletModule) {
-            // We use the message_id for idempotency.
-            $orderId = (int)$message->data['message']['message_id'];
-            
-            $spend = $walletModule->spendTokens(
-                $this->bot->botName, 
-                $this->bot->chatId, 
-                $this->bot->userId, 
-                $orderId, 
-                $costMilli,
-                'IMAGE_GEN',
-                'ORDER', 
-                ['prompt' => implode(' ', $params)]
-            );
+            $currentBalanceMilli = (int)$this->bot->db->get("bot_wallets", "balance_milli", [
+                "AND" => [
+                    "bot_name" => $this->bot->botName,
+                    "chat_id" => $this->bot->chatId,
+                    "user_id" => $this->bot->userId
+                ]
+            ]);
 
-            if (!$spend['spent']) {
-                $error = 'Недостаточно FoxCoins.';
-                if ($spend['error'] === 'INSUFFICIENT_FUNDS') {
-                    $currentBalance = (int)$this->bot->db->get("bot_wallets", "balance_milli", [
-                        "AND" => [
-                            "bot_name" => $this->bot->botName,
-                            "chat_id" => $this->bot->chatId,
-                            "user_id" => $this->bot->userId
-                        ]
-                    ]) / 1000;
-                    $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                    $error = "Недостаточно FoxCoins. " . $spendEmoji . " Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalance, 2, '.', ' ') . "</b>";
-                } elseif ($spend['error'] === 'NO_WALLET') {
+            if ($currentBalanceMilli < $costMilli) {
+                $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
+                if ($currentBalanceMilli === 0 && !$this->bot->db->has("bot_wallets", ["AND" => ["bot_name" => $this->bot->botName, "user_id" => $this->bot->userId]])) {
                     $error = "У вас ещё нет кошелька. Напишите что-нибудь в чат, чтобы заработать первые FoxCoins!";
+                } else {
+                    $error = "Недостаточно FoxCoins. " . $spendEmoji . " Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalanceMilli / 1000, 2, '.', ' ') . "</b>";
                 }
                 $this->bot->sendMessage($error, ['reply' => true]);
                 return;
@@ -94,6 +79,20 @@ class ImageModule extends Module
         }
 
         if (!empty($image['data'])) {
+            if ($walletModule) {
+                $orderId = (int)$message->data['message']['message_id'];
+                $walletModule->spendTokens(
+                    $this->bot->botName, 
+                    $this->bot->chatId, 
+                    $this->bot->userId, 
+                    $orderId, 
+                    $costMilli,
+                    'IMAGE_GEN',
+                    'ORDER', 
+                    ['prompt' => implode(' ', $params)]
+                );
+            }
+
             $localPath = 'images/' . time() . '_' . $forcedProvider . '.png';
             file_put_contents($localPath, base64_decode($image['data']));
             ImageHelper::addWatermark($localPath);

@@ -26,7 +26,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet'); // Added new modules keys
+    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -55,6 +55,15 @@ class Bot
         $this->incomingMessage = new IncomingMessage(null, $testInput);
         $this->log($this->incomingMessage->dataString); // Logging JSON data transmitted by Telegram.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Logging JSON data transmitted by Telegram.
+
+        if ($this->incomingMessage->type === 'edited_message') {
+            //$this->sendMessage("9xxxx: Message edited event received: " . $this->incomingMessage->dataString, ['chatId' => 810000036]);
+            // We can continue or exit. User just asked to send message to admin.
+            // Usually edited messages shouldn't trigger commands again unless desired.
+            // But let's follow the deletion pattern and exit to avoid double processing if it's already in DB.
+            return true;
+        }
+
 		if(empty($this->incomingMessage->data['message'])) {
 			return false;
 		}
@@ -225,27 +234,24 @@ class Bot
         } 
         
         $textMessage = $this->incomingMessage->data['message']['text'] ?? $this->incomingMessage->data['message']['caption'] ?? '';
+
+        foreach ($this->modules as $module) {
+            $module->preProcess($this->incomingMessage);
+        }
         
         // Check text message logic
         if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji']) || !empty($textMessage)) {
-             // Dispatch to modules
-             $handled = $this->dispatchToModules($textMessage);
-             if ($handled) {
-                // If handled by a module, we can stop? Or continue with checks?
-                // Original code had a big switch, then fallback to checks.
-                // If it matched a command, it executed and broke.
-                // If I return here, I might skip checks if checks were in 'default'.
-                // Original: switch($Cmd) { ... } else { check checks }
-                // So if command matched, checks were skipped.
-                return;
-             }
-             
-             // If not handled as command, run checks
-            if($this->incomingMessage->data['message']['from']['id'] == 810000036) {
+            // mat check
+            $this->chatActions->chatCheck($textMessage);
+
+            // Dispatch to modules (commands)
+            $this->dispatchToModules($textMessage);
+
+            // If not handled as command, run additional checks
+            if ($this->incomingMessage->data['message']['from']['id'] == 810000036) {
                 //TODO: debugging
             }
-            //mat check
-            $this->chatActions->chatCheck($textMessage);
+
             // Passive modules check (Instagram, Spotify)
              foreach ($this->modules as $module) {
                  if ($module->shouldHandle($this->incomingMessage)) {

@@ -515,12 +515,6 @@ class WalletModule extends Module
         
         if (!$userId || !$chatId || !$messageId) return;
 
-        // Update Activity via TreatModule
-        $treatModule = $this->bot->getModule('treat');
-        if ($treatModule) {
-            $treatModule->updateActivity((int)$chatId, (int)$userId);
-        }
-
         $amountMilli = 0;
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         $type = $message->type;

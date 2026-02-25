@@ -107,10 +107,88 @@ class Gemini
         return self::extractText($response);
     }
 
-    // Gemini API (public v1beta) does not support direct image edits akin to DALL·E edits
-    public static function imageEdit($prompt = '')
+    public static function imageEdit($image, $prompt = '')
     {
-        return ['error' => 'Gemini API does not support direct image editing in this endpoint'];
+        $model = 'gemini-3-pro-image-preview';
+        $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
+
+        $prompt = empty($prompt) ? 'Edit this image somehow related to Babymetal.' : $prompt;
+
+        $mimeType = 'image/jpeg';
+        if (substr((string)$image, 0, 4) === "\x89PNG") {
+            $mimeType = 'image/png';
+        }
+
+        $data = [
+            'contents' => [
+                [
+                    'parts' => [ 
+                        [ 'text' => $prompt ],
+                        [ 'inline_data' => [
+                            'mime_type' => $mimeType,
+                            'data' => base64_encode($image)
+                          ]
+                        ]
+                    ]
+                ]
+            ]
+        ];
+
+        self::log(self::sanitizeForLog($data));
+
+        $retryCount = 0;
+        $maxRetries = 5;
+
+        do {
+            $response = static::callWithApiKeyHeader($url, $data);
+
+            if (isset($response['error'])) {
+                $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+                if (stripos($msg, 'Internal error encountered') !== false || stripos($msg, 'Internal Error Encountered') !== false) {
+                    $retryCount++;
+                    if ($retryCount < $maxRetries) {
+                        sleep(1);
+                        continue;
+                    }
+                }
+                return ['error' => self::removeUrlsFromText($msg)];
+            }
+            break; 
+        } while ($retryCount < $maxRetries);
+
+        if (isset($response['promptFeedback']['blockReason'])) {
+            $reason = $response['promptFeedback']['blockReason'];
+            return ['error' => "Запрос заблокирован фильтром безопасности (Причина: $reason)."];
+        }
+
+        if (isset($response['candidates']) && is_array($response['candidates'])) {
+            foreach ($response['candidates'] as $cand) {
+                if (!empty($cand['finishMessage']) && is_string($cand['finishMessage'])) {
+                    return ['error' => self::removeUrlsFromText($cand['finishMessage'])];
+                }
+            }
+        }
+        if (isset($response[0]['candidates']) && is_array($response[0]['candidates'])) {
+            foreach ($response[0]['candidates'] as $cand) {
+                if (!empty($cand['finishMessage']) && is_string($cand['finishMessage'])) {
+                    return ['error' => self::removeUrlsFromText($cand['finishMessage'])];
+                }
+            }
+        }
+
+        $base64 = self::extractImageBase64($response);
+        if ($base64) {
+            return ['data' => $base64];
+        }
+
+        if (isset($response['data']) && is_string($response['data'])) {
+            return ['data' => $response['data']];
+        }
+        if (isset($response[0]['data']) && is_string($response[0]['data'])) {
+            return ['data' => $response[0]['data']];
+        }
+
+        return ['error' => 'No image data in response'];
     }
 
     // Image generation using generateContent with x-goog-api-key header per Google's example
@@ -159,6 +237,11 @@ class Gemini
             }
             break; 
         } while ($retryCount < $maxRetries);
+
+        if (isset($response['promptFeedback']['blockReason'])) {
+            $reason = $response['promptFeedback']['blockReason'];
+            return ['error' => "Запрос заблокирован фильтром безопасности (Причина: $reason)."];
+        }
 
         // If the model reports a finishMessage inside candidates (e.g., finishReason IMAGE_OTHER),
         // surface that to the user as an error message.

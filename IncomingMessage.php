@@ -46,6 +46,11 @@ class IncomingMessage
             return 'callback_query';
         }
 
+        if (isset($this->data['edited_message'])) {
+            $this->data['message'] = $this->data['edited_message'];
+            return 'edited_message';
+        }
+
         if (!isset($this->data['message'])) {
             return null;
         }

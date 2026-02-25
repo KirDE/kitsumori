@@ -137,18 +137,22 @@ class ChatActions
         $messages = $this->bot->db->select("bot_messages", [
             "message_id",
             "user_id",
-            "message"
+            "message",
+            "type"
         ], [
             "AND" => [
                 "bot_name" => $this->bot->botName,
-                "chat_id" => $this->bot->chatId,
-                "type[!]" => "bot_command" //bot commands are excluded
+                "chat_id" => $this->bot->chatId
             ],
             "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => 300
         ]);
 
         if (count($messages) < 2) {
+            return;
+        }
+
+        if ($messages[1]['type'] === 'bot_command') {
             return;
         }
 

@@ -11,6 +11,7 @@ class ChatGPT
     const CURRENT_MODEL = 'gpt-5.2';
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
+    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-1';
     private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/chat/completions';
     private static string $imageURL = 'https://api.openai.com/v1/images';
@@ -93,24 +94,66 @@ class ChatGPT
 		return $response['choices'][0]['message']['content'];
 	}
 
-    public static function imageEdit($prompt = '')
+    public static function imageEdit($image, $prompt = '')
     {
+        $prompt = empty($prompt) ? "Modify this image somehow related to Babymetal" : $prompt;
+        
+        $tmpFile = sys_get_temp_dir() . '/' . uniqid('img_') . '.png';
+        file_put_contents($tmpFile, $image);
 
-        $prompt = empty($prompt) ? "A sunlit indoor lounge area with a pool containing a flamingo" : $prompt;
         $data = array(
-            "model" => "dall-e-2",
-            "image" => file_get_contents("corbox-15prozent-transparent-1024.png"),
+            "model" => 'chatgpt-image-latest',
+            "image" => new \CURLFile($tmpFile, 'image/png', 'image.png'),
             "prompt" => $prompt,
-            "n" => 1,
-            "size" => "1024x1024"
+            "response_format" => "b64_json"
         );
 
         $headers = array(
-            'Content-Type: multipart/form-data',
             'Authorization: Bearer ' . self::$apiKey
         );
+        
+        // Ensure we log what we send (remove the curl file so log is clean)
+        $logData = $data;
+        $logData['image'] = '[File Content Uploaded]';
+        self::log($logData);
 
-        return static::call(self::$imageURL.'/edits', $data);
+        $ch = curl_init(self::$imageURL.'/edits');
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        $response = curl_exec($ch);
+        curl_close($ch);
+        @unlink($tmpFile);
+
+        if ($response === false) {
+            $err = curl_error($ch);
+            self::log("CURL ERROR: " . $err);
+            return ['error' => 'API Error: ' . $err];
+        }
+
+        if (StringsHelper::isJson($response)) {
+            $responseLog = json_decode($response, true);
+            if (isset($responseLog['data'][0]['b64_json'])) {
+                $logCopy = $responseLog;
+                $logCopy['data'][0]['b64_json'] = '[Base64 image removed]';
+                self::log($logCopy);
+                
+                return ['data' => $responseLog['data'][0]['b64_json']];
+            } else {
+                self::log("API ERROR RESPONSE:");
+                self::log($responseLog);
+                
+                $msg = !empty($responseLog['error']['message']) ? $responseLog['error']['message'] : (is_string($responseLog['error']) ? $responseLog['error'] : json_encode($responseLog['error'], JSON_UNESCAPED_SLASHES));
+                return ['error' => $msg];
+            }
+        }
+        
+        // Log the raw string response if it wasn't JSON
+        self::log("RAW/UNEXPECTED RESPONSE:");
+        self::log($response);
+        
+        return ['error' => 'No image data in response'];
     }
 
     public static function imageCreate($prompt = ''): array

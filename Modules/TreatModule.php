@@ -24,12 +24,12 @@ class TreatModule extends Module
 
     public function getCommands(): array
     {
-        return ['/treat', '/sweetness'];
+        return ['/treat', '/sweetness', '/toptreat'];
     }
 
     public function description(): string
     {
-        return 'Угостить всех активных участников чата за монеты.';
+        return 'Угостить всех активных участников чата за монеты. Команда /toptreat показывает топ щедрых.';
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -39,12 +39,24 @@ class TreatModule extends Module
             $this->treat($message);
         } elseif (strpos($cmd, '/sweetness') === 0) {
             $this->showSweetness($message);
+        } elseif (strpos($cmd, '/toptreat') === 0) {
+            $this->showTopTreats($message);
         }
     }
     
     public function getDescription(): string
     {
-        return 'Угостить всех активных участников чата за монеты.';
+        return 'Угостить всех активных участников чата за монеты. Команда /toptreat показывает топ щедрых.';
+    }
+
+    public function preProcess(IncomingMessage $message): void
+    {
+        $userId = $message->data['message']['from']['id'] ?? null;
+        $chatId = $message->data['message']['chat']['id'] ?? null;
+        
+        if ($userId && $chatId) {
+            $this->updateActivity($chatId, $userId);
+        }
     }
 
     /**
@@ -183,13 +195,13 @@ class TreatModule extends Module
         if ($isAlone) {
              $prompt = "Напиши короткое, смешное сообщение в чат.\n" .
                       "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.  Контекст может быть связан с BABYMETAL.\n" .
-                      "Сделай акцент на одиночестве (forever alone), но с юмором и лёгким стёбом.\n" .
+                      "Сделай акцент на одиночестве (forever alone), но с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         } else {
             $prompt = "Напиши короткое, веселое сообщение в чат.\n" .
                       "Ситуация: Пользователь '$senderName' угощает всех участников чата. Контекст может быть связан с BABYMETAL.\n" .
                       "Предмет угощения (или текст пользователя): '$text'.\n" .
-                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, с юмором и лёгким стёбом.\n" .
+                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         }
 
@@ -313,5 +325,57 @@ class TreatModule extends Module
          if ($updated) {
              $this->cache->set($key, $list, 86400);
          }
+    }
+
+    private function showTopTreats(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        $topTreats = $this->bot->db->select("bot_token_ledger", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_token_ledger.user_id",
+            "total_spent_milli" => \Medoo\Medoo::raw("SUM(ABS(<amount_milli>))"),
+            "count" => \Medoo\Medoo::raw("COUNT(*)"),
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_token_ledger.bot_name" => $botName,
+                "bot_token_ledger.chat_id" => $chatId,
+                "bot_token_ledger.reason" => 'TREAT_SPEND',
+                "bot_token_ledger.user_id[!]" => 777000
+            ],
+            "GROUP" => ["bot_token_ledger.user_id"],
+            "ORDER" => ["total_spent_milli" => "DESC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($topTreats)) {
+            $this->bot->sendMessage("В этом чате пока никто не угощал участников. 🍬", ['reply' => true]);
+            return;
+        }
+
+        $text = "🍬 <b>Топ щедрых участников (угощения):</b>\n\n";
+        $index = 1;
+        foreach ($topTreats as $user) {
+            $spent = (int)$user['total_spent_milli'] / WalletModule::FOX_SCALE;
+            $name = !empty($user['user_username']) ? "@" . $user['user_username'] : $user['user_first_name'];
+            $name = htmlspecialchars($name);
+            
+            $medal = "<b>" . $index . ".</b> ";
+            if ($index === 1) $medal = "🥇 ";
+            elseif ($index === 2) $medal = "🥈 ";
+            elseif ($index === 3) $medal = "🥉 ";
+
+            $text .= $medal . "<code>" . $name . "</code> — " . $user['count'] . " (" . number_format($spent, 0, '.', ' ') . ")\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
 }

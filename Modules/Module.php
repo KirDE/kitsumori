@@ -39,6 +39,14 @@ abstract class Module
     abstract public function handle(IncomingMessage $message, array $params): void;
 
     /**
+     * Called on every incoming message before dispatching.
+     * Useful for hooks like activity tracking.
+     */
+    public function preProcess(IncomingMessage $message): void
+    {
+    }
+
+    /**
      * Check if the module should handle a non-command message.
      * Useful for passive listeners (like Instagram/Spotify links).
      */
