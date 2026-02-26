@@ -51,12 +51,7 @@ class TreatModule extends Module
 
     public function preProcess(IncomingMessage $message): void
     {
-        $userId = $message->data['message']['from']['id'] ?? null;
-        $chatId = $message->data['message']['chat']['id'] ?? null;
-        
-        if ($userId && $chatId) {
-            $this->updateActivity($chatId, $userId);
-        }
+        // Activity is now queried directly from the bot_messages database table
     }
 
     /**
@@ -230,26 +225,27 @@ class TreatModule extends Module
 
     private function getActiveUsers(int $chatId): array
     {
-        $key = "active_users_" . $chatId;
-        $activeMap = $this->cache->get($key) ?? [];
+        $botName = $this->bot->botName;
+        $activeUsers = $this->bot->db->select("bot_messages", "user_id", [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "date[>=]" => \Medoo\Medoo::raw("DATE_SUB(NOW(), INTERVAL 10 MINUTE)")
+            ],
+            "GROUP" => "user_id"
+        ]);
         
-        // Filter out old
-        $now = time();
-        $cutoff = $now - (15 * 60);
-        $activeMap = array_filter($activeMap, function($ts) use ($cutoff) {
-            return $ts >= $cutoff;
-        });
+        if (empty($activeUsers)) {
+            return [];
+        }
         
-        return array_keys($activeMap);
+        return array_map('intval', $activeUsers);
     }
     
     // Hook into message processing to update active status
     public function updateActivity(int $chatId, int $userId): void
     {
-         $key = "active_users_" . $chatId;
-         $activeMap = $this->cache->get($key) ?? [];
-         $activeMap[$userId] = time();
-         $this->cache->set($key, $activeMap, 20 * 60);
+         // No longer using cache, activity is read directly from db
     }
 
     private function showSweetness(IncomingMessage $message): void

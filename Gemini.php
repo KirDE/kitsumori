@@ -113,6 +113,8 @@ class Gemini
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 
         $prompt = empty($prompt) ? 'Edit this image somehow related to Babymetal.' : $prompt;
+        // Always force the model to output an image, even if the prompt seems like a text (e.g. translation) task.
+        $prompt = "Strictly output an edited visual image. " . $prompt;
 
         $mimeType = 'image/jpeg';
         if (substr((string)$image, 0, 4) === "\x89PNG") {
@@ -131,6 +133,9 @@ class Gemini
                         ]
                     ]
                 ]
+            ],
+            'generationConfig' => [
+                'responseModalities' => ['IMAGE']
             ]
         ];
 
@@ -188,6 +193,11 @@ class Gemini
             return ['data' => $response[0]['data']];
         }
 
+        $textResponse = self::extractText($response);
+        if ($textResponse !== '') {
+            return ['error' => 'No image data, model replied: ' . mb_strimwidth($textResponse, 0, 500, "...")];
+        }
+
         return ['error' => 'No image data in response'];
     }
 
@@ -206,6 +216,9 @@ class Gemini
                 [
                     'parts' => [ [ 'text' => $prompt ] ]
                 ]
+            ],
+            'generationConfig' => [
+                'responseModalities' => ['IMAGE']
             ]
         ];
 
@@ -273,6 +286,11 @@ class Gemini
         }
         if (isset($response[0]['data']) && is_string($response[0]['data'])) {
             return ['data' => $response[0]['data']];
+        }
+
+        $textResponse = self::extractText($response);
+        if ($textResponse !== '') {
+            return ['error' => 'No image data, model replied: ' . mb_strimwidth($textResponse, 0, 500, "...")];
         }
 
         return ['error' => 'No image data in response'];
@@ -561,6 +579,8 @@ class Gemini
                 if (isset($data['mimeType']) || isset($data['mime_type']) || isset($data['mime-type'])) {
                     $value = '[base64 omitted]';
                 }
+            } elseif ($key === 'thoughtSignature' && is_string($value)) {
+                $value = '[signature omitted]';
             }
         }
         return $data;

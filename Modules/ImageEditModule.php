@@ -94,9 +94,9 @@ class ImageEditModule extends Module
         }
 
         $request = !empty($params) ? implode(' ', $params) : 'Изменить картинку на тему BABYMETAL';
-        $fixed = 'Create a prompt for image editor somehow related to BABYMETAL taking in count user request. 
-        Try to minimize changes to user request, if there is already a relation to babymetal leave it almost unchanged, refining details.
-        Output only prompt without any additional text. Avoid any prohibited words.';
+        $fixed = 'Create a prompt for an image generator to edit an image, somehow related to BABYMETAL, taking the user request into account.
+        If the user asks for a translation, text change, or similar, instruct the image generator to visually draw/overlay that text.
+        Try to minimize changes to the original intent. Output ONLY the image generation prompt without any conversational text. Avoid any prohibited words.';
         
         $ai = $this->bot->getModule('ai');
         $prompt = $ai->query($request, $fixed);
