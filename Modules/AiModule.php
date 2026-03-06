@@ -65,6 +65,7 @@ class AiModule extends Module
 
     public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
+        $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         if ($model) {
             return $provider::query($prompt, $fixedPrompt, $model);
@@ -74,18 +75,21 @@ class AiModule extends Module
 
     public function uploadImage($image, $fixedPrompt = '', ?string $forcedProvider = null)
     {
+        $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::uploadImage($image, $fixedPrompt);
     }
 
     public function imageCreate($prompt = '', ?string $forcedProvider = null)
     {
+        $this->bot->sendChatAction('upload_photo');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::imageCreate($prompt);
     }
 
     public function imageEdit($image, $prompt = '', ?string $forcedProvider = null)
     {
+        $this->bot->sendChatAction('upload_photo');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::imageEdit($image, $prompt);
     }

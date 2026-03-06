@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\StringsHelper;
 use PDO;
 
 class WalletModule extends Module
@@ -270,8 +271,7 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topHolders as $holder) {
             $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
-            $name = !empty($holder['user_username']) ? "@" . $holder['user_username'] : $holder['user_first_name'];
-            $name = htmlspecialchars($name);
+            $name = StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder);
             
             $medal = "";
             if ($index === 1) $medal = "🥇 ";
@@ -279,7 +279,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🥉 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . "<code>" . $name . "</code> — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 
@@ -326,8 +326,7 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topSpenders as $spender) {
             $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
-            $name = !empty($spender['user_username']) ? "@" . $spender['user_username'] : $spender['user_first_name'];
-            $name = htmlspecialchars($name);
+            $name = StringsHelper::formatTelegramMention((int)$spender['user_id'], $spender);
             
             $medal = "";
             if ($index === 1) $medal = "💰 ";
@@ -335,7 +334,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🪙 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . "<code>" . $name . "</code> потратил — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " потратил — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 
@@ -383,15 +382,14 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topPenalties as $penalty) {
             $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
-            $name = !empty($penalty['user_username']) ? "@" . $penalty['user_username'] : $penalty['user_first_name'];
-            $name = htmlspecialchars($name);
+            $name = StringsHelper::formatTelegramMention((int)$penalty['user_id'], $penalty);
             
             if ($index === 1) $medal = "👹 ";
             elseif ($index === 2) $medal = "👿 ";
             elseif ($index === 3) $medal = "💀 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . "<code>" . $name . "</code> — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 

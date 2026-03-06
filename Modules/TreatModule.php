@@ -5,6 +5,7 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\StringsHelper;
 
 class TreatModule extends Module
 {
@@ -160,14 +161,7 @@ class TreatModule extends Module
                 "AND" => ["bot_name" => $botName, "user_id" => $targetUserId]
             ]);
 
-            if ($userData && !empty($userData['user_username'])) {
-                $displayName = "@" . $userData['user_username'];
-            } elseif ($userData && !empty($userData['user_first_name'])) {
-                $displayName = $userData['user_first_name'];
-            } else {
-                $displayName = "User#$targetUserId";
-            }
-            $displayName = htmlspecialchars($displayName);
+            $displayName = StringsHelper::formatTelegramMention($targetUserId, $userData);
 
             $beneficiaries[] = $displayName . " (" . number_format($userSweetnessLevel, 2) . ")";
         }
@@ -275,16 +269,9 @@ class TreatModule extends Module
                     "AND" => ["bot_name" => $this->bot->botName, "user_id" => $userId]
                 ]);
 
-                if ($userData && !empty($userData['user_username'])) {
-                    $displayName = "@" . $userData['user_username'];
-                } elseif ($userData && !empty($userData['user_first_name'])) {
-                    $displayName = $userData['user_first_name'];
-                } else {
-                    $displayName = "User#$userId";
-                }
-                $displayName = htmlspecialchars($displayName);
+                $displayName = StringsHelper::formatTelegramMention($userId, $userData);
                 
-                $displayList[] = "<code>" . $displayName . "</code> (" . number_format($sweetness, 2) . ")";
+                $displayList[] = $displayName . " (" . number_format($sweetness, 2) . ")";
             }
         }
         
@@ -360,15 +347,14 @@ class TreatModule extends Module
         $index = 1;
         foreach ($topTreats as $user) {
             $spent = (int)$user['total_spent_milli'] / WalletModule::FOX_SCALE;
-            $name = !empty($user['user_username']) ? "@" . $user['user_username'] : $user['user_first_name'];
-            $name = htmlspecialchars($name);
+            $name = StringsHelper::formatTelegramMention((int)$user['user_id'], $user);
             
             $medal = "<b>" . $index . ".</b> ";
             if ($index === 1) $medal = "🥇 ";
             elseif ($index === 2) $medal = "🥈 ";
             elseif ($index === 3) $medal = "🥉 ";
 
-            $text .= $medal . "<code>" . $name . "</code> — " . $user['count'] . " (" . number_format($spent, 0, '.', ' ') . ")\n";
+            $text .= $medal . $name . " — " . $user['count'] . " (" . number_format($spent, 0, '.', ' ') . ")\n";
             $index++;
         }
 

@@ -9,6 +9,25 @@ use DOMNode;
 class StringsHelper
 {
 
+    public static function formatTelegramMention(int $userId, ?array $userData = null): string
+    {
+        $username = $userData['user_username'] ?? $userData['username'] ?? null;
+        if (!empty($username)) {
+            return "@" . htmlspecialchars((string)$username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+
+        $firstName = $userData['user_first_name'] ?? $userData['first_name'] ?? '';
+        $lastName = $userData['user_last_name'] ?? $userData['last_name'] ?? '';
+        $fullName = trim((string)$firstName . ' ' . (string)$lastName);
+        if ($fullName === '') {
+            $fullName = "User#$userId";
+        }
+
+        return "<a href='tg://user?id=" . $userId . "'>" .
+            htmlspecialchars($fullName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
+            "</a>";
+    }
+
 
     /**
      * @param mixed $string

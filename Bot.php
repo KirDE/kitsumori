@@ -188,7 +188,10 @@ class Bot
                     "user_username" => (empty($this->incomingMessage->data['message']['from']['username']) ? null : $this->incomingMessage->data['message']['from']['username']),
                     "reg_date" => Medoo::raw("NOW()")
                 ]);
-                $mention = empty($this->incomingMessage->data['message']['from']['username']) ? "<a href='tg://user?id=" . $this->incomingMessage->data['message']['from']['first_name'] . "'>" . htmlspecialchars($this->incomingMessage->data['message']['from']['username']) . "</a>" : $this->incomingMessage->data['message']['from']['username'];
+                $mention = StringsHelper::formatTelegramMention(
+                    (int)$this->incomingMessage->data['message']['from']['id'],
+                    $this->incomingMessage->data['message']['from']
+                );
                 $this->sendMessage('Новый пользователь: ' .
                     $mention .
                     ' (' . ($this->incomingMessage->data['message']['from']['first_name'] ?: '') . ' ' .
@@ -287,9 +290,7 @@ class Bot
 		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
 			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
 			foreach ($new_members as $new_member) {
-				$first_name = $new_member['first_name'];
-				$username = isset($new_member['username']) ? '@' . $new_member['username'] : '';
-				$mention = empty($username) ? "<a href='tg://user?id=" . $new_member['id'] . "'>" . htmlspecialchars($first_name) . "</a>" : $username;
+				$mention = StringsHelper::formatTelegramMention((int)$new_member['id'], $new_member);
 				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
 			}
 		} else {
@@ -533,11 +534,25 @@ class Bot
         curl_close($ch);
     }
 
+    public function sendChatAction($action = 'typing', $param = [])
+    {
+        $post = [
+            'chat_id' => $param['chatId'] ?? $this->chatId,
+            'action' => $action
+        ];
+        $url = $this->urlBase . "/sendChatAction";
+        $this->send($url, $post);
+    }
+
     /**
-     * Send message to the chat channel
+     * Send a message to the chat channel
      */
     public function sendMessage($text, $param = [])
+
     {
+        if(empty($text)) {
+            return;
+        }
         $parseMode = $param['parse_mode'] ?? null;
         if (!$parseMode || strtolower($parseMode) === 'html') {
             $text = StringsHelper::sanitizeTelegramHtml($text);
@@ -564,15 +579,15 @@ class Bot
                 } else if (empty($param['nohtml'])) {
                     $post_string["parse_mode"] = "html";
                 }
-    $post_string["chat_id"] = $chatId;
-    $post_string["text"] = $text;
-    if(!empty($param['reply_to_message_id'])) {
-                $post_string["reply_to_message_id"] = $param['reply_to_message_id'];
-             } else if(!empty($param['reply'])) {
-                 if (isset($this->messageId)) {
-                    $post_string["reply_to_message_id"] = $this->messageId;
-                 }
-            }
+                $post_string["chat_id"] = $chatId;
+                $post_string["text"] = $text;
+                if(!empty($param['reply_to_message_id'])) {
+                    $post_string["reply_to_message_id"] = $param['reply_to_message_id'];
+                } else if(!empty($param['reply'])) {
+                    if (isset($this->messageId)) {
+                        $post_string["reply_to_message_id"] = $this->messageId;
+                    }
+                }
 				//$url = $UrlBase.'/sendmessage?&parse_mode=html&chat_id='.$chatId.'&text='.urlencode($text);
 				$url = $this->urlBase."/sendMessage";
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;

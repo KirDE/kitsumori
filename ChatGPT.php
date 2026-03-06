@@ -8,12 +8,12 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1';
-    const CURRENT_MODEL = 'gpt-5.2';
+    const CURRENT_MODEL = 'gpt-5.4';
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-1';
     private static string $apiKey = '';
-    private static string $apiURL = 'https://api.openai.com/v1/chat/completions';
+    private static string $apiURL = 'https://api.openai.com/v1/responses';
     private static string $imageURL = 'https://api.openai.com/v1/images';
 
     public function __construct()
@@ -29,40 +29,43 @@ class ChatGPT
         self::$apiKey = $apiKey;
     }
 
-    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL)
-    {
+    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL): string {
         $data = [
             'model' => $model,
-            "messages" => [
+            'input' => [
                 [
-                    "role" => "system",
-                    "content" => $fixedPrompt
-                ],
-                [
-                    "role" => "user",
-                    "content" => $prompt
-                ],
+                    'role' => 'user',
+                    'content' => [
+                        [
+                            'type' => 'input_text',
+                            'text' => $prompt
+                        ]
+                    ]
+                ]
             ],
-
-            "temperature" => 1.0,
-            "top_p" => 1,
-            "frequency_penalty" => 0,
-            "presence_penalty" => 0
+            'text' => [
+                'verbosity' => 'medium'
+            ],
+            'reasoning' => [
+                'effort' => 'low'
+            ],
+            'tools' => [
+                [
+                    'type' => 'web_search'
+                ]
+            ],
+            'temperature' => 1.0,
+            'frequency_penalty' => 0,
+            'presence_penalty' => 0
         ];
-
-        switch ($model) {
-            case self::MINI_MODEL:
-            case self::CURRENT_MODEL:
-                $data['max_completion_tokens'] = 10000;
-                break;
-            case self::OLD_MODEL:
-            default:
-                $data['max_tokens'] = 10000;
-                break;
+        if (!empty($fixedPrompt)) {
+            $data['instructions'] = $fixedPrompt;
         }
+
+        $data['max_output_tokens'] = 10000;
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
-		return $response['choices'][0]['message']['content'];
+        return self::extractOutputText($response);
 	}
 
     public static function uploadImage($image, $fixedPrompt = '', $model = self::CURRENT_MODEL)
@@ -70,28 +73,32 @@ class ChatGPT
 
 		$data = [
 			'model' => $model,
-			"messages" => [
+			"input" => [
 				[
 					"role" => "user",
 			        "content" => [
 						[
-							"type" => "text",
-							"text" => $fixedPrompt
+							"type" => "input_text",
+							"text" => $fixedPrompt ?: "Describe this image."
 						],
 						[
-							"type" =>"image_url",
-							"image_url" => [
-								"url" => "data:image/jpeg;base64,".base64_encode($image),
-							]
+							"type" =>"input_image",
+							"image_url" => "data:image/jpeg;base64,".base64_encode($image)
 						]
 					]
 				]
             ],
-			"max_tokens" => 1024
+			"max_output_tokens" => 1024,
+            "text" => [
+                "verbosity" => "medium"
+            ],
+            "reasoning" => [
+                "effort" => "medium"
+            ]
 		];
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
-		return $response['choices'][0]['message']['content'];
+		return self::extractOutputText($response);
 	}
 
     public static function imageEdit($image, $prompt = '')
@@ -224,6 +231,40 @@ class ChatGPT
 		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
+
+    private static function extractOutputText($response): string
+    {
+        if (!is_array($response)) {
+            return '';
+        }
+
+        if (!empty($response['output_text']) && is_string($response['output_text'])) {
+            return self::formatLinks(trim($response['output_text']));
+        }
+
+        if (!empty($response['output']) && is_array($response['output'])) {
+            foreach ($response['output'] as $outputItem) {
+                if (empty($outputItem['content']) || !is_array($outputItem['content'])) {
+                    continue;
+                }
+                foreach ($outputItem['content'] as $contentItem) {
+                    if (!empty($contentItem['type']) && $contentItem['type'] === 'output_text' && isset($contentItem['text'])) {
+                        return self::formatLinks(trim((string)$contentItem['text']));
+                    }
+                    if (isset($contentItem['text']) && is_string($contentItem['text'])) {
+                        return self::formatLinks(trim($contentItem['text']));
+                    }
+                }
+            }
+        }
+
+        return '';
+    }
+
+    private static function formatLinks(string $text): string
+    {
+        return preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/', '<a href="$2">$1</a>', $text);
+    }
 }
 
 

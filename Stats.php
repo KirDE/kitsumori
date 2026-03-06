@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 
+use kirde\KobametalBot\Helpers\StringsHelper;
 use Medoo\Medoo;
 
 /**
@@ -198,7 +199,7 @@ class Stats
             $topCount = $users[$topUserId];
             
             // Format user mention
-            $userMention = $this->formatUserMention($topUserId, $userData[$topUserId] ?? null);
+            $userMention = StringsHelper::formatTelegramMention((int)$topUserId, $userData[$topUserId] ?? null);
             
             // Get emoji and name for type
             $emoji = $typeEmojis[$type] ?? '📝';
@@ -245,28 +246,4 @@ class Stats
         return $treatStats;
     }
 
-    /**
-     * Format user mention for Telegram HTML
-     * 
-     * @param int $userId User ID
-     * @param array|null $user User data from database
-     * @return string Formatted user mention
-     */
-    private function formatUserMention(int $userId, ?array $user): string
-    {
-        if ($user === null) {
-            return "<a href='tg://user?id={$userId}'>User {$userId}</a>";
-        }
-
-        if (!empty($user['user_username'])) {
-            return "@" . htmlspecialchars($user['user_username']);
-        }
-
-        $name = trim(($user['user_first_name'] ?? '') . ' ' . ($user['user_last_name'] ?? ''));
-        if (empty($name)) {
-            $name = "User {$userId}";
-        }
-
-        return "<a href='tg://user?id={$userId}'>" . htmlspecialchars($name) . "</a>";
-    }
 }

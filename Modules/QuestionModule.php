@@ -65,18 +65,14 @@ class QuestionModule extends Module
 
         $response = $this->bot->getModule('ai')->query($query, $fixed);
         
-        // Reply to the original message if we're responding to a reply (and params were empty initially)
+        $messageParams = [
+            'nopreview' => 1,
+            'reply' => true
+        ];
+
         if ($replyToMessageId) {
-            $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId]);
-            
-            // Delete the command message (/q ...)
-            try {
-                $this->bot->deleteMessage($this->bot->chatId, $this->bot->messageId);
-            } catch (\Throwable $e) {
-                $this->bot->log('Delete message failed: ' . $e->getMessage());
-            }
-        } else {
-            $this->bot->sendMessage($response, ['reply' => true]);
+            $messageParams['reply_to_message_id'] = $replyToMessageId;
         }
+        $this->bot->sendMessage($response, $messageParams);
     }
 }
