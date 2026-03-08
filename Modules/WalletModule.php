@@ -436,7 +436,7 @@ class WalletModule extends Module
             // Normalize names for display
             $displayType = $this->getDisplayType($type, $act['reason']);
 
-            if ($amount > 0) {
+            if ($amount >= 0) {
                 $earnings[$displayType] = ($earnings[$displayType] ?? 0) + $amount;
                 $totalEarned += $amount;
             } else {
@@ -649,7 +649,7 @@ class WalletModule extends Module
                 ]);
 
                 if (!$walletExists) {
-                    $newBalance = max(0, $rewardMilli);
+                    $newBalance = $rewardMilli;
                     $db->insert("bot_wallets", [
                         "bot_name" => $botName,
                         "chat_id" => $chatId,
@@ -659,7 +659,7 @@ class WalletModule extends Module
                     ]);
                     $result['balance'] = $newBalance;
                 } else {
-                    // Update balance but cap at 0 if negative
+                    // Update balance (can be negative)
                     $current = (int)$db->get("bot_wallets", "balance_milli", [
                         "AND" => [
                             "bot_name" => $botName,
@@ -667,7 +667,7 @@ class WalletModule extends Module
                             "user_id" => $userId
                         ]
                     ]);
-                    $newBalance = max(0, $current + $rewardMilli);
+                    $newBalance = $current + $rewardMilli;
                     
                     $db->update("bot_wallets", [
                         "balance_milli" => $newBalance
