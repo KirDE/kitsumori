@@ -269,7 +269,7 @@ class TreatModule extends Module
                     "AND" => ["bot_name" => $this->bot->botName, "user_id" => $userId]
                 ]);
 
-                $displayName = StringsHelper::formatTelegramMention($userId, $userData);
+                $displayName = "<code>" . StringsHelper::formatTelegramMention($userId, $userData) . "</code>";
                 
                 $displayList[] = $displayName . " (" . number_format($sweetness, 2) . ")";
             }
@@ -347,7 +347,7 @@ class TreatModule extends Module
         $index = 1;
         foreach ($topTreats as $user) {
             $spent = (int)$user['total_spent_milli'] / WalletModule::FOX_SCALE;
-            $name = StringsHelper::formatTelegramMention((int)$user['user_id'], $user);
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$user['user_id'], $user) . "</code>";
             
             $medal = "<b>" . $index . ".</b> ";
             if ($index === 1) $medal = "🥇 ";

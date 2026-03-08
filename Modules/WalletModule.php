@@ -271,7 +271,7 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topHolders as $holder) {
             $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
-            $name = StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder);
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder) . "</code>";
             
             $medal = "";
             if ($index === 1) $medal = "🥇 ";
@@ -326,7 +326,7 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topSpenders as $spender) {
             $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
-            $name = StringsHelper::formatTelegramMention((int)$spender['user_id'], $spender);
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$spender['user_id'], $spender) . "</code>";
             
             $medal = "";
             if ($index === 1) $medal = "💰 ";
@@ -382,7 +382,7 @@ class WalletModule extends Module
         $index = 1;
         foreach ($topPenalties as $penalty) {
             $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
-            $name = StringsHelper::formatTelegramMention((int)$penalty['user_id'], $penalty);
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$penalty['user_id'], $penalty) . "</code>";
             
             if ($index === 1) $medal = "👹 ";
             elseif ($index === 2) $medal = "👿 ";
@@ -558,6 +558,29 @@ class WalletModule extends Module
             case 'sticker':
                 $amountMilli = $this->rewardConfig['sticker_fixed_milli'];
                 break;
+        }
+
+        // Reward Decay System
+        $botName = $this->bot->botName;
+        $recentMessagesCount = $this->bot->db->count("bot_messages", [
+            "AND" => [
+                "bot_name" => $botName,
+                "chat_id" => $chatId,
+                "user_id" => $userId,
+                "type" => $type,
+                "date[>=]" => \Medoo\Medoo::raw("DATE_SUB(NOW(), INTERVAL 15 MINUTE)")
+            ]
+        ]);
+        
+        $decayMultiplier = 1.0;
+        if ($recentMessagesCount > 1) {
+            $decaySteps = $recentMessagesCount - 1;
+            $decayMultiplier = max(0.0, 1.0 - ($decaySteps * 0.1));
+        }
+
+        if ($decayMultiplier < 1.0) {
+            $amountMilli = (int)($amountMilli * $decayMultiplier);
+            $meta['decay'] = $decayMultiplier;
         }
 
         // Check for Sweetness Multiplier (Treat Effect)
