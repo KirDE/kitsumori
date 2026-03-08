@@ -67,8 +67,14 @@ foreach ($pairs as $index => $pair) {
             $windows[$type] = [];
         }
 
-        // Clean up window: remove older than 15 mins (900 seconds)
-        while (!empty($windows[$type]) && $windows[$type][0] < ($msgTime - 900)) {
+        // Determine time window duration
+        $windowDuration = 900; // 15 minutes default
+        if ($type === 'text') {
+            $windowDuration = 60; // 1 minute for text messages
+        }
+
+        // Clean up window: remove older messages
+        while (!empty($windows[$type]) && $windows[$type][0] < ($msgTime - $windowDuration)) {
             array_shift($windows[$type]);
         }
 
@@ -78,39 +84,67 @@ foreach ($pairs as $index => $pair) {
         // Add current message to window
         $windows[$type][] = $msgTime;
 
-        if ($decayMultiplier < 1.0) {
-            // Find if there corresponds a CHAT_REWARD ledger entry
-            $ledger = $db->get("bot_token_ledger", [
-                "amount_milli", "meta"
-            ], [
-                "AND" => [
-                    "reason" => "CHAT_REWARD",
-                    "ref_type" => "MESSAGE",
-                    "ref_id" => $msgId
-                ]
-            ]);
+        // Determine if we need to apply decay or UNDO old decay
+        $ledger = $db->get("bot_token_ledger", [
+            "amount_milli", "meta"
+        ], [
+            "AND" => [
+                "reason" => "CHAT_REWARD",
+                "ref_type" => "MESSAGE",
+                "ref_id" => $msgId
+            ]
+        ]);
 
-            if ($ledger) {
-                $meta = json_decode($ledger['meta'] ?? '{}', true);
-                if (!isset($meta['decay'])) {
-                    $originalAmount = (int)$ledger['amount_milli'];
-                    $newAmount = (int)($originalAmount * $decayMultiplier);
-                    $meta['decay'] = $decayMultiplier;
-
-                    $db->update("bot_token_ledger", [
-                        "amount_milli" => $newAmount,
-                        "meta" => json_encode($meta)
-                    ], [
-                        "AND" => [
-                            "reason" => "CHAT_REWARD",
-                            "ref_type" => "MESSAGE",
-                            "ref_id" => $msgId
-                        ]
-                    ]);
-                    $updatedLedgers++;
+        if ($ledger) {
+            $meta = json_decode($ledger['meta'] ?? '{}', true);
+            $oldDecay = $meta['decay'] ?? 1.0;
+            
+            // Recover original amount
+            if (isset($meta['decay'])) {
+                if ($meta['decay'] > 0) {
+                    $originalAmount = (int)round($ledger['amount_milli'] / $meta['decay']);
+                } else {
+                    // Estimate from len
+                    $baseLen = $meta['len'] ?? 0;
+                    if ($type === 'text') $originalAmount = $baseLen * 10;
+                    else if ($type === 'photo') $originalAmount = 250 + $baseLen * 10;
+                    else if ($type === 'video') $originalAmount = 500 + $baseLen * 10;
+                    else if ($type === 'animation') $originalAmount = 500 + $baseLen * 10;
+                    else if ($type === 'document') $originalAmount = 500 + $baseLen * 10;
+                    else if ($type === 'voice') $originalAmount = -100;
+                    else if ($type === 'audio') $originalAmount = 500;
+                    else if ($type === 'sticker') $originalAmount = 100;
+                    else $originalAmount = 100;
+                    
+                    $originalAmount = min($originalAmount, 3000); // cap max reward
                 }
-                $processedLedgers++;
+            } else {
+                $originalAmount = (int)$ledger['amount_milli'];
             }
+
+            $newAmount = (int)($originalAmount * $decayMultiplier);
+
+            // Update if changed (either new decay differs, or amount differs)
+            if ($newAmount !== (int)$ledger['amount_milli'] || $oldDecay != $decayMultiplier) {
+                if ($decayMultiplier < 1.0) {
+                    $meta['decay'] = $decayMultiplier;
+                } else {
+                    unset($meta['decay']); // Remove penalty entirely if 100%
+                }
+
+                $db->update("bot_token_ledger", [
+                    "amount_milli" => $newAmount,
+                    "meta" => json_encode($meta)
+                ], [
+                    "AND" => [
+                        "reason" => "CHAT_REWARD",
+                        "ref_type" => "MESSAGE",
+                        "ref_id" => $msgId
+                    ]
+                ]);
+                $updatedLedgers++;
+            }
+            $processedLedgers++;
         }
     }
 

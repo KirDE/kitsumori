@@ -145,7 +145,7 @@ class WalletModule extends Module
 
     public function getCommands(): array
     {
-        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty'];
+        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bottomcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty'];
     }
 
     public function getDescription(): string
@@ -170,6 +170,8 @@ class WalletModule extends Module
             $cmdText = strtolower($message->data['message']['text'] ?? '');
             if (strpos($cmdText, '/topcoins') === 0) {
                 $this->showTopHolders($message);
+            } elseif (strpos($cmdText, '/bottomcoins') === 0) {
+                $this->showBottomHolders($message);
             } elseif (strpos($cmdText, '/topspend') === 0) {
                 $this->showTopSpenders($message);
             } elseif (strpos($cmdText, '/toppenalty') === 0) {
@@ -280,6 +282,54 @@ class WalletModule extends Module
             else $medal = "<b>" . $index . ".</b> ";
 
             $text .= $medal . $name . " — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text);
+    }
+
+    /**
+     * Show top 10 token holders with negative balance in the current chat.
+     */
+    private function showBottomHolders(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Join with bot_users to get usernames
+        $bottomHolders = $this->bot->db->select("bot_wallets", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_wallets.user_id",
+            "bot_wallets.balance_milli",
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_wallets.bot_name" => $botName,
+                "bot_wallets.chat_id" => $chatId,
+                "bot_wallets.user_id[!]" => 777000, // Exclude system user
+                "bot_wallets.balance_milli[<]" => 0 // Only negative balances
+            ],
+            "ORDER" => ["bot_wallets.balance_milli" => "ASC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($bottomHolders)) {
+            $this->bot->sendMessage("В этом чате пока ни у кого нет отрицательного баланса. Все молодцы!");
+            return;
+        }
+
+        $text = "📉 <b>Злостные должники FoxCoins:</b>\n\n";
+        $index = 1;
+        foreach ($bottomHolders as $holder) {
+            $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder) . "</code>";
+            
+            $text .= "<b>" . $index . ".</b> " . $name . " — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 
@@ -562,13 +612,20 @@ class WalletModule extends Module
 
         // Reward Decay System
         $botName = $this->bot->botName;
+        
+        // Determine time window duration
+        $decayMinutes = 15; // default for images, gifs, audio, video, stickers
+        if ($type === 'text') {
+            $decayMinutes = 1; // 1 minute for text messages
+        }
+
         $recentMessagesCount = $this->bot->db->count("bot_messages", [
             "AND" => [
                 "bot_name" => $botName,
                 "chat_id" => $chatId,
                 "user_id" => $userId,
                 "type" => $type,
-                "date[>=]" => \Medoo\Medoo::raw("DATE_SUB(NOW(), INTERVAL 15 MINUTE)")
+                "date[>=]" => \Medoo\Medoo::raw("DATE_SUB(NOW(), INTERVAL $decayMinutes MINUTE)")
             ]
         ]);
         
