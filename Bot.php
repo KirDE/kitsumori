@@ -26,7 +26,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit'); // Added new modules keys
+    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -849,6 +849,30 @@ class Bot
         $pattern = '/\bhttps?:\/\/[^\s]+/i';
         preg_match_all($pattern, $text, $matches);
         return $matches[0] ?? [];
+    }
+
+    public function checkMemberStatus($chatId, $userId)
+    {
+        $url = $this->urlBase . "/getChatMember";
+        $post = ['chat_id' => $chatId, 'user_id' => $userId];
+        
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
+        $response = curl_exec($ch);
+        curl_close($ch);
+        
+        $this->log("checkMemberStatus req: " . json_encode($post) . " res: " . $response);
+        
+        if ($response) {
+            $data = json_decode($response, true);
+            if (isset($data['ok']) && $data['ok'] && isset($data['result']['status'])) {
+                return $data['result']['status'];
+            }
+        }
+        return false;
     }
 
     public function chatRestriction($reply = true): bool

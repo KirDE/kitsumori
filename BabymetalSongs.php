@@ -122,7 +122,7 @@ class BabymetalSongs
         $iterator = new RecursiveIteratorIterator($directoryIterator);
 
         foreach ($iterator as $file) {
-            if ($file->isFile() && strtolower($file->getExtension()) === 'mp3') {
+            if ($file->isFile() && in_array(strtolower($file->getExtension()), ['mp3', 'flac'])) {
                 $mp3Files[] = $file->getPathname();
             }
         }

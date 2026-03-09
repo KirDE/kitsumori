@@ -50,9 +50,16 @@ class BotAlerts
                 $this->alert = 'hanabietest';
                 $this->handleHanabieAlert();
                 $nopreview = 0;
+            } elseif ($_GET['alert'] == 'eva') {
+                $this->alert = 'eva';
+                $this->handleEvaAlert();
+                $nopreview = 0;
             } elseif ($_GET['alert'] == 'stats') {
                 $this->alert = 'stats';
                 $this->handleStatsAlert();
+            }  elseif ($_GET['alert'] == 'bmchat') {
+                $this->alert = 'bmchat';
+                $this->handleOtherAlert();
             } else {
                 $this->handleOtherAlert();
             }
@@ -72,6 +79,15 @@ class BotAlerts
         if (!empty($newProducts)) {
             $this->text = $hanabie->getNotificationMessage();
         }
+    }
+
+    /**
+     * Handle eva alerts specifically
+     */
+    private function handleEvaAlert()
+    {
+        $eva = new Eva($this->dbs, $this->bot);
+        $eva->pickEva(-1009000000004);
     }
 
     /**
