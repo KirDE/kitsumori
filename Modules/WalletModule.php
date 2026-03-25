@@ -52,8 +52,14 @@ class WalletModule extends Module
         $key = "multiplier_" . $chatId . "_" . $userId;
         $data = $this->cache->get($key);
         
+        $baseMultiplier = 1.0;
+        $evaUserId = $this->cache->get("eva_" . $chatId);
+        if ($evaUserId && $evaUserId == $userId) {
+            $baseMultiplier = 3.0;
+        }
+        
         if (!$data) {
-            return 1.0;
+            return $baseMultiplier;
         }
 
         // Support new format with last_update
@@ -70,22 +76,28 @@ class WalletModule extends Module
             $decaySteps = $currentBound - $baseBound;
             $decay = $decaySteps * 0.1;
 
-            $currentValue = max(1.0, $value - $decay);
+            $currentValue = max($baseMultiplier, $value - $decay);
             return $currentValue;
         }
 
         // Fallback for old format (expires)
         if (isset($data['expires']) && $data['expires'] > time()) {
-            return $data['value'];
+            return max($baseMultiplier, $data['value']);
         }
 
-        return 1.0;
+        return $baseMultiplier;
     }
 
     public function setUserMultiplier(int $chatId, int $userId, float $value, int $durationSeconds = 600): void
     {
         $key = "multiplier_" . $chatId . "_" . $userId;
         
+        $baseMultiplier = 1.0;
+        $evaUserId = $this->cache->get("eva_" . $chatId);
+        if ($evaUserId && $evaUserId == $userId) {
+            $baseMultiplier = 3.0; // Sweetness 2
+        }
+
         // Get current decayed value
         $current = $this->getUserMultiplier($chatId, $userId);
         
@@ -96,22 +108,16 @@ class WalletModule extends Module
         $data = $this->cache->get($key);
         $originalBaseTime = $data['original_base_time'] ?? time();
 
-        // If current value (decayed) is back to 1.0, reset the base time to now
-        if ($current <= 1.0) {
+        // If current value (decayed) is back to baseMultiplier, reset the base time to now
+        if ($current <= $baseMultiplier) {
              $originalBaseTime = time();
-             $newValue = 1.0 + $value; // Add bonus to base 1.0
+             $newValue = $baseMultiplier + $value; // Add bonus to base
         } else {
              $newValue = $current + $value;
         }
         
         // Save with original_base_time reference
         $this->cache->set($key, [
-            'value' => $newValue, // stored value includes PREVIOUS + NEW. Need to account for previous decay?
-            // Wait. Simple model:
-            // Stored Value V_store at T_base.
-            // Decay D = f(T_now - T_base).
-            // Current V_curr = V_store - D.
-            // New Update V_new = V_curr + Bonus.
             // We want to store V_new. But what about T_base?
             // If we reset T_base to T_now, we lose the "partial" decay progress?
             // Or conversely, if we keep T_base, we are just adding to the curve.
@@ -132,8 +138,8 @@ class WalletModule extends Module
             //    => V_new_stored = V_old_stored + Bonus.
             //    So we just add bonus to the raw stored value and KEEP t_base!
         
-            'value' => ($current <= 1.0) ? (1.0 + $value) : ($data['value'] + $value),
-            'original_base_time' => ($current <= 1.0) ? time() : $originalBaseTime,
+            'value' => ($current <= $baseMultiplier) ? ($baseMultiplier + $value) : (($data['value'] ?? $baseMultiplier) + $value),
+            'original_base_time' => ($current <= $baseMultiplier) ? time() : $originalBaseTime,
             'last_update' => time() // just for reference/debug
         ], 86400); 
     }
@@ -384,7 +390,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🪙 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " потратил — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " /— <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 

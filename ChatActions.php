@@ -106,7 +106,10 @@ class ChatActions
 
     public function keywordCheck($textMessage)
     {
-        switch (mb_strtolower($textMessage)) {
+        // Clean punctuation, symbols, and whitespace from edges
+        $cleanText = preg_replace('/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u', '', mb_strtolower($textMessage));
+        
+        switch ($cleanText) {
             case 'меркари':
             case 'mercari':
                 $reply = 'https://telegra.ph/kak-pokupat-na-mercari-02-16';
@@ -117,6 +120,17 @@ class ChatActions
             case 'foxcoin':
                 $reply = 'https://teletype.in/@demoobserver/Mc00FPLbGR4';
                 break;
+            case 'джо джо':
+            case 'jo jo':
+                $reply = 'Frieren';
+                break;
+            case 'kurwa':
+            case 'курва':
+                $reply = 'Bober';
+                break;
+            /*case 'эльчикпопчик':
+                $reply = 'ась';
+                break;*/
         }
         !empty($reply) ? $this->bot->sendMessage($reply, ['reply' => true]) : false;
     }

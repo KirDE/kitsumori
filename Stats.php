@@ -10,6 +10,12 @@ use Medoo\Medoo;
  */
 class Stats
 {
+    private const SPECIAL_WORDS_MAP = [
+        'word_jojo' => '/\b(джо джо|jo jo|jojo|джоджо)\b/iu',
+        'word_frieren' => '/\b(frieren|фрирен)\b/iu',
+        'word_babymetal' => '/\b(babymetal|bm|бм|бэбики)\b/iu',
+    ];
+
     private Medoo $db;
     private string $botName;
 
@@ -26,18 +32,21 @@ class Stats
      * @param int|null $chatId Optional chat ID to filter by specific chat
      * @return array Array with message counts grouped by type and user
      */
-    public function countMessagesByTypeAndUser(int $hours = 24, ?int $chatId = null): array
+    public function countMessagesByTypeAndUser(int $hours = 24, ?int $chatId = null, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        // Calculate timestamp threshold
-        $timeThreshold = time() - ($hours * 3600);
-        
         // Build the WHERE condition
         $where = [
             "AND" => [
-                "bot_name" => $this->botName,
-                "date[>=]" => date('Y-m-d H:i:s', $timeThreshold)
+                "bot_name" => $this->botName
             ]
         ];
+        
+        if ($dateFrom && $dateTo) {
+            $where["AND"]["date[<>]"] = [$dateFrom, $dateTo];
+        } else {
+            $timeThreshold = time() - ($hours * 3600);
+            $where["AND"]["date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+        }
         
         // Add chat_id filter if provided
         if ($chatId !== null) {
@@ -54,23 +63,47 @@ class Stats
 
         // Group by type and user
         $stats = [];
-        $urlPattern = '/\bhttps?:\/\/[^\s]+/i';
+        $urlPattern = '/\b(?:https?:\/\/|www\.|t\.me\/)[^\s]+/i';
 
         foreach ($messages as $message) {
             $type = $message['type'];
+            
+            if ($type === 'new_chat_members' || $type === 'left_chat_member') {
+                continue;
+            }
+            
             $userId = $message['user_id'];
             $content = $message['message'] ?? '';
             
             // Check for URLs in text/commands
             if ($type === 'text' || $type === 'bot_command') {
-                if (preg_match($urlPattern, $content)) {
-                    if (!isset($stats['url'])) {
-                        $stats['url'] = [];
+                if (preg_match_all($urlPattern, $content, $matches)) {
+                    $count = count($matches[0]);
+                    if ($count > 0) {
+                        if (!isset($stats['url'])) {
+                            $stats['url'] = [];
+                        }
+                        if (!isset($stats['url'][$userId])) {
+                            $stats['url'][$userId] = 0;
+                        }
+                        $stats['url'][$userId] += $count;
                     }
-                    if (!isset($stats['url'][$userId])) {
-                        $stats['url'][$userId] = 0;
+                }
+
+                // Special words check
+                foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
+                    if (preg_match_all($pattern, $content, $matches)) {
+                        $count = count($matches[0]);
+                        if ($count > 0) {
+                            if (!isset($stats[$wordType])) {
+                                $stats[$wordType] = [];
+                            }
+                            if (!isset($stats[$wordType][$userId])) {
+                                $stats[$wordType][$userId] = 0;
+                            }
+                            $stats[$wordType][$userId] += $count;
+                        }
                     }
-                    $stats['url'][$userId]++;
                 }
             }
 
@@ -95,16 +128,21 @@ class Stats
      * @param int|null $chatId Optional chat ID to filter by specific chat
      * @return string Formatted message with top users by message type
      */
-    public function generateTopMessage(int $hours = 24, ?int $chatId = null): string
+    public function generateTopMessage(int $hours = 24, ?int $chatId = null, ?string $dateFrom = null, ?string $dateTo = null): string
     {
-        $stats = $this->countMessagesByTypeAndUser($hours, $chatId);
+        $stats = $this->countMessagesByTypeAndUser($hours, $chatId, $dateFrom, $dateTo);
         
-        $treats = $this->countTreats($hours, $chatId);
+        $treats = $this->countTreats($hours, $chatId, $dateFrom, $dateTo);
         if (!empty($treats)) {
             $stats['treat'] = $treats;
         }
         
-        if (empty($stats)) {
+        $newMembers = $this->getNewChatMembers($hours, $chatId, $dateFrom, $dateTo);
+
+        if (empty($stats) && empty($newMembers)) {
+            if ($dateFrom && $dateTo) {
+                return "📊 <b>Статистика с {$dateFrom} по {$dateTo}</b>\n\nНет сообщений за указанный период.";
+            }
             return "📊 <b>Статистика за последние {$hours} ч.</b>\n\nНет сообщений за указанный период.";
         }
 
@@ -156,7 +194,10 @@ class Stats
             'contact' => '👤',
             'video_note' => '🎥',
             'url' => '🔗',
-            'treat' => '🍬'
+            'treat' => '🍬',
+            'word_jojo' => '🌟',
+            'word_frieren' => '🧝‍♀️',
+            'word_babymetal' => '🦊'
         ];
 
         // Type name mapping (Russian)
@@ -177,7 +218,10 @@ class Stats
             'contact' => 'Контакты',
             'video_note' => 'Видеосообщения',
             'url' => 'Ссылки',
-            'treat' => 'Угощения'
+            'treat' => 'Угощения',
+            'word_jojo' => 'Упоминания ДжоДжо',
+            'word_frieren' => 'Упоминания Фрирен',
+            'word_babymetal' => 'Упоминания BABYMETAL'
         ];
 
         // Sort types by total message count (descending)
@@ -208,22 +252,35 @@ class Stats
             $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.\n";
         }
 
+        if (!empty($newMembers)) {
+            $message .= "\n<b>🎉 Новые кицунята:</b>\n";
+            foreach ($newMembers as $member) {
+                $mention = StringsHelper::formatTelegramMention((int)$member['id'], $member);
+                $message .= "👋 {$mention}\n";
+            }
+        }
+
         return $message;
     }
 
     /**
      * Count treats by user for the given period
      */
-    private function countTreats(int $hours, ?int $chatId): array
+    private function countTreats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
     {
-        $timeThreshold = time() - ($hours * 3600);
         $where = [
             "AND" => [
                 "bot_name" => $this->botName,
-                "reason" => 'TREAT_SPEND',
-                "date[>=]" => date('Y-m-d H:i:s', $timeThreshold)
+                "reason" => 'TREAT_SPEND'
             ]
         ];
+
+        if ($dateFrom && $dateTo) {
+            $where["AND"]["date[<>]"] = [$dateFrom, $dateTo];
+        } else {
+            $timeThreshold = time() - ($hours * 3600);
+            $where["AND"]["date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+        }
 
         if ($chatId !== null) {
             $where["AND"]["chat_id"] = $chatId;
@@ -244,6 +301,49 @@ class Stats
             }
         }
         return $treatStats;
+    }
+
+    /**
+     * Get users who joined the chat in the given period
+     */
+    private function getNewChatMembers(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
+    {
+        $where = [
+            "AND" => [
+                "bot_name" => $this->botName,
+                "type" => 'new_chat_members'
+            ]
+        ];
+
+        if ($dateFrom && $dateTo) {
+            $where["AND"]["date[<>]"] = [$dateFrom, $dateTo];
+        } else {
+            $timeThreshold = time() - ($hours * 3600);
+            $where["AND"]["date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+        }
+
+        if ($chatId !== null) {
+            $where["AND"]["chat_id"] = $chatId;
+        }
+
+        $result = $this->db->select("bot_messages", ["message"], $where);
+
+        $newMembers = [];
+        if ($result) {
+            foreach ($result as $row) {
+                if (!empty($row['message'])) {
+                    $members = json_decode($row['message'], true);
+                    if (is_array($members)) {
+                        foreach ($members as $member) {
+                            if (isset($member['id'])) {
+                                $newMembers[$member['id']] = $member;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return $newMembers;
     }
 
 }

@@ -54,8 +54,8 @@ class EvaModule extends Module
                 ]);
                 
                 $mention = StringsHelper::formatTelegramMention($evaUserId, $userData ?: []);
-                $reply = "Ева дня сегодня " . $mention;
-                $this->bot->sendMessage($reply, ['chatId' => $chatId]);
+                $reply = "Ева дня сегодня <code>" . $mention . "</code>";
+                $this->bot->sendMessage($reply, ['chatId' => $chatId, 'reply' => true]);
             } else {
                 // If not found in cache, run the finding process
                 $eva = new Eva($this->bot->db, $this->bot);

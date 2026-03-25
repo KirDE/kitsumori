@@ -4,8 +4,6 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
-use kirde\KobametalBot\Bot;
-use kirde\KobametalBot\Modules\AiModule;
 
 class ImageEditModule extends Module
 {
@@ -16,7 +14,7 @@ class ImageEditModule extends Module
 
     public function getCommands(): array
     {
-        return ['/ie', '/ir', '/imageedit', '/ieg', '/iec'];
+        return ['/ie', '/imageedit', '/ieg', '/iec'];
     }
 
     public function getDescription(): string

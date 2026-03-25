@@ -197,7 +197,7 @@ class TreatModule extends Module
         $aiModule = $this->bot->getModule('ai');
         $aiMsg = '';
         if ($aiModule) {
-             $aiMsg = $aiModule->query($prompt, '', AiModule::CHATGPT, ChatGPT::MINI_MODEL);
+             $aiMsg = $aiModule->query($prompt, '', AiModule::CHATGPT, ChatGPT::CURRENT_MODEL);
         }
         
         if (!empty($aiMsg) && stripos($aiMsg, 'error') === false) {
@@ -253,6 +253,12 @@ class TreatModule extends Module
         }
 
         $sweetUsersList = $this->getSweetList($chatId);
+        
+        $evaUserId = $this->cache->get("eva_" . $chatId);
+        if ($evaUserId && !in_array($evaUserId, $sweetUsersList)) {
+            $sweetUsersList[] = $evaUserId;
+        }
+        
         $displayList = [];
         $newList = [];
         

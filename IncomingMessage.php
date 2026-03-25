@@ -114,6 +114,12 @@ class IncomingMessage
         if (isset($message['dice'])) {
             return 'dice';
         }
+        if (isset($message['new_chat_members'])) {
+            return 'new_chat_members';
+        }
+        if (isset($message['left_chat_member'])) {
+            return 'left_chat_member';
+        }
 
         return null;
     }
@@ -197,6 +203,14 @@ class IncomingMessage
 
             case 'dice':
                 $this->dbMessage = $message['dice']['emoji'] ?? '';
+                break;
+
+            case 'new_chat_members':
+                $this->dbMessage = json_encode($message['new_chat_members']);
+                break;
+
+            case 'left_chat_member':
+                $this->dbMessage = json_encode($message['left_chat_member']);
                 break;
 
             default:
