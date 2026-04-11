@@ -22,24 +22,24 @@ class WalletModule extends Module
      * Values are in milli-tokens (1 token = 1000 milli-tokens).
      */
     protected array $rewardConfig = [
-        'text_milli_per_char'   => 10,     // 100 chars = 1 token
-        'photo_fixed_milli'     => 250,    // 0.25 tokens
-        'video_fixed_milli'     => 500,    // 0.5 tokens
+        'text_milli_per_char'   => 5,     // 100 chars = 1 token
+        'photo_fixed_milli'     => 125,    // 0.25 tokens
+        'video_fixed_milli'     => 250,    // 0.5 tokens
         'voice_fixed_milli'     => -100,    // -0.1 tokens
-        'audio_fixed_milli'     => 500,    // 0.5 tokens
-        'sticker_fixed_milli'   => 100,    // 0.1 tokens
-        'animation_fixed_milli' => 500,    // 0.5 tokens
-        'document_fixed_milli'  => 500,    // 0.5 tokens
-        'emoji_fixed_milli'     => 100,    // 0.1 tokens
-        'dice_fixed_milli'      => 200,    // 0.2 tokens
-        'poll_fixed_milli'      => 500,    // 0.5 tokens
-        'video_note_fixed_milli'=> 250,    // 0.25 tokens
-        'location_fixed_milli'  => 300,    // 0.3 tokens
-        'contact_fixed_milli'   => 300,    // 0.3 tokens
-        'max_reward_milli'      => 3000,   // Max 5 tokens per message
+        'audio_fixed_milli'     => 250,    // 0.5 tokens
+        'sticker_fixed_milli'   => 50,    // 0.1 tokens
+        'animation_fixed_milli' => 250,    // 0.5 tokens
+        'document_fixed_milli'  => 250,    // 0.5 tokens
+        'emoji_fixed_milli'     => 50,    // 0.1 tokens
+        'dice_fixed_milli'      => 100,    // 0.2 tokens
+        'poll_fixed_milli'      => 250,    // 0.5 tokens
+        'video_note_fixed_milli'=> 125,    // 0.25 tokens
+        'location_fixed_milli'  => 150,    // 0.3 tokens
+        'contact_fixed_milli'   => 150,    // 0.3 tokens
+        'max_reward_milli'      => 2000,   // Max 2 tokens per message
     ];
 
-    private $cache;
+    private CacheHelper $cache;
 
     public function __construct($bot)
     {
@@ -151,7 +151,7 @@ class WalletModule extends Module
 
     public function getCommands(): array
     {
-        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bottomcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty'];
+        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bottomcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty', '/topshit'];
     }
 
     public function getDescription(): string
@@ -182,6 +182,8 @@ class WalletModule extends Module
                 $this->showTopSpenders($message);
             } elseif (strpos($cmdText, '/toppenalty') === 0) {
                 $this->showTopPenalties($message);
+            } elseif (strpos($cmdText, '/topshit') === 0) {
+                $this->showTopShit($message);
             } elseif (strpos($cmdText, '/bd') === 0 || strpos($cmdText, '/balancedetail') === 0) {
                 $this->showBalanceDetail($message);
             } else {
@@ -390,7 +392,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🪙 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " /— <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
             $index++;
         }
 
@@ -446,6 +448,62 @@ class WalletModule extends Module
             else $medal = "<b>" . $index . ".</b> ";
 
             $text .= $medal . $name . " — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
+            $index++;
+        }
+
+        $this->bot->sendMessage($text, ['reply' => true]);
+    }
+
+    /**
+     * Show top 10 users who swore the most in the current chat.
+     */
+    private function showTopShit(IncomingMessage $message): void
+    {
+        $chatId = $message->data['message']['chat']['id'];
+        $botName = $this->bot->botName;
+
+        // Query ledger for specific penalty reason (CHAT_CHECK_VIOLATION), count incidents
+        $topShit = $this->bot->db->select("bot_token_ledger", [
+            "[>]bot_users" => [
+                "user_id" => "user_id",
+                "bot_name" => "bot_name"
+            ]
+        ], [
+            "bot_token_ledger.user_id",
+            "violation_count" => \Medoo\Medoo::raw("COUNT(1)"),
+            "total_penalty_milli" => \Medoo\Medoo::raw("SUM(ABS(<amount_milli>))"),
+            "bot_users.user_username",
+            "bot_users.user_first_name"
+        ], [
+            "AND" => [
+                "bot_token_ledger.bot_name" => $botName,
+                "bot_token_ledger.chat_id" => $chatId,
+                "bot_token_ledger.reason" => 'CHAT_CHECK_VIOLATION',
+                "bot_token_ledger.user_id[!]" => 777000
+            ],
+            "GROUP" => ["bot_token_ledger.user_id"],
+            "ORDER" => ["violation_count" => "DESC"],
+            "LIMIT" => 10
+        ]);
+
+        if (empty($topShit)) {
+            $this->bot->sendMessage("В этом чате пока никто не ругался.", ['reply' => true]);
+            return;
+        }
+
+        $text = "💩 <b>Топ матершинников</b>\n\n";
+        $index = 1;
+        foreach ($topShit as $shit) {
+            $count = (int)$shit['violation_count'];
+            $amount = (int)$shit['total_penalty_milli'] / self::FOX_SCALE;
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$shit['user_id'], $shit) . "</code>";
+            
+            if ($index === 1) $medal = "🤬 ";
+            elseif ($index === 2) $medal = "👿 ";
+            elseif ($index === 3) $medal = "🤡 ";
+            else $medal = "<b>" . $index . ".</b> ";
+
+            $text .= $medal . $name . " — <code>" . $count . "</code> раз(а) (на <code>" . number_format($amount, 2, '.', ' ') . "</code>)\n";
             $index++;
         }
 

@@ -141,7 +141,9 @@ class Stats
 
         if (empty($stats) && empty($newMembers)) {
             if ($dateFrom && $dateTo) {
-                return "📊 <b>Статистика с {$dateFrom} по {$dateTo}</b>\n\nНет сообщений за указанный период.";
+                $dateFromShort = date('d.m.Y', strtotime($dateFrom));
+                $dateToShort = date('d.m.Y', strtotime($dateTo));
+                return "📊 <b>Статистика с {$dateFromShort} по {$dateToShort}</b>\n\nНет сообщений за указанный период.";
             }
             return "📊 <b>Статистика за последние {$hours} ч.</b>\n\nНет сообщений за указанный период.";
         }
@@ -174,7 +176,13 @@ class Stats
         }
 
         // Build the message
-        $message = "📊 <b>За последние сутки в чате отличились:</b>\n\n";
+        if ($dateFrom && $dateTo) {
+            $dateFromShort = date('d.m.Y', strtotime($dateFrom));
+            $dateToShort = date('d.m.Y', strtotime($dateTo));
+            $message = "📊 <b>Статистика с {$dateFromShort} по {$dateToShort}:</b>\n\n";
+        } else {
+            $message = "📊 <b>За последние сутки в чате отличились:</b>\n\n";
+        }
         
         // Type emoji mapping
         $typeEmojis = [

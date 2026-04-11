@@ -28,6 +28,31 @@ class StringsHelper
             "</a>";
     }
 
+    public static function formatTelegramChatLink(array $chat, ?string $messageId = null): string
+    {
+        $chatId = $chat['id'] ?? 'Unknown ID';
+        $chatType = $chat['type'] ?? 'unknown';
+        $chatName = $chat['title'] ?? $chat['username'] ?? $chat['first_name'] ?? 'Unknown Chat';
+        
+        // If it's a private chat, it's essentially an end-user mention
+        if ($chatType === 'private' && is_numeric($chatId)) {
+            return self::formatTelegramMention((int)$chatId, $chat);
+        }
+
+        $chatLink = '';
+        if (!empty($chat['username'])) {
+            $chatLink = "https://t.me/" . $chat['username'] . ($messageId ? "/" . $messageId : "");
+        } elseif (strpos((string)$chatId, '-100') === 0 && $messageId) {
+            $chatLink = "https://t.me/c/" . substr((string)$chatId, 4) . "/" . $messageId;
+        }
+
+        if ($chatLink) {
+            return "<a href='" . htmlspecialchars($chatLink, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "'>" . htmlspecialchars($chatName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</a>";
+        }
+        
+        return htmlspecialchars($chatName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . " ($chatId)";
+    }
+
 
     /**
      * @param mixed $string

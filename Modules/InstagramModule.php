@@ -48,6 +48,10 @@ class InstagramModule extends Module
             $instagram = new Instagram($url);
             $meta = $instagram->getMeta();
             if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
+                if (!empty($meta['message']) && stripos($meta['message'], 'MONTHLY quota') !== false) {
+                    $this->bot->sendToDev($meta['message'], $url);
+                    continue;
+                }
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
                 $this->bot->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true, 'reply_markup' => $keyboard]);
                 continue;
@@ -61,6 +65,10 @@ class InstagramModule extends Module
                 $video = $instagram->download();
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
                 if (is_array($video) && !empty($video['error'])) {
+                    if (stripos($video['error'], 'MONTHLY quota') !== false) {
+                        $this->bot->sendToDev($video['error'], $url);
+                        continue;
+                    }
                     $this->bot->sendMessage($video['error'], ['reply' => true, 'reply_markup' => $keyboard]);
                     continue;
                 } else if (empty($video) || !is_string($video)) {

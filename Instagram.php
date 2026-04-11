@@ -7,12 +7,18 @@ use RuntimeException;
 class Instagram
 {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
-    const API_KEY = 'REMOVED_HISTORICAL_SECRET';
     const USED_API_KEYS = [
-        'REMOVED_HISTORICAL_SECRET', // 29.01.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
         'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
-        'REMOVED_HISTORICAL_SECRET',
-        'REMOVED_HISTORICAL_SECRET'
+        'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
+        "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 09.04.2026 OK
+        "REMOVED_HISTORICAL_SECRET", //
+        "REMOVED_HISTORICAL_SECRET", // 09.04.2026 dead
+        "b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930",
+        "REMOVED_HISTORICAL_SECRET",
+        "baa91a90a7msh8cfc338970835e8p130d70jsn7415d4471102",
+        "REMOVED_HISTORICAL_SECRET",
         ];
     public $url = '';
     private $meta;
@@ -22,8 +28,9 @@ class Instagram
     public function __construct($url = '')
     {
         $this->url = str_replace('ddinstagram', 'instagram', $url);
+        $this->url = str_replace('kkinstagram', 'instagram', $this->url);
         $config = include __DIR__ . '/config.php';
-        $this->apiKey = $config['rapidApiKey'] ?? 'REMOVED_HISTORICAL_SECRET';
+        $this->apiKey = $config['instaDownloaderRapidApiKey'] ?? '';
     }
 
     public function getMeta()

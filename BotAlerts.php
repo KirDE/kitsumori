@@ -57,6 +57,9 @@ class BotAlerts
             } elseif ($_GET['alert'] == 'stats') {
                 $this->alert = 'stats';
                 $this->handleStatsAlert();
+            } elseif ($_GET['alert'] == 'monthly_stats') {
+                $this->alert = 'stats';
+                $this->handleMonthlyStatsAlert();
             }  elseif ($_GET['alert'] == 'bmchat') {
                 $this->alert = 'bmchat';
                 $this->handleOtherAlert();
@@ -97,6 +100,17 @@ class BotAlerts
     {
         $stats = new Stats($this->dbs, $this->bot->botName);
         $this->text = $stats->generateTopMessage(24, -1009000000004);
+    }
+
+    /**
+     * Handle monthly stats alerts specifically
+     */
+    private function handleMonthlyStatsAlert()
+    {
+        $stats = new Stats($this->dbs, $this->bot->botName);
+        $dateFrom = date('Y-m-d 00:00:00', strtotime('first day of last month'));
+        $dateTo = date('Y-m-d 23:59:59', strtotime('last day of last month'));
+        $this->text = $stats->generateTopMessage(0, -1009000000004, $dateFrom, $dateTo);
     }
 
     /**

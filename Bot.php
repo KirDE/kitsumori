@@ -609,6 +609,24 @@ class Bot
 		}
 	}
 
+    public function sendToDev($message, $originalUrl = null)
+    {
+        $chat = $this->incomingMessage->data['message']['chat'] ?? [];
+        $messageId = $this->incomingMessage->data['message']['message_id'] ?? '';
+        
+        $chatLinkHtml = StringsHelper::formatTelegramChatLink($chat, $messageId);
+        
+        $text = "<b>Developer Alert</b>\n";
+        $text .= "From Chat: " . $chatLinkHtml . "\n";
+        
+        if ($originalUrl) {
+            $text .= "URL: " . htmlspecialchars($originalUrl) . "\n";
+        }
+        $text .= "Message: " . htmlspecialchars($message);
+        
+        $this->sendMessage($text, ['chatId' => 810000036, 'parse_mode' => 'html']);
+    }
+
     public function sendDocument($path, $param = [])
     {
         $post = array('chat_id' => $this->chatId);
