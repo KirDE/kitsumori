@@ -70,13 +70,16 @@ class Gemini
         return 'No response';
     }
 
-    public static function uploadImage($image, $fixedPrompt = '', $model = 'gemini-3-pro-preview')
+    public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = 'gemini-3-pro-preview')
     {
         $url = self::modelUrl($model, 'generateContent');
 
         $parts = [];
         if (!empty($fixedPrompt)) {
             $parts[] = ['text' => (string)$fixedPrompt];
+        }
+        if (!empty($prompt)) {
+            $parts[] = ['text' => (string)$prompt];
         }
         $parts[] = [
             'inline_data' => [

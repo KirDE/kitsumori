@@ -73,11 +73,11 @@ class AiModule extends Module
         return $provider::query($prompt, $fixedPrompt);
     }
 
-    public function uploadImage($image, $fixedPrompt = '', ?string $forcedProvider = null)
+    public function uploadImage($image, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
     {
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
-        return $provider::uploadImage($image, $fixedPrompt);
+        return $provider::uploadImage($image, $prompt, $fixedPrompt);
     }
 
     public function imageCreate($prompt = '', ?string $forcedProvider = null)

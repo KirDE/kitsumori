@@ -11,6 +11,7 @@ use Medoo\Medoo;
 use PDO;
 
 set_time_limit (600);
+ignore_user_abort(true);
 
 // Class object for Telegram Bot
 class Bot
@@ -108,6 +109,11 @@ class Bot
         $this->register(); // Register user
         $this->chatActions = new ChatActions($this);
         $this->registerModules();
+
+        if (function_exists('fastcgi_finish_request')) {
+            fastcgi_finish_request();
+        }
+
         $this->work(); // Let the baby dance!
         return true;
     }
@@ -415,6 +421,79 @@ class Bot
         return false;
     }
 
+    public function downloadImage($photoId) 
+    {
+        $url = $this->urlBase . '/getFile?file_id=' . $photoId;
+        
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $res = curl_exec($ch);
+        curl_close($ch);
+        
+        $json = json_decode($res, true);
+        
+        // Fallback to official API if local fails
+        if (empty($json['ok'])) {
+            $officialUrl = 'https://api.telegram.org/bot' . $this->botApiToken . '/getFile?file_id=' . $photoId;
+            
+            $ch = curl_init($officialUrl);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+            $res = curl_exec($ch);
+            curl_close($ch);
+            
+            if (!$res) {
+                return false;
+            }
+            
+            $json = json_decode($res, true);
+            if (empty($json['ok'])) {
+                return false;
+            }
+        }
+        
+        $filePath = $json['result']['file_path'];
+        
+        // 1. Check local file
+        if (file_exists($filePath)) {
+            $bytes = @file_get_contents($filePath);
+            if ($bytes) {
+                return $bytes;
+            }
+        }
+        
+        // 2. Try HTTP download via local urlBase
+        $fileUrlContent = str_replace('/bot' . $this->botApiToken, '/file/bot' . $this->botApiToken, $this->urlBase) . '/' . $filePath;
+        
+        $ch = curl_init($fileUrlContent);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $bytes = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        
+        if ($bytes && $httpCode == 200) {
+            return $bytes;
+        }
+        
+        // 3. Official API download
+        $fileUrlOfficial = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' . $filePath;
+        
+        $ch = curl_init($fileUrlOfficial);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+        $bytes = curl_exec($ch);
+        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        
+        if ($bytes && $httpCode == 200) {
+            return $bytes;
+        }
+        
+        return false;
+    }
+
 
     /**
      * Read permissions from the database
@@ -527,11 +606,12 @@ class Bot
             if($retries < 3) {
                 sleep(10);
                 $retries ++;
-                $this->send($url, $postString, $retries);
+                return $this->send($url, $postString, $retries);
             }
         }
         $this->log($response);
         curl_close($ch);
+        return json_decode($response, true);
     }
 
     public function sendChatAction($action = 'typing', $param = [])
@@ -570,6 +650,7 @@ class Bot
         } else {
             $chatId = $param['chatId'];
         }
+		$responses = [];
 		if(count($messages) > 1 && empty($param['allowfile']) || count($messages) == 1) {
 			foreach ($messages as $text) {
 				$param['tryCount'] = empty($param['tryCount']) ? 0 : $param['tryCount'];
@@ -593,7 +674,7 @@ class Bot
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;
 				if(!empty($param['reply_markup'])) $post_string["reply_markup"] = $param['reply_markup'];
                 $this->log($post_string);
-                $this->send($url, $post_string);
+                $responses[] = $this->send($url, $post_string);
 			}
 		} else {
 			$filename = "dumps/dump_".date("YmdHis").".txt";
@@ -601,12 +682,13 @@ class Bot
 			fwrite($fp, str_replace(",{", ",\n{", $text));
 			fclose($fp);
 			//$file_name_with_full_path = realpath($filename);
-			$this->sendDocument($filename);
+			$responses[] = $this->sendDocument($filename);
 		}
 		$this->log($this->db->log());
 		if(!empty($this->db->pdo->errorInfo()[1])) {
 			$this->log($this->db->pdo->errorInfo());
 		}
+		return !empty($responses) ? end($responses) : null;
 	}
 
     public function sendToDev($message, $originalUrl = null)

@@ -76,7 +76,7 @@ class ImageEditModule extends Module
             return;
         }
 
-        $imageBytes = $this->downloadImage($photoId);
+        $imageBytes = $this->bot->downloadImage($photoId);
         if (!$imageBytes) {
             $this->bot->sendMessage("Не удалось получить картинку. Попробуйте еще раз.", ['reply' => true]);
             return;
@@ -140,79 +140,5 @@ class ImageEditModule extends Module
         } else {
             $this->bot->sendMessage('Unknown error', ['reply' => true]);
         }
-    }
-
-
-    private function downloadImage($photoId) 
-    {
-        $url = $this->bot->urlBase . '/getFile?file_id=' . $photoId;
-        
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $res = curl_exec($ch);
-        curl_close($ch);
-        
-        $json = json_decode($res, true);
-        
-        // Fallback to official API if local fails
-        if (empty($json['ok'])) {
-            $officialUrl = 'https://api.telegram.org/bot' . $this->bot->botApiToken . '/getFile?file_id=' . $photoId;
-            
-            $ch = curl_init($officialUrl);
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-            $res = curl_exec($ch);
-            curl_close($ch);
-            
-            if (!$res) {
-                return false;
-            }
-            
-            $json = json_decode($res, true);
-            if (empty($json['ok'])) {
-                return false;
-            }
-        }
-        
-        $filePath = $json['result']['file_path'];
-        
-        // 1. Check local file
-        if (file_exists($filePath)) {
-            $bytes = @file_get_contents($filePath);
-            if ($bytes) {
-                return $bytes;
-            }
-        }
-        
-        // 2. Try HTTP download via local urlBase
-        $fileUrlContent = str_replace('/bot' . $this->bot->botApiToken, '/file/bot' . $this->bot->botApiToken, $this->bot->urlBase) . '/' . $filePath;
-        
-        $ch = curl_init($fileUrlContent);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $bytes = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        
-        if ($bytes && $httpCode == 200) {
-            return $bytes;
-        }
-        
-        // 3. Official API download
-        $fileUrlOfficial = 'https://api.telegram.org/file/bot' . $this->bot->botApiToken . '/' . $filePath;
-        
-        $ch = curl_init($fileUrlOfficial);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $bytes = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        
-        if ($bytes && $httpCode == 200) {
-            return $bytes;
-        }
-        
-        return false;
     }
 }

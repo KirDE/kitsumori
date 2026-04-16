@@ -68,8 +68,18 @@ class ChatGPT
         return self::extractOutputText($response);
 	}
 
-    public static function uploadImage($image, $fixedPrompt = '', $model = self::CURRENT_MODEL)
+    public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
+        $textContent = "";
+        if (!empty($fixedPrompt)) {
+            $textContent .= "System: " . $fixedPrompt . "\n";
+        }
+        if (!empty($prompt)) {
+            $textContent .= "User: " . $prompt;
+        }
+        if (empty($textContent)) {
+            $textContent = "Describe this image.";
+        }
 
 		$data = [
 			'model' => $model,
@@ -79,7 +89,7 @@ class ChatGPT
 			        "content" => [
 						[
 							"type" => "input_text",
-							"text" => $fixedPrompt ?: "Describe this image."
+							"text" => $textContent
 						],
 						[
 							"type" =>"input_image",
@@ -236,6 +246,11 @@ class ChatGPT
     {
         if (!is_array($response)) {
             return '';
+        }
+
+        if (isset($response['error'])) {
+            $msg = is_array($response['error']) ? json_encode($response['error'], JSON_UNESCAPED_UNICODE) : (string)$response['error'];
+            return "API Error: " . $msg;
         }
 
         if (!empty($response['output_text']) && is_string($response['output_text'])) {
