@@ -715,6 +715,12 @@ class Bot
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->messageId;
         }
+        if(!empty($param['caption'])) {
+            $post['caption'] = $param['caption'];
+        }
+        if(!empty($param['parse_mode'])) {
+            $post['parse_mode'] = $param['parse_mode'];
+        }
         $post['document'] = new CurlFile($path);
         $url = $this->urlBase."/sendDocument";
         $this->send($url, $post);
@@ -728,6 +734,9 @@ class Bot
         }
         if(!empty($param['caption'])) {
             $post['caption'] = $param['caption'];
+        }
+        if(!empty($param['parse_mode'])) {
+            $post['parse_mode'] = $param['parse_mode'];
         }
         $post['photo'] = new CurlFile($path);
         $url = $this->urlBase."/sendPhoto";
@@ -759,6 +768,9 @@ class Bot
         }
         if(!empty($param['caption'])) {
             $post['caption'] = $param['caption'];
+        }
+        if(!empty($param['parse_mode'])) {
+            $post['parse_mode'] = $param['parse_mode'];
         }
         if(!empty($param['width'])) {
             $post['width'] = $param['width'];
@@ -814,6 +826,9 @@ class Bot
             ];
             if ($i === 0 && !empty($param['caption'])) {
                 $item['caption'] = $param['caption'];
+                if(!empty($param['parse_mode'])) {
+                    $item['parse_mode'] = $param['parse_mode'];
+                }
             }
             $media[] = $item;
             $post[$attachName] = new CurlFile($path);
@@ -828,6 +843,12 @@ class Bot
         $post = array('chat_id' => $this->chatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->messageId;
+        }
+        if(!empty($param['caption'])) {
+            $post['caption'] = $param['caption'];
+        }
+        if(!empty($param['parse_mode'])) {
+            $post['parse_mode'] = $param['parse_mode'];
         }
         if(!empty($param['title'])) {
             $post['title'] = $param['title'];
@@ -969,6 +990,18 @@ class Bot
         if ($response) {
             $data = json_decode($response, true);
             if (isset($data['ok']) && $data['ok'] && isset($data['result']['status'])) {
+                if (isset($data['result']['user'])) {
+                    $u = $data['result']['user'];
+                    $newData = [
+                        "user_first_name" => $u['first_name'] ?? '',
+                        "user_last_name" => $u['last_name'] ?? '',
+                        "user_username" => $u['username'] ?? null
+                    ];
+                    
+                    $this->db->update("bot_users", $newData, [
+                        "AND" => ["bot_name" => $this->botName, "user_id" => $userId]
+                    ]);
+                }
                 return $data['result']['status'];
             }
         }

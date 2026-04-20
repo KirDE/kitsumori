@@ -58,8 +58,12 @@ class InstagramModule extends Module
             }
             if (stripos($url, '/p/') !== false) {
                 $images = $instagram->downloadImages();
+                $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
+                if ($caption !== '') {
+                    $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+                }
                 if($images){
-                    $this->bot->sendImage($images, ['reply' => true, 'caption' => StringsHelper::removeHashtags($meta['title'] ?? '')]);
+                    $this->bot->sendImage($images, ['reply' => true, 'caption' => $caption, 'parse_mode' => 'html']);
                 }
             } else {
                 $video = $instagram->download();
@@ -81,9 +85,14 @@ class InstagramModule extends Module
                     $this->bot->sendMessage($e->getMessage() ?: 'Failed to analyze video', ['reply' => true, 'reply_markup' => $keyboard]);
                     continue;
                 }
+                $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
+                if ($caption !== '') {
+                    $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+                }
                 $this->bot->sendVideo($video, [
                     'reply' => true,
-                    'caption' => StringsHelper::removeHashtags($meta['title'] ?? ''),
+                    'caption' => $caption,
+                    'parse_mode' => 'html',
                     'supports_streaming' => 'true',
                     'width'  => (string)$dimensions['width'],
                     'height' => (string)$dimensions['height'],

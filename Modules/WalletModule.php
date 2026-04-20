@@ -710,6 +710,22 @@ class WalletModule extends Module
             $amountMilli = (int)($amountMilli * $multiplier);
         }
 
+        // Low balance boost: x1.5 if user has less than 10 tokens
+        if ($amountMilli > 0) {
+            $currentBalanceMilli = (int)($this->bot->db->get("bot_wallets", "balance_milli", [
+                "AND" => [
+                    "bot_name" => $botName,
+                    "chat_id" => $chatId,
+                    "user_id" => $userId
+                ]
+            ]) ?? 0);
+
+            if ($currentBalanceMilli < 10 * self::FOX_SCALE) {
+                $amountMilli = (int)($amountMilli * 1.5);
+                $meta['low_balance_boost'] = 1.5;
+            }
+        }
+
         // Apply global limit
         $amountMilli = min($amountMilli, $this->rewardConfig['max_reward_milli']);
 
