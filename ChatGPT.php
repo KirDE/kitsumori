@@ -10,8 +10,8 @@ class ChatGPT
     const OLD_MODEL = 'gpt-4.1';
     const CURRENT_MODEL = 'gpt-5.4';
     const MINI_MODEL = 'gpt-5-mini';
-    const CURRENT_IMAGE_MODEL = 'gpt-image-1.5'; //'-2025-12-16';gpt-image-1
-    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-1';
+    const CURRENT_IMAGE_MODEL = 'gpt-image-2';
+    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2';
     private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/responses';
     private static string $imageURL = 'https://api.openai.com/v1/images';
@@ -119,10 +119,9 @@ class ChatGPT
         file_put_contents($tmpFile, $image);
 
         $data = array(
-            "model" => 'chatgpt-image-latest',
+            "model" => self::CURRENT_IMAGE_EDIT_MODEL,
             "image" => new \CURLFile($tmpFile, 'image/png', 'image.png'),
-            "prompt" => $prompt,
-            "response_format" => "b64_json"
+            "prompt" => $prompt
         );
 
         $headers = array(
@@ -140,13 +139,13 @@ class ChatGPT
         curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         $response = curl_exec($ch);
+        $curlErr = ($response === false) ? curl_error($ch) : '';
         curl_close($ch);
         @unlink($tmpFile);
 
         if ($response === false) {
-            $err = curl_error($ch);
-            self::log("CURL ERROR: " . $err);
-            return ['error' => 'API Error: ' . $err];
+            self::log("CURL ERROR: " . $curlErr);
+            return ['error' => 'API Error: ' . $curlErr];
         }
 
         if (StringsHelper::isJson($response)) {
@@ -214,10 +213,10 @@ class ChatGPT
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
 		$response = curl_exec($ch);
-
+		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);
 		if ($response === false) {
-			return 'Error: ' . curl_error($ch);
+			return 'Error: ' . $curlErr;
 		} else {
 			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
             if(StringsHelper::isJson($response)) {

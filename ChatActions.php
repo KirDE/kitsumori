@@ -104,35 +104,57 @@ class ChatActions
         }
     }
 
+    /**
+     * Keyword auto-reply configuration.
+     * 'keywords' — list of trigger words/phrases (lowercase).
+     * 'reply'    — the bot's response.
+     * 'match'    — 'exact' (full message must equal keyword) or 'contains' (keyword anywhere in the message).
+     */
+    protected array $keywordConfig = [
+        [
+            'keywords' => ['меркари', 'mercari'],
+            'reply'    => 'https://telegra.ph/kak-pokupat-na-mercari-02-16',
+            'match'    => 'exact',
+        ],
+        [
+            'keywords' => ['pmc'],
+            'reply'    => 'https://t.me/babymetal/4115',
+            'match'    => 'exact',
+        ],
+        [
+            'keywords' => ['foxcoin'],
+            'reply'    => 'https://teletype.in/@demoobserver/Mc00FPLbGR4',
+            'match'    => 'exact',
+        ],
+        [
+            'keywords' => ['джо джо', 'jo jo', 'джоджо', 'jojo'],
+            'reply'    => 'Frieren',
+            'match'    => 'contains',
+        ],
+        [
+            'keywords' => ['kurwa', 'курва'],
+            'reply'    => 'Bober',
+            'match'    => 'contains',
+        ],
+    ];
+
     public function keywordCheck($textMessage)
     {
         // Clean punctuation, symbols, and whitespace from edges
         $cleanText = preg_replace('/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u', '', mb_strtolower($textMessage));
-        
-        switch ($cleanText) {
-            case 'меркари':
-            case 'mercari':
-                $reply = 'https://telegra.ph/kak-pokupat-na-mercari-02-16';
-                break;
-            case 'pmc':
-                $reply = 'https://t.me/babymetal/4115';
-                break;
-            case 'foxcoin':
-                $reply = 'https://teletype.in/@demoobserver/Mc00FPLbGR4';
-                break;
-            case 'джо джо':
-            case 'jo jo':
-                $reply = 'Frieren';
-                break;
-            case 'kurwa':
-            case 'курва':
-                $reply = 'Bober';
-                break;
-            /*case 'эльчикпопчик':
-                $reply = 'ась';
-                break;*/
+
+        foreach ($this->keywordConfig as $entry) {
+            foreach ($entry['keywords'] as $keyword) {
+                $matched = ($entry['match'] === 'exact')
+                    ? ($cleanText === $keyword)
+                    : (mb_strpos($cleanText, $keyword) !== false);
+
+                if ($matched) {
+                    $this->bot->sendMessage($entry['reply'], ['reply' => true]);
+                    return;
+                }
+            }
         }
-        !empty($reply) ? $this->bot->sendMessage($reply, ['reply' => true]) : false;
     }
 
     public function stringCheck($string)

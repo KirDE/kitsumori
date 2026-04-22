@@ -50,6 +50,7 @@ class QuestionModule extends Module
         $myMessageId = $message->data['message']['message_id'];
         $context = '';
         $photoId = null;
+        $replyTarget = $myMessageId;
 
         if ($reply) {
             if (!empty($reply['text'])) {
@@ -80,7 +81,8 @@ class QuestionModule extends Module
              if (empty($params) || (count($params) === 1 && trim($params[0]) === '')) {
                  if (!empty($context) && !$this->bot->db->has('bot_ai_dialogs', ['AND' => ['bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'message_id' => $replyToMessageId]])) {
                      $params = [$context];
-                     $context = ''; 
+                     $context = '';
+                     $replyTarget = $replyToMessageId; 
                  } else {
                      $params = explode(' ', 'поворчи, как это сделал бы коба');
                  }
@@ -143,7 +145,7 @@ class QuestionModule extends Module
         Старайся отвечать только на поставленный вопрос правдоподобно и реалистично, не упоминая, что ты ИИ. 
         Старайся не предлагать follow-up-actions, кроме случаев, если это необходимо для ответа. 
         Если вопрос слишком технический или вне сферы возможных знаний BABYMETAL, то отшутись. 
-        Если тебя просят что то написать, то не пиши, если это не соответствует ценностям и знаниям той персоны, от кого отвечаешь. 
+        Если тебя просят что-то написать, то не пиши, если это не соответствует ценностям и знаниям той персоны, от кого отвечаешь. 
         Старайся не употреблять ненормативную лексику.
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
@@ -170,7 +172,7 @@ class QuestionModule extends Module
         $messageParams = [
             'nopreview' => 1,
             'reply' => true,
-            'reply_to_message_id' => $myMessageId
+            'reply_to_message_id' => $replyTarget
         ];
         
         $sentMessage = $this->bot->sendMessage($response, $messageParams);

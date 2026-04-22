@@ -77,7 +77,7 @@ class StringsHelper
 
         $dom = new \DOMDocument();
         libxml_use_internal_errors(true); // suppress parser errors
-        $dom->loadHTML(mb_convert_encoding('<div>' . $html . '</div>', 'HTML-ENTITIES', 'UTF-8'));
+        $dom->loadHTML('<?xml encoding="UTF-8"><div>' . $html . '</div>');
         libxml_clear_errors();
 
         $walker = function ($node) use (&$walker, &$parts, &$openTags, $limit, &$current) {
@@ -202,7 +202,7 @@ class StringsHelper
 
         libxml_use_internal_errors(true);
         $dom = new DOMDocument();
-        $dom->loadHTML(mb_convert_encoding("<div>$html</div>", 'HTML-ENTITIES', 'UTF-8'), LIBXML_HTML_NODEFDTD | LIBXML_HTML_NOIMPLIED);
+        $dom->loadHTML('<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_HTML_NODEFDTD | LIBXML_HTML_NOIMPLIED);
         libxml_clear_errors();
 
         $body = $dom->getElementsByTagName('div')->item(0);

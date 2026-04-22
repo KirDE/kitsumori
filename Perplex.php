@@ -121,10 +121,10 @@ class Perplex
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
 		$response = curl_exec($ch);
-
+		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);
 		if ($response === false) {
-			return 'Error: ' . curl_error($ch);
+			return 'Error: ' . $curlErr;
 		} else {
 			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
 			self::log($response);

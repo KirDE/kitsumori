@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "648c4986ba5cebf964e830deedb3617c",
+    "content-hash": "bc1de8d445f7c633b99e989526133a6a",
     "packages": [
         {
             "name": "catfan/medoo",
@@ -12,12 +12,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/catfan/Medoo.git",
-                "reference": "60fc7cb27819d1fe7959885c6739830598596f26"
+                "reference": "d5ac2f9b5d10cf15babae55144a7b047675728db"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/catfan/Medoo/zipball/60fc7cb27819d1fe7959885c6739830598596f26",
-                "reference": "60fc7cb27819d1fe7959885c6739830598596f26",
+                "url": "https://api.github.com/repos/catfan/Medoo/zipball/d5ac2f9b5d10cf15babae55144a7b047675728db",
+                "reference": "d5ac2f9b5d10cf15babae55144a7b047675728db",
                 "shasum": ""
             },
             "require": {
@@ -25,7 +25,7 @@
                 "php": ">=7.3"
             },
             "require-dev": {
-                "phpunit/phpunit": "^9.0"
+                "phpunit/phpunit": "^13"
             },
             "suggest": {
                 "ext-pdo_dblib": "For MSSQL or Sybase database on Linux/UNIX platform",
@@ -81,7 +81,7 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2025-11-07T16:07:52+00:00"
+            "time": "2026-04-21T05:41:47+00:00"
         },
         {
             "name": "james-heinrich/getid3",
@@ -179,6 +179,7 @@
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
+        "php": ">=8.3",
         "ext-curl": "*",
         "ext-json": "*",
         "ext-pdo": "*",
