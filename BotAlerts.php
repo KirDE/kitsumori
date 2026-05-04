@@ -2,7 +2,6 @@
 
 namespace kirde\KobametalBot;
 
-use Medoo\Medoo;
 
 /**
  * Class BotAlerts
@@ -12,11 +11,6 @@ use Medoo\Medoo;
  */
 class BotAlerts
 {
-    /**
-     * @var Medoo Database connection
-     */
-    private $dbs;
-
     /**
      * @var Bot Main bot instance
      */
@@ -32,7 +26,6 @@ class BotAlerts
     {
         $this->bot = new Bot(null, null, '{}');
         $this->bot->db = $this->bot->initDatabase();
-        $this->dbs = $this->bot->db;
     }
 
     /**
@@ -89,7 +82,7 @@ class BotAlerts
      */
     private function handleEvaAlert()
     {
-        $eva = new Eva($this->dbs, $this->bot);
+        $eva = new Eva($this->bot);
         $eva->pickEva(-1009000000004);
     }
 
@@ -98,7 +91,7 @@ class BotAlerts
      */
     private function handleStatsAlert()
     {
-        $stats = new Stats($this->dbs, $this->bot->botName);
+        $stats = new Stats($this->bot);
         $this->text = $stats->generateTopMessage(24, -1009000000004);
         $this->resetMuteCounters();
     }
@@ -108,11 +101,10 @@ class BotAlerts
      */
     private function handleMonthlyStatsAlert()
     {
-        $stats = new Stats($this->dbs, $this->bot->botName);
+        $stats = new Stats($this->bot);
         $dateFrom = date('Y-m-d 00:00:00', strtotime('first day of last month'));
         $dateTo = date('Y-m-d 23:59:59', strtotime('last day of last month'));
         $this->text = $stats->generateTopMessage(0, -1009000000004, $dateFrom, $dateTo);
-        $this->resetMuteCounters();
     }
 
     /**
@@ -120,7 +112,7 @@ class BotAlerts
      */
     private function resetMuteCounters()
     {
-        $this->dbs->delete("bot_state", [
+        $this->bot->db->delete("bot_state", [
             "AND" => [
                 "bot_name" => $this->bot->botName,
                 "state[~]" => 'mute_count_%'
@@ -145,7 +137,7 @@ class BotAlerts
      */
     private function sendNotifications($nopreview)
     {
-        $alert_receiver = $this->dbs->select(
+        $alert_receiver = $this->bot->db->select(
             "bot_settings",
             "user_id",
             ["AND" => [

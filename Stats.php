@@ -3,7 +3,6 @@
 namespace kirde\KobametalBot;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
-use Medoo\Medoo;
 
 /**
  * Stats class for analyzing bot message statistics
@@ -16,13 +15,21 @@ class Stats
         'word_babymetal' => '/\b(babymetal|bm|бм|бэбики)\b/iu',
     ];
 
-    private Medoo $db;
-    private string $botName;
+    private Bot $bot;
 
-    public function __construct(Medoo $db, string $botName)
+    public function __construct(Bot $bot)
     {
-        $this->db = $db;
-        $this->botName = $botName;
+        $this->bot = $bot;
+    }
+
+    private function db(): \Medoo\Medoo
+    {
+        return $this->bot->db;
+    }
+
+    private function botName(): string
+    {
+        return $this->bot->botName;
     }
 
     /**
@@ -37,7 +44,7 @@ class Stats
         // Build the WHERE condition
         $where = [
             "AND" => [
-                "bot_name" => $this->botName
+                "bot_name" => $this->botName()
             ]
         ];
         
@@ -54,7 +61,7 @@ class Stats
         }
 
         // Get all messages for the period
-        $messages = $this->db->select("bot_messages", [
+        $messages = $this->db()->select("bot_messages", [
             "user_id",
             "type",
             "message_id",
@@ -68,7 +75,7 @@ class Stats
         foreach ($messages as $message) {
             $type = $message['type'];
             
-            if ($type === 'new_chat_members' || $type === 'left_chat_member') {
+            if (in_array($type, Bot::SERVICE_EVENT_TYPES)) {
                 continue;
             }
             
@@ -162,14 +169,14 @@ class Stats
         // Fetch user data
         $userData = [];
         if (!empty($allUserIds)) {
-            $users = $this->db->select("bot_users", [
+            $users = $this->db()->select("bot_users", [
                 "user_id",
                 "user_first_name",
                 "user_last_name",
                 "user_username"
             ], [
                 "AND" => [
-                    "bot_name" => $this->botName,
+                    "bot_name" => $this->botName(),
                     "user_id" => $allUserIds
                 ]
             ]);
@@ -209,7 +216,14 @@ class Stats
             'treat' => '🍬',
             'word_jojo' => '🌟',
             'word_frieren' => '🧝‍♀️',
-            'word_babymetal' => '🦊'
+            'word_babymetal' => '🦊',
+            'pinned_message' => '📌',
+            'video_chat_started' => '📹',
+            'video_chat_ended' => '📹',
+            'video_chat_participants_invited' => '📹',
+            'game' => '🎮',
+            'venue' => '🏛️',
+            'boost_added' => '🚀',
         ];
 
         // Type name mapping (Russian)
@@ -233,7 +247,14 @@ class Stats
             'treat' => 'Угощения',
             'word_jojo' => 'Упоминания ДжоДжо',
             'word_frieren' => 'Упоминания Фрирен',
-            'word_babymetal' => 'Упоминания BABYMETAL'
+            'word_babymetal' => 'Упоминания BABYMETAL',
+            'pinned_message' => 'Закрепления',
+            'video_chat_started' => 'Видеочаты (начало)',
+            'video_chat_ended' => 'Видеочаты (конец)',
+            'video_chat_participants_invited' => 'Приглашения в видеочат',
+            'game' => 'Игры',
+            'venue' => 'Места',
+            'boost_added' => 'Бусты',
         ];
 
         // Sort types by total message count (descending)
@@ -264,11 +285,46 @@ class Stats
             $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.\n";
         }
 
+        // FoxCoin statistics
+        try {
+            $foxStats = $this->countFoxCoinStats($hours, $chatId, $dateFrom, $dateTo);
+            if (!empty($foxStats)) {
+                $message .= "\n<b>🪙 FoxCoins за период:</b>\n";
+                if ($foxStats['total_earned'] > 0) {
+                    $message .= "💰 Заработано: <code>" . number_format($foxStats['total_earned'] / 1000, 2, '.', ' ') . "</code>\n";
+                }
+                if ($foxStats['total_spent'] > 0) {
+                    $message .= "💸 Потрачено: <code>" . number_format($foxStats['total_spent'] / 1000, 2, '.', ' ') . "</code>\n";
+                }
+                if ($foxStats['total_penalties'] > 0) {
+                    $message .= "🚨 Штрафы: <code>" . number_format($foxStats['total_penalties'] / 1000, 2, '.', ' ') . "</code>\n";
+                }
+                $netFlow = $foxStats['total_earned'] - $foxStats['total_spent'] - $foxStats['total_penalties'];
+                $message .= "📊 Итого: <code>" . number_format($netFlow / 1000, 2, '.', ' ') . "</code>\n";
+            }
+        } catch (\Exception $e) {
+            // Silently skip FoxCoin stats if query fails
+        }
+
         if (!empty($newMembers)) {
-            $message .= "\n<b>🎉 Новые кицунята:</b>\n";
-            foreach ($newMembers as $member) {
-                $mention = StringsHelper::formatTelegramMention((int)$member['id'], $member);
-                $message .= "👋 {$mention}\n";
+            // Filter out members who have already left the group
+            if ($chatId) {
+                $newMembers = array_filter($newMembers, function ($member) use ($chatId) {
+                    try {
+                        $status = $this->bot->checkMemberStatus($chatId, $member['id']);
+                        return $status && !in_array($status, ['left', 'kicked']);
+                    } catch (\Exception $e) {
+                        return true; // If check fails, include the member
+                    }
+                });
+            }
+
+            if (!empty($newMembers)) {
+                $message .= "\n<b>🎉 Новые кицунята:</b>\n";
+                foreach ($newMembers as $member) {
+                    $mention = StringsHelper::formatTelegramMention((int)$member['id'], $member);
+                    $message .= "👋 {$mention}\n";
+                }
             }
         }
 
@@ -282,7 +338,7 @@ class Stats
     {
         $where = [
             "AND" => [
-                "bot_token_ledger.bot_name" => $this->botName,
+                "bot_token_ledger.bot_name" => $this->botName(),
                 "bot_token_ledger.reason" => 'TREAT_SPEND'
             ]
         ];
@@ -300,7 +356,7 @@ class Stats
 
         $where["GROUP"] = ["bot_token_ledger.user_id"];
 
-        $result = $this->db->select("bot_token_ledger", [
+        $result = $this->db()->select("bot_token_ledger", [
             "[>]bot_messages" => ["ref_id" => "id"]
         ], [
              "bot_token_ledger.user_id",
@@ -323,7 +379,7 @@ class Stats
     {
         $where = [
             "AND" => [
-                "bot_name" => $this->botName,
+                "bot_name" => $this->botName(),
                 "type" => 'new_chat_members'
             ]
         ];
@@ -339,7 +395,7 @@ class Stats
             $where["AND"]["chat_id"] = $chatId;
         }
 
-        $result = $this->db->select("bot_messages", ["message"], $where);
+        $result = $this->db()->select("bot_messages", ["message"], $where);
 
         $newMembers = [];
         if ($result) {
@@ -357,6 +413,68 @@ class Stats
             }
         }
         return $newMembers;
+    }
+
+    /**
+     * Count FoxCoin earnings, spendings and penalties for the given period
+     */
+    private function countFoxCoinStats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
+    {
+        $where = [
+            "AND" => [
+                "bot_name" => $this->botName(),
+            ]
+        ];
+
+        if ($dateFrom && $dateTo) {
+            $where["AND"]["created_at[<>]"] = [$dateFrom, $dateTo];
+        } else {
+            $timeThreshold = time() - ($hours * 3600);
+            $where["AND"]["created_at[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+        }
+
+        if ($chatId !== null) {
+            $where["AND"]["chat_id"] = $chatId;
+        }
+
+        $where["AND"]["user_id[!]"] = 777000;
+
+        $result = $this->db()->select("bot_token_ledger", [
+            "amount_milli",
+            "reason"
+        ], $where);
+
+        $totalEarned = 0;
+        $totalSpent = 0;
+        $totalPenalties = 0;
+
+        $penaltyReasons = ['CHAT_CHECK_VIOLATION', 'COMBO_BREAK_PENALTY'];
+        $spendReasons = ['TREAT_SPEND', 'IMAGE_GEN', 'IMAGE_EDIT'];
+
+        if ($result) {
+            foreach ($result as $row) {
+                $amount = (int)$row['amount_milli'];
+                $reason = $row['reason'];
+
+                if ($amount > 0) {
+                    $totalEarned += $amount;
+                } elseif (in_array($reason, $penaltyReasons)) {
+                    $totalPenalties += abs($amount);
+                } elseif ($amount < 0) {
+                    $totalSpent += abs($amount);
+                }
+            }
+        }
+
+        if ($totalEarned === 0 && $totalSpent === 0 && $totalPenalties === 0) {
+            return [];
+        }
+
+        return [
+            'total_earned' => $totalEarned,
+            'total_spent' => $totalSpent,
+            'total_penalties' => $totalPenalties,
+        ];
     }
 
 }

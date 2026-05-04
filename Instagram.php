@@ -53,89 +53,92 @@ class Instagram
         return $this->meta;
     }
 
+    /**
+     * Get a single best URL (legacy compat).
+     */
     public function getUrl()
     {
-        $videoUrl = '';
+        $urls = $this->getAllVideoUrls();
+        return $urls[0] ?? '';
+    }
+
+    /**
+     * Get all video URLs sorted by quality (best first).
+     */
+    public function getAllVideoUrls(): array
+    {
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
+        if (empty($meta['links'])) {
+            return [];
+        }
 
-        if (!empty($meta['links'])) {
-            // Set size limit (1.9 GB)
-            $maxSize = 1.9 * 1024 * 1024 * 1024;
+        $maxSize = 1.9 * 1024 * 1024 * 1024;
+        $urls = [];
 
-            // 1. First priority: High quality direct links (video+audio)
-            $priorityQualities = [
-                'video_hd_original_0',
-                'video_hd_original',
-                'video_hd_0',
-                'video_sd_original'
-            ];
-
-            foreach ($priorityQualities as $q) {
-                foreach ($meta['links'] as $link) {
-                    if (isset($link['quality']) && $link['quality'] === $q) {
-                        return $link['link'];
-                    }
-                }
-            }
-
-            // 2. Second priority: Any direct link that has video+audio and fits size
-            // This captures "video_sd_360p (video+audio)" etc.
+        // 1. Named priority links (exact quality match)
+        $priorityQualities = [
+            'video_hd_original_0',
+            'video_hd_original',
+            'video_hd_0',
+            'video_sd_original'
+        ];
+        foreach ($priorityQualities as $q) {
             foreach ($meta['links'] as $link) {
-                if (isset($link['quality']) && strpos($link['quality'], '(video+audio)') !== false 
-                    && strpos($link['quality'], 'video_render') === false) {
-                    if (isset($link['contentLength']) && $link['contentLength'] <= $maxSize) {
-                        return $link['link'];
-                    }
-                    // If no contentLength, assume it fits for now or let download loop handle it
-                    if (!isset($link['contentLength'])) {
-                        return $link['link'];
-                    }
+                if (isset($link['quality']) && $link['quality'] === $q && !empty($link['link'])) {
+                    $urls[] = $link['link'];
                 }
-            }
-
-            // 3. Third priority: Rendered links (server-side merging)
-            // First, keep only links with quality video_render_*
-            $filteredLinks = array_filter($meta['links'], function ($link) {
-                return isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality']);
-            });
-
-            // Then keep only those that do not exceed 1.9 GB
-            $filteredLinks = array_filter($filteredLinks, function ($link) use ($maxSize) {
-                return isset($link['contentLength']) && $link['contentLength'] <= $maxSize;
-            });
-
-
-            // If there are available links after filtering, sort by quality
-            if (!empty($filteredLinks)) {
-                usort($filteredLinks, function ($a, $b) {
-                    $qualityA = isset($a['quality']) && preg_match('/video_render_(\d+)/', $a['quality'], $matchA) ? (int)$matchA[1] : 0;
-                    $qualityB = isset($b['quality']) && preg_match('/video_render_(\d+)/', $b['quality'], $matchB) ? (int)$matchB[1] : 0;
-                    return $qualityB - $qualityA; // Sort by descending quality
-                });
-
-                // Take the first (highest quality) link
-                $bestLink = $filteredLinks[0];
-                $videoUrl = $bestLink['link'];
             }
         }
 
-        // If no suitable links, return empty string
-        return $videoUrl;
+        // 2. Direct video+audio links sorted by resolution desc
+        $directLinks = [];
+        foreach ($meta['links'] as $link) {
+            if (isset($link['quality']) && strpos($link['quality'], '(video+audio)') !== false
+                && strpos($link['quality'], 'video_render') === false) {
+                if (isset($link['contentLength']) && $link['contentLength'] > $maxSize) {
+                    continue;
+                }
+                $directLinks[] = ['url' => $link['link'], 'height' => (int)($link['height'] ?? 0)];
+            }
+        }
+        usort($directLinks, fn($a, $b) => $b['height'] - $a['height']);
+        foreach ($directLinks as $dl) {
+            $urls[] = $dl['url'];
+        }
+
+        // 3. Render links (server-side merging)
+        $renderLinks = [];
+        foreach ($meta['links'] as $link) {
+            if (isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality'], $m)) {
+                if (isset($link['contentLength']) && $link['contentLength'] > $maxSize) {
+                    continue;
+                }
+                $renderLinks[] = ['url' => $link['link'], 'res' => (int)$m[1]];
+            }
+        }
+        usort($renderLinks, fn($a, $b) => $b['res'] - $a['res']);
+        foreach ($renderLinks as $rl) {
+            $urls[] = $rl['url'];
+        }
+
+        return array_values(array_unique($urls));
     }
 
+    /**
+     * Download video, trying all quality levels from best to worst.
+     */
     public function download()
     {
-        $videoUrl = $this->getUrl();
-        if (!empty($videoUrl)) {
-            $maxAttempts = 5;
-            $waitSeconds = 5;
-            $attempt = 0;
-            $lastHttpCode = 0;
+        $allUrls = $this->getAllVideoUrls();
+        if (empty($allUrls)) {
+            return ['error' => 'Нет доступных ссылок для скачивания.'];
+        }
 
-            while ($attempt < $maxAttempts) {
+        $lastHttpCode = 0;
+        foreach ($allUrls as $urlIdx => $videoUrl) {
+            for ($attempt = 0; $attempt < 2; $attempt++) {
                 $video = @file_get_contents($videoUrl);
 
-                // Check server response code
                 $httpCode = 0;
                 if (isset($http_response_header)) {
                     foreach ($http_response_header as $hdr) {
@@ -148,33 +151,28 @@ class Instagram
                 $lastHttpCode = $httpCode;
 
                 if ($video !== false && $httpCode > 0 && $httpCode < 400) {
-                    // Check if an error in JSON/text came instead of video
                     if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
-                        $this->log($video);
-                        $decoded = json_decode($video, true);
-                        if (is_array($decoded) && !empty($decoded['message'])) {
-                            return ['error' => $decoded['message']];
-                        }
-                        return ['error' => 'Instagram returned an error instead of video.'];
+                        $this->log("URL #$urlIdx: got JSON instead of video, next...");
+                        break; // next URL
                     }
                     $localPath = 'images/' . ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4';
                     file_put_contents($localPath, $video);
+                    $this->log("OK from URL #$urlIdx (HTTP $httpCode)");
                     return $localPath;
-                } elseif (in_array($httpCode, [403, 408, 429, 500, 502, 503, 504], true)) {
-                    $this->log("Attempt #" . ($attempt + 1) . ": Received HTTP $httpCode. Retrying in $waitSeconds seconds...");
-                    sleep($waitSeconds);
-                    $waitSeconds += 5;
-                } else {
-                    // For other errors, don't try further, log and exit loop
-                    $this->log("Download failed with HTTP code $httpCode after attempt #" . ($attempt + 1));
-                    break;
                 }
-                $attempt++;
+
+                if (in_array($httpCode, [403, 408, 429, 500, 502, 503, 504], true)) {
+                    $this->log("URL #$urlIdx attempt #" . ($attempt + 1) . ": HTTP $httpCode, retrying...");
+                    sleep(3);
+                } else {
+                    $this->log("URL #$urlIdx: HTTP $httpCode, next quality...");
+                    break; // next URL
+                }
             }
-            $this->log('Download failed after all attempts.');
-            return ['error' => "Failed to download video after $maxAttempts attempts. Server returned HTTP $lastHttpCode."];
         }
-        return ['error' => 'Failed to download video. No links within specs available.'];
+
+        $this->log('Failed after all ' . count($allUrls) . ' URLs.');
+        return ['error' => "Не удалось скачать видео (попробовано " . count($allUrls) . " вариантов). HTTP $lastHttpCode."];
     }
 
     public function downloadImages()

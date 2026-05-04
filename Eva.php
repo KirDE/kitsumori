@@ -4,7 +4,6 @@ namespace kirde\KobametalBot;
 
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\StringsHelper;
-use Medoo\Medoo;
 
 /**
  * Class Eva
@@ -12,12 +11,10 @@ use Medoo\Medoo;
  */
 class Eva
 {
-    private Medoo $db;
     private Bot $bot;
 
-    public function __construct(Medoo $db, Bot $bot)
+    public function __construct(Bot $bot)
     {
-        $this->db = $db;
         $this->bot = $bot;
     }
 
@@ -33,7 +30,7 @@ class Eva
         sleep(3);
 
         // 1. Get all unique users from this chat
-        $userIds = $this->db->select("bot_messages", "user_id", [
+        $userIds = $this->bot->db->select("bot_messages", "user_id", [
             "AND" => [
                 "bot_name" => $this->bot->botName,
                 "chat_id" => $chatId
@@ -66,7 +63,7 @@ class Eva
         }
 
         // Load data for formatting mentions
-        $usersData = $this->db->select("bot_users", [
+        $usersData = $this->bot->db->select("bot_users", [
            "user_id", "user_first_name", "user_last_name", "user_username" 
         ], [
             "AND" => [

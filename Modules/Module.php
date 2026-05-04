@@ -65,4 +65,15 @@ abstract class Module
         // Specific modules can override this or check permissions inside handle().
         return true; 
     }
+
+    /**
+     * Handle a callback query. Return true if handled.
+     * @param string $callbackData The callback_data from the pressed button
+     * @param array $callbackQuery The full callback_query object from Telegram
+     * @return bool Whether this module handled the callback
+     */
+    public function handleCallback(string $callbackData, array $callbackQuery): bool
+    {
+        return false;
+    }
 }

@@ -180,7 +180,10 @@ class ChatActions
         if ($this->bot->chatRestriction(false)) {
             return;
         }
-        // Get up to 300 recent messages
+        // Exclude service events from streak detection
+        $excludedTypes = Bot::SERVICE_EVENT_TYPES;
+
+        // Get up to 300 recent messages, excluding service events
         $messages = $this->bot->db->select("bot_messages", [
             "message_id",
             "user_id",
@@ -189,7 +192,8 @@ class ChatActions
         ], [
             "AND" => [
                 "bot_name" => $this->bot->botName,
-                "chat_id" => $this->bot->chatId
+                "chat_id" => $this->bot->chatId,
+                "type[!]" => $excludedTypes
             ],
             "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => 300
@@ -199,6 +203,7 @@ class ChatActions
             return;
         }
 
+        // bot_command can break a streak but cannot itself be the basis of one
         if ($messages[1]['type'] === 'bot_command') {
             return;
         }

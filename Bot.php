@@ -19,6 +19,19 @@ class Bot
     const OFFLINE = false;
     const IMAGE_LIMIT = 30;
 
+    /** Service event types that should be excluded from user stats and streak detection */
+    const SERVICE_EVENT_TYPES = [
+        'new_chat_members', 'left_chat_member',
+        'pinned_message',
+        'new_chat_title', 'new_chat_photo', 'delete_chat_photo',
+        'chat_created', 'chat_migrated',
+        'forum_topic_created', 'forum_topic_edited', 'forum_topic_action',
+        'video_chat_started', 'video_chat_ended', 'video_chat_participants_invited',
+        'write_access_allowed', 'chat_background_set',
+        'successful_payment', 'invoice', 'web_app_data', 'proximity_alert',
+        'boost_added',
+    ];
+
     public $botName;
     public $botApiToken;
     public $urlBase;
@@ -95,6 +108,28 @@ class Bot
                 "edit_date" => $editDate
             ]);
 
+            return true;
+        }
+
+        // Handle callback_query separately — it has no top-level 'message'
+        if ($this->incomingMessage->type === 'callback_query') {
+            $cbMessage = $this->incomingMessage->data['callback_query']['message'] ?? [];
+            $cbFrom = $this->incomingMessage->data['callback_query']['from'] ?? [];
+            $this->userId = $cbFrom['id'] ?? 0;
+            $this->userName = $cbFrom['username'] ?? '';
+            $this->chatId = $cbMessage['chat']['id'] ?? 0;
+            $this->messageId = $cbMessage['message_id'] ?? 0;
+
+            $this->db = $this->initDatabase();
+            $this->settings = $this->getSettings($this->userId);
+            $this->chatActions = new ChatActions($this);
+            $this->registerModules();
+
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+
+            $this->work();
             return true;
         }
 
@@ -405,42 +440,38 @@ class Bot
         }
         $callbackQuery = $this->incomingMessage->data['callback_query'];
         $callbackData = $callbackQuery['data'] ?? '';
-        $message = $callbackQuery['message'] ?? [];
         $callbackQueryId = $callbackQuery['id'];
 
         // Acknowledge the callback
         $this->answerCallbackQuery($callbackQueryId);
-        
-        // This specific legacy logic could be moved to InstagramModule if possible,
-        // but it requires handling callback queries.
-        // For now keep it here or expose a method in InstagramModule.
-        // I will keep it here to reduce risk, as callback routing is not yet in Module interface.
-        if ($callbackData === 'retry_insta') {
-            // Find InstagramModule to call instaDownload?
-            // Actually it calls instaDownload on text.
-            // I'll manually instantiate or use the loaded module
-            foreach ($this->modules as $module) {
-                if ($module->getName() === 'instagram') {
-                     if (!empty($message['reply_to_message'])) {
-                        if (isset($message['reply_to_message']['message_id'])) {
-                            $this->messageId = $message['reply_to_message']['message_id'];
-                        }
-                        $originalText = $message['reply_to_message']['text'] ?? $message['reply_to_message']['caption'] ?? '';
-                        if ($originalText) {
-                            if (isset($message['chat']['id']) && isset($message['message_id'])) {
-                                $this->deleteMessage($message['chat']['id'], $message['message_id']);
-                            }
-                            $module->instaDownload($originalText);
-                        } else {
-                            $this->sendMessage("Original message text not found.", ['reply' => true]);
-                        }
-                    } else {
-                        $this->sendMessage("Original message not found.", ['chatId' => $message['chat']['id']]);
-                    }
-                    break;
-                }
+
+        // Dispatch to modules
+        foreach ($this->modules as $module) {
+            if ($module->handleCallback($callbackData, $callbackQuery)) {
+                return; // Handled
             }
         }
+    }
+
+    /**
+     * Edit an existing message text via Telegram API.
+     */
+    public function editMessageText($chatId, $messageId, string $text, array $params = [])
+    {
+        $post = [
+            'chat_id' => $chatId,
+            'message_id' => $messageId,
+            'text' => $text,
+            'parse_mode' => $params['parse_mode'] ?? 'html',
+        ];
+        if (isset($params['reply_markup'])) {
+            $post['reply_markup'] = $params['reply_markup'];
+        } else {
+            // Remove inline keyboard by default
+            $post['reply_markup'] = json_encode(['inline_keyboard' => []]);
+        }
+        $url = $this->urlBase . '/editMessageText';
+        return $this->send($url, $post);
     }
 
     public function getFilePath($fileId)
@@ -829,6 +860,7 @@ class Bot
     }
 
     // Send one or multiple images in a single message.
+    // Telegram limits sendMediaGroup to 10 items, so we split into chunks.
     public function sendImage($paths, $param = [])
     {
         if (is_array($paths)) {
@@ -838,7 +870,20 @@ class Bot
                 $this->sendPhoto($paths[0], $param);
                 return;
             }
-            $this->sendMediaGroup($paths, $param);
+            // Split into chunks of 10 (Telegram sendMediaGroup limit)
+            $chunks = array_chunk($paths, 10);
+            foreach ($chunks as $idx => $chunk) {
+                $chunkParam = $param;
+                // Caption only on the first chunk
+                if ($idx > 0) {
+                    unset($chunkParam['caption']);
+                }
+                if (count($chunk) === 1) {
+                    $this->sendPhoto($chunk[0], $chunkParam);
+                } else {
+                    $this->sendMediaGroup($chunk, $chunkParam);
+                }
+            }
         } else if (is_string($paths)) {
             $this->sendPhoto($paths, $param);
         }

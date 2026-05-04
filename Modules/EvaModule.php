@@ -58,7 +58,7 @@ class EvaModule extends Module
                 $this->bot->sendMessage($reply, ['chatId' => $chatId, 'reply' => true]);
             } else {
                 // If not found in cache, run the finding process
-                $eva = new Eva($this->bot->db, $this->bot);
+                $eva = new Eva($this->bot);
                 $eva->pickEva($chatId);
             }
         }

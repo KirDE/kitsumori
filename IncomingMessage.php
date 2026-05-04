@@ -120,6 +120,72 @@ class IncomingMessage
         if (isset($message['left_chat_member'])) {
             return 'left_chat_member';
         }
+        if (isset($message['pinned_message'])) {
+            return 'pinned_message';
+        }
+        if (isset($message['new_chat_title'])) {
+            return 'new_chat_title';
+        }
+        if (isset($message['new_chat_photo'])) {
+            return 'new_chat_photo';
+        }
+        if (isset($message['delete_chat_photo'])) {
+            return 'delete_chat_photo';
+        }
+        if (isset($message['group_chat_created']) || isset($message['supergroup_chat_created']) || isset($message['channel_chat_created'])) {
+            return 'chat_created';
+        }
+        if (isset($message['migrate_to_chat_id']) || isset($message['migrate_from_chat_id'])) {
+            return 'chat_migrated';
+        }
+        if (isset($message['forum_topic_created'])) {
+            return 'forum_topic_created';
+        }
+        if (isset($message['forum_topic_edited'])) {
+            return 'forum_topic_edited';
+        }
+        if (isset($message['forum_topic_closed']) || isset($message['forum_topic_reopened'])) {
+            return 'forum_topic_action';
+        }
+        if (isset($message['general_forum_topic_hidden']) || isset($message['general_forum_topic_unhidden'])) {
+            return 'forum_topic_action';
+        }
+        if (isset($message['video_chat_started'])) {
+            return 'video_chat_started';
+        }
+        if (isset($message['video_chat_ended'])) {
+            return 'video_chat_ended';
+        }
+        if (isset($message['video_chat_participants_invited'])) {
+            return 'video_chat_participants_invited';
+        }
+        if (isset($message['game'])) {
+            return 'game';
+        }
+        if (isset($message['venue'])) {
+            return 'venue';
+        }
+        if (isset($message['invoice'])) {
+            return 'invoice';
+        }
+        if (isset($message['successful_payment'])) {
+            return 'successful_payment';
+        }
+        if (isset($message['web_app_data'])) {
+            return 'web_app_data';
+        }
+        if (isset($message['proximity_alert_triggered'])) {
+            return 'proximity_alert';
+        }
+        if (isset($message['write_access_allowed'])) {
+            return 'write_access_allowed';
+        }
+        if (isset($message['boost_added'])) {
+            return 'boost_added';
+        }
+        if (isset($message['chat_background_set'])) {
+            return 'chat_background_set';
+        }
 
         return null;
     }
@@ -230,6 +296,98 @@ class IncomingMessage
 
             case 'left_chat_member':
                 $this->dbMessage = json_encode($message['left_chat_member']);
+                break;
+
+            case 'pinned_message':
+                // Store the text or type of the pinned message
+                $pinned = $message['pinned_message'] ?? [];
+                $this->dbMessage = $pinned['text'] ?? $pinned['caption'] ?? '[media]';
+                break;
+
+            case 'new_chat_title':
+                $this->dbMessage = $message['new_chat_title'] ?? '';
+                break;
+
+            case 'new_chat_photo':
+                if (!empty($message['new_chat_photo']) && is_array($message['new_chat_photo'])) {
+                    $best = end($message['new_chat_photo']);
+                    $this->dbMessage = $best['file_id'] ?? '';
+                } else {
+                    $this->dbMessage = '';
+                }
+                break;
+
+            case 'delete_chat_photo':
+                $this->dbMessage = 'deleted';
+                break;
+
+            case 'chat_created':
+                $this->dbMessage = 'created';
+                break;
+
+            case 'chat_migrated':
+                $this->dbMessage = $message['migrate_to_chat_id'] ?? $message['migrate_from_chat_id'] ?? '';
+                break;
+
+            case 'forum_topic_created':
+                $this->dbMessage = $message['forum_topic_created']['name'] ?? '';
+                break;
+
+            case 'forum_topic_edited':
+                $this->dbMessage = $message['forum_topic_edited']['name'] ?? '';
+                break;
+
+            case 'forum_topic_action':
+                $this->dbMessage = 'action';
+                break;
+
+            case 'video_chat_started':
+                $this->dbMessage = 'started';
+                break;
+
+            case 'video_chat_ended':
+                $duration = $message['video_chat_ended']['duration'] ?? 0;
+                $this->dbMessage = (string)$duration;
+                break;
+
+            case 'video_chat_participants_invited':
+                $this->dbMessage = json_encode($message['video_chat_participants_invited']['users'] ?? []);
+                break;
+
+            case 'game':
+                $this->dbMessage = $message['game']['title'] ?? '';
+                break;
+
+            case 'venue':
+                $this->dbMessage = json_encode($message['venue'] ?? []);
+                break;
+
+            case 'invoice':
+                $this->dbMessage = $message['invoice']['title'] ?? '';
+                break;
+
+            case 'successful_payment':
+                $this->dbMessage = json_encode($message['successful_payment'] ?? []);
+                break;
+
+            case 'web_app_data':
+                $this->dbMessage = $message['web_app_data']['data'] ?? '';
+                break;
+
+            case 'proximity_alert':
+                $this->dbMessage = json_encode($message['proximity_alert_triggered'] ?? []);
+                break;
+
+            case 'write_access_allowed':
+                $this->dbMessage = 'allowed';
+                break;
+
+            case 'boost_added':
+                $this->dbMessage = (string)($message['boost_added']['boost_count'] ?? 1);
+                break;
+
+            case 'chat_background_set':
+                $this->dbMessage = 'set';
                 break;
 
             default:
