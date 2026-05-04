@@ -165,6 +165,7 @@ class Bot
                 "chat_id" => $this->incomingMessage->data['message']['chat']['id'],
                 "type" => $this->incomingMessage->type,
                 "message" => $this->incomingMessage->dbMessage,
+                "reply_to_message_id" => $this->incomingMessage->data['message']['reply_to_message']['message_id'] ?? null,
             ]);
 
         } else {
@@ -182,6 +183,7 @@ class Bot
             fastcgi_finish_request();
         }
 
+        $this->processPendingDeletions();
         $this->work(); // Let the baby dance!
         return true;
     }
@@ -752,6 +754,9 @@ class Bot
 		if(!empty($this->db->pdo->errorInfo()[1])) {
 			$this->log($this->db->pdo->errorInfo());
 		}
+		if (!empty($param['return_all'])) {
+			return $responses;
+		}
 		return !empty($responses) ? end($responses) : null;
 	}
 
@@ -956,6 +961,55 @@ class Bot
         ];
         $url = $this->urlBase . "/deleteMessage";
         $this->send($url, $post);
+    }
+
+    /**
+     * Schedule message(s) for deletion after a delay.
+     * @param int|string $chatId
+     * @param array $messageIds  Array of message IDs to delete
+     * @param int $delaySeconds  Seconds from now until deletion
+     */
+    public function scheduleMessageDeletion($chatId, array $messageIds, int $delaySeconds = 600): void
+    {
+        $cache = new \kirde\KobametalBot\Helpers\CacheHelper();
+        $key = 'pending_deletes_' . $chatId;
+        $pending = $cache->get($key) ?? [];
+        $deleteAfter = time() + $delaySeconds;
+        foreach ($messageIds as $msgId) {
+            $pending[] = ['chat_id' => $chatId, 'message_id' => $msgId, 'delete_after' => $deleteAfter];
+        }
+        $cache->set($key, $pending, 7200); // Cache TTL = 2h (generous buffer)
+    }
+
+    /**
+     * Process pending message deletions for the current chat.
+     */
+    public function processPendingDeletions(): void
+    {
+        if (empty($this->chatId)) return;
+        $cache = new \kirde\KobametalBot\Helpers\CacheHelper();
+        $key = 'pending_deletes_' . $this->chatId;
+        $pending = $cache->get($key);
+        if (empty($pending)) return;
+
+        $remaining = [];
+        foreach ($pending as $item) {
+            if (time() >= $item['delete_after']) {
+                try {
+                    $this->deleteMessage($item['chat_id'], $item['message_id']);
+                } catch (\Throwable $e) {
+                    // Silently skip if message already deleted
+                }
+            } else {
+                $remaining[] = $item;
+            }
+        }
+
+        if (!empty($remaining)) {
+            $cache->set($key, $remaining, 7200);
+        } else {
+            $cache->delete($key);
+        }
     }
 
     /**

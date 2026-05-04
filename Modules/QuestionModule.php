@@ -51,6 +51,7 @@ class QuestionModule extends Module
         $context = '';
         $photoId = null;
         $replyTarget = $myMessageId;
+        $isPassiveDialog = false;
 
         if ($reply) {
             if (!empty($reply['text'])) {
@@ -76,6 +77,7 @@ class QuestionModule extends Module
                  $params = $parts;
              } elseif ($this->shouldHandle($message)) {
                  $params = $parts;
+                 $isPassiveDialog = true;
              }
              
              if (empty($params) || (count($params) === 1 && trim($params[0]) === '')) {
@@ -149,6 +151,10 @@ class QuestionModule extends Module
         Старайся не употреблять ненормативную лексику.
         Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
         Подписывай сообщение именем того, кто отвечал.';
+
+        if ($isPassiveDialog) {
+            $fixed .= "\nЭто продолжение диалога в групповом чате. Если сообщение пользователя не адресовано тебе (например, пользователи общаются между собой, комментируют твой ответ друг другу, или обсуждают что-то не связанное с тобой), ответь ровно одним словом: [SKIP]. Отвечай только если к тебе явно обращаются или задают вопрос.";
+        }
         
         $query = $rawQuery;
         
@@ -167,6 +173,11 @@ class QuestionModule extends Module
             }
         } else {
             $response = $this->bot->getModule('ai')->query($query, $fixed);
+        }
+
+        // If AI decided this message doesn't concern it, silently skip
+        if ($isPassiveDialog && str_contains(trim($response), '[SKIP]')) {
+            return;
         }
         
         $messageParams = [
