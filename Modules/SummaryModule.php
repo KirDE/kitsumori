@@ -73,9 +73,9 @@ class SummaryModule extends Module
         ]));
 
         if ($messages) {
-            // Sort by message ID ascending
+            // Sort by message_id ascending (old → new)
             usort($messages, function($a, $b) {
-                return $a['id'] <=> $b['id'];
+                return $a['message_id'] <=> $b['message_id'];
             });
             
             $formattedMessages = [];
