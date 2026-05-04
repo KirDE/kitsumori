@@ -87,13 +87,15 @@ class Eva
         $this->bot->sendMessage($msg10, ['chatId' => $chatId]);
         sleep(15);
 
-        // Pick up to 3 users from the 10
+        // Pick up to 3 users from the 10 (shuffle for true randomness)
         $countFor3 = min(3, count($validUserIds));
-        $keys3 = (array)array_rand($validUserIds, $countFor3); // Handle 1 element edge case safely
+        $indices = range(0, count($validUserIds) - 1);
+        shuffle($indices);
+        $indices3 = array_slice($indices, 0, $countFor3);
         $users3 = [];
         $mentions3 = [];
         
-        foreach ($keys3 as $k) {
+        foreach ($indices3 as $k) {
             $users3[] = $validUserIds[$k];
             $mentions3[] = $mentions10[$k]; 
         }
@@ -104,13 +106,24 @@ class Eva
             sleep(3);
         }
 
-        // Final pick
-        $key1 = array_rand($users3);
-        $finalUserId = $users3[$key1];
-        $finalMention = $mentions3[$key1];
+        // Final pick (cryptographic randomness)
+        $finalIdx = random_int(0, count($users3) - 1);
+        $finalUserId = $users3[$finalIdx];
+        $finalMention = $mentions3[$finalIdx];
         
         $message = "Ева дня сегодня — " . $finalMention . " 🦊✨";
         $this->bot->sendMessage($message, ['chatId' => $chatId]);
+
+        // Record the pick in bot_state: {userId: ["YYYY-MM-DD", ...]}
+        $stateKey = "eva_picks_" . $chatId;
+        $raw = $this->bot->getState($stateKey);
+        $picks = $raw ? json_decode($raw, true) : [];
+        if (!is_array($picks)) $picks = [];
+        if (!isset($picks[$finalUserId]) || !is_array($picks[$finalUserId])) {
+            $picks[$finalUserId] = [];
+        }
+        $picks[$finalUserId][] = date('Y-m-d');
+        $this->bot->setState($stateKey, json_encode($picks));
         
         $cache = new CacheHelper();
         $cache->set("eva_" . $chatId, $finalUserId, 86400);
