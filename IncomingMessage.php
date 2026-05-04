@@ -128,7 +128,26 @@ class IncomingMessage
     {
         $message = $this->data['message'] ?? [];
 
-        switch ($this->type) {
+        // For edited messages, resolve the actual content type
+        // so the switch below can fill dbMessage correctly
+        $type = $this->type;
+        if ($type === 'edited_message') {
+            if (isset($message['text']))           $type = 'text';
+            elseif (isset($message['photo']))      $type = 'photo';
+            elseif (isset($message['animation']))  $type = 'animation';
+            elseif (isset($message['video']))      $type = 'video';
+            elseif (isset($message['audio']))      $type = 'audio';
+            elseif (isset($message['voice']))      $type = 'voice';
+            elseif (isset($message['video_note'])) $type = 'video_note';
+            elseif (isset($message['sticker']))    $type = 'sticker';
+            elseif (isset($message['document']))   $type = 'document';
+            elseif (isset($message['location']))   $type = 'location';
+            elseif (isset($message['contact']))    $type = 'contact';
+            elseif (isset($message['poll']))       $type = 'poll';
+            elseif (isset($message['dice']))       $type = 'dice';
+        }
+
+        switch ($type) {
             case 'emoji':
                 $this->dbMessage = $message['text'] ?? '';
                 if (!empty($message['entities'])) {

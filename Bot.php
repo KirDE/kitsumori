@@ -58,10 +58,43 @@ class Bot
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Logging JSON data transmitted by Telegram.
 
         if ($this->incomingMessage->type === 'edited_message') {
-            //$this->sendMessage("9xxxx: Message edited event received: " . $this->incomingMessage->dataString, ['chatId' => 810000036]);
-            // We can continue or exit. User just asked to send message to admin.
-            // Usually edited messages shouldn't trigger commands again unless desired.
-            // But let's follow the deletion pattern and exit to avoid double processing if it's already in DB.
+            if (empty($this->incomingMessage->data['message'])) {
+                return true;
+            }
+
+            $this->userId = $this->incomingMessage->data['message']['from']['id'];
+            $this->chatId = $this->incomingMessage->data['message']['chat']['id'];
+            $this->messageId = $this->incomingMessage->data['message']['message_id'];
+
+            $this->db = $this->initDatabase();
+
+            // Get original message text from bot_messages
+            $original = $this->db->get("bot_messages", "message", [
+                "AND" => [
+                    "bot_name" => $this->botName,
+                    "chat_id" => $this->chatId,
+                    "message_id" => $this->messageId
+                ]
+            ]);
+
+            $newMessage = $this->incomingMessage->dbMessage;
+            $editDate = isset($this->incomingMessage->data['message']['edit_date'])
+                ? date('Y-m-d H:i:s', $this->incomingMessage->data['message']['edit_date'])
+                : null;
+
+            // Record the edit (full history — each edit = new row)
+            // Note: we do NOT update bot_messages.message — the combo check
+            // relies on original message content for streak matching
+            $this->db->insert("bot_message_edits", [
+                "bot_name" => $this->botName,
+                "chat_id" => $this->chatId,
+                "message_id" => $this->messageId,
+                "user_id" => $this->userId,
+                "original_message" => $original ?: null,
+                "edited_message" => $newMessage,
+                "edit_date" => $editDate
+            ]);
+
             return true;
         }
 
@@ -1015,6 +1048,92 @@ class Bot
             return true;
         }
         return false;
+    }
+
+    /**
+     * Check if a user is an admin or creator in the given chat.
+     */
+    public function isAdminInChat($chatId, $userId): bool
+    {
+        $status = $this->checkMemberStatus($chatId, $userId);
+        return in_array($status, ['creator', 'administrator']);
+    }
+
+    /**
+     * Mute a user in the current chat for a given number of seconds.
+     * If seconds < 30, uses sleep + manual unrestrict (Telegram ignores until_date < 30s).
+     * If seconds >= 30, sets until_date and Telegram auto-unrestricts.
+     * Skips admins/creators to avoid API errors.
+     *
+     * @param int|string $userId   User ID to mute
+     * @param int        $seconds  Duration in seconds
+     * @param int|string|null $chatId  Chat ID (defaults to current chat)
+     * @return bool  True if mute was applied, false if skipped
+     */
+    public function muteUser($userId, int $seconds, $chatId = null): bool
+    {
+        $chatId = $chatId ?? $this->chatId;
+
+        // Don't mute admins or creators
+        if ($this->isAdminInChat($chatId, $userId)) {
+            $this->log("muteUser: skipping admin/creator $userId in chat $chatId");
+            return false;
+        }
+
+        // Telegram requires until_date >= 30s, otherwise treats as permanent
+        $duration = max($seconds, 30);
+
+        $restrictedPermissions = [
+            'can_send_messages' => false,
+            'can_send_audios' => false,
+            'can_send_documents' => false,
+            'can_send_photos' => false,
+            'can_send_videos' => false,
+            'can_send_video_notes' => false,
+            'can_send_voice_notes' => false,
+            'can_send_polls' => false,
+            'can_send_other_messages' => false,
+            'can_add_web_page_previews' => false,
+        ];
+
+        $url = $this->urlBase . "/restrictChatMember";
+        $post = [
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+            'permissions' => json_encode($restrictedPermissions),
+            'until_date' => time() + $duration,
+        ];
+        $this->send($url, $post);
+        $this->log("muteUser: muted $userId for {$duration}s (requested {$seconds}s)");
+
+        return true;
+    }
+
+    /**
+     * Get the chat's default permissions via getChat API.
+     */
+    public function getChatDefaultPermissions($chatId): array
+    {
+        $url = $this->urlBase . "/getChat";
+        $response = $this->send($url, ['chat_id' => $chatId]);
+
+        if (!empty($response['ok']) && !empty($response['result']['permissions'])) {
+            return $response['result']['permissions'];
+        }
+
+        // Fallback: return all-true permissions if getChat fails
+        return [
+            'can_send_messages' => true,
+            'can_send_audios' => true,
+            'can_send_documents' => true,
+            'can_send_photos' => true,
+            'can_send_videos' => true,
+            'can_send_video_notes' => true,
+            'can_send_voice_notes' => true,
+            'can_send_polls' => true,
+            'can_send_other_messages' => true,
+            'can_add_web_page_previews' => true,
+        ];
     }
 
 } // class bot

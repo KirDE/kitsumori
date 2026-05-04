@@ -132,9 +132,13 @@ class Stats
     {
         $stats = $this->countMessagesByTypeAndUser($hours, $chatId, $dateFrom, $dateTo);
         
-        $treats = $this->countTreats($hours, $chatId, $dateFrom, $dateTo);
-        if (!empty($treats)) {
-            $stats['treat'] = $treats;
+        try {
+            $treats = $this->countTreats($hours, $chatId, $dateFrom, $dateTo);
+            if (!empty($treats)) {
+                $stats['treat'] = $treats;
+            }
+        } catch (\Exception $e) {
+            // Silently skip treats if query fails
         }
         
         $newMembers = $this->getNewChatMembers($hours, $chatId, $dateFrom, $dateTo);
@@ -278,29 +282,30 @@ class Stats
     {
         $where = [
             "AND" => [
-                "bot_name" => $this->botName,
-                "reason" => 'TREAT_SPEND'
+                "bot_token_ledger.bot_name" => $this->botName,
+                "bot_token_ledger.reason" => 'TREAT_SPEND'
             ]
         ];
 
         if ($dateFrom && $dateTo) {
-            $where["AND"]["date[<>]"] = [$dateFrom, $dateTo];
+            $where["AND"]["bot_messages.date[<>]"] = [$dateFrom, $dateTo];
         } else {
             $timeThreshold = time() - ($hours * 3600);
-            $where["AND"]["date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+            $where["AND"]["bot_messages.date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
         }
 
         if ($chatId !== null) {
-            $where["AND"]["chat_id"] = $chatId;
+            $where["AND"]["bot_token_ledger.chat_id"] = $chatId;
         }
 
+        $where["GROUP"] = ["bot_token_ledger.user_id"];
+
         $result = $this->db->select("bot_token_ledger", [
-             "user_id",
-             "count" => \Medoo\Medoo::raw("COUNT(*)")
+            "[>]bot_messages" => ["ref_id" => "id"]
         ], [
-             "AND" => $where["AND"],
-             "GROUP" => ["user_id"]
-        ]);
+             "bot_token_ledger.user_id",
+             "count" => \Medoo\Medoo::raw("COUNT(*)")
+        ], $where);
 
         $treatStats = [];
         if ($result) {

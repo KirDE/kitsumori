@@ -130,6 +130,7 @@ class ChatActions
             'keywords' => ['джо джо', 'jo jo', 'джоджо', 'jojo'],
             'reply'    => 'Frieren',
             'match'    => 'contains',
+            'mute_seconds' => 15,
         ],
         [
             'keywords' => ['kurwa', 'курва'],
@@ -151,6 +152,13 @@ class ChatActions
 
                 if ($matched) {
                     $this->bot->sendMessage($entry['reply'], ['reply' => true]);
+                    if (!empty($entry['mute_seconds'])) {
+                        $stateKey = 'mute_count_' . $this->bot->userId;
+                        $count = (int)$this->bot->getState($stateKey) ?: 0;
+                        $duration = $entry['mute_seconds'] * ($count + 1);
+                        $this->bot->muteUser($this->bot->userId, $duration);
+                        $this->bot->setState($stateKey, $count + 1);
+                    }
                     return;
                 }
             }
@@ -198,11 +206,13 @@ class ChatActions
         $comboText = $messages[1]['message'];
         $comboCount = 1; 
         $participants = [$messages[1]['user_id']];
+        $streakMessageIds = [$messages[1]['message_id']];
         $lastUser = $messages[1]['user_id'];
 
         for ($i = 2; $i < count($messages); $i++) {
             $msg = $messages[$i];
             if ($msg['message'] === $comboText) {
+                $streakMessageIds[] = $msg['message_id'];
                 if ($msg['user_id'] !== $lastUser) {
                     $comboCount++;
                     $participants[] = $msg['user_id'];
@@ -281,6 +291,24 @@ class ChatActions
                         $transactionInfo .= " <i>(изъят весь остаток)</i>";
                     }
 
+                    // Check which streak participants edited their messages
+                    $editedUserIds = [];
+                    if (!empty($streakMessageIds)) {
+                        $edits = $this->bot->db->select("bot_message_edits", [
+                            "user_id"
+                        ], [
+                            "AND" => [
+                                "bot_name" => $botName,
+                                "chat_id" => $chatId,
+                                "message_id" => $streakMessageIds
+                            ]
+                        ]);
+                        foreach ($edits as $edit) {
+                            $editedUserIds[] = $edit['user_id'];
+                        }
+                        $editedUserIds = array_unique($editedUserIds);
+                    }
+
                     // Award to participants
                     // Reward should not be higher than deducted amount.
                     $rewardPerParticipantMilli = (int)floor($actualSpentMilli / $usersCount);
@@ -288,10 +316,20 @@ class ChatActions
                     if ($rewardPerParticipantMilli > 0) {
                         $earnEmoji = "<tg-emoji emoji-id=\"5188429809075652179\">🎁</tg-emoji>";
                         $starEmoji = "<tg-emoji emoji-id=\"5474165603797340555\">⭐</tg-emoji>";
+                        $editEmoji = "✏️";
                         
                         $transactionInfo .= "\n\n" . $earnEmoji . " <b>Награды участникам страйка:</b>\n";
                         foreach ($uniqueParticipantsIds as $participantId) {
                             $pData = $participantsDataMap[$participantId] ?? ['username' => '', 'first_name' => 'Участник'];
+                            $pName = !empty($pData['username']) ? "@" . $pData['username'] : $pData['first_name'];
+                            $pName = htmlspecialchars($pName);
+
+                            // Deny reward if user edited their streak message
+                            if (in_array($participantId, $editedUserIds)) {
+                                $transactionInfo .= $editEmoji . " <code>{$pName}</code> — без награды (сообщение было отредактировано)\n";
+                                continue;
+                            }
+
                             $award = $walletModule->awardForMessage(
                                 $botName,
                                 $chatId,
@@ -302,8 +340,6 @@ class ChatActions
                             );
                             
                             if ($award['awarded']) {
-                                $pName = !empty($pData['username']) ? "@" . $pData['username'] : $pData['first_name'];
-                                $pName = htmlspecialchars($pName);
                                 $transactionInfo .= $starEmoji . " <code>{$pName}</code> + <code>" . number_format($rewardPerParticipantMilli / 1000, 2, '.', ' ') . "</code>\n";
                             }
                         }
