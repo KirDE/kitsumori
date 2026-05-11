@@ -289,18 +289,40 @@ class Stats
         try {
             $foxStats = $this->countFoxCoinStats($hours, $chatId, $dateFrom, $dateTo);
             if (!empty($foxStats)) {
+                $foxUserIds = [];
+                foreach ($foxStats as $cat) {
+                    if (!empty($cat['user_id'])) $foxUserIds[] = $cat['user_id'];
+                }
+                $foxUserIds = array_unique($foxUserIds);
+                $foxUserData = [];
+                if (!empty($foxUserIds)) {
+                    $foxUsers = $this->db()->select("bot_users", [
+                        "user_id", "user_first_name", "user_last_name", "user_username"
+                    ], [
+                        "AND" => [
+                            "bot_name" => $this->botName(),
+                            "user_id" => $foxUserIds
+                        ]
+                    ]);
+                    foreach ($foxUsers as $fu) {
+                        $foxUserData[$fu['user_id']] = $fu;
+                    }
+                }
+
                 $message .= "\n<b>🪙 FoxCoins за период:</b>\n";
-                if ($foxStats['total_earned'] > 0) {
-                    $message .= "💰 Заработано: <code>" . number_format($foxStats['total_earned'] / 1000, 2, '.', ' ') . "</code>\n";
+                $foxLabels = [
+                    'earned' => ['💰', 'Заработано'],
+                    'spent' => ['💸', 'Потрачено'],
+                    'penalties' => ['🚨', 'Штрафы'],
+                ];
+                foreach ($foxLabels as $key => [$emoji, $label]) {
+                    if (!empty($foxStats[$key])) {
+                        $uid = $foxStats[$key]['user_id'];
+                        $amount = number_format($foxStats[$key]['amount'] / 1000, 2, '.', ' ');
+                        $mention = StringsHelper::formatTelegramMention((int)$uid, $foxUserData[$uid] ?? null);
+                        $message .= "{$emoji} <b>{$label}:</b> {$mention} — <code>{$amount}</code>\n";
+                    }
                 }
-                if ($foxStats['total_spent'] > 0) {
-                    $message .= "💸 Потрачено: <code>" . number_format($foxStats['total_spent'] / 1000, 2, '.', ' ') . "</code>\n";
-                }
-                if ($foxStats['total_penalties'] > 0) {
-                    $message .= "🚨 Штрафы: <code>" . number_format($foxStats['total_penalties'] / 1000, 2, '.', ' ') . "</code>\n";
-                }
-                $netFlow = $foxStats['total_earned'] - $foxStats['total_spent'] - $foxStats['total_penalties'];
-                $message .= "📊 Итого: <code>" . number_format($netFlow / 1000, 2, '.', ' ') . "</code>\n";
             }
         } catch (\Exception $e) {
             // Silently skip FoxCoin stats if query fails
@@ -440,41 +462,54 @@ class Stats
         $where["AND"]["user_id[!]"] = 777000;
 
         $result = $this->db()->select("bot_token_ledger", [
+            "user_id",
             "amount_milli",
             "reason"
         ], $where);
 
-        $totalEarned = 0;
-        $totalSpent = 0;
-        $totalPenalties = 0;
-
         $penaltyReasons = ['CHAT_CHECK_VIOLATION', 'COMBO_BREAK_PENALTY'];
         $spendReasons = ['TREAT_SPEND', 'IMAGE_GEN', 'IMAGE_EDIT'];
 
+        // Accumulate per user
+        $earned = [];   // user_id => total
+        $spent = [];
+        $penalties = [];
+
         if ($result) {
             foreach ($result as $row) {
+                $uid = $row['user_id'];
                 $amount = (int)$row['amount_milli'];
                 $reason = $row['reason'];
 
                 if ($amount > 0) {
-                    $totalEarned += $amount;
+                    $earned[$uid] = ($earned[$uid] ?? 0) + $amount;
                 } elseif (in_array($reason, $penaltyReasons)) {
-                    $totalPenalties += abs($amount);
+                    $penalties[$uid] = ($penalties[$uid] ?? 0) + abs($amount);
                 } elseif ($amount < 0) {
-                    $totalSpent += abs($amount);
+                    $spent[$uid] = ($spent[$uid] ?? 0) + abs($amount);
                 }
             }
         }
 
-        if ($totalEarned === 0 && $totalSpent === 0 && $totalPenalties === 0) {
-            return [];
+        $stats = [];
+
+        if (!empty($earned)) {
+            arsort($earned);
+            $topUid = array_key_first($earned);
+            $stats['earned'] = ['user_id' => $topUid, 'amount' => $earned[$topUid]];
+        }
+        if (!empty($spent)) {
+            arsort($spent);
+            $topUid = array_key_first($spent);
+            $stats['spent'] = ['user_id' => $topUid, 'amount' => $spent[$topUid]];
+        }
+        if (!empty($penalties)) {
+            arsort($penalties);
+            $topUid = array_key_first($penalties);
+            $stats['penalties'] = ['user_id' => $topUid, 'amount' => $penalties[$topUid]];
         }
 
-        return [
-            'total_earned' => $totalEarned,
-            'total_spent' => $totalSpent,
-            'total_penalties' => $totalPenalties,
-        ];
+        return $stats;
     }
 
 }

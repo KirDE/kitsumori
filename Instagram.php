@@ -8,9 +8,9 @@ class Instagram
 {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const USED_API_KEYS = [
-        'REMOVED_HISTORICAL_SECRET', // 21.04.2026 OK
+        'REMOVED_HISTORICAL_SECRET', // 05.05.2026 dead
         'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
-        'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 05.05.2026 ok
         'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
         "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 16.04.2026 dead
         "REMOVED_HISTORICAL_SECRET", // 21.04.2026 dead

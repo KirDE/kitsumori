@@ -45,7 +45,12 @@ class EvaModule extends Module
         $command = strtolower(trim(explode(' ', $message->data['message']['text'] ?? '')[0]));
 
         if ($command === '/topeva') {
-            $this->showTopEva($chatId);
+            $arg = strtolower(trim($params[0] ?? ''));
+            if ($arg === 'all') {
+                $this->showAllEva($chatId);
+            } else {
+                $this->showTopEva($chatId);
+            }
             return;
         }
 
@@ -123,6 +128,57 @@ class EvaModule extends Module
             $medal = $medals[$i] ?? ($i + 1) . '.';
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$entry['id'], $userMap[$entry['id']] ?? []) . "</code>";
             $lines[] = "$medal $name — <b>{$entry['count']}</b>";
+        }
+
+        $this->bot->sendMessage(implode("\n", $lines), ['chatId' => $chatId, 'reply' => true]);
+    }
+
+    /**
+     * Show full chronological history of Eva picks.
+     */
+    private function showAllEva($chatId): void
+    {
+        $raw = $this->bot->getState("eva_picks_" . $chatId);
+        $data = $raw ? json_decode($raw, true) : [];
+
+        if (empty($data)) {
+            $this->bot->sendMessage("Пока нет данных о выборах Евы.", ['chatId' => $chatId, 'reply' => true]);
+            return;
+        }
+
+        // Flatten: [{date, userId}, ...]
+        $allPicks = [];
+        $allUserIds = [];
+        foreach ($data as $userId => $dates) {
+            if (!is_array($dates)) continue;
+            $allUserIds[] = $userId;
+            foreach ($dates as $date) {
+                $allPicks[] = ['date' => $date, 'user_id' => $userId];
+            }
+        }
+
+        // Sort by date ascending
+        usort($allPicks, fn($a, $b) => strcmp($a['date'], $b['date']));
+
+        // Fetch user data
+        $allUserIds = array_unique($allUserIds);
+        $usersData = $this->bot->db->select("bot_users", [
+            "user_id", "user_first_name", "user_last_name", "user_username"
+        ], [
+            "AND" => [
+                "bot_name" => $this->bot->botName,
+                "user_id" => $allUserIds
+            ]
+        ]);
+        $userMap = [];
+        foreach ($usersData as $ud) {
+            $userMap[$ud['user_id']] = $ud;
+        }
+
+        $lines = ["🦊 <b>Все Евы</b> (" . count($allPicks) . ")\n"];
+        foreach ($allPicks as $pick) {
+            $name = "<code>" . StringsHelper::formatTelegramMention((int)$pick['user_id'], $userMap[$pick['user_id']] ?? []) . "</code>";
+            $lines[] = "<code>{$pick['date']}</code> — $name";
         }
 
         $this->bot->sendMessage(implode("\n", $lines), ['chatId' => $chatId, 'reply' => true]);

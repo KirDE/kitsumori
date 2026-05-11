@@ -131,15 +131,7 @@ class QuestionModule extends Module
 
         $rawQuery = implode(' ', $params);
 
-        // Insert user query
-        $this->bot->db->insert('bot_ai_dialogs', [
-            'bot_name' => $this->bot->botName,
-            'chat_id' => $chatId,
-            'message_id' => $myMessageId,
-            'reply_to_message_id' => $replyToMessageId,
-            'role' => 'user',
-            'content' => $rawQuery
-        ]);
+        // User query insert is deferred until after SKIP check for passive dialogs
 
         $fixed = 'Ты одна из участниц группы BABYMETAL (SU-metal, Moa-metal, MOMO-metal, Yui-metal) или их продюсер Коба-метал. 
         Не упоминай об этом и не предлагай помочь как ИИ. Не здоровайся. 
@@ -153,7 +145,13 @@ class QuestionModule extends Module
         Подписывай сообщение именем того, кто отвечал.';
 
         if ($isPassiveDialog) {
-            $fixed .= "\nЭто продолжение диалога в групповом чате. Если сообщение пользователя не адресовано тебе (например, пользователи общаются между собой, комментируют твой ответ друг другу, или обсуждают что-то не связанное с тобой), ответь ровно одним словом: [SKIP]. Отвечай только если к тебе явно обращаются или задают вопрос.";
+            $fixed .= "\nЭто продолжение диалога в групповом чате. По умолчанию ты НЕ отвечаешь.
+            Ответь ровно одним словом [SKIP], КРОМЕ случаев когда:
+            - пользователь задаёт тебе прямой вопрос (есть вопросительный знак или вопросительная конструкция, адресованная тебе)
+            - пользователь явно обращается к тебе по имени или просит тебя что-то сделать
+            - пользователь явно продолжает диалог с тобой, отвечая на твой предыдущий ответ по существу
+            Во всех остальных случаях — включая комментарии, реакции, обсуждение твоего ответа между пользователями, эмоции, короткие реплики — отвечай [SKIP].
+            Если сомневаешься — [SKIP].";
         }
         
         $query = $rawQuery;
@@ -179,6 +177,16 @@ class QuestionModule extends Module
         if ($isPassiveDialog && str_contains(trim($response), '[SKIP]')) {
             return;
         }
+
+        // Insert user query only after confirming we will actually respond
+        $this->bot->db->insert('bot_ai_dialogs', [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'message_id' => $myMessageId,
+            'reply_to_message_id' => $replyToMessageId,
+            'role' => 'user',
+            'content' => $rawQuery
+        ]);
         
         $messageParams = [
             'nopreview' => 1,
