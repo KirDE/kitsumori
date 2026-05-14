@@ -53,7 +53,8 @@ class WalletModule extends Module
         $data = $this->cache->get($key);
         
         $baseMultiplier = 1.0;
-        $evaUserId = $this->cache->get("eva_" . $chatId);
+        $evaModule = $this->bot->getModule('eva');
+        $evaUserId = $evaModule ? $evaModule->getCurrentEva($chatId) : null;
         if ($evaUserId && $evaUserId == $userId) {
             $baseMultiplier = 3.0;
         }
@@ -93,7 +94,8 @@ class WalletModule extends Module
         $key = "multiplier_" . $chatId . "_" . $userId;
         
         $baseMultiplier = 1.0;
-        $evaUserId = $this->cache->get("eva_" . $chatId);
+        $evaModule = $this->bot->getModule('eva');
+        $evaUserId = $evaModule ? $evaModule->getCurrentEva($chatId) : null;
         if ($evaUserId && $evaUserId == $userId) {
             $baseMultiplier = 3.0; // Sweetness 2
         }

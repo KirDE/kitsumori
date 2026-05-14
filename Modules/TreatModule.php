@@ -254,7 +254,8 @@ class TreatModule extends Module
 
         $sweetUsersList = $this->getSweetList($chatId);
         
-        $evaUserId = $this->cache->get("eva_" . $chatId);
+        $evaModule = $this->bot->getModule('eva');
+        $evaUserId = $evaModule ? $evaModule->getCurrentEva($chatId) : null;
         if ($evaUserId && !in_array($evaUserId, $sweetUsersList)) {
             $sweetUsersList[] = $evaUserId;
         }

@@ -2,7 +2,6 @@
 
 namespace kirde\KobametalBot;
 
-use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
 /**
@@ -125,8 +124,11 @@ class Eva
         $picks[$finalUserId][] = date('Y-m-d');
         $this->bot->setState($stateKey, json_encode($picks));
         
-        $cache = new CacheHelper();
-        $cache->set("eva_" . $chatId, $finalUserId, 86400);
+        // Store current Eva in bot_state with timestamp for 24h expiry check
+        $this->bot->setState("eva_current_" . $chatId, json_encode([
+            'user_id' => $finalUserId,
+            'timestamp' => time()
+        ]));
     }
 
 }

@@ -3,19 +3,13 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
-use kirde\KobametalBot\Helpers\CacheHelper;
+
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Eva;
 
 class EvaModule extends Module
 {
-    private CacheHelper $cache;
 
-    public function __construct($bot)
-    {
-        parent::__construct($bot);
-        $this->cache = new CacheHelper();
-    }
 
     public function getName(): string
     {
@@ -54,8 +48,8 @@ class EvaModule extends Module
             return;
         }
 
-        // /eva command
-        $evaUserId = $this->cache->get("eva_" . $chatId);
+        // /eva command — check bot_state for current Eva
+        $evaUserId = $this->getCurrentEva($chatId);
         
         if ($evaUserId) {
             $userData = $this->bot->db->get("bot_users", [
@@ -182,6 +176,27 @@ class EvaModule extends Module
         }
 
         $this->bot->sendMessage(implode("\n", $lines), ['chatId' => $chatId, 'reply' => true]);
+    }
+
+    /**
+     * Get current Eva user ID from bot_state.
+     * Returns null if no record or record is older than 24 hours.
+     */
+    public function getCurrentEva($chatId): ?int
+    {
+        $raw = $this->bot->getState("eva_current_" . $chatId);
+        if (!$raw) {
+            return null;
+        }
+        $data = json_decode($raw, true);
+        if (!$data || empty($data['user_id']) || empty($data['timestamp'])) {
+            return null;
+        }
+        // Check if older than 24 hours
+        if ((time() - $data['timestamp']) >= 86400) {
+            return null;
+        }
+        return (int) $data['user_id'];
     }
 
     public function shouldHandle(IncomingMessage $message): bool
