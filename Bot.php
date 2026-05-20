@@ -40,7 +40,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva'); // Added new modules keys
+    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];

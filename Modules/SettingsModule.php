@@ -44,31 +44,97 @@ class SettingsModule extends Module
         switch ($param[0]) {
             case 'allow':
                 $function = $param[1] ?? '';
-                $userId = $param[2] ?? false;
-                if ($userId !== false) {
-                    $settings = $this->bot->getSettings($userId);
+                $target = $param[2] ?? '';
+                if ($target === '') {
+                    $targetId = $this->bot->chatId ?? false;
+                    $chat = $this->bot->incomingMessage->data['message']['chat'] ?? [];
+                    $chatTitle = $chat['title'] ?? '';
+                    if ($chatTitle === '') {
+                        $chatTitle = trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''));
+                    }
+                    if ($chatTitle === '') {
+                        $chatTitle = $chat['username'] ?? '';
+                    }
+                    $targetName = $chatTitle !== '' ? $chatTitle : 'this chat';
+                } elseif (is_numeric($target)) {
+                    $targetId = $target;
+                    $targetName = $target;
+                } else {
+                    $targetId = $this->bot->getUserId($target);
+                    $targetName = $target;
+                }
+
+                if ($targetId !== false) {
+                    $settings = $this->bot->getSettings($targetId);
                     $settings[$function] = 1;
-                    $this->bot->updateSettings($userId, $settings);
-                    $this->bot->log('modify permissions: ' . $this->bot->userName . ' - ' . $function . ' - ' . 'allow');
-                    $this->bot->sendMessage('Права для ' . $this->bot->userName . ' на функцию ' . $function . ' были предоставлены.', ['nohtml' => 1]);
-                    // Recursively call for query user? Or just let it be.
-                    // The original code called $this->function_settings(['query', 'user', ...]);
-                    // We can just call processSettings again.
-                     $this->processSettings(['query', 'user', $this->bot->userName]);
+                    $this->bot->updateSettings($targetId, $settings);
+                    $this->bot->log('modify permissions: ' . $targetName . ' - ' . $function . ' - ' . 'allow');
+                    $sentMessage = $this->bot->sendMessage('Права для ' . $targetName . ' на функцию ' . $function . ' были предоставлены.', ['nohtml' => 1]);
+                    
+                    $botMessageId = $sentMessage['result']['message_id'] ?? null;
+                    $myMessageId = $this->bot->incomingMessage->data['message']['message_id'] ?? null;
+                    $deleteIds = [];
+                    if ($botMessageId) {
+                        $deleteIds[] = $botMessageId;
+                    }
+                    if ($myMessageId) {
+                        $deleteIds[] = $myMessageId;
+                    }
+                    if (!empty($deleteIds)) {
+                        $this->bot->scheduleMessageDeletion($this->bot->chatId, $deleteIds, 15);
+                    }
+                    
+                    if (!is_numeric($targetName) && !in_array($targetName, ['this chat', $chatTitle ?? ''])) {
+                        $this->processSettings(['query', 'user', $targetName]);
+                    }
                 }
                 break;
 
             case 'deny':
                 $function = $param[1] ?? '';
-                $userName = $param[2] ?? '';
-                $userId = $this->bot->getUserId($userName);
-                if ($userId !== false) {
-                    $settings = $this->bot->getSettings($userId);
+                $target = $param[2] ?? '';
+                if ($target === '') {
+                    $targetId = $this->bot->chatId ?? false;
+                    $chat = $this->bot->incomingMessage->data['message']['chat'] ?? [];
+                    $chatTitle = $chat['title'] ?? '';
+                    if ($chatTitle === '') {
+                        $chatTitle = trim(($chat['first_name'] ?? '') . ' ' . ($chat['last_name'] ?? ''));
+                    }
+                    if ($chatTitle === '') {
+                        $chatTitle = $chat['username'] ?? '';
+                    }
+                    $targetName = $chatTitle !== '' ? $chatTitle : 'this chat';
+                } elseif (is_numeric($target)) {
+                    $targetId = $target;
+                    $targetName = $target;
+                } else {
+                    $targetId = $this->bot->getUserId($target);
+                    $targetName = $target;
+                }
+
+                if ($targetId !== false) {
+                    $settings = $this->bot->getSettings($targetId);
                     $settings[$function] = 0;
-                    $this->bot->updateSettings($userId, $settings);
-                    $this->bot->log('modify permissions: ' . $userName . ' - ' . $function . ' - ' . 'deny');
-                    $this->bot->sendMessage('Права для ' . $userName . ' на функцию ' . $function . ' были отозваны.');
-                    $this->processSettings(['query', 'user', $userName]);
+                    $this->bot->updateSettings($targetId, $settings);
+                    $this->bot->log('modify permissions: ' . $targetName . ' - ' . $function . ' - ' . 'deny');
+                    $sentMessage = $this->bot->sendMessage('Права для ' . $targetName . ' на функцию ' . $function . ' были отозваны.', ['nohtml' => 1]);
+                    
+                    $botMessageId = $sentMessage['result']['message_id'] ?? null;
+                    $myMessageId = $this->bot->incomingMessage->data['message']['message_id'] ?? null;
+                    $deleteIds = [];
+                    if ($botMessageId) {
+                        $deleteIds[] = $botMessageId;
+                    }
+                    if ($myMessageId) {
+                        $deleteIds[] = $myMessageId;
+                    }
+                    if (!empty($deleteIds)) {
+                        $this->bot->scheduleMessageDeletion($this->bot->chatId, $deleteIds, 15);
+                    }
+                    
+                    if (!is_numeric($targetName) && !in_array($targetName, ['this chat', $chatTitle ?? ''])) {
+                        $this->processSettings(['query', 'user', $targetName]);
+                    }
                 }
                 break;
 

@@ -24,6 +24,17 @@ class ChatModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        $chatId = $message->data['message']['chat']['id'] ?? null;
+        $userId = $message->data['message']['from']['id'] ?? null;
+
+        $chatSettings = $this->bot->getSettings($chatId);
+        $hasPermission = isset($chatSettings['c']) && $chatSettings['c'] == 1;
+        $isAdmin = in_array($userId, $this->bot->adminIds) || $this->bot->checkPermissions('admin', $userId);
+
+        if (!$hasPermission && !$isAdmin) {
+            return;
+        }
+
         // Check for reply-to message
         $reply = $message->data['message']['reply_to_message'] ?? null;
         $replyToMessageId = null;

@@ -44,9 +44,19 @@ class QuestionModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        $chatId = $message->data['message']['chat']['id'] ?? null;
+        $userId = $message->data['message']['from']['id'] ?? null;
+
+        $chatSettings = $this->bot->getSettings($chatId);
+        $hasPermission = isset($chatSettings['q']) && $chatSettings['q'] == 1;
+        $isAdmin = in_array($userId, $this->bot->adminIds) || $this->bot->checkPermissions('admin', $userId);
+
+        if (!$hasPermission && !$isAdmin) {
+            return;
+        }
+
         $reply = $message->data['message']['reply_to_message'] ?? null;
         $replyToMessageId = $reply['message_id'] ?? null;
-        $chatId = $message->data['message']['chat']['id'];
         $myMessageId = $message->data['message']['message_id'];
         $context = '';
         $photoId = null;

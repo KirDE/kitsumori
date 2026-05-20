@@ -159,7 +159,7 @@ class ChatActions
                         $this->bot->muteUser($this->bot->userId, $duration);
                         $this->bot->setState($stateKey, $count + 1);
                     }
-                    return;
+                    break; // Exit the inner loop to prevent multiple matches for the same entry, but continue checking other entries
                 }
             }
         }
