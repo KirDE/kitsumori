@@ -171,6 +171,7 @@ class StringsHelper
             'a' => ['href'],
             'span' => ['class'],
             'blockquote' => ['expandable'],
+            'tg-emoji' => ['emoji-id'],
         ];
 
         // Explicitly remove li and ul tags before processing

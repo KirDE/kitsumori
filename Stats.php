@@ -60,17 +60,49 @@ class Stats
             $where["AND"]["chat_id"] = $chatId;
         }
 
-        // Get all messages for the period
+        // Get all messages for the period, ordered chronologically by id
+        $where["ORDER"] = ["id" => "ASC"];
         $messages = $this->db()->select("bot_messages", [
+            "id",
             "user_id",
             "type",
             "message_id",
-            "message"
+            "message",
+            "chat_id"
         ], $where);
 
         // Group by type and user
         $stats = [];
         $urlPattern = '/\b(?:https?:\/\/|www\.|t\.me\/)[^\s]+/i';
+
+        // Keep track of streaks per chat to count consecutive messages from the same user as one mention
+        $activeStreakUser = []; // chatId => userId
+        $specialWordsSeenInStreak = []; // chatId => [wordType => true]
+
+        // Keep track of active combos per chat to find the longest one
+        $activeCombos = []; // chatId => [ 'text' => string, 'count' => int, 'starter_id' => int, 'first_message_id' => int, 'chat_id' => int, 'participants' => [userIds], 'last_user' => int ]
+        $longestCombo = null; // [ 'text' => string, 'count' => int, 'starter_id' => int, 'first_message_id' => int, 'chat_id' => int, 'participants_count' => int ]
+
+        $endComboFunc = function($chatId) use (&$activeCombos, &$longestCombo) {
+            if (isset($activeCombos[$chatId])) {
+                $combo = $activeCombos[$chatId];
+                $uniqueParticipants = array_unique($combo['participants']);
+                $participantsCount = count($uniqueParticipants);
+                if ($participantsCount >= 3 && $combo['count'] >= 3) {
+                    if ($longestCombo === null || $combo['count'] > $longestCombo['count']) {
+                        $longestCombo = [
+                            'text' => $combo['text'],
+                            'count' => $combo['count'],
+                            'starter_id' => $combo['starter_id'],
+                            'first_message_id' => $combo['first_message_id'],
+                            'chat_id' => $combo['chat_id'],
+                            'participants_count' => $participantsCount
+                        ];
+                    }
+                }
+                unset($activeCombos[$chatId]);
+            }
+        };
 
         foreach ($messages as $message) {
             $type = $message['type'];
@@ -80,7 +112,55 @@ class Stats
             }
             
             $userId = $message['user_id'];
+            $msgChatId = $message['chat_id'] ?? 0;
             $content = $message['message'] ?? '';
+
+            // Handle message streak tracking for special words
+            if (!isset($activeStreakUser[$msgChatId]) || $activeStreakUser[$msgChatId] !== $userId) {
+                // Streak changed or started!
+                $activeStreakUser[$msgChatId] = $userId;
+                $specialWordsSeenInStreak[$msgChatId] = [];
+            }
+
+            // Handle combo detection logic based on ChatActions.php rules
+            if ($type === 'bot_command') {
+                // bot_command can break a streak but cannot itself be the basis of one
+                $endComboFunc($msgChatId);
+            } else {
+                // Check if there is an active combo for this chat
+                if (isset($activeCombos[$msgChatId])) {
+                    if ($content === $activeCombos[$msgChatId]['text']) {
+                        if ($userId !== $activeCombos[$msgChatId]['last_user']) {
+                            $activeCombos[$msgChatId]['count']++;
+                            $activeCombos[$msgChatId]['participants'][] = $userId;
+                            $activeCombos[$msgChatId]['last_user'] = $userId;
+                        }
+                    } else {
+                        // Combo broken! End the previous one and start a new one
+                        $endComboFunc($msgChatId);
+                        $activeCombos[$msgChatId] = [
+                            'text' => $content,
+                            'count' => 1,
+                            'starter_id' => $userId,
+                            'first_message_id' => $message['message_id'],
+                            'chat_id' => $msgChatId,
+                            'participants' => [$userId],
+                            'last_user' => $userId
+                        ];
+                    }
+                } else {
+                    // Start new combo
+                    $activeCombos[$msgChatId] = [
+                        'text' => $content,
+                        'count' => 1,
+                        'starter_id' => $userId,
+                        'first_message_id' => $message['message_id'],
+                        'chat_id' => $msgChatId,
+                        'participants' => [$userId],
+                        'last_user' => $userId
+                    ];
+                }
+            }
             
             // Check for URLs in text/commands
             if ($type === 'text' || $type === 'bot_command') {
@@ -97,18 +177,20 @@ class Stats
                     }
                 }
 
-                // Special words check
+                // Special words check with streak deduplication
                 foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
-                    if (preg_match_all($pattern, $content, $matches)) {
-                        $count = count($matches[0]);
-                        if ($count > 0) {
+                    if (preg_match($pattern, $content)) {
+                        // Check if we already counted this special word in the current streak
+                        if (empty($specialWordsSeenInStreak[$msgChatId][$wordType])) {
+                            $specialWordsSeenInStreak[$msgChatId][$wordType] = true;
+                            
                             if (!isset($stats[$wordType])) {
                                 $stats[$wordType] = [];
                             }
                             if (!isset($stats[$wordType][$userId])) {
                                 $stats[$wordType][$userId] = 0;
                             }
-                            $stats[$wordType][$userId] += $count;
+                            $stats[$wordType][$userId]++;
                         }
                     }
                 }
@@ -123,6 +205,15 @@ class Stats
             }
             
             $stats[$type][$userId]++;
+        }
+
+        // End any remaining active combos at the end of the period
+        foreach (array_keys($activeCombos) as $msgChatId) {
+            $endComboFunc($msgChatId);
+        }
+
+        if ($longestCombo !== null) {
+            $stats['longest_combo'] = $longestCombo;
         }
 
         return $stats;
@@ -162,7 +253,13 @@ class Stats
         // Get user information for all users in stats
         $allUserIds = [];
         foreach ($stats as $type => $users) {
+            if ($type === 'longest_combo') {
+                continue;
+            }
             $allUserIds = array_merge($allUserIds, array_keys($users));
+        }
+        if (!empty($stats['longest_combo'])) {
+            $allUserIds[] = $stats['longest_combo']['starter_id'];
         }
         $allUserIds = array_unique($allUserIds);
 
@@ -260,6 +357,9 @@ class Stats
         // Sort types by total message count (descending)
         $typeTotals = [];
         foreach ($stats as $type => $users) {
+            if ($type === 'longest_combo') {
+                continue;
+            }
             $typeTotals[$type] = array_sum($users);
         }
         arsort($typeTotals);
@@ -326,6 +426,29 @@ class Stats
             }
         } catch (\Exception $e) {
             // Silently skip FoxCoin stats if query fails
+        }
+
+        // Longest combo-streak statistic (placed before new kitsunes section)
+        if (!empty($stats['longest_combo'])) {
+            $combo = $stats['longest_combo'];
+            $starterMention = StringsHelper::formatTelegramMention((int)$combo['starter_id'], $userData[$combo['starter_id']] ?? null);
+            
+            // Build message link to the first message of the streak
+            $chatLink = '';
+            $cId = (string)$combo['chat_id'];
+            $mId = $combo['first_message_id'];
+            if (strpos($cId, '-100') === 0 && $mId) {
+                $chatLink = "https://t.me/c/" . substr($cId, 4) . "/" . $mId;
+            }
+            
+            $streakText = "стрик";
+            if ($chatLink) {
+                $streakText = "<a href='{$chatLink}'>{$streakText}</a>";
+            }
+            
+            $message .= "\n<b>🔥 Самый длинный {$streakText}:</b>\n";
+            $message .= "👑 Начал: {$starterMention}\n";
+            $message .= "📈 Длина: <b>{$combo['count']}</b> сообщений (участников: {$combo['participants_count']})\n";
         }
 
         if (!empty($newMembers)) {

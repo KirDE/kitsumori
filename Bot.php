@@ -324,7 +324,11 @@ class Bot
             $this->chatActions->chatCheck($textMessage);
 
             // Dispatch to modules (commands)
-            $this->dispatchToModules($textMessage);
+            $commandHandled = $this->dispatchToModules($textMessage);
+
+            if (!$commandHandled && substr(trim($textMessage), 0, 1) === '/') {
+                $this->chatActions->suggestCommand($textMessage);
+            }
 
             // If not handled as command, run additional checks
             if ($this->incomingMessage->data['message']['from']['id'] == 810000036) {
@@ -413,9 +417,9 @@ class Bot
                     if ($module->isEnabledForUser($this->userId)) {
                          $this->function = $module->getName(); // For logging
                          $module->handle($this->incomingMessage, $param);
-                         return true;
                     } 
-                    // If disabled, maybe silent fail or message? default silent.
+                    // Command exists! Return true even if disabled to avoid triggering wrong command suggestions.
+                    return true;
                 }
             }
         }

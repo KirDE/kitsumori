@@ -358,4 +358,68 @@ class ChatActions
             );
         }
     }
+
+    public function suggestCommand(string $textMessage)
+    {
+        if ($this->bot->chatRestriction(false)) {
+            return;
+        }
+
+        // Extract the entered command (first word, e.g., /top)
+        $enteredCmd = trim(explode(' ', $textMessage)[0]);
+        $enteredCmdLower = mb_strtolower($enteredCmd);
+
+        // Strip the bot name if it is attached, e.g. /top@KobaMetalBot -> /top
+        $enteredCmdLower = str_ireplace(mb_strtolower($this->bot->botName), "", $enteredCmdLower);
+
+        if (strlen($enteredCmdLower) <= 1) {
+            return;
+        }
+
+        // Collect all valid commands across all modules
+        $allCommands = [];
+        foreach ($this->bot->getModules() as $module) {
+            $allCommands = array_merge($allCommands, $module->getCommands());
+        }
+        $allCommands = array_unique($allCommands);
+
+        $suggestions = [];
+        foreach ($allCommands as $command) {
+            $commandLower = mb_strtolower($command);
+            
+            // Calculate Levenshtein distance
+            $distance = levenshtein($enteredCmdLower, $commandLower);
+            
+            // Check for prefix match (e.g. /top is the start of /topcoins)
+            $isPrefix = (mb_strpos($commandLower, $enteredCmdLower) === 0);
+            $isSubstring = ($isPrefix || mb_strpos($commandLower, $enteredCmdLower) !== false || mb_strpos($enteredCmdLower, $commandLower) !== false);
+            
+            if ($distance <= 3 || $isSubstring) {
+                // Score scoring: lower is better (more similar)
+                $score = $distance;
+                if ($isPrefix) {
+                    $score -= 10; // Massive boost for prefix matches (highly relevant!)
+                } elseif ($isSubstring) {
+                    $score -= 2; // Medium boost for substring matches
+                }
+                $suggestions[$command] = $score;
+            }
+        }
+
+        if (!empty($suggestions)) {
+            // Sort suggestions by score (ascending: lower is more similar)
+            asort($suggestions);
+            
+            // Pick top 5 suggestions
+            $topSuggestions = array_slice(array_keys($suggestions), 0, 5);
+            
+            // Format suggestion message
+            $formatted = implode(' или ', array_map(fn($cmd) => "<code>{$cmd}</code>", $topSuggestions));
+            
+            $this->bot->sendMessage(
+                "❌ Неизвестная команда. Возможно, вы имели в виду: {$formatted}?",
+                ['reply' => true, 'parse_mode' => 'html']
+            );
+        }
+    }
 }
