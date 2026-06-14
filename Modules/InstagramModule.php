@@ -130,50 +130,63 @@ class InstagramModule extends Module
                 $this->bot->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true, 'reply_markup' => $keyboard]);
                 continue;
             }
-            if (stripos($url, '/p/') !== false) {
-                $images = $instagram->downloadImages();
-                $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-                if ($caption !== '') {
-                    $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-                }
-                if($images){
+
+            $media = $instagram->downloadAllMedia();
+            if (empty($media)) {
+                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
+                $this->bot->sendMessage($meta['message'] ?? 'Failed to download Instagram media', ['reply' => true, 'reply_markup' => $keyboard]);
+                continue;
+            }
+
+            $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
+            $caption = StringsHelper::truncate($caption, 950);
+            if ($caption !== '') {
+                $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+            }
+
+            if (count($media) === 1) {
+                $item = $media[0];
+                if ($item['type'] === 'video') {
+                    $this->bot->sendChatAction('upload_video');
+                    $this->bot->sendVideo($item['path'], [
+                        'reply' => true,
+                        'caption' => $caption,
+                        'parse_mode' => 'html',
+                        'supports_streaming' => 'true',
+                        'width'  => (string)($item['width'] ?? ''),
+                        'height' => (string)($item['height'] ?? ''),
+                        'duration' => (string)($item['duration'] ?? ''),
+                    ]);
+                } else {
                     $this->bot->sendChatAction('upload_photo');
-                    $this->bot->sendImage($images, ['reply' => true, 'caption' => $caption, 'parse_mode' => 'html']);
+                    $this->bot->sendPhoto($item['path'], [
+                        'reply' => true,
+                        'caption' => $caption,
+                        'parse_mode' => 'html',
+                    ]);
                 }
             } else {
-                $video = $instagram->download();
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-                if (is_array($video) && !empty($video['error'])) {
-                    if (stripos($video['error'], 'MONTHLY quota') !== false) {
-                        $this->bot->sendToDev($video['error'], $url);
-                        continue;
+                // Split into chunks of 10
+                $chunks = array_chunk($media, 10);
+                foreach ($chunks as $chunkIdx => $chunk) {
+                    $chunkParam = ['reply' => true];
+                    if ($chunkIdx === 0) {
+                        $chunkParam['caption'] = $caption;
+                        $chunkParam['parse_mode'] = 'html';
                     }
-                    $this->bot->sendMessage($video['error'], ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
-                } else if (empty($video) || !is_string($video)) {
-                    $this->bot->sendMessage('Unknown error', ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
+
+                    // Determine chat action based on contents
+                    $hasVideo = false;
+                    foreach ($chunk as $item) {
+                        if ($item['type'] === 'video') {
+                            $hasVideo = true;
+                            break;
+                        }
+                    }
+                    $this->bot->sendChatAction($hasVideo ? 'upload_video' : 'upload_photo');
+
+                    $this->bot->sendMediaGroup($chunk, $chunkParam);
                 }
-                try {
-                    $dimensions = $instagram->getVideoDimensions($video);
-                } catch (\Throwable $e) {
-                    $this->bot->sendMessage($e->getMessage() ?: 'Failed to analyze video', ['reply' => true, 'reply_markup' => $keyboard]);
-                    continue;
-                }
-                $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-                if ($caption !== '') {
-                    $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-                }
-                $this->bot->sendChatAction('upload_video');
-                $this->bot->sendVideo($video, [
-                    'reply' => true,
-                    'caption' => $caption,
-                    'parse_mode' => 'html',
-                    'supports_streaming' => 'true',
-                    'width'  => (string)$dimensions['width'],
-                    'height' => (string)$dimensions['height'],
-                    'duration' => (string)$dimensions['duration'],
-                ]);
             }
         }
     }
@@ -191,42 +204,59 @@ class InstagramModule extends Module
             if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
                 continue;
             }
-            if (stripos($url, '/p/') !== false) {
-                $images = $instagram->downloadImages();
-                if ($images) {
-                    $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-                    if ($caption !== '') {
-                        $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-                    }
-                    $this->bot->sendChatAction('upload_photo');
-                    $this->bot->sendImage($images, ['reply' => true, 'caption' => $caption, 'parse_mode' => 'html']);
-                    return true;
-                }
-            } else {
-                $video = $instagram->download();
-                if (is_string($video) && !empty($video)) {
-                    try {
-                        $dimensions = $instagram->getVideoDimensions($video);
-                    } catch (\Throwable $e) {
-                        continue;
-                    }
-                    $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-                    if ($caption !== '') {
-                        $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-                    }
+
+            $media = $instagram->downloadAllMedia();
+            if (empty($media)) {
+                continue;
+            }
+
+            $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
+            $caption = StringsHelper::truncate($caption, 950);
+            if ($caption !== '') {
+                $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+            }
+
+            if (count($media) === 1) {
+                $item = $media[0];
+                if ($item['type'] === 'video') {
                     $this->bot->sendChatAction('upload_video');
-                    $this->bot->sendVideo($video, [
+                    $this->bot->sendVideo($item['path'], [
                         'reply' => true,
                         'caption' => $caption,
                         'parse_mode' => 'html',
                         'supports_streaming' => 'true',
-                        'width' => (string)$dimensions['width'],
-                        'height' => (string)$dimensions['height'],
-                        'duration' => (string)$dimensions['duration'],
+                        'width'  => (string)($item['width'] ?? ''),
+                        'height' => (string)($item['height'] ?? ''),
+                        'duration' => (string)($item['duration'] ?? ''),
                     ]);
-                    return true;
+                } else {
+                    $this->bot->sendChatAction('upload_photo');
+                    $this->bot->sendPhoto($item['path'], [
+                        'reply' => true,
+                        'caption' => $caption,
+                        'parse_mode' => 'html',
+                    ]);
+                }
+            } else {
+                $chunks = array_chunk($media, 10);
+                foreach ($chunks as $chunkIdx => $chunk) {
+                    $chunkParam = ['reply' => true];
+                    if ($chunkIdx === 0) {
+                        $chunkParam['caption'] = $caption;
+                        $chunkParam['parse_mode'] = 'html';
+                    }
+                    $hasVideo = false;
+                    foreach ($chunk as $item) {
+                        if ($item['type'] === 'video') {
+                            $hasVideo = true;
+                            break;
+                        }
+                    }
+                    $this->bot->sendChatAction($hasVideo ? 'upload_video' : 'upload_photo');
+                    $this->bot->sendMediaGroup($chunk, $chunkParam);
                 }
             }
+            return true;
         }
         return false;
     }
@@ -250,7 +280,20 @@ class InstagramModule extends Module
             }
         }
 
-        return array_unique($urls);
+        $urls = array_unique($urls);
+        return array_values(array_filter($urls, [$this, 'isDownloadableUrl']));
+    }
+
+    /**
+     * Check if the URL is downloadable by this module.
+     */
+    private function isDownloadableUrl(string $url): bool
+    {
+        return stripos($url, 'instagram') !== false
+            || stripos($url, 'youtu') !== false
+            || stripos($url, 'reel/') !== false
+            || (stripos($url, 'facebook') !== false && stripos($url, 'videos') !== false)
+            || stripos($url, 'tiktok') !== false;
     }
 
     /**

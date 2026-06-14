@@ -26,6 +26,8 @@ class Spotify
 
     public function getMeta()
     {
+        Helpers\ApiRateLimiter::throttle('spotify', 2.0);
+
         $headers = [
             "X-RapidAPI-Key: " . $this->apiKey,
             "X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com"
@@ -37,6 +39,7 @@ class Spotify
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_VERBOSE , true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
         $result = curl_exec($ch);
         curl_close($ch);
         $this->meta = json_decode($result, true);

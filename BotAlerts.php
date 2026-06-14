@@ -24,6 +24,7 @@ class BotAlerts
 
     public function __construct()
     {
+        date_default_timezone_set('Europe/Berlin');
         $this->bot = new Bot(null, null, '{}');
         $this->bot->db = $this->bot->initDatabase();
     }

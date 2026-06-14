@@ -8,12 +8,12 @@ class Instagram
 {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const USED_API_KEYS = [
-        'REMOVED_HISTORICAL_SECRET', // 25.05.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 07.06.2026 dead
         'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
-        'REMOVED_HISTORICAL_SECRET', // 25.05.2026 dead
-        'REMOVED_HISTORICAL_SECRET', // 09.04.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 07.06.2026 OK, 14.06.26 dead
+        'REMOVED_HISTORICAL_SECRET', // 01.06.2026 dead
         "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 16.04.2026 dead
-        "REMOVED_HISTORICAL_SECRET", // 21.04.2026 dead
+        "REMOVED_HISTORICAL_SECRET", // 01.06.2026 - 07.06.2026 dead
         "REMOVED_HISTORICAL_SECRET", // 09.04.2026 dead
         "b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930",
         "REMOVED_HISTORICAL_SECRET",
@@ -35,6 +35,8 @@ class Instagram
 
     public function getMeta()
     {
+        Helpers\ApiRateLimiter::throttle('instagram', 2.0);
+
         $headers = [
             "X-RapidAPI-Key: " . $this->apiKey,
             "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
@@ -46,6 +48,7 @@ class Instagram
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_VERBOSE , true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
         $result = curl_exec($ch);
         curl_close($ch);
         $this->meta =  json_decode($result, true);
@@ -137,6 +140,7 @@ class Instagram
         $lastHttpCode = 0;
         foreach ($allUrls as $urlIdx => $videoUrl) {
             for ($attempt = 0; $attempt < 2; $attempt++) {
+                Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
                 $video = @file_get_contents($videoUrl);
 
                 $httpCode = 0;
@@ -190,6 +194,7 @@ class Instagram
         $saved = [];
         $idx = 0;
         foreach ($imageUrls as $imgUrl) {
+            Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
             $img = @file_get_contents($imgUrl);
             if ($img !== false) {
                 $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_' . $idx . '.jpg';
@@ -282,6 +287,166 @@ class Instagram
             'height'   => $height,
             'duration' => $duration,   // может быть null
         ];
+    }
+
+    /**
+     * Download all media (photos and videos) from the post carousel.
+     * Returns an array of items, each having 'path' and 'type' ('photo' or 'video').
+     */
+    public function downloadAllMedia(): array
+    {
+        $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
+
+        // Group video links by slide index and track their thumbnails
+        $videoLinksBySlide = [];
+        $videoThumbs = [];
+        if (!empty($meta['links']) && is_array($meta['links'])) {
+            foreach ($meta['links'] as $link) {
+                if (empty($link['link'])) continue;
+                $quality = $link['quality'] ?? '';
+
+                if (stripos($quality, 'video') !== false) {
+                    $slideIndex = 0;
+                    if (preg_match('/_(\d+)$/', $quality, $m)) {
+                        $slideIndex = (int)$m[1];
+                    }
+                    $videoLinksBySlide[$slideIndex][] = $link;
+
+                    if (!empty($link['thumb'])) {
+                        $videoThumbs[] = $link['thumb'];
+                    }
+                }
+            }
+        }
+
+        $media = [];
+
+        // 1. Download all videos sequentially
+        $videoIndices = array_keys($videoLinksBySlide);
+        sort($videoIndices);
+        foreach ($videoIndices as $vIndex) {
+            $videoBytes = $this->downloadVideoFromLinks($videoLinksBySlide[$vIndex]);
+            if ($videoBytes !== false && $videoBytes !== '') {
+                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4';
+                file_put_contents($path, $videoBytes);
+
+                $item = [
+                    'path' => $path,
+                    'type' => 'video'
+                ];
+
+                try {
+                    $dimensions = $this->getVideoDimensions($path);
+                    $item['width'] = $dimensions['width'];
+                    $item['height'] = $dimensions['height'];
+                    $item['duration'] = $dimensions['duration'];
+                } catch (\Throwable $e) {
+                    // ignore / skip dimensions if analysis fails
+                }
+
+                $media[] = $item;
+            }
+        }
+
+        // 2. Download all photos sequentially
+        $imageUrls = [];
+        if (!empty($meta['images']) && is_array($meta['images'])) {
+            $imageUrls = $meta['images'];
+        } elseif (!empty($meta['picture'])) {
+            // Only fall back to picture if there are no videos at all (single photo post)
+            if (empty($videoLinksBySlide)) {
+                $imageUrls = [$meta['picture']];
+            }
+        }
+
+        foreach ($imageUrls as $imgIndex => $imgUrl) {
+            // Deduplicate: skip downloading if the URL is a video thumbnail
+            if (in_array($imgUrl, $videoThumbs, true)) {
+                continue;
+            }
+
+            Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
+            $imgBytes = @file_get_contents($imgUrl);
+            if ($imgBytes !== false && $imgBytes !== '') {
+                if ($imgBytes !== '' && ($imgBytes[0] === '{' || $imgBytes[0] === '[')) {
+                    // Reached API rate limit or got JSON error instead of image
+                    continue;
+                }
+                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_p_' . $imgIndex . '.jpg';
+                file_put_contents($path, $imgBytes);
+
+                $media[] = [
+                    'path' => $path,
+                    'type' => 'photo'
+                ];
+            }
+        }
+
+        return $media;
+    }
+
+    /**
+     * Download video robustly from a list of link options for a slide,
+     * sorting by quality and handling retries, transient errors and JSON check.
+     */
+    public function downloadVideoFromLinks(array $links)
+    {
+        $allUrls = [];
+        $priorityQualities = [
+            'video_hd_original',
+            'video_hd',
+            'video_sd'
+        ];
+        foreach ($priorityQualities as $pq) {
+            foreach ($links as $link) {
+                $q = $link['quality'] ?? '';
+                $qClean = preg_replace('/_\d+$/', '', $q);
+                if ($qClean === $pq) {
+                    $allUrls[] = $link['link'];
+                }
+            }
+        }
+        foreach ($links as $link) {
+            if (!in_array($link['link'], $allUrls, true)) {
+                $allUrls[] = $link['link'];
+            }
+        }
+
+        $lastHttpCode = 0;
+        foreach ($allUrls as $urlIdx => $videoUrl) {
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
+                $video = @file_get_contents($videoUrl);
+
+                $httpCode = 0;
+                if (isset($http_response_header)) {
+                    foreach ($http_response_header as $hdr) {
+                        if (preg_match('|HTTP/\S+ (\d+)|', $hdr, $match)) {
+                            $httpCode = (int)$match[1];
+                            break;
+                        }
+                    }
+                }
+                $isHttp = stripos($videoUrl, 'http') === 0;
+                if ($video !== false && (!$isHttp || ($httpCode > 0 && $httpCode < 400))) {
+                    if ($video !== '' && ($video[0] === '{' || $video[0] === '[')) {
+                        $this->log("URL #$urlIdx: got JSON instead of video, next...");
+                        break; // next URL
+                    }
+                    return $video;
+                }
+
+                if (in_array($httpCode, [403, 408, 429, 500, 502, 503, 504], true)) {
+                    $this->log("URL #$urlIdx attempt #" . ($attempt + 1) . ": HTTP $httpCode, retrying...");
+                    sleep(3);
+                } else {
+                    $this->log("URL #$urlIdx: HTTP $httpCode, next quality...");
+                    break; // next URL
+                }
+            }
+        }
+
+        return false;
     }
 
 

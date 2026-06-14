@@ -290,4 +290,17 @@ class StringsHelper
         return preg_replace('/#[\p{L}\p{N}_]+/u', '', $text);
     }
 
+    /**
+     * Truncates a string to a maximum length in UTF-8 characters.
+     * Appends an ellipsis if the string is longer than the limit.
+     */
+    public static function truncate(string $text, int $limit = 950, string $ellipsis = '...'): string
+    {
+        if (mb_strlen($text, 'UTF-8') <= $limit) {
+            return $text;
+        }
+        $ellLen = mb_strlen($ellipsis, 'UTF-8');
+        return mb_substr($text, 0, max(0, $limit - $ellLen), 'UTF-8') . $ellipsis;
+    }
+
 }

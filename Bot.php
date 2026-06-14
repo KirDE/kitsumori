@@ -323,6 +323,11 @@ class Bot
             // mat check
             $this->chatActions->chatCheck($textMessage);
 
+            // chat message content detection
+            $this->chatActions->emojiCheck($textMessage);
+            $this->chatActions->keywordCheck($textMessage);
+            $this->chatActions->stringCheck($textMessage);
+
             // Dispatch to modules (commands)
             $commandHandled = $this->dispatchToModules($textMessage);
 
@@ -345,11 +350,6 @@ class Bot
                      $module->handle($this->incomingMessage, []);
                  }
              }
-
-            //chat message content detection
-            $this->chatActions->emojiCheck($textMessage);
-            $this->chatActions->keywordCheck($textMessage);
-            $this->chatActions->stringCheck($textMessage);
 
 		} else if(isset($this->incomingMessage->data['message']['photo'])) {
             // Already handled in dispatchToModules if caption? No, caption handling added above.
@@ -898,19 +898,35 @@ class Bot
         }
     }
 
-    protected function sendMediaGroup(array $paths, $param = [])
+    public function sendMediaGroup(array $paths, $param = [])
     {
         $post = array('chat_id' => $this->chatId);
         if(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         $media = [];
-        foreach ($paths as $i => $path) {
-            $attachName = 'photo' . $i;
+        foreach ($paths as $i => $pathData) {
+            if (is_array($pathData)) {
+                $path = $pathData['path'];
+                $type = $pathData['type'] ?? 'photo';
+            } else {
+                $path = $pathData;
+                $type = 'photo';
+            }
+
+            $attachName = 'media' . $i;
             $item = [
-                'type' => 'photo',
+                'type' => $type,
                 'media' => 'attach://' . $attachName,
             ];
+
+            if ($type === 'video') {
+                if (!empty($pathData['width'])) $item['width'] = (int)$pathData['width'];
+                if (!empty($pathData['height'])) $item['height'] = (int)$pathData['height'];
+                if (!empty($pathData['duration'])) $item['duration'] = (int)$pathData['duration'];
+                $item['supports_streaming'] = true;
+            }
+
             if ($i === 0 && !empty($param['caption'])) {
                 $item['caption'] = $param['caption'];
                 if(!empty($param['parse_mode'])) {
@@ -922,7 +938,7 @@ class Bot
         }
         $post['media'] = json_encode($media);
         $url = $this->urlBase . "/sendMediaGroup";
-        $this->send($url, $post);
+        return $this->send($url, $post);
     }
 
     public function sendAudio($audio, $param = [])
@@ -1183,8 +1199,9 @@ class Bot
             return false;
         }
 
-        // Telegram requires until_date >= 30s, otherwise treats as permanent
-        $duration = max($seconds, 30);
+        // Telegram requires until_date >= 30s, otherwise treats as permanent.
+        // We add a safety buffer of 15 seconds to prevent clock skew / network latency from causing a permanent mute.
+        $duration = max($seconds, 30) + 15;
 
         $restrictedPermissions = [
             'can_send_messages' => false,

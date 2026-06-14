@@ -195,7 +195,16 @@ class SpotifyModule extends Module
             }
         }
 
-        return array_unique($urls);
+        $urls = array_unique($urls);
+        return array_values(array_filter($urls, [$this, 'isDownloadableUrl']));
+    }
+
+    /**
+     * Check if the URL is downloadable by this module.
+     */
+    private function isDownloadableUrl(string $url): bool
+    {
+        return stripos($url, 'spotify') !== false;
     }
 
     /**
