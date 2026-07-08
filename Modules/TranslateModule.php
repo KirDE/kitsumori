@@ -50,17 +50,17 @@ class TranslateModule extends Module
             $targetLang = trim(implode(' ', $params));
         }
 
-        $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . '.\n'
-            . 'Keep the original tone and meaning, be concise and natural.\n'
-            . 'If the text already appears to be in ' . $targetLang . ', still rewrite it more naturally in ' . $targetLang . '.\n'
-            . 'Return only the translated text without any explanations, prefaces, or quotes.\n'
-            . 'Add a title in the beginning: "<i>Translated from <language> to <language></i>\n". Replace <language> with the language you translated from and to.\n'
-            . 'Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML‑сущности. Используй теги экономно.';
+        $fixed = 'You are a professional translator. Translate the user-provided text into ' . $targetLang . ".\n"
+            . "Keep the original tone and meaning, be concise and natural.\n"
+            . "If the text already appears to be in " . $targetLang . ", still rewrite it more naturally in " . $targetLang . ".\n"
+            . "Return only the translated text without any explanations, prefaces, or quotes.\n"
+            . "Add a title in the beginning: \"*Translated from <language> to <language>*\n\" (in italic markdown style). Replace <language> with the language you translated from and to.\n"
+            . 'Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).';
 
         $translation = $this->bot->getModule('ai')->query($source, $fixed);
 
         $originalMessageId = $reply['message_id'];
-        $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId]);
+        $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId, 'parse_mode' => 'markdown']);
 
         // Delete the command message (/t ...)
         try {

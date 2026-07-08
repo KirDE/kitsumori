@@ -40,7 +40,7 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c'); // Added new modules keys
+    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c', 'meme'); // Added new modules keys
     public $db;
 	public $function;
 	public $adminIds = ['810000015', '810000036'];
@@ -505,36 +505,52 @@ class Bot
         
         // Fallback to official API if local fails
         if (empty($json['ok'])) {
+            $this->log("Local getFile failed for photoId $photoId. Falling back to official API.");
             $officialUrl = 'https://api.telegram.org/bot' . $this->botApiToken . '/getFile?file_id=' . $photoId;
             
             $ch = curl_init($officialUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
             $res = curl_exec($ch);
             curl_close($ch);
             
             if (!$res) {
+                $this->log("Official getFile returned no response.");
                 return false;
             }
             
             $json = json_decode($res, true);
             if (empty($json['ok'])) {
+                $this->log("Official getFile returned ok=false: " . $res);
                 return false;
             }
         }
         
-        $filePath = $json['result']['file_path'];
+        $filePath = $json['result']['file_path'] ?? '';
+        if (!$filePath) {
+            $this->log("No file_path returned in getFile response.");
+            return false;
+        }
         
-        // 1. Check local file
+        $this->log("Attempting download for file_path: " . $filePath);
+        
+        // 1. Check local file if it exists and we can read it
         if (file_exists($filePath)) {
             $bytes = @file_get_contents($filePath);
             if ($bytes) {
+                $this->log("Successfully read file locally: " . $filePath);
                 return $bytes;
             }
+            $this->log("File exists locally but could not be read: " . $filePath);
+        } else {
+            $this->log("File does not exist locally: " . $filePath);
         }
         
         // 2. Try HTTP download via local urlBase
         $fileUrlContent = str_replace('/bot' . $this->botApiToken, '/file/bot' . $this->botApiToken, $this->urlBase) . '/' . $filePath;
+        $this->log("Trying local HTTP download: " . $fileUrlContent);
         
         $ch = curl_init($fileUrlContent);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
@@ -544,23 +560,54 @@ class Bot
         curl_close($ch);
         
         if ($bytes && $httpCode == 200) {
+            $this->log("Successfully downloaded via local HTTP.");
             return $bytes;
         }
+        $this->log("Local HTTP download failed with code " . $httpCode);
         
-        // 3. Official API download
-        $fileUrlOfficial = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' . $filePath;
+        // 3. Fallback to Official API download
+        // We must query the official API's getFile first, because the local server's file_path
+        // (even if relative) can have a local naming scheme (like photos/file_6.jpg) which will return 404 on the official API.
+        $officialUrl = 'https://api.telegram.org/bot' . $this->botApiToken . '/getFile?file_id=' . $photoId;
+        $this->log("Fetching official file path from official API for download: " . $officialUrl);
         
-        $ch = curl_init($fileUrlOfficial);
+        $ch = curl_init($officialUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $bytes = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        $res = curl_exec($ch);
         curl_close($ch);
         
-        if ($bytes && $httpCode == 200) {
-            return $bytes;
+        if ($res) {
+            $officialJson = json_decode($res, true);
+            if (!empty($officialJson['ok']) && !empty($officialJson['result']['file_path'])) {
+                $officialFilePath = $officialJson['result']['file_path'];
+                $fileUrlOfficial = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' . $officialFilePath;
+                $this->log("Trying official HTTP download: " . $fileUrlOfficial);
+                
+                $ch = curl_init($fileUrlOfficial);
+                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+                curl_setopt($ch, CURLOPT_TIMEOUT, 15);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+                $bytes = curl_exec($ch);
+                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                curl_close($ch);
+                
+                if ($bytes && $httpCode == 200) {
+                    $this->log("Successfully downloaded via official HTTP.");
+                    return $bytes;
+                }
+                $this->log("Official HTTP download failed with code " . $httpCode);
+            } else {
+                $this->log("Official getFile failed or returned no relative path: " . $res);
+            }
+        } else {
+            $this->log("Official getFile request failed.");
         }
         
+        $this->log("All download methods failed for photoId $photoId.");
         return false;
     }
 
@@ -665,23 +712,50 @@ class Bot
 
     protected function send($url, $postString, $retries = 0)
     {
+        $this->log("Request: " . $url . "\nPayload: " . (is_array($postString) || is_object($postString) ? print_r($postString, true) : $postString));
+        
         $ch = curl_init();
         curl_setopt ($ch, CURLOPT_URL, $url);
         curl_setopt ($ch, CURLOPT_CONNECTTIMEOUT, 5);
         curl_setopt ($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt ($ch, CURLOPT_POST, true);
         curl_setopt ($ch, CURLOPT_POSTFIELDS, $postString);
+        if (strpos($url, 'https://') === 0) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        }
         $response = curl_exec($ch);
+        
+        $this->log("Response: " . $response);
+
         if(empty($response)) {
             if($retries < 3) {
+                $this->log("Empty response, retrying...");
                 sleep(10);
                 $retries ++;
                 return $this->send($url, $postString, $retries);
             }
         }
-        $this->log($response);
         curl_close($ch);
-        return json_decode($response, true);
+
+        $responseDecoded = json_decode($response, true);
+        if (isset($responseDecoded['ok']) && $responseDecoded['ok'] === false) {
+            // Check for 404 Not Found on local server and fallback to official API
+            if (isset($responseDecoded['error_code']) && $responseDecoded['error_code'] == 404 && strpos($url, 'api.telegram.org') === false) {
+                $botTokenSegment = '/bot' . $this->botApiToken;
+                $pos = strpos($url, $botTokenSegment);
+                if ($pos !== false) {
+                    $officialUrl = 'https://api.telegram.org' . substr($url, $pos);
+                } else {
+                    $officialUrl = str_replace('http://127.0.0.1:8081', 'https://api.telegram.org', $url);
+                }
+                
+                $this->log("Method 404 Not Found on local server. Retrying with official Telegram API: " . $officialUrl);
+                return $this->send($officialUrl, $postString, $retries);
+            }
+        }
+
+        return $responseDecoded;
     }
 
     public function sendChatAction($action = 'typing', $param = [])
@@ -695,18 +769,87 @@ class Bot
     }
 
     /**
+     * Send a rich message using Telegram Rich Message API.
+     */
+    public function sendRichMessage($richMessage, $param = [])
+    {
+        if (empty($param['chatId'])) {
+            $chatId = $this->chatId;
+        } else {
+            $chatId = $param['chatId'];
+        }
+
+        $post = [
+            'chat_id' => $chatId,
+            'rich_message' => json_encode($richMessage)
+        ];
+
+        if (!empty($param['message_thread_id'])) {
+            $post['message_thread_id'] = $param['message_thread_id'];
+        }
+
+        // Map reply parameters
+        if (!empty($param['reply_to_message_id'])) {
+            $post['reply_parameters'] = json_encode([
+                'message_id' => $param['reply_to_message_id']
+            ]);
+        } elseif (!empty($param['reply'])) {
+            if (isset($this->messageId)) {
+                $post['reply_parameters'] = json_encode([
+                    'message_id' => $this->messageId
+                ]);
+            }
+        }
+
+        if (!empty($param['reply_markup'])) {
+            $post['reply_markup'] = $param['reply_markup'];
+        }
+
+        $url = $this->urlBase . "/sendRichMessage";
+        $response = $this->send($url, $post);
+
+        $this->log($this->db->log());
+        if(!empty($this->db->pdo->errorInfo()[1])) {
+            $this->log($this->db->pdo->errorInfo());
+        }
+
+        if (!empty($param['return_all'])) {
+            return [$response];
+        }
+        return $response;
+    }
+
+    /**
      * Send a message to the chat channel
      */
     public function sendMessage($text, $param = [])
-
     {
         if(empty($text)) {
             return;
         }
         $parseMode = $param['parse_mode'] ?? null;
+        if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
+            $richMessage = [
+                'markdown' => $text
+            ];
+            return $this->sendRichMessage($richMessage, $param);
+        }
+
         if (!$parseMode || strtolower($parseMode) === 'html') {
             $text = StringsHelper::sanitizeTelegramHtml($text);
             $this->log("SanitizedBeforeSplit: " . $text);
+            
+            // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
+            $isLarge = mb_strlen($text, 'UTF-8') > 4096;
+            $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
+            
+            if ($isLarge || $hasRichTags) {
+                $richMessage = [
+                    'html' => $text
+                ];
+                return $this->sendRichMessage($richMessage, $param);
+            }
+            
             $messages = StringsHelper::splitTelegramHtmlMessage($text);
         } else {
             // For MarkdownV2 or others, split by simple length if needed, or send as is if short.
@@ -743,7 +886,6 @@ class Bot
 				$url = $this->urlBase."/sendMessage";
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;
 				if(!empty($param['reply_markup'])) $post_string["reply_markup"] = $param['reply_markup'];
-                $this->log($post_string);
                 $responses[] = $this->send($url, $post_string);
 			}
 		} else {
@@ -859,7 +1001,6 @@ class Bot
         }
         if (filter_var($video, FILTER_VALIDATE_URL)) {
             $post['video'] = $video;
-            $this->log($post);
         } else {
             $post['video'] = new CurlFile($video);
         }
@@ -964,7 +1105,6 @@ class Bot
         }
         if (filter_var($audio, FILTER_VALIDATE_URL)) {
             $post['audio'] = $audio;
-            $this->log($post);
         } else {
             $post['audio'] = new CurlFile($audio);
         }
@@ -1038,8 +1178,17 @@ class Bot
     public function log($text)
     {
 		$filename = "logs/log_" . date("Y-m") . ".txt";
-		$text = is_array($text) ? print_r($text, true) : $text;
+		if (is_array($text) || is_object($text)) {
+			$text = print_r($text, true);
+		} else {
+			$text = (string)$text;
+		}
 		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ";\n" . $text . "\n";
+		
+		$dir = dirname($filename);
+		if (!is_dir($dir)) {
+			mkdir($dir, 0777, true);
+		}
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
 

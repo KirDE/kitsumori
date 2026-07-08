@@ -99,7 +99,7 @@ class EvaModule extends Module
             return strcmp($b['last'], $a['last']);
         });
 
-        $top = array_slice($entries, 0, 10);
+        $top = array_slice($entries, 0, 20);
 
         // Fetch user data
         $userIds = array_column($top, 'id');

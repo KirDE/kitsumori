@@ -65,7 +65,8 @@ class ChatGPT
         $data['max_output_tokens'] = 10000;
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
-        return self::extractOutputText($response);
+        $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
+        return self::extractOutputText($response, $keepMarkdown);
 	}
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
@@ -108,7 +109,8 @@ class ChatGPT
 		];
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
-		return self::extractOutputText($response);
+        $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
+		return self::extractOutputText($response, $keepMarkdown);
 	}
 
     public static function imageEdit($image, $prompt = '')
@@ -241,7 +243,7 @@ class ChatGPT
 		file_put_contents($filename, $log, FILE_APPEND);
 	}
 
-    private static function extractOutputText($response): string
+    private static function extractOutputText($response, bool $keepMarkdown = false): string
     {
         if (!is_array($response)) {
             return '';
@@ -253,7 +255,7 @@ class ChatGPT
         }
 
         if (!empty($response['output_text']) && is_string($response['output_text'])) {
-            return self::formatLinks(trim($response['output_text']));
+            return $keepMarkdown ? trim($response['output_text']) : self::formatLinks(trim($response['output_text']));
         }
 
         if (!empty($response['output']) && is_array($response['output'])) {
@@ -263,10 +265,10 @@ class ChatGPT
                 }
                 foreach ($outputItem['content'] as $contentItem) {
                     if (!empty($contentItem['type']) && $contentItem['type'] === 'output_text' && isset($contentItem['text'])) {
-                        return self::formatLinks(trim((string)$contentItem['text']));
+                        return $keepMarkdown ? trim((string)$contentItem['text']) : self::formatLinks(trim((string)$contentItem['text']));
                     }
                     if (isset($contentItem['text']) && is_string($contentItem['text'])) {
-                        return self::formatLinks(trim($contentItem['text']));
+                        return $keepMarkdown ? trim($contentItem['text']) : self::formatLinks(trim($contentItem['text']));
                     }
                 }
             }

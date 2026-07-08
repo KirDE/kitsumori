@@ -61,7 +61,7 @@ class ChatModule extends Module
         }
 
         $fixed = 'You are ChatGPT, a helpful assistant.
-        Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.';
+        Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).';
         
         $query = implode(' ', $params);
         
@@ -73,7 +73,7 @@ class ChatModule extends Module
         
         // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {
-            $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId]);
+            $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId, 'parse_mode' => 'markdown']);
             
             // Delete the command message (/c ...)
             try {
@@ -82,7 +82,7 @@ class ChatModule extends Module
                 $this->bot->log('Delete message failed: ' . $e->getMessage());
             }
         } else {
-            $this->bot->sendMessage($response, ['reply' => true]);
+            $this->bot->sendMessage($response, ['reply' => true, 'parse_mode' => 'markdown']);
         }
     }
 }

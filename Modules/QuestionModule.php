@@ -151,7 +151,7 @@ class QuestionModule extends Module
         Если вопрос слишком технический или вне сферы возможных знаний BABYMETAL, то отшутись. 
         Если тебя просят что-то написать, то не пиши, если это не соответствует ценностям и знаниям той персоны, от кого отвечаешь. 
         Старайся не употреблять ненормативную лексику.
-        Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
+        Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
         Подписывай сообщение именем того, кто отвечал.';
 
         if ($isPassiveDialog) {
@@ -201,7 +201,8 @@ class QuestionModule extends Module
         $messageParams = [
             'nopreview' => 1,
             'reply' => true,
-            'reply_to_message_id' => $replyTarget
+            'reply_to_message_id' => $replyTarget,
+            'parse_mode' => 'markdown'
         ];
         
         $sentMessage = $this->bot->sendMessage($response, $messageParams);

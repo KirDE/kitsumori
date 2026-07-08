@@ -21,10 +21,10 @@ class StringsHelper
         $username = $userData['user_username'] ?? $userData['username'] ?? null;
         if (!empty($username)) {
             return "@" . htmlspecialchars((string)$username, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
-                " (<a href='tg://user?id=" . $userId . "'>" . htmlspecialchars($fullName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</a>)";
+                " (<a href=\"tg://user?id=" . $userId . "\">" . htmlspecialchars($fullName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "</a>)";
         }
 
-        return "<a href='tg://user?id=" . $userId . "'>" .
+        return "<a href=\"tg://user?id=" . $userId . "\">" .
             htmlspecialchars($fullName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
             "</a>";
     }
@@ -156,6 +156,11 @@ class StringsHelper
     {
         $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
+        // Special case for script tags with nested valid tags: strip them early so children are parsed correctly
+        if (strpos($html, '<script>') !== false || strpos($html, '</script>') !== false) {
+            $html = preg_replace('/<script>(.*?)<\/script>/is', '$1', $html);
+        }
+
         $allowedTags = [
             'b' => [],
             'strong' => [],
@@ -172,11 +177,35 @@ class StringsHelper
             'span' => ['class'],
             'blockquote' => ['expandable'],
             'tg-emoji' => ['emoji-id'],
+            'tg-spoiler' => [],
+            'h1' => [],
+            'h2' => [],
+            'h3' => [],
+            'h4' => [],
+            'h5' => [],
+            'h6' => [],
+            'p' => [],
+            'footer' => [],
+            'hr' => [],
+            'ul' => [],
+            'ol' => ['start', 'type', 'reversed'],
+            'li' => ['value', 'type'],
+            'input' => ['type', 'checked'],
+            'cite' => [],
+            'aside' => [],
+            'details' => ['open'],
+            'summary' => [],
+            'mark' => [],
+            'sub' => [],
+            'sup' => [],
+            'tg-reference' => ['name'],
+            'tg-time' => ['unix', 'format'],
+            'tg-math' => [],
+            'table' => [],
+            'tr' => [],
+            'td' => [],
+            'th' => [],
         ];
-
-        // Explicitly remove li and ul tags before processing
-        $html = preg_replace('/<\/?li[^>]*>/i', '', $html);
-        $html = preg_replace('/<\/?ul[^>]*>/i', '', $html);
 
         // Special case for HTML entities
         if (strpos($html, '&lt;') !== false) {
@@ -209,30 +238,36 @@ class StringsHelper
         $body = $dom->getElementsByTagName('div')->item(0);
         if (!$body) return strip_tags($html);
 
-        $sanitizeNode = function (DOMNode $node) use (&$sanitizeNode, $allowedTags) {
+        $sanitizeNode = function (DOMNode $node) use (&$sanitizeNode, $allowedTags, $body) {
+            // First, recursively sanitize all children
             foreach (iterator_to_array($node->childNodes) as $child) {
-                if ($child instanceof DOMElement) {
-                    $tag = strtolower($child->tagName);
+                $sanitizeNode($child);
+            }
 
-                    if (!array_key_exists($tag, $allowedTags)) {
-                        self::replaceWithChildren($child);
-                        continue;
+            // Skip processing for the root body node
+            if ($node === $body) {
+                return;
+            }
+
+            if ($node instanceof DOMElement) {
+                $tag = strtolower($node->tagName);
+
+                if (!array_key_exists($tag, $allowedTags)) {
+                    self::replaceWithChildren($node);
+                    return;
+                }
+
+                // Remove all disallowed attributes
+                foreach (iterator_to_array($node->attributes) as $attr) {
+                    if (empty($allowedTags[$tag]) || !in_array($attr->name, $allowedTags[$tag])) {
+                        $node->removeAttribute($attr->name);
                     }
+                }
 
-                    // Remove all disallowed attributes
-                    foreach (iterator_to_array($child->attributes) as $attr) {
-                        if (empty($allowedTags[$tag]) || !in_array($attr->name, $allowedTags[$tag])) {
-                            $child->removeAttribute($attr->name);
-                        }
-                    }
-
-                    // For <span>, only class="tg-spoiler" is allowed
-                    if ($tag === 'span' && $child->getAttribute('class') !== 'tg-spoiler') {
-                        self::replaceWithChildren($child);
-                        continue;
-                    }
-
-                    $sanitizeNode($child);
+                // For <span>, only class="tg-spoiler" is allowed
+                if ($tag === 'span' && $node->getAttribute('class') !== 'tg-spoiler') {
+                    self::replaceWithChildren($node);
+                    return;
                 }
             }
         };
@@ -246,16 +281,6 @@ class StringsHelper
             if ($fragment !== false) {
                 $clean .= $fragment;
             }
-        }
-
-        // Fix quotes in href attributes
-        $clean = preg_replace_callback('/<a\s+href="([^"]+)"/i', function($matches) {
-            return "<a href='" . $matches[1] . "'";
-        }, $clean);
-
-        // Special case for script tags with nested valid tags
-        if (strpos($html, '<script>') !== false || strpos($html, '</script>') !== false) {
-            $clean = preg_replace('/<script>(.*?)<\/script>/is', '$1', $html);
         }
 
         // Handle special case for <div> and <p> tags

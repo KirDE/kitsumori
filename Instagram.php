@@ -8,18 +8,18 @@ class Instagram
 {
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const USED_API_KEYS = [
-        'REMOVED_HISTORICAL_SECRET', // 07.06.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 dead
         'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
-        'REMOVED_HISTORICAL_SECRET', // 07.06.2026 OK, 14.06.26 dead
-        'REMOVED_HISTORICAL_SECRET', // 01.06.2026 dead
-        "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 16.04.2026 dead
-        "REMOVED_HISTORICAL_SECRET", // 01.06.2026 - 07.06.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 dead
+        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 ok / 05.07.2026 dead
+        "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 05.07.2026 dead
+        "REMOVED_HISTORICAL_SECRET", // 01.06.2026 - 07.06.2026 dead / 05.07.2026 OK
         "REMOVED_HISTORICAL_SECRET", // 09.04.2026 dead
         "b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930",
         "REMOVED_HISTORICAL_SECRET",
         "baa91a90a7msh8cfc338970835e8p130d70jsn7415d4471102",
         "REMOVED_HISTORICAL_SECRET",
-        ];
+    ];
     public $url = '';
     private $meta;
 
@@ -74,54 +74,80 @@ class Instagram
         if (empty($meta['links'])) {
             return [];
         }
+        return $this->filterAndSortLinks($meta['links']);
+    }
 
+    /**
+     * Filter out only_video and only_audio links, and sort the remaining links
+     * by priority (Instagram named priorities first, then by resolution descending).
+     */
+    private function filterAndSortLinks(array $links): array
+    {
         $maxSize = 1.9 * 1024 * 1024 * 1024;
+        $filteredLinks = [];
+        foreach ($links as $link) {
+            if (empty($link['link'])) {
+                continue;
+            }
+            $q = $link['quality'] ?? '';
+            // Filter out only_video and only_audio links (DASH streams without merged tracks)
+            if (stripos($q, 'only_video') !== false || stripos($q, 'only_audio') !== false) {
+                continue;
+            }
+            // Skip files exceeding max size limits
+            if (isset($link['contentLength']) && $link['contentLength'] > $maxSize) {
+                continue;
+            }
+            $filteredLinks[] = $link;
+        }
+
+        $getResolution = function($link) {
+            if (!empty($link['height'])) {
+                return (int)$link['height'];
+            }
+            $q = $link['quality'] ?? '';
+            if (preg_match('/(\d+)p/', $q, $m)) {
+                return (int)$m[1];
+            }
+            if (preg_match('/video_render_(\d+)/', $q, $m)) {
+                return (int)$m[1];
+            }
+            return 0;
+        };
+
+        $getPriorityScore = function($link) {
+            $q = $link['quality'] ?? '';
+            $qClean = preg_replace('/_\d+$/', '', $q);
+
+            // Exact quality matching for priority Instagram named keys
+            if ($qClean === 'video_hd_original' || $qClean === 'video_hd_original_0') {
+                return 10000;
+            }
+            if ($qClean === 'video_hd' || $qClean === 'video_hd_0') {
+                return 9000;
+            }
+            if ($qClean === 'video_sd' || $qClean === 'video_sd_original') {
+                return 8000;
+            }
+            return 0;
+        };
+
+        // Sort by priority score first, then by resolution score, desc
+        usort($filteredLinks, function($a, $b) use ($getResolution, $getPriorityScore) {
+            $scoreA = $getPriorityScore($a);
+            $scoreB = $getPriorityScore($b);
+            if ($scoreA !== $scoreB) {
+                return $scoreB - $scoreA;
+            }
+
+            $resA = $getResolution($a);
+            $resB = $getResolution($b);
+            return $resB - $resA;
+        });
+
         $urls = [];
-
-        // 1. Named priority links (exact quality match)
-        $priorityQualities = [
-            'video_hd_original_0',
-            'video_hd_original',
-            'video_hd_0',
-            'video_sd_original'
-        ];
-        foreach ($priorityQualities as $q) {
-            foreach ($meta['links'] as $link) {
-                if (isset($link['quality']) && $link['quality'] === $q && !empty($link['link'])) {
-                    $urls[] = $link['link'];
-                }
-            }
-        }
-
-        // 2. Direct video+audio links sorted by resolution desc
-        $directLinks = [];
-        foreach ($meta['links'] as $link) {
-            if (isset($link['quality']) && strpos($link['quality'], '(video+audio)') !== false
-                && strpos($link['quality'], 'video_render') === false) {
-                if (isset($link['contentLength']) && $link['contentLength'] > $maxSize) {
-                    continue;
-                }
-                $directLinks[] = ['url' => $link['link'], 'height' => (int)($link['height'] ?? 0)];
-            }
-        }
-        usort($directLinks, fn($a, $b) => $b['height'] - $a['height']);
-        foreach ($directLinks as $dl) {
-            $urls[] = $dl['url'];
-        }
-
-        // 3. Render links (server-side merging)
-        $renderLinks = [];
-        foreach ($meta['links'] as $link) {
-            if (isset($link['quality']) && preg_match('/video_render_(\d+)/', $link['quality'], $m)) {
-                if (isset($link['contentLength']) && $link['contentLength'] > $maxSize) {
-                    continue;
-                }
-                $renderLinks[] = ['url' => $link['link'], 'res' => (int)$m[1]];
-            }
-        }
-        usort($renderLinks, fn($a, $b) => $b['res'] - $a['res']);
-        foreach ($renderLinks as $rl) {
-            $urls[] = $rl['url'];
+        foreach ($filteredLinks as $link) {
+            $urls[] = $link['link'];
         }
 
         return array_values(array_unique($urls));
@@ -391,25 +417,9 @@ class Instagram
      */
     public function downloadVideoFromLinks(array $links)
     {
-        $allUrls = [];
-        $priorityQualities = [
-            'video_hd_original',
-            'video_hd',
-            'video_sd'
-        ];
-        foreach ($priorityQualities as $pq) {
-            foreach ($links as $link) {
-                $q = $link['quality'] ?? '';
-                $qClean = preg_replace('/_\d+$/', '', $q);
-                if ($qClean === $pq) {
-                    $allUrls[] = $link['link'];
-                }
-            }
-        }
-        foreach ($links as $link) {
-            if (!in_array($link['link'], $allUrls, true)) {
-                $allUrls[] = $link['link'];
-            }
+        $allUrls = $this->filterAndSortLinks($links);
+        if (empty($allUrls)) {
+            return false;
         }
 
         $lastHttpCode = 0;

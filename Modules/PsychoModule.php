@@ -34,10 +34,10 @@ class PsychoModule extends Module
         Отвечай обращаясь к человеку на ты, не упоминай, что ты ИИ. 
         Если песня не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
         Не предлагай дополнительных действий.
-        Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности.
+        Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
         Вот список песен BABYMETAL (включая те, что вышли после тренировки модели): ' . implode(', ', BabymetalSongs::allSongNames());
         
         $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
-        $this->bot->sendMessage($response, ['reply' => true]);
+        $this->bot->sendMessage($response, ['reply' => true, 'parse_mode' => 'markdown']);
     }
 }

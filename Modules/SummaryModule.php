@@ -92,14 +92,19 @@ class SummaryModule extends Module
             
             $chatIdForLinks = str_replace('-100', '', $this->bot->chatId);
             $fixed = 'Here is a telegram group chat snippet. Each line format: "message_id | username: text" or "message_id | username (→reply_to_id): text" where →reply_to_id shows which message it replies to.
-            Create a summary of this conversation in the language used in the chat. 
-            Group it by topics. Include all important details and facts in the summary.
-            Ты пишешь сообщения, которые будут отправляться в Telegram с parse_mode HTML. Используй только эти поддерживаемые теги: <b>, <i>, <u>, <s>, <span class="tg-spoiler">...</span>, <a href="...">...</a>, <code>, <pre>. Никаких других тегов или markdown. Экранируй HTML-сущности. Старайся использовать теги экономно.
-            К некоторым ключевым топикам добавляй ссылки на сообщения прямо в текст. Формат ссылки строго: https://t.me/c/' . $chatIdForLinks . '/MESSAGE_ID — где MESSAGE_ID берётся из начала строки сообщения. Не упоминай айди отдельно.
+            Create a brief, highly concise, and easy-to-read summary of this conversation in the language used in the chat.
+            Group it by 3 to 5 main topics at most. Under each topic, provide only 1 to 3 short bullet points summarizing the key events or decisions.
+            Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, ссылки [text](url)).
+            К некоторым ключевым топикам добавляй ссылки на сообщения прямо в текст. Ссылка должна быть оформлена в виде Markdown-ссылки, строго: [текст](https://t.me/c/' . $chatIdForLinks . '/MESSAGE_ID) — где MESSAGE_ID берётся из начала строки сообщения. Не упоминай айди отдельно.
+
+            MANDATORY CONSTRAINTS:
+            - Do NOT write any conversational prefaces, intros, or descriptions at the very beginning.
+            - Do NOT include any closing remarks, questions, prompts, or suggestions at the end (such as "Если хочешь, я могу..." or "Хотите узнать больше?").
+            - The output must contain ONLY the formatted summary.
             ';
             
             $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
-            $responses = $this->bot->sendMessage($summary, ['reply' => true, 'return_all' => true]);
+            $responses = $this->bot->sendMessage($summary, ['reply' => true, 'return_all' => true, 'parse_mode' => 'markdown']);
             
             // Schedule summary messages for deletion after 10 minutes
             $chatId = $this->bot->chatId;
