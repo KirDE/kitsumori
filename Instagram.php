@@ -24,13 +24,23 @@ class Instagram
     private $meta;
 
     private $apiKey = '';
+    private ?object $bot;
 
-    public function __construct($url = '')
+    public function __construct($url = '', ?object $bot = null)
     {
         $this->url = str_replace('ddinstagram', 'instagram', $url);
         $this->url = str_replace('kkinstagram', 'instagram', $this->url);
+        $this->bot = $bot;
+
         $config = include __DIR__ . '/config.php';
         $this->apiKey = $config['instaDownloaderRapidApiKey'] ?? '';
+
+        if ($this->bot) {
+            $stateKey = $this->bot->getState('instaDownloaderRapidApiKey');
+            if ($stateKey) {
+                $this->apiKey = $stateKey;
+            }
+        }
     }
 
     public function getMeta()
@@ -41,7 +51,7 @@ class Instagram
             "X-RapidAPI-Key: " . $this->apiKey,
             "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
         ];
-        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . $this->url . '&filename=download';
+        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . urlencode($this->url) . '&filename=download';
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $apiUrl);
         curl_setopt($ch, CURLOPT_POST, 0);
@@ -52,6 +62,13 @@ class Instagram
         $result = curl_exec($ch);
         curl_close($ch);
         $this->meta =  json_decode($result, true);
+
+        if (!empty($this->meta['message']) && stripos($this->meta['message'], 'MONTHLY quota') !== false) {
+            if ($this->rotateApiKey()) {
+                return $this->getMeta(); // retry with new key
+            }
+        }
+
         $this->log($this->meta);
         return $this->meta;
     }
@@ -460,6 +477,58 @@ class Instagram
     }
 
 
+
+    public function rotateApiKey(): bool
+    {
+        if (!$this->bot) {
+            return false;
+        }
+
+        $mask = function($k) { return substr($k, 0, 4) . '...' . substr($k, -4); };
+        $oldKeyMasked = $mask($this->apiKey);
+
+        $this->log("MONTHLY quota reached for key: " . $oldKeyMasked . ". Rotating...");
+
+        $demoUrl = 'https://www.instagram.com/p/DNxoYkmUIwm/';
+
+        foreach (self::USED_API_KEYS as $key) {
+            if ($key === $this->apiKey) continue;
+
+            if ($this->testApiKey($key, $demoUrl)) {
+                $newKeyMasked = $mask($key);
+                $this->log("Found working API key: " . $newKeyMasked);
+                
+                $this->apiKey = $key;
+                $this->bot->setState('instaDownloaderRapidApiKey', $key);
+                
+                $this->bot->sendToDev("Instagram API Key rotated: " . $oldKeyMasked . " -> " . $newKeyMasked);
+                return true;
+            }
+        }
+
+        $this->log("No working API keys found in USED_API_KEYS.");
+        $this->bot->sendToDev("All Instagram API keys in USED_API_KEYS are exhausted or dead. Last tried: " . $oldKeyMasked);
+        return false;
+    }
+
+    private function testApiKey(string $key, string $url): bool
+    {
+        $headers = [
+            "X-RapidAPI-Key: " . $key,
+            "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
+        ];
+        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . urlencode($url);
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $apiUrl);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        $result = curl_exec($ch);
+        curl_close($ch);
+
+        $data = json_decode($result, true);
+        return !empty($data['links']);
+    }
 
     public function log($text)
     {

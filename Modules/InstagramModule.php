@@ -504,6 +504,6 @@ class InstagramModule extends Module
      */
     protected function createInstagram($url): Instagram
     {
-        return new Instagram($url);
+        return new Instagram($url, $this->bot);
     }
 }
