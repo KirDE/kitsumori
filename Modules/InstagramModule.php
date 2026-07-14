@@ -28,12 +28,7 @@ class InstagramModule extends Module
     public function shouldHandle(IncomingMessage $message): bool
     {
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
-        $allText = $text . ' ' . $this->getEntityUrls($message);
-        return stripos($allText, 'instagram') !== false
-            || stripos($allText, 'youtu') !== false
-            || stripos($allText, 'reel/') !== false
-            || (stripos($allText, 'facebook') !== false && stripos($allText, 'videos') !== false)
-            || stripos($allText, 'tiktok') !== false;
+        return !empty($this->extractUrls($text, $message));
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -300,20 +295,170 @@ class InstagramModule extends Module
             }
         }
 
-        $urls = array_unique($urls);
-        return array_values(array_filter($urls, [$this, 'isDownloadableUrl']));
+        $downloadableUrls = [];
+        foreach (array_unique($urls) as $url) {
+            $normalizedUrl = $this->normalizeDownloadableUrl($url);
+            if ($normalizedUrl !== null) {
+                $downloadableUrls[] = $normalizedUrl;
+            }
+        }
+
+        return array_values(array_unique($downloadableUrls));
     }
 
     /**
      * Check if the URL is downloadable by this module.
      */
-    private function isDownloadableUrl(string $url): bool
+    private function normalizeDownloadableUrl(string $url): ?string
     {
-        return stripos($url, 'instagram') !== false
-            || stripos($url, 'youtu') !== false
-            || stripos($url, 'reel/') !== false
-            || (stripos($url, 'facebook') !== false && stripos($url, 'videos') !== false)
-            || stripos($url, 'tiktok') !== false;
+        $url = trim($url, " \t\n\r\0\x0B.,!?;:)]}>\"'");
+
+        if (!$this->hasSupportedHost($url)) {
+            return null;
+        }
+
+        return $this->isSupportedMediaUrl($url) ? $url : null;
+    }
+
+    private function isSupportedMediaUrl(string $url): bool
+    {
+        return $this->isInstagramMediaUrl($url)
+            || $this->isYoutubeMediaUrl($url)
+            || $this->isFacebookMediaUrl($url)
+            || $this->isTikTokMediaUrl($url);
+    }
+
+    private function isInstagramMediaUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null || !$this->isInstagramHost($host)) {
+            return false;
+        }
+
+        $path = $this->getUrlPath($url);
+        return preg_match('~^/(?:p|reel|reels|tv)/[^/?#]+/?$~i', $path) === 1
+            || preg_match('~^/stories/[^/?#]+/\d+/?$~i', $path) === 1;
+    }
+
+    private function isYoutubeMediaUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null || !$this->isYoutubeHost($host)) {
+            return false;
+        }
+
+        $path = $this->getUrlPath($url);
+        if ($host === 'youtu.be' || str_ends_with($host, '.youtu.be')) {
+            return preg_match('~^/[^/?#]+/?$~', $path) === 1;
+        }
+
+        if ($path === '/watch' || $path === '/watch/') {
+            parse_str((string)(parse_url($url, PHP_URL_QUERY) ?? ''), $query);
+            return !empty($query['v']);
+        }
+
+        return preg_match('~^/(?:shorts|embed|live)/[^/?#]+/?$~i', $path) === 1;
+    }
+
+    private function isFacebookMediaUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null || !$this->isFacebookHost($host)) {
+            return false;
+        }
+
+        if ($host === 'fb.watch' || str_ends_with($host, '.fb.watch')) {
+            return preg_match('~^/[^/?#]+/?$~', $this->getUrlPath($url)) === 1;
+        }
+
+        $path = $this->getUrlPath($url);
+        if ($path === '/watch' || $path === '/video.php') {
+            parse_str((string)(parse_url($url, PHP_URL_QUERY) ?? ''), $query);
+            return !empty($query['v']);
+        }
+
+        return preg_match('~/(?:videos|reel)/[^/?#]+/?$~i', $path) === 1
+            || preg_match('~^/share/(?:v|r)/[^/?#]+/?$~i', $path) === 1;
+    }
+
+    private function isTikTokMediaUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null || !$this->isTikTokHost($host)) {
+            return false;
+        }
+
+        if (in_array($host, ['vm.tiktok.com', 'vt.tiktok.com'], true)) {
+            return preg_match('~^/[^/?#]+/?$~', $this->getUrlPath($url)) === 1;
+        }
+
+        $path = $this->getUrlPath($url);
+        return preg_match('~^/@[^/]+/video/\d+/?$~i', $path) === 1
+            || preg_match('~^/t/[^/?#]+/?$~i', $path) === 1
+            || preg_match('~^/embed/v2/\d+/?$~i', $path) === 1;
+    }
+
+    private function hasSupportedHost(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null) {
+            return false;
+        }
+
+        return $this->isInstagramHost($host)
+            || $this->isYoutubeHost($host)
+            || $this->isFacebookHost($host)
+            || $this->isTikTokHost($host);
+    }
+
+    private function isInstagramHost(string $host): bool
+    {
+        return $host === 'instagram.com'
+            || str_ends_with($host, '.instagram.com')
+            || $host === 'ddinstagram.com'
+            || str_ends_with($host, '.ddinstagram.com')
+            || $host === 'kkinstagram.com'
+            || str_ends_with($host, '.kkinstagram.com');
+    }
+
+    private function isYoutubeHost(string $host): bool
+    {
+        return $host === 'youtube.com'
+            || str_ends_with($host, '.youtube.com')
+            || $host === 'youtube-nocookie.com'
+            || str_ends_with($host, '.youtube-nocookie.com')
+            || $host === 'youtu.be'
+            || str_ends_with($host, '.youtu.be');
+    }
+
+    private function isFacebookHost(string $host): bool
+    {
+        return $host === 'facebook.com'
+            || str_ends_with($host, '.facebook.com')
+            || $host === 'fb.watch'
+            || str_ends_with($host, '.fb.watch');
+    }
+
+    private function isTikTokHost(string $host): bool
+    {
+        return $host === 'tiktok.com'
+            || str_ends_with($host, '.tiktok.com');
+    }
+
+    private function getUrlHost(string $url): ?string
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return null;
+        }
+
+        return strtolower($host);
+    }
+
+    private function getUrlPath(string $url): string
+    {
+        $path = parse_url($url, PHP_URL_PATH);
+        return is_string($path) ? $path : '';
     }
 
     /**
