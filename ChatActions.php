@@ -203,6 +203,14 @@ class ChatActions
             return;
         }
 
+        foreach ($messages as &$message) {
+            $message['message'] = Helpers\StringsHelper::getPlainMessageText(
+                (string)($message['message'] ?? ''),
+                $message['type'] ?? null
+            );
+        }
+        unset($message);
+
         // bot_command can break a streak but cannot itself be the basis of one
         if ($messages[1]['type'] === 'bot_command') {
             return;

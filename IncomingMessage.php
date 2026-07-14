@@ -25,6 +25,14 @@ class IncomingMessage
     // Historical private update omitted.
         //error_log($this->dataString);
         $this->data = json_decode($this->dataString, true);
+
+        // Pre-flatten rich message to text so that rules, command parsing, and passive modules run seamlessly
+        if (isset($this->data['message']['rich_message']) && is_array($this->data['message']['rich_message'])) {
+            $this->data['message']['text'] = Helpers\StringsHelper::flattenRichMessage($this->data['message']['rich_message']);
+        } elseif (isset($this->data['edited_message']['rich_message']) && is_array($this->data['edited_message']['rich_message'])) {
+            $this->data['edited_message']['text'] = Helpers\StringsHelper::flattenRichMessage($this->data['edited_message']['rich_message']);
+        }
+
         $this->type = $this->detectType();
 
         if (isset($this->data['message']['text'])) {
@@ -56,6 +64,10 @@ class IncomingMessage
         }
 
         $message = $this->data['message'];
+
+        if (isset($message['rich_message'])) {
+            return 'rich_message';
+        }
 
         if (isset($message['text'])) {
             if (isset($message['entities']) && is_array($message['entities'])) {
@@ -198,7 +210,8 @@ class IncomingMessage
         // so the switch below can fill dbMessage correctly
         $type = $this->type;
         if ($type === 'edited_message') {
-            if (isset($message['text']))           $type = 'text';
+            if (isset($message['rich_message']))   $type = 'rich_message';
+            elseif (isset($message['text']))       $type = 'text';
             elseif (isset($message['photo']))      $type = 'photo';
             elseif (isset($message['animation']))  $type = 'animation';
             elseif (isset($message['video']))      $type = 'video';
@@ -214,6 +227,9 @@ class IncomingMessage
         }
 
         switch ($type) {
+            case 'rich_message':
+                $this->dbMessage = isset($message['rich_message']) ? json_encode($message['rich_message'], JSON_UNESCAPED_UNICODE) : '';
+                break;
             case 'emoji':
                 $this->dbMessage = $message['text'] ?? '';
                 if (!empty($message['entities'])) {

@@ -195,16 +195,107 @@ class SpotifyModule extends Module
             }
         }
 
-        $urls = array_unique($urls);
-        return array_values(array_filter($urls, [$this, 'isDownloadableUrl']));
+        $normalizedUrls = [];
+        foreach (array_unique($urls) as $url) {
+            $normalizedUrl = $this->normalizeDownloadableUrl($url);
+            if ($normalizedUrl !== null) {
+                $normalizedUrls[] = $normalizedUrl;
+            }
+        }
+
+        return array_values(array_unique($normalizedUrls));
     }
 
     /**
      * Check if the URL is downloadable by this module.
      */
-    private function isDownloadableUrl(string $url): bool
+    private function normalizeDownloadableUrl(string $url): ?string
     {
-        return stripos($url, 'spotify') !== false;
+        if (!$this->isSpotifyUrl($url)) {
+            return null;
+        }
+
+        if ($this->isSpotifyTrackUrl($url)) {
+            return $url;
+        }
+
+        if (!$this->isShortSpotifyUrl($url)) {
+            return null;
+        }
+
+        $resolvedUrl = $this->resolveFinalUrl($url);
+        if ($resolvedUrl === null || !$this->isSpotifyTrackUrl($resolvedUrl)) {
+            return null;
+        }
+
+        return $resolvedUrl;
+    }
+
+    private function isSpotifyUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null) {
+            return false;
+        }
+
+        return str_contains($host, 'spotify.com')
+            || $host === 'spotify.link'
+            || str_ends_with($host, '.spotify.link')
+            || $host === 'spotify.app.link'
+            || str_ends_with($host, '.spotify.app.link')
+            || $host === 'spoti.fi';
+    }
+
+    private function isSpotifyTrackUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        $path = parse_url($url, PHP_URL_PATH) ?? '';
+
+        if ($host !== 'open.spotify.com' && $host !== 'play.spotify.com') {
+            return false;
+        }
+
+        return preg_match('~^/(?:intl-[a-z]{2}/)?track/[A-Za-z0-9]+/?$~i', $path) === 1;
+    }
+
+    private function isShortSpotifyUrl(string $url): bool
+    {
+        $host = $this->getUrlHost($url);
+        if ($host === null) {
+            return false;
+        }
+
+        return $host === 'spotify.link'
+            || str_ends_with($host, '.spotify.link')
+            || $host === 'spotify.app.link'
+            || str_ends_with($host, '.spotify.app.link')
+            || $host === 'spoti.fi';
+    }
+
+    private function getUrlHost(string $url): ?string
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+        if (!is_string($host) || $host === '') {
+            return null;
+        }
+
+        return strtolower($host);
+    }
+
+    private function resolveFinalUrl(string $url): ?string
+    {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_HEADER, true);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_NOBODY, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+        curl_exec($ch);
+        $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+        curl_close($ch);
+
+        return is_string($finalUrl) && $finalUrl !== '' ? $finalUrl : null;
     }
 
     /**

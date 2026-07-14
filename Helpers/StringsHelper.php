@@ -328,4 +328,55 @@ class StringsHelper
         return mb_substr($text, 0, max(0, $limit - $ellLen), 'UTF-8') . $ellipsis;
     }
 
+
+    public static function flattenRichMessage(array $richMessage): string
+    {
+        $texts = [];
+
+        $nodes = (!empty($richMessage['blocks']) && is_array($richMessage['blocks']))
+            ? $richMessage['blocks']
+            : [$richMessage];
+
+        foreach ($nodes as $node) {
+            self::collectRichMessageText($node, $texts);
+        }
+
+        $texts = array_values(array_filter(array_map(
+            static fn($text) => trim((string)$text),
+            $texts
+        ), static fn($text) => $text !== ''));
+
+        return implode("\n", $texts);
+    }
+
+    public static function getPlainMessageText(string $message, ?string $type = null): string
+    {
+        if ($type === 'rich_message') {
+            $decoded = json_decode($message, true);
+            if (is_array($decoded)) {
+                return self::flattenRichMessage($decoded);
+            }
+        }
+        return $message;
+    }
+
+    private static function collectRichMessageText(mixed $node, array &$texts): void
+    {
+        if (!is_array($node)) {
+            return;
+        }
+
+        foreach ($node as $key => $value) {
+            if (in_array($key, ['text', 'markdown', 'html'], true) && is_string($value)) {
+                $texts[] = $key === 'html'
+                    ? trim(strip_tags(html_entity_decode($value, ENT_QUOTES | ENT_HTML5, 'UTF-8')))
+                    : $value;
+                continue;
+            }
+
+            if (is_array($value)) {
+                self::collectRichMessageText($value, $texts);
+            }
+        }
+    }
 }

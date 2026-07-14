@@ -113,7 +113,7 @@ class Stats
             
             $userId = $message['user_id'];
             $msgChatId = $message['chat_id'] ?? 0;
-            $content = $message['message'] ?? '';
+            $content = StringsHelper::getPlainMessageText((string)($message['message'] ?? ''), $type);
 
             // Handle message streak tracking for special words
             if (!isset($activeStreakUser[$msgChatId]) || $activeStreakUser[$msgChatId] !== $userId) {
@@ -163,7 +163,7 @@ class Stats
             }
             
             // Check for URLs in text/commands
-            if ($type === 'text' || $type === 'bot_command') {
+            if (in_array($type, ['text', 'bot_command', 'rich_message'], true)) {
                 if (preg_match_all($urlPattern, $content, $matches)) {
                     $count = count($matches[0]);
                     if ($count > 0) {
@@ -294,6 +294,7 @@ class Stats
         
         // Type emoji mapping
         $typeEmojis = [
+            'rich_message' => '📝',
             'text' => '💬',
             'photo' => '📷',
             'video' => '🎥',
@@ -325,6 +326,7 @@ class Stats
 
         // Type name mapping (Russian)
         $typeNames = [
+            'rich_message' => 'Расширенные сообщения',
             'text' => 'Текстовые сообщения',
             'photo' => 'Фотографии',
             'video' => 'Видео',
