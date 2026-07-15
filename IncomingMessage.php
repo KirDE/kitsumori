@@ -26,11 +26,16 @@ class IncomingMessage
         //error_log($this->dataString);
         $this->data = json_decode($this->dataString, true);
 
-        // Pre-flatten rich message to text so that rules, command parsing, and passive modules run seamlessly
-        if (isset($this->data['message']['rich_message']) && is_array($this->data['message']['rich_message'])) {
-            $this->data['message']['text'] = Helpers\StringsHelper::flattenRichMessage($this->data['message']['rich_message']);
-        } elseif (isset($this->data['edited_message']['rich_message']) && is_array($this->data['edited_message']['rich_message'])) {
-            $this->data['edited_message']['text'] = Helpers\StringsHelper::flattenRichMessage($this->data['edited_message']['rich_message']);
+        // Pre-flatten rich messages to text so that rules, command parsing,
+        // reply-based commands, and passive modules run seamlessly.
+        if (isset($this->data['message']) && is_array($this->data['message'])) {
+            $this->normalizeRichMessageText($this->data['message']);
+        }
+        if (isset($this->data['edited_message']) && is_array($this->data['edited_message'])) {
+            $this->normalizeRichMessageText($this->data['edited_message']);
+        }
+        if (isset($this->data['callback_query']['message']) && is_array($this->data['callback_query']['message'])) {
+            $this->normalizeRichMessageText($this->data['callback_query']['message']);
         }
 
         $this->type = $this->detectType();
@@ -46,6 +51,17 @@ class IncomingMessage
             }
         }
         $this->fillDbMessage();
+    }
+
+    private function normalizeRichMessageText(array &$message): void
+    {
+        if (isset($message['rich_message']) && is_array($message['rich_message'])) {
+            $message['text'] = Helpers\StringsHelper::flattenRichMessage($message['rich_message']);
+        }
+
+        if (isset($message['reply_to_message']) && is_array($message['reply_to_message'])) {
+            $this->normalizeRichMessageText($message['reply_to_message']);
+        }
     }
 
     private function detectType(): ?string

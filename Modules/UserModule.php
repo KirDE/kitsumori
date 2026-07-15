@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\IncomingMessage;
 
 class UserModule extends Module
@@ -51,7 +52,7 @@ class UserModule extends Module
                     "bot_name"   => $this->bot->botName,
                     "chat_id"    => -1009000000001, // Hardcoded in original
                     "user_id"    => $user['user_id'],
-                    "type"       => "text"
+                    "type"       => ["text", "rich_message"]
                 ],
                 "ORDER" => ["message_id" => "ASC"],
                 "LIMIT" => 10000
@@ -60,7 +61,14 @@ class UserModule extends Module
             if ($messages) {
                 $formattedMessages = [];
                 foreach ($messages as $msg) {
-                    $formattedMessages[] = $msg['message'];
+                    $messageText = StringsHelper::getPlainMessageText(
+                        (string)($msg['message'] ?? ''),
+                        $msg['type'] ?? null
+                    );
+                    if (trim($messageText) === '') {
+                        continue;
+                    }
+                    $formattedMessages[] = $messageText;
                 }
                  $fixed = 'Это все сообщения от одного пользователя. Проанализируй их и составь наиболее подробное его описание. Личные данные (имя, возраст, расположение), увлечения, желания итд.
                     Если информация не доступна напрямую, то предположи исходя из косвенных признаков.

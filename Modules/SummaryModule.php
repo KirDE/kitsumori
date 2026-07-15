@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\IncomingMessage;
 
 class SummaryModule extends Module
@@ -30,7 +31,7 @@ class SummaryModule extends Module
             "AND" => [
                 "bot_messages.bot_name" => $this->bot->botName,
                 "bot_messages.chat_id" => $this->bot->chatId,
-                "bot_messages.type" => "text"
+                "bot_messages.type" => ["text", "rich_message"]
             ]
         ];
 
@@ -82,10 +83,17 @@ class SummaryModule extends Module
             foreach ($messages as $msg) {
                 $username = trim($msg['user_first_name'] . ' ' . $msg['user_last_name']);
                 $username = empty($username) ? $msg['user_username'] : $username;
-                $line = $msg['message_id'] . ' | ' . $username . ': ' . $msg['message'];
+                $messageText = StringsHelper::getPlainMessageText(
+                    (string)($msg['message'] ?? ''),
+                    $msg['type'] ?? null
+                );
+                if (trim($messageText) === '') {
+                    continue;
+                }
+                $line = $msg['message_id'] . ' | ' . $username . ': ' . $messageText;
                 // Show reply context
                 if (!empty($msg['reply_to_message_id'])) {
-                    $line = $msg['message_id'] . ' | ' . $username . ' (→' . $msg['reply_to_message_id'] . '): ' . $msg['message'];
+                    $line = $msg['message_id'] . ' | ' . $username . ' (→' . $msg['reply_to_message_id'] . '): ' . $messageText;
                 }
                 $formattedMessages[] = $line;
             }
