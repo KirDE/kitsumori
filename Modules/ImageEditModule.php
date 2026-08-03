@@ -14,7 +14,7 @@ class ImageEditModule extends Module
 
     public function getCommands(): array
     {
-        return ['/ie', '/imageedit', '/ieg', '/iec'];
+        return ['/ie', '/imageedit', '/ieg', '/iec', '/ieq'];
     }
 
     public function getDescription(): string
@@ -89,6 +89,8 @@ class ImageEditModule extends Module
             $forcedProvider = AiModule::CHATGPT;
         } elseif (stripos($command, '/ieg') === 0) {
             $forcedProvider = AiModule::GEMINI;
+        } elseif (stripos($command, '/ieq') === 0) {
+            $forcedProvider = AiModule::QWEN;
         }
 
         $defaultPrompts = [
@@ -151,22 +153,8 @@ class ImageEditModule extends Module
         $ai = $this->bot->getModule('ai');
         $prompt = $ai->query($request, $fixed);
         
-        $imageResponse = null;
-        $usedProvider = null;
-
-        if ($forcedProvider === null || $forcedProvider === AiModule::GEMINI) {
-            $imageResponse = $ai->imageEdit($imageBytes, $prompt, AiModule::GEMINI);
-            
-            /*if ($forcedProvider === null && (!empty($imageResponse['error']))) {
-                $imageResponse = $ai->imageEdit($imageBytes, $prompt, AiModule::CHATGPT);
-                $usedProvider = AiModule::CHATGPT;
-            } else {*/
-                $usedProvider = AiModule::GEMINI;
-            //}
-        } else {
-            $imageResponse = $ai->imageEdit($imageBytes, $prompt, AiModule::CHATGPT);
-            $usedProvider = AiModule::CHATGPT;
-        }
+        $usedProvider = $forcedProvider ?? AiModule::GEMINI;
+        $imageResponse = $ai->imageEdit($imageBytes, $prompt, $usedProvider);
 
         if (!empty($imageResponse['data'])) {
             if ($walletModule) {

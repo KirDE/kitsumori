@@ -17,7 +17,7 @@ class ImageModule extends Module
 
     public function getCommands(): array
     {
-        return ['/image', '/i', '/ic', '/ig'];
+        return ['/image', '/i', '/ic', '/ig', '/iq'];
     }
 
     public function getDescription(): string
@@ -62,6 +62,8 @@ class ImageModule extends Module
             $forcedProvider = AiModule::CHATGPT;
         } elseif (stripos($command, '/ig') === 0) {
             $forcedProvider = AiModule::GEMINI;
+        } elseif (stripos($command, '/iq') === 0) {
+            $forcedProvider = AiModule::QWEN;
         }
 
         $request = !empty($params) ? implode(' ', $params) : 'Случайная картинка о BABYMETAL';
@@ -72,8 +74,13 @@ class ImageModule extends Module
         
         $image = $ai->imageCreate($prompt, $forcedProvider);
 
-        // Fallback: if Gemini cannot display the generated image, retry with ChatGPT
-        if (!empty($image['error']) && (stripos($image['error'], 'Unable to show the generated image') !== false || stripos($image['error'], 'Internal error encountered') !== false)) {
+        // Fallback: if Gemini cannot display the generated image, retry with ChatGPT.
+        // Explicit provider commands such as /iq must not silently switch providers.
+        if ($forcedProvider === AiModule::GEMINI
+            && !empty($image['error'])
+            && (stripos($image['error'], 'Unable to show the generated image') !== false
+                || stripos($image['error'], 'Internal error encountered') !== false)
+        ) {
             $forcedProvider = AiModule::CHATGPT;
             $image = $ai->imageCreate($prompt, $forcedProvider);
         }

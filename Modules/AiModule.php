@@ -7,12 +7,14 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\Gemini;
 use kirde\KobametalBot\Perplex;
+use kirde\KobametalBot\QwenAI;
 
 class AiModule extends Module
 {
     const CHATGPT = 'chatgpt';
     const GEMINI = 'gemini';
     const PERPLEX = 'perplex';
+    const QWEN = 'qwen';
     
     // Default provider
     const DEFAULT_AI = self::CHATGPT;
@@ -24,6 +26,7 @@ class AiModule extends Module
         new ChatGPT();
         new Gemini();
         new Perplex();
+        new QwenAI();
     }
 
     public function getName(): string
@@ -57,6 +60,9 @@ class AiModule extends Module
                 return 'kirde\\KobametalBot\\Gemini';
             case 'perplex':
                 return 'kirde\\KobametalBot\\Perplex';
+            case 'qwen':
+            case 'qwenai':
+                return 'kirde\\KobametalBot\\QwenAI';
             case 'chatgpt':
             default:
                 return 'kirde\\KobametalBot\\ChatGPT';
