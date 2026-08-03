@@ -8,7 +8,7 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1';
-    const CURRENT_MODEL = 'gpt-5.4';
+    const CURRENT_MODEL = 'gpt-5.6';
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-2';
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2';

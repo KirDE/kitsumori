@@ -9,6 +9,9 @@ use kirde\KobametalBot\Helpers\CacheHelper;
 
 class InstagramModule extends Module
 {
+    private const RETRY_LIMIT = 5;
+    private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
+    private const PENDING_DOWNLOADS_TTL = 86400 * 30;
 
     public function getName(): string
     {
@@ -56,7 +59,7 @@ class InstagramModule extends Module
             $retryCount = (int)$rm[1];
         }
 
-        if ($retryCount > 5) {
+        if ($retryCount > self::RETRY_LIMIT) {
             $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
             return true;
         }
@@ -72,16 +75,8 @@ class InstagramModule extends Module
 
         // Extract text + entity URLs from the original message
         $originalText = $message['reply_to_message']['text'] ?? $message['reply_to_message']['caption'] ?? '';
-        $entitySources = [
-            $message['reply_to_message']['entities'] ?? [],
-            $message['reply_to_message']['caption_entities'] ?? [],
-        ];
-        foreach ($entitySources as $entities) {
-            foreach ($entities as $entity) {
-                if (isset($entity['type']) && $entity['type'] === 'text_link' && !empty($entity['url'])) {
-                    $originalText .= ' ' . $entity['url'];
-                }
-            }
+        foreach ($this->extractTextLinkUrls($message['reply_to_message']) as $url) {
+            $originalText .= ' ' . $url;
         }
 
         if (empty(trim($originalText))) {
@@ -99,7 +94,7 @@ class InstagramModule extends Module
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
         } else {
             $nextRetry = $retryCount + 1;
-            if ($nextRetry > 5) {
+            if ($nextRetry > self::RETRY_LIMIT) {
                 $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
             } else {
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => "Retry ($retryCount/5)", 'callback_data' => "retry_insta_$nextRetry"]]]]);
@@ -115,94 +110,20 @@ class InstagramModule extends Module
     {
         $urls = $this->extractUrls($message, $incomingMessage);
         foreach ($urls as $url) {
-            $instagram = $this->createInstagram($url);
-            $meta = $instagram->getMeta();
-            if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
-                if (!empty($meta['message']) && stripos($meta['message'], 'MONTHLY quota') !== false) {
-                    $this->bot->sendToDev($meta['message'], $url);
+            $download = $this->downloadMediaForUrl($url);
 
-                    $cache = new CacheHelper();
-                    $pending = $cache->get('pending_quota_downloads') ?? [];
-                    $exists = false;
-                    foreach ($pending as $item) {
-                        if ($item['chat_id'] == $this->bot->chatId && $item['message_id'] == $this->bot->messageId && $item['url'] === $url) {
-                            $exists = true;
-                            break;
-                        }
-                    }
-                    if (!$exists) {
-                        $pending[] = [
-                            'chat_id' => $this->bot->chatId,
-                            'message_id' => $this->bot->messageId,
-                            'url' => $url,
-                            'time' => time()
-                        ];
-                        $cache->set('pending_quota_downloads', $pending, 86400 * 30);
-                    }
-                    continue;
-                }
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-                $this->bot->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true, 'reply_markup' => $keyboard]);
+            if ($download['status'] === 'quota') {
+                $this->bot->sendToDev($download['message'], $url);
+                $this->queuePendingDownload($url);
                 continue;
             }
 
-            $media = $instagram->downloadAllMedia();
-            if (empty($media)) {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-                $this->bot->sendMessage($meta['message'] ?? 'Failed to download Instagram media', ['reply' => true, 'reply_markup' => $keyboard]);
+            if ($download['status'] !== 'success') {
+                $this->sendRetryMessage($download['message']);
                 continue;
             }
 
-            $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-            $caption = StringsHelper::truncate($caption, 950);
-            if ($caption !== '') {
-                $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-            }
-
-            if (count($media) === 1) {
-                $item = $media[0];
-                if ($item['type'] === 'video') {
-                    $this->bot->sendChatAction('upload_video');
-                    $this->bot->sendVideo($item['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                        'supports_streaming' => 'true',
-                        'width'  => (string)($item['width'] ?? ''),
-                        'height' => (string)($item['height'] ?? ''),
-                        'duration' => (string)($item['duration'] ?? ''),
-                    ]);
-                } else {
-                    $this->bot->sendChatAction('upload_photo');
-                    $this->bot->sendPhoto($item['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                    ]);
-                }
-            } else {
-                // Split into chunks of 10
-                $chunks = array_chunk($media, 10);
-                foreach ($chunks as $chunkIdx => $chunk) {
-                    $chunkParam = ['reply' => true];
-                    if ($chunkIdx === 0) {
-                        $chunkParam['caption'] = $caption;
-                        $chunkParam['parse_mode'] = 'html';
-                    }
-
-                    // Determine chat action based on contents
-                    $hasVideo = false;
-                    foreach ($chunk as $item) {
-                        if ($item['type'] === 'video') {
-                            $hasVideo = true;
-                            break;
-                        }
-                    }
-                    $this->bot->sendChatAction($hasVideo ? 'upload_video' : 'upload_photo');
-
-                    $this->bot->sendMediaGroup($chunk, $chunkParam);
-                }
-            }
+            $this->sendDownloadedMedia($download['media'], $download['caption']);
         }
     }
 
@@ -214,63 +135,12 @@ class InstagramModule extends Module
     {
         $urls = $this->extractUrls($text);
         foreach ($urls as $url) {
-            $instagram = $this->createInstagram($url);
-            $meta = $instagram->getMeta();
-            if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
+            $download = $this->downloadMediaForUrl($url);
+            if ($download['status'] !== 'success') {
                 continue;
             }
 
-            $media = $instagram->downloadAllMedia();
-            if (empty($media)) {
-                continue;
-            }
-
-            $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-            $caption = StringsHelper::truncate($caption, 950);
-            if ($caption !== '') {
-                $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-            }
-
-            if (count($media) === 1) {
-                $item = $media[0];
-                if ($item['type'] === 'video') {
-                    $this->bot->sendChatAction('upload_video');
-                    $this->bot->sendVideo($item['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                        'supports_streaming' => 'true',
-                        'width'  => (string)($item['width'] ?? ''),
-                        'height' => (string)($item['height'] ?? ''),
-                        'duration' => (string)($item['duration'] ?? ''),
-                    ]);
-                } else {
-                    $this->bot->sendChatAction('upload_photo');
-                    $this->bot->sendPhoto($item['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                    ]);
-                }
-            } else {
-                $chunks = array_chunk($media, 10);
-                foreach ($chunks as $chunkIdx => $chunk) {
-                    $chunkParam = ['reply' => true];
-                    if ($chunkIdx === 0) {
-                        $chunkParam['caption'] = $caption;
-                        $chunkParam['parse_mode'] = 'html';
-                    }
-                    $hasVideo = false;
-                    foreach ($chunk as $item) {
-                        if ($item['type'] === 'video') {
-                            $hasVideo = true;
-                            break;
-                        }
-                    }
-                    $this->bot->sendChatAction($hasVideo ? 'upload_video' : 'upload_photo');
-                    $this->bot->sendMediaGroup($chunk, $chunkParam);
-                }
-            }
+            $this->sendDownloadedMedia($download['media'], $download['caption']);
             return true;
         }
         return false;
@@ -466,10 +336,15 @@ class InstagramModule extends Module
      */
     private function getEntityUrls(IncomingMessage $message): string
     {
+        return implode(' ', $this->extractTextLinkUrls($message->data['message'] ?? []));
+    }
+
+    private function extractTextLinkUrls(array $message): array
+    {
         $urls = [];
         $entitySources = [
-            $message->data['message']['entities'] ?? [],
-            $message->data['message']['caption_entities'] ?? [],
+            $message['entities'] ?? [],
+            $message['caption_entities'] ?? [],
         ];
         foreach ($entitySources as $entities) {
             foreach ($entities as $entity) {
@@ -478,7 +353,7 @@ class InstagramModule extends Module
                 }
             }
         }
-        return implode(' ', $urls);
+        return $urls;
     }
 
     /**
@@ -495,7 +370,7 @@ class InstagramModule extends Module
     public function processPendingDownloads(): void
     {
         $cache = new CacheHelper();
-        $pending = $cache->get('pending_quota_downloads');
+        $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY);
         if (empty($pending)) {
             return;
         }
@@ -513,8 +388,8 @@ class InstagramModule extends Module
             return;
         }
 
-        $cache->set('last_tried_api_key', $currentApiKey, 86400 * 30);
-        $cache->set('last_quota_retry_time', time(), 86400 * 30);
+        $cache->set('last_tried_api_key', $currentApiKey, self::PENDING_DOWNLOADS_TTL);
+        $cache->set('last_quota_retry_time', time(), self::PENDING_DOWNLOADS_TTL);
 
         // Deduplicate: keep only the latest entry for each (chat_id, url)
         $uniquePending = [];
@@ -544,9 +419,9 @@ class InstagramModule extends Module
     private function updatePendingCache(CacheHelper $cache, array $pending): void
     {
         if (!empty($pending)) {
-            $cache->set('pending_quota_downloads', $pending, 86400 * 30);
+            $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
         } else {
-            $cache->delete('pending_quota_downloads');
+            $cache->delete(self::PENDING_DOWNLOADS_CACHE_KEY);
         }
     }
 
@@ -556,92 +431,186 @@ class InstagramModule extends Module
     private function retryPendingItem(array $item): bool
     {
         $url = $item['url'];
+        $download = $this->downloadMediaForUrl($url);
+
+        if ($download['status'] === 'quota') {
+            return false;
+        }
+
+        $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download): void {
+            if ($download['status'] !== 'success') {
+                $this->sendRetryMessage($download['message']);
+                return;
+            }
+
+            $this->sendDownloadedMedia($download['media'], $download['caption']);
+        });
+
+        return true;
+    }
+
+    private function downloadMediaForUrl(string $url): array
+    {
         $instagram = $this->createInstagram($url);
         $meta = $instagram->getMeta();
 
-        if ((isset($meta['success']) && (int)$meta['success'] !== 1) || (!empty($meta['message']) && empty($meta['links']))) {
-            if (!empty($meta['message']) && stripos($meta['message'], 'MONTHLY quota') !== false) {
-                return false;
-            }
+        if (!is_array($meta)) {
+            return [
+                'status' => 'error',
+                'message' => 'Failed to fetch Instagram data',
+            ];
+        }
 
-            // Other error - send error to chat and remove from queue
-            $origChatId = $this->bot->chatId;
-            $origMessageId = $this->bot->messageId;
+        if ($this->hasDownloadError($meta)) {
+            $message = $meta['message'] ?? 'Failed to fetch Instagram data';
 
-            $this->bot->chatId = $item['chat_id'];
-            $this->bot->messageId = $item['message_id'];
-
-            $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-            $this->bot->sendMessage($meta['message'] ?? 'Failed to fetch Instagram data', ['reply' => true, 'reply_markup' => $keyboard]);
-
-            $this->bot->chatId = $origChatId;
-            $this->bot->messageId = $origMessageId;
-            return true;
+            return [
+                'status' => $this->isQuotaError($message) ? 'quota' : 'error',
+                'message' => $message,
+            ];
         }
 
         $media = $instagram->downloadAllMedia();
-
-        $origChatId = $this->bot->chatId;
-        $origMessageId = $this->bot->messageId;
-
-        $this->bot->chatId = $item['chat_id'];
-        $this->bot->messageId = $item['message_id'];
-
         if (empty($media)) {
-            $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
-            $this->bot->sendMessage($meta['message'] ?? 'Failed to download Instagram media', ['reply' => true, 'reply_markup' => $keyboard]);
-        } else {
-            $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
-            $caption = StringsHelper::truncate($caption, 950);
-            if ($caption !== '') {
-                $caption = '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
-            }
+            return [
+                'status' => 'error',
+                'message' => $meta['message'] ?? 'Failed to download media',
+            ];
+        }
 
-            if (count($media) === 1) {
-                $mediaItem = $media[0];
-                if ($mediaItem['type'] === 'video') {
-                    $this->bot->sendChatAction('upload_video');
-                    $this->bot->sendVideo($mediaItem['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                        'supports_streaming' => 'true',
-                        'width'  => (string)($mediaItem['width'] ?? ''),
-                        'height' => (string)($mediaItem['height'] ?? ''),
-                        'duration' => (string)($mediaItem['duration'] ?? ''),
-                    ]);
-                } else {
-                    $this->bot->sendChatAction('upload_photo');
-                    $this->bot->sendPhoto($mediaItem['path'], [
-                        'reply' => true,
-                        'caption' => $caption,
-                        'parse_mode' => 'html',
-                    ]);
-                }
-            } else {
-                $chunks = array_chunk($media, 10);
-                foreach ($chunks as $chunkIdx => $chunk) {
-                    $chunkParam = ['reply' => true];
-                    if ($chunkIdx === 0) {
-                        $chunkParam['caption'] = $caption;
-                        $chunkParam['parse_mode'] = 'html';
-                    }
-                    $hasVideo = false;
-                    foreach ($chunk as $mediaItem) {
-                        if ($mediaItem['type'] === 'video') {
-                            $hasVideo = true;
-                            break;
-                        }
-                    }
-                    $this->bot->sendChatAction($hasVideo ? 'upload_video' : 'upload_photo');
-                    $this->bot->sendMediaGroup($chunk, $chunkParam);
-                }
+        return [
+            'status' => 'success',
+            'message' => '',
+            'media' => $media,
+            'caption' => $this->buildCaption($meta),
+        ];
+    }
+
+    private function hasDownloadError(array $meta): bool
+    {
+        return (isset($meta['success']) && (int)$meta['success'] !== 1)
+            || (!empty($meta['message']) && empty($meta['links']));
+    }
+
+    private function isQuotaError(string $message): bool
+    {
+        return stripos($message, 'MONTHLY quota') !== false;
+    }
+
+    private function queuePendingDownload(string $url): void
+    {
+        $cache = new CacheHelper();
+        $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
+
+        foreach ($pending as $item) {
+            if ($item['chat_id'] == $this->bot->chatId && $item['message_id'] == $this->bot->messageId && $item['url'] === $url) {
+                return;
             }
         }
 
-        $this->bot->chatId = $origChatId;
-        $this->bot->messageId = $origMessageId;
-        return true;
+        $pending[] = [
+            'chat_id' => $this->bot->chatId,
+            'message_id' => $this->bot->messageId,
+            'url' => $url,
+            'time' => time(),
+        ];
+
+        $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
+    }
+
+    private function sendRetryMessage(string $message): void
+    {
+        $this->bot->sendMessage($message, [
+            'reply' => true,
+            'reply_markup' => $this->buildRetryKeyboard(),
+        ]);
+    }
+
+    private function buildRetryKeyboard(): string
+    {
+        return json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
+    }
+
+    private function buildCaption(array $meta): string
+    {
+        $caption = trim(StringsHelper::removeHashtags($meta['title'] ?? ''));
+        $caption = StringsHelper::truncate($caption, 950);
+
+        if ($caption === '') {
+            return '';
+        }
+
+        return '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+    }
+
+    private function sendDownloadedMedia(array $media, string $caption): void
+    {
+        if (count($media) === 1) {
+            $this->sendSingleMedia($media[0], $caption);
+            return;
+        }
+
+        foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
+            $chunkParam = ['reply' => true];
+            if ($chunkIdx === 0) {
+                $chunkParam['caption'] = $caption;
+                $chunkParam['parse_mode'] = 'html';
+            }
+
+            $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo');
+            $this->bot->sendMediaGroup($chunk, $chunkParam);
+        }
+    }
+
+    private function sendSingleMedia(array $item, string $caption): void
+    {
+        if ($item['type'] === 'video') {
+            $this->bot->sendChatAction('upload_video');
+            $this->bot->sendVideo($item['path'], [
+                'reply' => true,
+                'caption' => $caption,
+                'parse_mode' => 'html',
+                'supports_streaming' => 'true',
+                'width'  => (string)($item['width'] ?? ''),
+                'height' => (string)($item['height'] ?? ''),
+                'duration' => (string)($item['duration'] ?? ''),
+            ]);
+            return;
+        }
+
+        $this->bot->sendChatAction('upload_photo');
+        $this->bot->sendPhoto($item['path'], [
+            'reply' => true,
+            'caption' => $caption,
+            'parse_mode' => 'html',
+        ]);
+    }
+
+    private function hasVideo(array $media): bool
+    {
+        foreach ($media as $item) {
+            if (($item['type'] ?? null) === 'video') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function withBotContext($chatId, $messageId, callable $callback): void
+    {
+        $origChatId = $this->bot->chatId;
+        $origMessageId = $this->bot->messageId;
+
+        $this->bot->chatId = $chatId;
+        $this->bot->messageId = $messageId;
+
+        try {
+            $callback();
+        } finally {
+            $this->bot->chatId = $origChatId;
+            $this->bot->messageId = $origMessageId;
+        }
     }
 
     /**
