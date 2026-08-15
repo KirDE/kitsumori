@@ -390,6 +390,25 @@ class QuestionModule extends Module
                 }
                 if (!empty($dialogs)) {
                     $conversationId = $dialogs[0]['message_id'];
+                    foreach ($dialogs as &$legacyDialog) {
+                        $legacyUserId = null;
+                        if ($legacyDialog['role'] === 'user') {
+                            $legacyUserId = $this->bot->db->get('bot_messages', 'user_id', [
+                                'AND' => [
+                                    'bot_name' => $this->bot->botName,
+                                    'chat_id' => $chatId,
+                                    'message_id' => $legacyDialog['message_id']
+                                ]
+                            ]) ?: null;
+                        }
+                        $this->bot->db->update('bot_ai_dialogs', [
+                            'conversation_id' => $conversationId,
+                            'user_id' => $legacyUserId
+                        ], ['id' => $legacyDialog['id']]);
+                        $legacyDialog['conversation_id'] = $conversationId;
+                        $legacyDialog['user_id'] = $legacyUserId;
+                    }
+                    unset($legacyDialog);
                 }
             }
         }
