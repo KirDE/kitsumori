@@ -6,6 +6,10 @@ use kirde\KobametalBot\IncomingMessage;
 
 class QuestionModule extends Module
 {
+    private const RECENT_DIALOG_LIMIT = 10;
+    private const COMPACTION_THRESHOLD = 16;
+    private const SUMMARY_LIMIT = 2000;
+    private const USER_MEMORY_LIMIT = 1000;
 
     private function formatUserLabel(array $user): string
     {
@@ -61,6 +65,164 @@ class QuestionModule extends Module
             : 'Telegram user, Telegram ID ' . $userId;
     }
 
+    private function getUserMemory($chatId, $userId): string
+    {
+        if (!$userId) {
+            return '';
+        }
+
+        return (string)($this->bot->db->get('bot_ai_user_memory', 'memory', [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'user_id' => $userId
+            ]
+        ]) ?: '');
+    }
+
+    private function upsertConversation($chatId, $conversationId, array $data): void
+    {
+        $where = ['AND' => [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'conversation_id' => $conversationId
+        ]];
+
+        if ($this->bot->db->has('bot_ai_conversations', $where)) {
+            if (!empty($data)) {
+                $this->bot->db->update('bot_ai_conversations', $data, $where);
+            }
+        } else {
+            $this->bot->db->insert('bot_ai_conversations', array_merge([
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'conversation_id' => $conversationId
+            ], $data));
+        }
+    }
+
+    private function upsertUserMemory($chatId, $userId, string $memory): void
+    {
+        $where = ['AND' => [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'user_id' => $userId
+        ]];
+        $data = ['memory' => mb_substr(trim($memory), 0, self::USER_MEMORY_LIMIT)];
+
+        if ($data['memory'] === '') {
+            return;
+        }
+        if ($this->bot->db->has('bot_ai_user_memory', $where)) {
+            $this->bot->db->update('bot_ai_user_memory', $data, $where);
+        } else {
+            $this->bot->db->insert('bot_ai_user_memory', array_merge([
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'user_id' => $userId
+            ], $data));
+        }
+    }
+
+    private function extractJsonObject(string $text): ?array
+    {
+        $start = strpos($text, '{');
+        $end = strrpos($text, '}');
+        if ($start === false || $end === false || $end <= $start) {
+            return null;
+        }
+
+        $decoded = json_decode(substr($text, $start, $end - $start + 1), true);
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    private function maybeCompactMemory($chatId, $conversationId): void
+    {
+        $state = $this->bot->db->get('bot_ai_conversations', '*', [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'conversation_id' => $conversationId
+            ]
+        ]) ?: [];
+
+        $where = [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'conversation_id' => $conversationId
+        ];
+        if (!empty($state['summarized_through_id'])) {
+            $where['id[>]'] = $state['summarized_through_id'];
+        }
+
+        $unsummarized = $this->bot->db->select('bot_ai_dialogs', '*', [
+            'AND' => $where,
+            'ORDER' => ['id' => 'ASC'],
+            'LIMIT' => 100
+        ]);
+
+        if (!is_array($unsummarized) || count($unsummarized) <= self::COMPACTION_THRESHOLD) {
+            $this->upsertConversation($chatId, $conversationId, []);
+            return;
+        }
+
+        $toCompact = array_slice($unsummarized, 0, -self::RECENT_DIALOG_LIMIT);
+        if (empty($toCompact)) {
+            return;
+        }
+
+        $userIds = [];
+        $transcript = '';
+        foreach ($toCompact as $row) {
+            if ($row['role'] === 'user') {
+                $rowUserId = $row['user_id'] ?? null;
+                if ($rowUserId) {
+                    $userIds[(string)$rowUserId] = (int)$rowUserId;
+                }
+                $speaker = $this->getDialogUserLabel($chatId, $row['message_id']);
+                $transcript .= "User [{$speaker}]: {$row['content']}\n";
+            } else {
+                $transcript .= "Assistant: {$row['content']}\n";
+            }
+        }
+
+        $existingMemories = [];
+        foreach ($userIds as $memoryUserId) {
+            $existing = $this->getUserMemory($chatId, $memoryUserId);
+            if ($existing !== '') {
+                $existingMemories[(string)$memoryUserId] = $existing;
+            }
+        }
+
+        $payload = "Previous conversation summary:\n" . ($state['summary'] ?? '(none)') .
+            "\n\nExisting user memories by Telegram ID:\n" . json_encode($existingMemories, JSON_UNESCAPED_UNICODE) .
+            "\n\nNew transcript to compact:\n" . $transcript;
+        $instruction = 'Compress Telegram conversation memory. Return JSON only with keys "summary" and "user_memories". '
+            . 'summary must preserve decisions, useful facts, unresolved questions and who said what, maximum 2000 characters. '
+            . 'user_memories must be an object keyed only by Telegram IDs present in the transcript; each value is a merged concise memory of durable preferences or facts, maximum 1000 characters. '
+            . 'Do not save greetings, jokes, transient emotions, secrets, or unsupported guesses.';
+
+        $result = $this->bot->getModule('ai')->query($payload, $instruction);
+        $memory = $this->extractJsonObject((string)$result);
+        if (!$memory || empty($memory['summary']) || !is_string($memory['summary'])) {
+            return;
+        }
+
+        $lastCompacted = end($toCompact);
+        $this->upsertConversation($chatId, $conversationId, [
+            'summary' => mb_substr(trim($memory['summary']), 0, self::SUMMARY_LIMIT),
+            'summarized_through_id' => $lastCompacted['id']
+        ]);
+
+        if (!empty($memory['user_memories']) && is_array($memory['user_memories'])) {
+            foreach ($memory['user_memories'] as $memoryUserId => $userMemory) {
+                if (isset($userIds[(string)$memoryUserId]) && is_string($userMemory)) {
+                    $this->upsertUserMemory($chatId, (int)$memoryUserId, $userMemory);
+                }
+            }
+        }
+    }
+
     public function getName(): string
     {
         return 'question';
@@ -110,6 +272,24 @@ class QuestionModule extends Module
             return;
         }
 
+        $memoryCommand = strtolower(trim((string)($params[0] ?? '')));
+        if ($memoryCommand === 'memory' && count($params) === 1) {
+            $memory = $this->getUserMemory($chatId, $userId);
+            $this->bot->sendMessage($memory !== ''
+                ? "Я помню о тебе:\n" . $memory
+                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.');
+            return;
+        }
+        if ($memoryCommand === 'forget' && count($params) === 1) {
+            $this->bot->db->delete('bot_ai_user_memory', ['AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'user_id' => $userId
+            ]]);
+            $this->bot->sendMessage('Я удалил сохранённую долгосрочную память о тебе.');
+            return;
+        }
+
         $reply = $message->data['message']['reply_to_message'] ?? null;
         $replyToMessageId = $reply['message_id'] ?? null;
         $myMessageId = $message->data['message']['message_id'];
@@ -117,6 +297,20 @@ class QuestionModule extends Module
         $photoId = null;
         $replyTarget = $myMessageId;
         $isPassiveDialog = false;
+        $conversationId = $myMessageId;
+
+        if ($replyToMessageId) {
+            $replyConversationId = $this->bot->db->get('bot_ai_dialogs', 'conversation_id', [
+                'AND' => [
+                    'bot_name' => $this->bot->botName,
+                    'chat_id' => $chatId,
+                    'message_id' => $replyToMessageId
+                ]
+            ]);
+            if ($replyConversationId) {
+                $conversationId = $replyConversationId;
+            }
+        }
 
         if ($reply) {
             if (!empty($reply['text'])) {
@@ -157,42 +351,68 @@ class QuestionModule extends Module
         }
 
         $dialogHistory = '';
+        $dialogs = [];
         if ($replyToMessageId) {
-            $recentDialogs = $this->bot->db->select('bot_ai_dialogs', '*', [
-                'AND' => [
-                    'bot_name' => $this->bot->botName,
-                    'chat_id' => $chatId,
-                    'message_id[<=]' => $replyToMessageId
-                ],
-                'ORDER' => ['message_id' => 'DESC'],
-                'LIMIT' => 60
-            ]);
-
-            $dialogMap = [];
-            if (is_array($recentDialogs)) {
-                foreach ($recentDialogs as $row) {
+            if ($conversationId !== $myMessageId) {
+                $dialogs = $this->bot->db->select('bot_ai_dialogs', '*', [
+                    'AND' => [
+                        'bot_name' => $this->bot->botName,
+                        'chat_id' => $chatId,
+                        'conversation_id' => $conversationId,
+                        'message_id[<=]' => $replyToMessageId
+                    ],
+                    'ORDER' => ['message_id' => 'DESC'],
+                    'LIMIT' => self::RECENT_DIALOG_LIMIT
+                ]);
+                if (is_array($dialogs)) {
+                    $dialogs = array_reverse($dialogs);
+                }
+            } else {
+                // Compatibility path for conversations created before conversation_id existed.
+                $recentDialogs = $this->bot->db->select('bot_ai_dialogs', '*', [
+                    'AND' => [
+                        'bot_name' => $this->bot->botName,
+                        'chat_id' => $chatId,
+                        'message_id[<=]' => $replyToMessageId
+                    ],
+                    'ORDER' => ['message_id' => 'DESC'],
+                    'LIMIT' => 60
+                ]);
+                $dialogMap = [];
+                foreach (is_array($recentDialogs) ? $recentDialogs : [] as $row) {
                     $dialogMap[$row['message_id']] = $row;
                 }
-            }
-
-            $currentReplyToId = $replyToMessageId;
-            $dialogs = [];
-            
-            while ($currentReplyToId && isset($dialogMap[$currentReplyToId]) && count($dialogs) < 50) {
-                $row = $dialogMap[$currentReplyToId];
-                array_unshift($dialogs, $row);
-                $currentReplyToId = $row['reply_to_message_id'] ?? null;
-            }
-            
-            if (!empty($dialogs)) {
-                $context = '';
-                $dialogHistory = "Dialogue history:\n";
-                foreach ($dialogs as $dlg) {
-                    $prefix = $dlg['role'] == 'user'
-                        ? 'User [' . $this->getDialogUserLabel($chatId, $dlg['message_id']) . ']'
-                        : 'You';
-                    $dialogHistory .= $prefix . ": " . $dlg['content'] . "\n\n";
+                $currentReplyToId = $replyToMessageId;
+                while ($currentReplyToId && isset($dialogMap[$currentReplyToId]) && count($dialogs) < self::RECENT_DIALOG_LIMIT) {
+                    $row = $dialogMap[$currentReplyToId];
+                    array_unshift($dialogs, $row);
+                    $currentReplyToId = $row['reply_to_message_id'] ?? null;
                 }
+                if (!empty($dialogs)) {
+                    $conversationId = $dialogs[0]['message_id'];
+                }
+            }
+        }
+
+        $conversationSummary = (string)($this->bot->db->get('bot_ai_conversations', 'summary', [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'conversation_id' => $conversationId
+            ]
+        ]) ?: '');
+
+        if ($conversationSummary !== '') {
+            $dialogHistory .= "Earlier conversation summary:\n" . $conversationSummary . "\n\n";
+        }
+        if (!empty($dialogs)) {
+            $context = '';
+            $dialogHistory .= "Recent dialogue:\n";
+            foreach ($dialogs as $dlg) {
+                $prefix = $dlg['role'] == 'user'
+                    ? 'User [' . $this->getDialogUserLabel($chatId, $dlg['message_id']) . ']'
+                    : 'You';
+                $dialogHistory .= $prefix . ": " . $dlg['content'] . "\n\n";
             }
         }
 
@@ -224,6 +444,11 @@ class QuestionModule extends Module
         }
         
         $query = $rawQuery;
+        $currentUserMemory = $this->getUserMemory($chatId, $userId);
+        if ($currentUserMemory !== '') {
+            $query = "Relevant long-term memory for current user [" . $currentUserLabel . "]:\n" .
+                $currentUserMemory . "\n\n" . $query;
+        }
         
         if (!empty($dialogHistory)) {
             $query = $dialogHistory . "Current user [" . $currentUserLabel . "]:\n" . $query;
@@ -253,6 +478,8 @@ class QuestionModule extends Module
         $this->bot->db->insert('bot_ai_dialogs', [
             'bot_name' => $this->bot->botName,
             'chat_id' => $chatId,
+            'conversation_id' => $conversationId,
+            'user_id' => $userId,
             'message_id' => $myMessageId,
             'reply_to_message_id' => $replyToMessageId,
             'role' => 'user',
@@ -277,11 +504,16 @@ class QuestionModule extends Module
             $this->bot->db->insert('bot_ai_dialogs', [
                 'bot_name' => $this->bot->botName,
                 'chat_id' => $chatId,
+                'conversation_id' => $conversationId,
+                'user_id' => null,
                 'message_id' => $botMessageId,
                 'reply_to_message_id' => $myMessageId,
                 'role' => 'assistant',
                 'content' => $response
             ]);
+
+            $this->upsertConversation($chatId, $conversationId, []);
+            $this->maybeCompactMemory($chatId, $conversationId);
         }
     }
 }

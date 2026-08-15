@@ -23,6 +23,16 @@ deploy_production:
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
     - chmod 600 ~/.ssh/known_hosts
   script:
+    # Publish and apply schema migrations before the application code that uses them.
+    - |
+      rsync -az --delay-updates \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        cli_migrate.php migrations \
+        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_migrate.php"
     - |
       rsync -az --delay-updates \
         --exclude='/.git/' \
