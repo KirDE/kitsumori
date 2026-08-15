@@ -1,0 +1,45 @@
+stages:
+  - validate
+  - deploy
+
+php_lint:
+  stage: validate
+  image: php:8.3-cli-alpine
+  script:
+    - find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+deploy_production:
+  stage: deploy
+  image: alpine:3.22
+  environment:
+    name: production
+    url: https://ingress.example.invalid/bot/kobametal/
+  before_script:
+    - apk add --no-cache openssh-client rsync
+    - chmod 600 "$DEPLOY_SSH_KEY"
+    - install -d -m 700 ~/.ssh
+    - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+    - chmod 600 ~/.ssh/known_hosts
+  script:
+    - |
+      rsync -az --delay-updates \
+        --exclude='/.git/' \
+        --exclude='/.gitlab-ci.yml' \
+        --exclude='/config.php' \
+        --exclude='/.env' \
+        --exclude='/vendor/' \
+        --exclude='/images/' \
+        --exclude='/logs/' \
+        --exclude='/dumps/' \
+        --exclude='/songs/' \
+        --exclude='/insta/' \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /usr/local/bin/composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
