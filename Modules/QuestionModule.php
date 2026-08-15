@@ -7,6 +7,60 @@ use kirde\KobametalBot\IncomingMessage;
 class QuestionModule extends Module
 {
 
+    private function formatUserLabel(array $user): string
+    {
+        $firstName = trim((string)($user['first_name'] ?? $user['user_first_name'] ?? ''));
+        $lastName = trim((string)($user['last_name'] ?? $user['user_last_name'] ?? ''));
+        $username = trim((string)($user['username'] ?? $user['user_username'] ?? ''));
+        $userId = $user['id'] ?? $user['user_id'] ?? null;
+
+        $displayName = trim($firstName . ' ' . $lastName);
+        if ($displayName === '') {
+            $displayName = $username !== '' ? '@' . ltrim($username, '@') : 'Telegram user';
+        }
+
+        $parts = [$displayName];
+        if ($username !== '' && $displayName !== '@' . ltrim($username, '@')) {
+            $parts[] = '@' . ltrim($username, '@');
+        }
+        if ($userId !== null && $userId !== '') {
+            $parts[] = 'Telegram ID ' . $userId;
+        }
+
+        return preg_replace('/[\r\n\x00-\x1F\x7F]+/u', ' ', implode(', ', $parts));
+    }
+
+    private function getDialogUserLabel($chatId, $messageId): string
+    {
+        $userId = $this->bot->db->get('bot_messages', 'user_id', [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $chatId,
+                'message_id' => $messageId
+            ]
+        ]);
+
+        if (!$userId) {
+            return 'Unknown Telegram user';
+        }
+
+        $user = $this->bot->db->get('bot_users', [
+            'user_id',
+            'user_first_name',
+            'user_last_name',
+            'user_username'
+        ], [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'user_id' => $userId
+            ]
+        ]);
+
+        return is_array($user)
+            ? $this->formatUserLabel($user)
+            : 'Telegram user, Telegram ID ' . $userId;
+    }
+
     public function getName(): string
     {
         return 'question';
@@ -46,6 +100,7 @@ class QuestionModule extends Module
     {
         $chatId = $message->data['message']['chat']['id'] ?? null;
         $userId = $message->data['message']['from']['id'] ?? null;
+        $currentUserLabel = $this->formatUserLabel($message->data['message']['from'] ?? []);
 
         $chatSettings = $this->bot->getSettings($chatId);
         $hasPermission = isset($chatSettings['q']) && $chatSettings['q'] == 1;
@@ -133,7 +188,9 @@ class QuestionModule extends Module
                 $context = '';
                 $dialogHistory = "Dialogue history:\n";
                 foreach ($dialogs as $dlg) {
-                    $prefix = $dlg['role'] == 'user' ? 'User' : 'You';
+                    $prefix = $dlg['role'] == 'user'
+                        ? 'User [' . $this->getDialogUserLabel($chatId, $dlg['message_id']) . ']'
+                        : 'You';
                     $dialogHistory .= $prefix . ": " . $dlg['content'] . "\n\n";
                 }
             }
@@ -154,6 +211,8 @@ class QuestionModule extends Module
         Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
         Подписывай сообщение именем того, кто отвечал.';
 
+        $fixed .= "\nЭто групповой Telegram-чат. Метка каждого сообщения пользователя содержит его имя, username и стабильный Telegram ID. Пользователи с разными Telegram ID — разные люди. Не приписывай одному человеку слова другого и учитывай, кто именно задал текущий вопрос.";
+
         if ($isPassiveDialog) {
             $fixed .= "\nЭто продолжение диалога в групповом чате. По умолчанию ты НЕ отвечаешь.
             Ответь ровно одним словом [SKIP], КРОМЕ случаев когда:
@@ -167,9 +226,11 @@ class QuestionModule extends Module
         $query = $rawQuery;
         
         if (!empty($dialogHistory)) {
-            $query = $dialogHistory . "User Query:\n" . $query;
+            $query = $dialogHistory . "Current user [" . $currentUserLabel . "]:\n" . $query;
         } elseif (!empty($context)) {
-            $query = "Context:\n" . $context . "\n\nQuery:\n" . $query;
+            $query = "Context:\n" . $context . "\n\nCurrent user [" . $currentUserLabel . "]:\n" . $query;
+        } else {
+            $query = "Current user [" . $currentUserLabel . "]:\n" . $query;
         }
 
         if ($photoId) {
