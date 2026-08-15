@@ -819,6 +819,24 @@ class Bot
         return $response;
     }
 
+    private function sendRichTextParts(array $parts, string $format, array $param = [])
+    {
+        $responses = [];
+        foreach (array_values($parts) as $index => $part) {
+            $partParam = $param;
+            unset($partParam['return_all']);
+            if ($index > 0) {
+                unset($partParam['reply'], $partParam['reply_to_message_id'], $partParam['reply_markup']);
+            }
+            $responses[] = $this->sendRichMessage([$format => $part], $partParam);
+        }
+
+        if (!empty($param['return_all'])) {
+            return $responses;
+        }
+        return $responses[0] ?? null;
+    }
+
     /**
      * Send a message to the chat channel
      */
@@ -829,10 +847,8 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            $richMessage = [
-                'markdown' => $text
-            ];
-            return $this->sendRichMessage($richMessage, $param);
+            $parts = StringsHelper::splitMarkdownMessage($text, 8000);
+            return $this->sendRichTextParts($parts, 'markdown', $param);
         }
 
         if (!$parseMode || strtolower($parseMode) === 'html') {
@@ -844,10 +860,8 @@ class Bot
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
             
             if ($isLarge || $hasRichTags) {
-                $richMessage = [
-                    'html' => $text
-                ];
-                return $this->sendRichMessage($richMessage, $param);
+                $parts = StringsHelper::splitTelegramHtmlMessage($text, 8000);
+                return $this->sendRichTextParts($parts, 'html', $param);
             }
             
             $messages = StringsHelper::splitTelegramHtmlMessage($text);

@@ -328,6 +328,66 @@ class StringsHelper
         return mb_substr($text, 0, max(0, $limit - $ellLen), 'UTF-8') . $ellipsis;
     }
 
+    /**
+     * Split Markdown into Rich Message sized chunks, preferring paragraph and
+     * line boundaries. Fenced code blocks are closed and reopened as needed so
+     * every chunk remains independently parseable.
+     */
+    public static function splitMarkdownMessage(string $text, int $limit = 8000): array
+    {
+        if (mb_strlen($text, 'UTF-8') <= $limit) {
+            return [$text];
+        }
+
+        $parts = [];
+        $remaining = $text;
+        $workingLimit = max(256, $limit - 16);
+
+        while (mb_strlen($remaining, 'UTF-8') > $limit) {
+            $candidate = mb_substr($remaining, 0, $workingLimit, 'UTF-8');
+            $minimumBreak = (int)floor($workingLimit * 0.4);
+            $splitAt = false;
+            $separatorLength = 0;
+
+            foreach (["\n\n", "\n", ' '] as $separator) {
+                $position = mb_strrpos($candidate, $separator, 0, 'UTF-8');
+                if ($position !== false && $position >= $minimumBreak) {
+                    $splitAt = $position;
+                    $separatorLength = mb_strlen($separator, 'UTF-8');
+                    break;
+                }
+            }
+
+            if ($splitAt === false) {
+                $splitAt = $workingLimit;
+            }
+
+            $chunk = rtrim(mb_substr($remaining, 0, $splitAt, 'UTF-8'));
+            $remaining = ltrim(
+                mb_substr($remaining, $splitAt + $separatorLength, null, 'UTF-8'),
+                "\r\n"
+            );
+
+            preg_match_all('/```([^\r\n`]*)/', $chunk, $fences);
+            if (count($fences[0]) % 2 === 1) {
+                $languages = $fences[1];
+                $language = trim((string)end($languages));
+                $chunk .= "\n```";
+                $remaining = '```' . $language . "\n" . $remaining;
+            }
+
+            if ($chunk !== '') {
+                $parts[] = $chunk;
+            }
+        }
+
+        if (trim($remaining) !== '') {
+            $parts[] = $remaining;
+        }
+
+        return $parts;
+    }
+
 
     public static function flattenRichMessage(array $richMessage): string
     {
