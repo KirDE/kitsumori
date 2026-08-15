@@ -18,7 +18,7 @@ class MemeModule extends Module
 
     public function getDescription(): string
     {
-        return 'Генератор мемов. Использование: /meme <описание> (ИИ) или /meme <текст 1> | <текст 2> | <текст 3>';
+        return 'Генератор мемов. Использование: /meme &lt;описание&gt; (ИИ) или /meme &lt;текст 1&gt; | &lt;текст 2&gt; | &lt;текст 3&gt;';
     }
 
     public function shouldHandle(IncomingMessage $message): bool

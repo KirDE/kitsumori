@@ -44,9 +44,12 @@ class HelpModule extends Module
                 continue;
             }
 
-            $description = $module->getDescription();
-            // Format commands: /cmd1, /cmd2
-            $commandsStr = implode(' ', array_map(fn($c) => "<code>$c</code>", $commands));
+            $description = $this->formatDescriptionCommands($module->getDescription());
+            // Code formatting prevents Telegram from turning commands into clickable links.
+            $commandsStr = implode(' ', array_map(
+                fn($command) => '<code>' . htmlspecialchars($command, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>',
+                $commands
+            ));
             $commandEntries[] = "🔹 " . $commandsStr . "\n" . "└ <i>" . $description . "</i>";
         }
 
@@ -57,6 +60,61 @@ class HelpModule extends Module
             $text .= "У вас нет доступных команд.";
         }
 
-        $this->bot->sendMessage($text, ['parse_mode' => 'html']);
+        $responses = $this->bot->sendMessage($text, [
+            'parse_mode' => 'html',
+            'reply' => true,
+            'return_all' => true,
+        ]);
+
+        $sentIds = [];
+        if (is_array($responses)) {
+            foreach ($responses as $response) {
+                if (!empty($response['result']['message_id'])) {
+                    $sentIds[] = $response['result']['message_id'];
+                }
+            }
+        }
+
+        if (!empty($sentIds)) {
+            $this->bot->scheduleMessageDeletion($this->bot->chatId, $sentIds, 600);
+        }
+    }
+
+    /**
+     * Wrap command-like tokens in descriptions with <code>, while preserving
+     * existing HTML and commands that are already inside <code> tags.
+     */
+    private function formatDescriptionCommands(string $description): string
+    {
+        $parts = preg_split('/(<[^>]+>)/u', $description, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY);
+        if ($parts === false) {
+            return $description;
+        }
+
+        $insideCode = 0;
+        foreach ($parts as &$part) {
+            if (preg_match('/^<code\b[^>]*>$/iu', $part)) {
+                $insideCode++;
+                continue;
+            }
+
+            if (preg_match('/^<\/code\s*>$/iu', $part)) {
+                $insideCode = max(0, $insideCode - 1);
+                continue;
+            }
+
+            if ($insideCode > 0 || str_starts_with($part, '<')) {
+                continue;
+            }
+
+            $part = preg_replace_callback(
+                '~(?<![\p{L}\p{N}_/:])(/[a-z][a-z0-9_]*(?:@[a-z0-9_]+)?)(?![a-z0-9_])~iu',
+                static fn(array $matches): string => '<code>' . $matches[1] . '</code>',
+                $part
+            ) ?? $part;
+        }
+        unset($part);
+
+        return implode('', $parts);
     }
 }
