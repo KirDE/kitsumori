@@ -388,6 +388,26 @@ class StringsHelper
         return $parts;
     }
 
+    public static function markdownToHtml(string $markdown): string
+    {
+        static $converter = null;
+        if ($converter === null) {
+            $converter = new \League\CommonMark\GithubFlavoredMarkdownConverter([
+                'html_input' => 'strip',
+                'allow_unsafe_links' => false,
+            ]);
+        }
+
+        return trim((string)$converter->convert($markdown));
+    }
+
+    public static function wrapExpandableHtml(string $html, int $partNumber, int $partCount): string
+    {
+        $title = 'Длинный ответ — часть ' . $partNumber . '/' . $partCount;
+        return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
+            '</summary>' . $html . '</details>';
+    }
+
 
     public static function flattenRichMessage(array $richMessage): string
     {

@@ -50,6 +50,6 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /usr/local/bin/composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

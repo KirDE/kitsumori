@@ -847,7 +847,20 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            $parts = StringsHelper::splitMarkdownMessage($text, 8000);
+            $parts = StringsHelper::splitMarkdownMessage($text, 7000);
+            if (count($parts) > 1) {
+                $partCount = count($parts);
+                $parts = array_map(
+                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
+                        StringsHelper::markdownToHtml($part),
+                        $index + 1,
+                        $partCount
+                    ),
+                    $parts,
+                    array_keys($parts)
+                );
+                return $this->sendRichTextParts($parts, 'html', $param);
+            }
             return $this->sendRichTextParts($parts, 'markdown', $param);
         }
 
@@ -860,7 +873,19 @@ class Bot
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
             
             if ($isLarge || $hasRichTags) {
-                $parts = StringsHelper::splitTelegramHtmlMessage($text, 8000);
+                $parts = StringsHelper::splitTelegramHtmlMessage($text, 7000);
+                if (count($parts) > 1) {
+                    $partCount = count($parts);
+                    $parts = array_map(
+                        static fn($part, $index) => StringsHelper::wrapExpandableHtml(
+                            $part,
+                            $index + 1,
+                            $partCount
+                        ),
+                        $parts,
+                        array_keys($parts)
+                    );
+                }
                 return $this->sendRichTextParts($parts, 'html', $param);
             }
             
