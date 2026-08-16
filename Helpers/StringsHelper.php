@@ -403,7 +403,9 @@ class StringsHelper
 
     public static function wrapExpandableHtml(string $html, int $partNumber, int $partCount): string
     {
-        $title = 'Длинный ответ — часть ' . $partNumber . '/' . $partCount;
+        $title = $partCount > 1
+            ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
+            : 'Длинный ответ';
         return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
             '</summary>' . $html . '</details>';
     }

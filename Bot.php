@@ -848,7 +848,7 @@ class Bot
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, 7000);
-            if (count($parts) > 1) {
+            if (mb_strlen($text, 'UTF-8') > 4096) {
                 $partCount = count($parts);
                 $parts = array_map(
                     static fn($part, $index) => StringsHelper::wrapExpandableHtml(
@@ -874,7 +874,7 @@ class Bot
             
             if ($isLarge || $hasRichTags) {
                 $parts = StringsHelper::splitTelegramHtmlMessage($text, 7000);
-                if (count($parts) > 1) {
+                if ($isLarge) {
                     $partCount = count($parts);
                     $parts = array_map(
                         static fn($part, $index) => StringsHelper::wrapExpandableHtml(
