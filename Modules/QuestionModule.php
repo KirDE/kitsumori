@@ -344,7 +344,9 @@ class QuestionModule extends Module
             $memory = $this->getUserMemory($chatId, $userId);
             $this->bot->sendMessage($memory !== ''
                 ? "Я помню о тебе:\n" . $memory
-                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.');
+                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.', [
+                'reply_to_message_id' => $message->data['message']['message_id']
+            ]);
             return;
         }
         if ($memoryCommand === 'forget' && count($params) === 1) {
@@ -353,7 +355,9 @@ class QuestionModule extends Module
                 'chat_id' => $chatId,
                 'user_id' => $userId
             ]]);
-            $this->bot->sendMessage('Я удалил сохранённую долгосрочную память о тебе.');
+            $this->bot->sendMessage('Я удалил сохранённую долгосрочную память о тебе.', [
+                'reply_to_message_id' => $message->data['message']['message_id']
+            ]);
             return;
         }
 

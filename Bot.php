@@ -848,7 +848,7 @@ class Bot
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, 7000);
-            if (mb_strlen($text, 'UTF-8') > 4096) {
+            if (StringsHelper::shouldCollapseLongResponse($text)) {
                 $partCount = count($parts);
                 $parts = array_map(
                     static fn($part, $index) => StringsHelper::wrapExpandableHtml(
@@ -869,7 +869,7 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
-            $isLarge = mb_strlen($text, 'UTF-8') > 4096;
+            $isLarge = StringsHelper::shouldCollapseLongResponse($text);
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
             
             if ($isLarge || $hasRichTags) {

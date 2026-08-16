@@ -410,6 +410,14 @@ class StringsHelper
             '</summary>' . $html . '</details>';
     }
 
+    public static function shouldCollapseLongResponse(string $text): bool
+    {
+        $normalized = str_replace(["\r\n", "\r"], "\n", trim($text));
+        $lineCount = $normalized === '' ? 0 : substr_count($normalized, "\n") + 1;
+
+        return $lineCount > 10 || mb_strlen($text, 'UTF-8') > 4096;
+    }
+
 
     public static function flattenRichMessage(array $richMessage): string
     {
