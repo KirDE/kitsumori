@@ -501,6 +501,46 @@ class StringsHelper
         return $pages;
     }
 
+    /**
+     * Rich Message's HTML parser treats ordinary source newlines as whitespace.
+     * Convert meaningful line boundaries to <br> while leaving semantic block
+     * boundaries and preformatted content untouched.
+     */
+    public static function preserveHtmlLineBreaksForRichMessage(string $html): string
+    {
+        $normalized = str_replace(["\r\n", "\r"], "\n", $html);
+        if (!str_contains($normalized, "\n")) {
+            return $normalized;
+        }
+
+        $preformatted = [];
+        $normalized = preg_replace_callback(
+            '/<pre\b[^>]*>.*?<\/pre>/is',
+            static function (array $match) use (&$preformatted): string {
+                $token = "\x1A" . count($preformatted) . "\x1A";
+                $preformatted[$token] = $match[0];
+                return $token;
+            },
+            $normalized
+        ) ?? $normalized;
+
+        $blockTags = '(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|h[1-6]|blockquote|details|summary|footer|aside|hr)';
+        $lines = explode("\n", $normalized);
+        $result = array_shift($lines) ?? '';
+
+        foreach ($lines as $line) {
+            $left = trim($result);
+            $right = ltrim($line);
+            $endsWithBlock = preg_match('/<\/' . $blockTags . '>\s*$/i', $left) === 1
+                || preg_match('/<hr\b[^>]*\/?>\s*$/i', $left) === 1;
+            $startsWithBlock = preg_match('/<\/?' . $blockTags . '\b/i', $right) === 1;
+            $result .= ($endsWithBlock || $startsWithBlock) ? "\n" : '<br>';
+            $result .= $line;
+        }
+
+        return strtr($result, $preformatted);
+    }
+
 
     public static function flattenRichMessage(array $richMessage): string
     {

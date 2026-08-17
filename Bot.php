@@ -960,6 +960,9 @@ class Bot
     {
         $responses = [];
         foreach (array_values($parts) as $index => $part) {
+            if ($format === 'html') {
+                $part = StringsHelper::preserveHtmlLineBreaksForRichMessage($part);
+            }
             $partParam = $param;
             unset($partParam['return_all']);
             if ($index > 0) {
