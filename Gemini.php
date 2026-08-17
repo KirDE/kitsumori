@@ -110,7 +110,7 @@ class Gemini
         return self::extractText($response);
     }
 
-    public static function imageEdit($image, $prompt = '')
+    public static function imageEdit($images, $prompt = '')
     {
         $model = 'gemini-3-pro-image-preview';
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
@@ -119,22 +119,20 @@ class Gemini
         // Always force the model to output an image, even if the prompt seems like a text (e.g. translation) task.
         $prompt = "Strictly output an edited visual image. " . $prompt;
 
-        $mimeType = 'image/jpeg';
-        if (substr((string)$image, 0, 4) === "\x89PNG") {
-            $mimeType = 'image/png';
+        $images = is_array($images) ? $images : [$images];
+        $parts = [[ 'text' => $prompt ]];
+        foreach ($images as $image) {
+            $mimeType = substr((string)$image, 0, 4) === "\x89PNG" ? 'image/png' : 'image/jpeg';
+            $parts[] = [ 'inline_data' => [
+                'mime_type' => $mimeType,
+                'data' => base64_encode((string)$image)
+            ]];
         }
 
         $data = [
             'contents' => [
                 [
-                    'parts' => [ 
-                        [ 'text' => $prompt ],
-                        [ 'inline_data' => [
-                            'mime_type' => $mimeType,
-                            'data' => base64_encode($image)
-                          ]
-                        ]
-                    ]
+                    'parts' => $parts
                 ]
             ],
             'generationConfig' => [

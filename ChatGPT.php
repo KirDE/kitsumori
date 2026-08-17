@@ -113,18 +113,23 @@ class ChatGPT
 		return self::extractOutputText($response, $keepMarkdown);
 	}
 
-    public static function imageEdit($image, $prompt = '')
+    public static function imageEdit($images, $prompt = '')
     {
         $prompt = empty($prompt) ? "Modify this image somehow related to Babymetal" : $prompt;
         
-        $tmpFile = sys_get_temp_dir() . '/' . uniqid('img_') . '.png';
-        file_put_contents($tmpFile, $image);
+        $images = is_array($images) ? $images : [$images];
+        $tmpFiles = [];
 
         $data = array(
             "model" => self::CURRENT_IMAGE_EDIT_MODEL,
-            "image" => new \CURLFile($tmpFile, 'image/png', 'image.png'),
             "prompt" => $prompt
         );
+        foreach ($images as $index => $image) {
+            $tmpFile = sys_get_temp_dir() . '/' . uniqid('img_', true) . '.png';
+            file_put_contents($tmpFile, $image);
+            $tmpFiles[] = $tmpFile;
+            $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
+        }
 
         $headers = array(
             'Authorization: Bearer ' . self::$apiKey
@@ -132,7 +137,11 @@ class ChatGPT
         
         // Ensure we log what we send (remove the curl file so log is clean)
         $logData = $data;
-        $logData['image'] = '[File Content Uploaded]';
+        foreach (array_keys($logData) as $key) {
+            if (str_starts_with($key, 'image[')) {
+                $logData[$key] = '[File Content Uploaded]';
+            }
+        }
         self::log($logData);
 
         $ch = curl_init(self::$imageURL.'/edits');
@@ -143,7 +152,9 @@ class ChatGPT
         $response = curl_exec($ch);
         $curlErr = ($response === false) ? curl_error($ch) : '';
         curl_close($ch);
-        @unlink($tmpFile);
+        foreach ($tmpFiles as $tmpFile) {
+            @unlink($tmpFile);
+        }
 
         if ($response === false) {
             self::log("CURL ERROR: " . $curlErr);

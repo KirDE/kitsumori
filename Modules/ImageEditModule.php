@@ -76,10 +76,41 @@ class ImageEditModule extends Module
             return;
         }
 
-        $imageBytes = $this->bot->downloadImage($photoId);
-        if (!$imageBytes) {
+        // Album items arrive as separate Telegram updates. Collect the stored
+        // file IDs, keeping the explicitly replied-to image first (primary).
+        $photoIds = [$photoId];
+        $mediaGroupId = $reply['media_group_id'] ?? null;
+        if ($mediaGroupId !== null && $mediaGroupId !== '') {
+            $albumRows = $this->bot->db->select('bot_messages', ['message_id', 'message'], [
+                'AND' => [
+                    'bot_name' => $this->bot->botName,
+                    'chat_id' => $this->bot->chatId,
+                    'media_group_id' => (string)$mediaGroupId,
+                    'type' => 'photo',
+                ],
+                'ORDER' => ['message_id' => 'ASC'],
+            ]) ?: [];
+
+            foreach ($albumRows as $albumRow) {
+                $albumPhotoId = $albumRow['message'] ?? null;
+                if (is_string($albumPhotoId) && $albumPhotoId !== '' && !in_array($albumPhotoId, $photoIds, true)) {
+                    $photoIds[] = $albumPhotoId;
+                }
+            }
+        }
+
+        $primaryImage = $this->bot->downloadImage($photoIds[0]);
+        if ($primaryImage === false || $primaryImage === null || $primaryImage === '') {
             $this->bot->sendMessage("Не удалось получить картинку. Попробуйте еще раз.", ['reply' => true]);
             return;
+        }
+
+        $images = [$primaryImage];
+        foreach (array_slice($photoIds, 1) as $albumPhotoId) {
+            $bytes = $this->bot->downloadImage($albumPhotoId);
+            if ($bytes !== false && $bytes !== null && $bytes !== '') {
+                $images[] = $bytes;
+            }
         }
 
         $command = $message->data['message']['text'] ?? '';
@@ -154,7 +185,10 @@ class ImageEditModule extends Module
         $prompt = $ai->query($request, $fixed);
         
         $usedProvider = $forcedProvider ?? AiModule::GEMINI;
-        $imageResponse = $ai->imageEdit($imageBytes, $prompt, $usedProvider);
+        if (count($images) > 1) {
+            $prompt = 'Use the first supplied image as the primary image to edit. Use all following images from the same album as additional visual references. ' . $prompt;
+        }
+        $imageResponse = $ai->imageEdit($images, $prompt, $usedProvider);
 
         if (!empty($imageResponse['data'])) {
             if ($walletModule) {

@@ -105,6 +105,32 @@ class ChatActions
     }
 
     /**
+     * Treat a standalone "коба"/"koba" as an invitation to join the current
+     * discussion. QuestionModule decides whether there is anything worth saying.
+     */
+    public function kobaCheck(string $textMessage): bool
+    {
+        $cleanText = preg_replace(
+            '/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u',
+            '',
+            mb_strtolower($textMessage)
+        );
+
+        if (!in_array($cleanText, ['коба', 'koba'], true)) {
+            return false;
+        }
+
+        $questionModule = $this->bot->getModule('question');
+        if (!$questionModule || !method_exists($questionModule, 'handleChatComment')) {
+            return false;
+        }
+
+        $this->bot->function = 'question';
+        $questionModule->handleChatComment($this->bot->incomingMessage);
+        return true;
+    }
+
+    /**
      * Keyword auto-reply configuration.
      * 'keywords' — list of trigger words/phrases (lowercase).
      * 'reply'    — the bot's response.

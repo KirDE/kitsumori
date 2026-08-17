@@ -5,6 +5,7 @@ namespace kirde\KobametalBot;
 // Unicode characters: http://apps.timwhitlock.info/emoji/tables/unicode
 
 use CURLFile;
+use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use ReflectionClass;
 use Medoo\Medoo;
@@ -18,6 +19,8 @@ class Bot
 {
     const OFFLINE = false;
     const IMAGE_LIMIT = 30;
+    private const LONG_RESPONSE_CACHE_TTL = 86400;
+    private const LONG_RESPONSE_LINES_PER_PAGE = 15;
 
     /** Service event types that should be excluded from user stats and streak detection */
     const SERVICE_EVENT_TYPES = [
@@ -165,6 +168,7 @@ class Bot
                 "chat_id" => $this->incomingMessage->data['message']['chat']['id'],
                 "type" => $this->incomingMessage->type,
                 "message" => $this->incomingMessage->dbMessage,
+                "media_group_id" => $this->incomingMessage->data['message']['media_group_id'] ?? null,
                 "reply_to_message_id" => $this->incomingMessage->data['message']['reply_to_message']['message_id'] ?? null,
             ]);
 
@@ -325,6 +329,7 @@ class Bot
 
             // chat message content detection
             $this->chatActions->emojiCheck($textMessage);
+            $kobaHandled = $this->chatActions->kobaCheck($textMessage);
             $this->chatActions->keywordCheck($textMessage);
             $this->chatActions->stringCheck($textMessage);
 
@@ -342,6 +347,10 @@ class Bot
 
             // Passive modules check (Instagram, Spotify)
              foreach ($this->modules as $module) {
+                 // A standalone koba trigger has already gone through QuestionModule.
+                 if ($kobaHandled && $module->getName() === 'question') {
+                     continue;
+                 }
                  if ($module->shouldHandle($this->incomingMessage)) {
                      // Pass logic handled in handle() if params not needed, 
                      // OR we should call handle with empty params?
@@ -448,6 +457,11 @@ class Bot
         $callbackData = $callbackQuery['data'] ?? '';
         $callbackQueryId = $callbackQuery['id'];
 
+        if (str_starts_with($callbackData, 'long_response|')) {
+            $this->handleLongResponseCallback($callbackData, $callbackQuery);
+            return;
+        }
+
         // Acknowledge the callback
         $this->answerCallbackQuery($callbackQueryId);
 
@@ -457,6 +471,66 @@ class Bot
                 return; // Handled
             }
         }
+    }
+
+    private function handleLongResponseCallback(string $callbackData, array $callbackQuery): void
+    {
+        if (!preg_match('/^long_response\|([a-f0-9]{16})\|(\d+)$/', $callbackData, $matches)) {
+            $this->answerCallbackQuery($callbackQuery['id'], 'Некорректная страница.', true);
+            return;
+        }
+
+        $token = $matches[1];
+        $pageIndex = (int)$matches[2];
+        $cache = new CacheHelper();
+        $cached = $cache->get($this->longResponseCacheKey($token));
+        $pages = is_array($cached['pages'] ?? null) ? $cached['pages'] : [];
+
+        if (!isset($pages[$pageIndex])) {
+            $this->answerCallbackQuery($callbackQuery['id'], 'Продолжение уже недоступно.', true);
+            return;
+        }
+
+        $message = $callbackQuery['message'] ?? [];
+        $chatId = $message['chat']['id'] ?? null;
+        $messageId = $message['message_id'] ?? null;
+        if (!$chatId || !$messageId) {
+            $this->answerCallbackQuery($callbackQuery['id'], 'Не удалось открыть продолжение.', true);
+            return;
+        }
+
+        // Remove the used button so the same page is not emitted repeatedly.
+        $this->editMessageReplyMarkup($chatId, $messageId);
+
+        $nextPage = $pageIndex + 1;
+        $params = ['chatId' => $chatId];
+        if (isset($pages[$nextPage])) {
+            $params['reply_markup'] = $this->buildLongResponseKeyboard(
+                $token,
+                $nextPage,
+                count($pages)
+            );
+        }
+
+        $format = ($cached['format'] ?? 'html') === 'markdown' ? 'markdown' : 'html';
+        $this->sendRichMessage([$format => $pages[$pageIndex]], $params);
+        $this->answerCallbackQuery(
+            $callbackQuery['id'],
+            'Страница ' . ($pageIndex + 1) . '/' . count($pages)
+        );
+
+        if (!isset($pages[$nextPage])) {
+            $cache->delete($this->longResponseCacheKey($token));
+        }
+    }
+
+    public function editMessageReplyMarkup($chatId, $messageId, ?string $replyMarkup = null)
+    {
+        return $this->send($this->urlBase . '/editMessageReplyMarkup', [
+            'chat_id' => $chatId,
+            'message_id' => $messageId,
+            'reply_markup' => $replyMarkup ?? json_encode(['inline_keyboard' => []])
+        ]);
     }
 
     /**
@@ -808,6 +882,14 @@ class Bot
         $url = $this->urlBase . "/sendRichMessage";
         $response = $this->send($url, $post);
 
+        if (empty($response['ok'])) {
+            $this->log('sendRichMessage failed; falling back to plain text: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
+            return $this->sendPlainTextFallback(
+                $this->richMessageToPlainText((array)$richMessage),
+                $param
+            );
+        }
+
         $this->log($this->db->log());
         if(!empty($this->db->pdo->errorInfo()[1])) {
             $this->log($this->db->pdo->errorInfo());
@@ -817,6 +899,61 @@ class Bot
             return [$response];
         }
         return $response;
+    }
+
+    private function richMessageToPlainText(array $richMessage): string
+    {
+        if (isset($richMessage['markdown']) && is_string($richMessage['markdown'])) {
+            return trim($richMessage['markdown']);
+        } elseif (isset($richMessage['html']) && is_string($richMessage['html'])) {
+            $html = $richMessage['html'];
+        } else {
+            return trim(json_encode($richMessage, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        }
+
+        $html = preg_replace('/<\/(p|div|li|tr|h[1-6]|blockquote)>/i', "$0\n", $html);
+        $html = preg_replace('/<br\s*\/?>/i', "\n", $html);
+        $plain = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $plain = preg_replace("/\n{3,}/", "\n\n", $plain);
+
+        return trim($plain);
+    }
+
+    private function sendPlainTextFallback(string $text, array $param = [])
+    {
+        if ($text === '') {
+            $text = 'Не удалось отобразить ответ. Попробуйте повторить запрос.';
+        }
+
+        $chatId = $param['chatId'] ?? $this->chatId;
+        $parts = StringsHelper::splitMarkdownMessage($text, 4000);
+        $responses = [];
+
+        foreach (array_values($parts) as $index => $part) {
+            $post = [
+                'chat_id' => $chatId,
+                'text' => $part
+            ];
+            if ($index === 0) {
+                if (!empty($param['reply_to_message_id'])) {
+                    $post['reply_to_message_id'] = $param['reply_to_message_id'];
+                } elseif (!empty($param['reply']) && isset($this->messageId)) {
+                    $post['reply_to_message_id'] = $this->messageId;
+                }
+                if (!empty($param['reply_markup'])) {
+                    $post['reply_markup'] = $param['reply_markup'];
+                }
+            }
+            if (!empty($param['nopreview'])) {
+                $post['disable_web_page_preview'] = 1;
+            }
+            $responses[] = $this->send($this->urlBase . '/sendMessage', $post);
+        }
+
+        if (!empty($param['return_all'])) {
+            return $responses;
+        }
+        return $responses[0] ?? null;
     }
 
     private function sendRichTextParts(array $parts, string $format, array $param = [])
@@ -837,6 +974,51 @@ class Bot
         return $responses[0] ?? null;
     }
 
+    private function sendPaginatedRichText(array $pages, string $format, array $param = [])
+    {
+        if (count($pages) <= 1) {
+            return $this->sendRichTextParts($pages, $format, $param);
+        }
+
+        $token = bin2hex(random_bytes(8));
+        (new CacheHelper())->set($this->longResponseCacheKey($token), [
+            'pages' => array_values($pages),
+            'format' => $format
+        ], self::LONG_RESPONSE_CACHE_TTL);
+
+        $param['reply_markup'] = $this->buildLongResponseKeyboard(
+            $token,
+            1,
+            count($pages),
+            $param['reply_markup'] ?? null
+        );
+
+        return $this->sendRichTextParts([$pages[0]], $format, $param);
+    }
+
+    private function buildLongResponseKeyboard(
+        string $token,
+        int $nextPage,
+        int $pageCount,
+        ?string $existingMarkup = null
+    ): string {
+        $keyboard = json_decode((string)$existingMarkup, true);
+        $rows = is_array($keyboard['inline_keyboard'] ?? null)
+            ? $keyboard['inline_keyboard']
+            : [];
+        $rows[] = [[
+            'text' => 'Далее → (' . ($nextPage + 1) . '/' . $pageCount . ')',
+            'callback_data' => 'long_response|' . $token . '|' . $nextPage
+        ]];
+
+        return json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE);
+    }
+
+    private function longResponseCacheKey(string $token): string
+    {
+        return 'long_response_' . $this->botName . '_' . $token;
+    }
+
     /**
      * Send a message to the chat channel
      */
@@ -848,18 +1030,13 @@ class Bot
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, 7000);
-            if (StringsHelper::shouldCollapseLongResponse($text)) {
-                $partCount = count($parts);
-                $parts = array_map(
-                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
-                        StringsHelper::markdownToHtml($part),
-                        $index + 1,
-                        $partCount
-                    ),
-                    $parts,
-                    array_keys($parts)
+            if (StringsHelper::shouldPaginateLongResponse($text)) {
+                $pages = StringsHelper::splitMarkdownResponsePages(
+                    $text,
+                    self::LONG_RESPONSE_LINES_PER_PAGE,
+                    7000
                 );
-                return $this->sendRichTextParts($parts, 'html', $param);
+                return $this->sendPaginatedRichText($pages, 'markdown', $param);
             }
             return $this->sendRichTextParts($parts, 'markdown', $param);
         }
@@ -869,23 +1046,21 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
-            $isLarge = StringsHelper::shouldCollapseLongResponse($text);
+            $shouldPaginate = StringsHelper::shouldPaginateLongResponse($text);
+            $requiresRichTransport = mb_strlen($text, 'UTF-8') > 4096;
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
-            
-            if ($isLarge || $hasRichTags) {
+
+            if ($shouldPaginate) {
+                $pages = StringsHelper::splitHtmlResponsePages(
+                    $text,
+                    self::LONG_RESPONSE_LINES_PER_PAGE,
+                    7000
+                );
+                return $this->sendPaginatedRichText($pages, 'html', $param);
+            }
+
+            if ($requiresRichTransport || $hasRichTags) {
                 $parts = StringsHelper::splitTelegramHtmlMessage($text, 7000);
-                if ($isLarge) {
-                    $partCount = count($parts);
-                    $parts = array_map(
-                        static fn($part, $index) => StringsHelper::wrapExpandableHtml(
-                            $part,
-                            $index + 1,
-                            $partCount
-                        ),
-                        $parts,
-                        array_keys($parts)
-                    );
-                }
                 return $this->sendRichTextParts($parts, 'html', $param);
             }
             

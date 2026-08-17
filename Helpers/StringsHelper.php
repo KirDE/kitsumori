@@ -388,8 +388,56 @@ class StringsHelper
         return $parts;
     }
 
+    public static function splitMarkdownResponsePages(
+        string $markdown,
+        int $linesPerPage = 15,
+        int $characterLimit = 7000
+    ): array {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", trim($markdown)));
+        $pages = [];
+        $current = [];
+        $openFenceLanguage = null;
+
+        $flush = static function () use (&$pages, &$current, &$openFenceLanguage, $characterLimit): void {
+            if ($current === []) {
+                return;
+            }
+            $page = implode("\n", $current);
+            if ($openFenceLanguage !== null) {
+                $page .= "\n```";
+            }
+            foreach (self::splitMarkdownMessage($page, $characterLimit) as $part) {
+                if (trim($part) !== '') {
+                    $pages[] = $part;
+                }
+            }
+            $current = $openFenceLanguage !== null
+                ? ['```' . $openFenceLanguage]
+                : [];
+        };
+
+        foreach ($lines as $line) {
+            $current[] = $line;
+            if (preg_match('/^```([^`]*)\s*$/', trim($line), $match)) {
+                $openFenceLanguage = $openFenceLanguage === null
+                    ? trim($match[1])
+                    : null;
+            }
+            if (count($current) >= max(1, $linesPerPage)) {
+                $flush();
+            }
+        }
+        $flush();
+
+        return $pages;
+    }
+
     public static function markdownToHtml(string $markdown): string
     {
+        if (!class_exists(\League\CommonMark\GithubFlavoredMarkdownConverter::class)) {
+            return self::basicMarkdownToHtml($markdown);
+        }
+
         static $converter = null;
         if ($converter === null) {
             $converter = new \League\CommonMark\GithubFlavoredMarkdownConverter([
@@ -401,21 +449,56 @@ class StringsHelper
         return trim((string)$converter->convert($markdown));
     }
 
-    public static function wrapExpandableHtml(string $html, int $partNumber, int $partCount): string
+    /**
+     * Dependency-free fallback used when league/commonmark is not installed.
+     * It prioritizes delivering every line over reproducing full Markdown.
+     */
+    private static function basicMarkdownToHtml(string $markdown): string
     {
-        $title = $partCount > 1
-            ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
-            : 'Длинный ответ';
-        return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
-            '</summary>' . $html . '</details>';
+        $normalized = str_replace(["\r\n", "\r"], "\n", trim($markdown));
+        $lines = explode("\n", $normalized);
+
+        return implode("\n", array_map(
+            static fn(string $line): string => '<p>' .
+                htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
+                '</p>',
+            $lines
+        ));
     }
 
-    public static function shouldCollapseLongResponse(string $text): bool
+    public static function shouldPaginateLongResponse(string $text): bool
     {
         $normalized = str_replace(["\r\n", "\r"], "\n", trim($text));
         $lineCount = $normalized === '' ? 0 : substr_count($normalized, "\n") + 1;
 
-        return $lineCount > 10 || mb_strlen($text, 'UTF-8') > 4096;
+        return $lineCount >= 20;
+    }
+
+    /**
+     * Split valid/sanitized HTML into readable pages. Each page is normalized
+     * independently so inline formatting is closed correctly at page borders.
+     */
+    public static function splitHtmlResponsePages(
+        string $html,
+        int $linesPerPage = 15,
+        int $characterLimit = 7000
+    ): array {
+        $normalized = str_replace(["\r\n", "\r"], "\n", trim($html));
+        if ($normalized === '') {
+            return [];
+        }
+
+        $pages = [];
+        foreach (array_chunk(explode("\n", $normalized), max(1, $linesPerPage)) as $lines) {
+            $page = implode("\n", $lines);
+            foreach (self::splitTelegramHtmlMessage($page, $characterLimit) as $part) {
+                if (trim($part) !== '') {
+                    $pages[] = $part;
+                }
+            }
+        }
+
+        return $pages;
     }
 
 

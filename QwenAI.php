@@ -102,16 +102,16 @@ class QwenAI
         return self::generateImage([['text' => $prompt]], self::CURRENT_IMAGE_MODEL);
     }
 
-    public static function imageEdit($image, $prompt = ''): array
+    public static function imageEdit($images, $prompt = ''): array
     {
         $prompt = $prompt !== '' ? (string)$prompt : 'Modify this image somehow related to BABYMETAL';
-        return self::generateImage(
-            [
-                ['image' => self::dataUrl((string)$image)],
-                ['text' => $prompt],
-            ],
-            self::CURRENT_IMAGE_EDIT_MODEL
-        );
+        $images = is_array($images) ? $images : [$images];
+        $content = [];
+        foreach ($images as $image) {
+            $content[] = ['image' => self::dataUrl((string)$image)];
+        }
+        $content[] = ['text' => $prompt];
+        return self::generateImage($content, self::CURRENT_IMAGE_EDIT_MODEL);
     }
 
     private static function generateImage(array $content, string $model): array

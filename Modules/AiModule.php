@@ -93,10 +93,10 @@ class AiModule extends Module
         return $provider::imageCreate($prompt);
     }
 
-    public function imageEdit($image, $prompt = '', ?string $forcedProvider = null)
+    public function imageEdit($images, $prompt = '', ?string $forcedProvider = null)
     {
         $this->bot->sendChatAction('upload_photo');
         $provider = $this->getProviderClass($forcedProvider);
-        return $provider::imageEdit($image, $prompt);
+        return $provider::imageEdit($images, $prompt);
     }
 }
