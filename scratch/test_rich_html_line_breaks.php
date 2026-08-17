@@ -28,4 +28,23 @@ foreach ($cases as [$input, $expected]) {
     }
 }
 
+$twoHundredLines = implode("\n", array_fill(0, 200, 'line'));
+$twoHundredOneLines = $twoHundredLines . "\nline";
+if (StringsHelper::shouldPaginateLongResponse($twoHundredLines)) {
+    fwrite(STDERR, "A 200-line Rich Message was paginated too early.\n");
+    exit(1);
+}
+if (!StringsHelper::shouldPaginateLongResponse($twoHundredOneLines)) {
+    fwrite(STDERR, "A 201-line Rich Message was not paginated.\n");
+    exit(1);
+}
+if (StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60000))) {
+    fwrite(STDERR, "A 60000-character Rich Message was paginated too early.\n");
+    exit(1);
+}
+if (!StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60001))) {
+    fwrite(STDERR, "A Rich Message over 60000 characters was not paginated.\n");
+    exit(1);
+}
+
 echo "Rich HTML line-break tests passed.\n";

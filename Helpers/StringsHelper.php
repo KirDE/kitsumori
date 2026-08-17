@@ -466,12 +466,17 @@ class StringsHelper
         ));
     }
 
-    public static function shouldPaginateLongResponse(string $text): bool
+    public static function shouldPaginateLongResponse(
+        string $text,
+        int $lineLimit = 200,
+        int $characterLimit = 60000
+    ): bool
     {
         $normalized = str_replace(["\r\n", "\r"], "\n", trim($text));
         $lineCount = $normalized === '' ? 0 : substr_count($normalized, "\n") + 1;
 
-        return $lineCount >= 20;
+        return $lineCount > $lineLimit
+            || mb_strlen($normalized, 'UTF-8') > $characterLimit;
     }
 
     /**

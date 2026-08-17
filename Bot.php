@@ -20,7 +20,8 @@ class Bot
     const OFFLINE = false;
     const IMAGE_LIMIT = 30;
     private const LONG_RESPONSE_CACHE_TTL = 86400;
-    private const LONG_RESPONSE_LINES_PER_PAGE = 15;
+    private const RICH_MESSAGE_CHARACTER_LIMIT = 60000;
+    private const LONG_RESPONSE_LINES_PER_PAGE = 200;
 
     /** Service event types that should be excluded from user stats and streak detection */
     const SERVICE_EVENT_TYPES = [
@@ -513,7 +514,11 @@ class Bot
         }
 
         $format = ($cached['format'] ?? 'html') === 'markdown' ? 'markdown' : 'html';
-        $this->sendRichMessage([$format => $pages[$pageIndex]], $params);
+        $page = $pages[$pageIndex];
+        if ($format === 'html') {
+            $page = StringsHelper::preserveHtmlLineBreaksForRichMessage($page);
+        }
+        $this->sendRichMessage([$format => $page], $params);
         $this->answerCallbackQuery(
             $callbackQuery['id'],
             'Страница ' . ($pageIndex + 1) . '/' . count($pages)
@@ -1032,12 +1037,16 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            $parts = StringsHelper::splitMarkdownMessage($text, 7000);
-            if (StringsHelper::shouldPaginateLongResponse($text)) {
+            $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
+            if (StringsHelper::shouldPaginateLongResponse(
+                $text,
+                self::LONG_RESPONSE_LINES_PER_PAGE,
+                self::RICH_MESSAGE_CHARACTER_LIMIT
+            )) {
                 $pages = StringsHelper::splitMarkdownResponsePages(
                     $text,
                     self::LONG_RESPONSE_LINES_PER_PAGE,
-                    7000
+                    self::RICH_MESSAGE_CHARACTER_LIMIT
                 );
                 return $this->sendPaginatedRichText($pages, 'markdown', $param);
             }
@@ -1049,7 +1058,11 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
-            $shouldPaginate = StringsHelper::shouldPaginateLongResponse($text);
+            $shouldPaginate = StringsHelper::shouldPaginateLongResponse(
+                $text,
+                self::LONG_RESPONSE_LINES_PER_PAGE,
+                self::RICH_MESSAGE_CHARACTER_LIMIT
+            );
             $requiresRichTransport = mb_strlen($text, 'UTF-8') > 4096;
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
 
@@ -1057,13 +1070,13 @@ class Bot
                 $pages = StringsHelper::splitHtmlResponsePages(
                     $text,
                     self::LONG_RESPONSE_LINES_PER_PAGE,
-                    7000
+                    self::RICH_MESSAGE_CHARACTER_LIMIT
                 );
                 return $this->sendPaginatedRichText($pages, 'html', $param);
             }
 
             if ($requiresRichTransport || $hasRichTags) {
-                $parts = StringsHelper::splitTelegramHtmlMessage($text, 7000);
+                $parts = StringsHelper::splitTelegramHtmlMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
                 return $this->sendRichTextParts($parts, 'html', $param);
             }
             
