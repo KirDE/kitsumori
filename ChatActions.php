@@ -105,18 +105,13 @@ class ChatActions
     }
 
     /**
-     * Treat a standalone "коба"/"koba" as an invitation to join the current
-     * discussion. QuestionModule decides whether there is anything worth saying.
+     * Treat a distinct "коба"/"koba" mention as an invitation to join the
+     * current discussion. QuestionModule decides whether there is anything
+     * worth saying.
      */
     public function kobaCheck(string $textMessage): bool
     {
-        $cleanText = preg_replace(
-            '/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u',
-            '',
-            mb_strtolower($textMessage)
-        );
-
-        if (!in_array($cleanText, ['коба', 'koba'], true)) {
+        if (!self::containsKobaMention($textMessage)) {
             return false;
         }
 
@@ -125,9 +120,19 @@ class ChatActions
             return false;
         }
 
+        $messageId = $this->bot->incomingMessage->data['message']['message_id'] ?? 'unknown';
+        $this->bot->log('ChatActions: koba mention matched for message_id=' . $messageId);
         $this->bot->function = 'question';
         $questionModule->handleChatComment($this->bot->incomingMessage);
         return true;
+    }
+
+    public static function containsKobaMention(string $textMessage): bool
+    {
+        return preg_match(
+            '/(?<![\p{L}\p{N}_])(?:коба|koba)(?![\p{L}\p{N}_])/iu',
+            $textMessage
+        ) === 1;
     }
 
     /**
