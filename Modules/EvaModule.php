@@ -9,7 +9,7 @@ use kirde\KobametalBot\Eva;
 
 class EvaModule extends Module
 {
-
+    private const TOP_PAGE_SIZE = 20;
 
     public function getName(): string
     {
@@ -75,12 +75,26 @@ class EvaModule extends Module
      */
     private function showTopEva($chatId): void
     {
+        $page = $this->buildTopEvaPage($chatId, 0);
+        if ($page === null) {
+            $this->bot->sendMessage("Пока нет данных о выборах Евы.", ['chatId' => $chatId, 'reply' => true]);
+            return;
+        }
+
+        $this->bot->sendMessage($page['text'], [
+            'chatId' => $chatId,
+            'reply' => true,
+            'reply_markup' => $page['reply_markup'],
+        ]);
+    }
+
+    private function buildTopEvaPage($chatId, int $requestedPage): ?array
+    {
         $raw = $this->bot->getState("eva_picks_" . $chatId);
         $data = $raw ? json_decode($raw, true) : [];
 
         if (empty($data)) {
-            $this->bot->sendMessage("Пока нет данных о выборах Евы.", ['chatId' => $chatId, 'reply' => true]);
-            return;
+            return null;
         }
 
         // Build entries: count dates, find last date
@@ -99,7 +113,10 @@ class EvaModule extends Module
             return strcmp($b['last'], $a['last']);
         });
 
-        $top = array_slice($entries, 0, 20);
+        $pageCount = max(1, (int)ceil(count($entries) / self::TOP_PAGE_SIZE));
+        $pageIndex = max(0, min($requestedPage, $pageCount - 1));
+        $offset = $pageIndex * self::TOP_PAGE_SIZE;
+        $top = array_slice($entries, $offset, self::TOP_PAGE_SIZE);
 
         // Fetch user data
         $userIds = array_column($top, 'id');
@@ -116,15 +133,84 @@ class EvaModule extends Module
             $userMap[$ud['user_id']] = $ud;
         }
 
-        $lines = ["🦊 <b>Топ Ев</b> (всего: $totalPicks)\n"];
+        $pageLabel = $pageCount > 1 ? ' — страница ' . ($pageIndex + 1) . "/$pageCount" : '';
+        $lines = ["🦊 <b>Топ Ев</b> (выборов: $totalPicks, участниц: " . count($entries) . "){$pageLabel}\n"];
         $medals = ['🥇', '🥈', '🥉'];
         foreach ($top as $i => $entry) {
-            $medal = $medals[$i] ?? ($i + 1) . '.';
+            $position = $offset + $i;
+            $medal = $medals[$position] ?? ($position + 1) . '.';
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$entry['id'], $userMap[$entry['id']] ?? []) . "</code>";
             $lines[] = "$medal $name — <b>{$entry['count']}</b>";
         }
 
-        $this->bot->sendMessage(implode("\n", $lines), ['chatId' => $chatId, 'reply' => true]);
+        return [
+            'text' => implode("\n", $lines),
+            'reply_markup' => self::buildTopEvaKeyboard($pageIndex, $pageCount),
+            'page_index' => $pageIndex,
+            'page_count' => $pageCount,
+        ];
+    }
+
+    public static function buildTopEvaKeyboard(int $pageIndex, int $pageCount): string
+    {
+        if ($pageCount <= 1) {
+            return json_encode(['inline_keyboard' => []]);
+        }
+
+        $buttons = [];
+        if ($pageIndex > 0) {
+            $buttons[] = [
+                'text' => '← Назад',
+                'callback_data' => 'eva_top|' . ($pageIndex - 1),
+            ];
+        }
+        $buttons[] = [
+            'text' => ($pageIndex + 1) . '/' . $pageCount,
+            'callback_data' => 'eva_top_noop',
+        ];
+        if ($pageIndex < $pageCount - 1) {
+            $buttons[] = [
+                'text' => 'Вперёд →',
+                'callback_data' => 'eva_top|' . ($pageIndex + 1),
+            ];
+        }
+
+        return json_encode(['inline_keyboard' => [$buttons]], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function handleCallback(string $callbackData, array $callbackQuery): bool
+    {
+        if ($callbackData === 'eva_top_noop') {
+            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '');
+            return true;
+        }
+        if (!preg_match('/^eva_top\|(\d+)$/', $callbackData, $matches)) {
+            return false;
+        }
+
+        $message = $callbackQuery['message'] ?? [];
+        $chatId = $message['chat']['id'] ?? null;
+        $messageId = $message['message_id'] ?? null;
+        if (!$chatId || !$messageId) {
+            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', 'Не удалось открыть страницу.', true);
+            return true;
+        }
+
+        $page = $this->buildTopEvaPage($chatId, (int)$matches[1]);
+        if ($page === null) {
+            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', 'Данные рейтинга недоступны.', true);
+            return true;
+        }
+
+        $this->bot->editMessageText($chatId, $messageId, $page['text'], [
+            'parse_mode' => 'html',
+            'reply_markup' => $page['reply_markup'],
+        ]);
+        $this->bot->answerCallbackQuery(
+            $callbackQuery['id'] ?? '',
+            'Страница ' . ($page['page_index'] + 1) . '/' . $page['page_count']
+        );
+        return true;
     }
 
     /**
