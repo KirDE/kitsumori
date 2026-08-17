@@ -33,13 +33,26 @@ class QuestionModule extends Module
         if ($userId !== null && $userId !== '') {
             $parts[] = 'Telegram ID ' . $userId;
         }
+        $senderTag = trim((string)($user['sender_tag'] ?? ''));
+        if ($senderTag !== '') {
+            $parts[] = 'sender tag: ' . $senderTag;
+        }
+        if (array_key_exists('is_admin', $user)) {
+            $parts[] = !empty($user['is_admin']) ? 'role: admin' : 'role: member';
+        }
 
         return preg_replace('/[\r\n\x00-\x1F\x7F]+/u', ' ', implode(', ', $parts));
     }
 
+    private function isAdminUser($userId): bool
+    {
+        return in_array($userId, $this->bot->adminIds)
+            || $this->bot->checkPermissions('admin', $userId);
+    }
+
     private function getDialogUserLabel($chatId, $messageId): string
     {
-        $userId = $this->bot->db->get('bot_messages', 'user_id', [
+        $message = $this->bot->db->get('bot_messages', ['user_id', 'sender_tag'], [
             'AND' => [
                 'bot_name' => $this->bot->botName,
                 'chat_id' => $chatId,
@@ -47,9 +60,10 @@ class QuestionModule extends Module
             ]
         ]);
 
-        if (!$userId) {
+        if (!is_array($message) || empty($message['user_id'])) {
             return 'Unknown Telegram user';
         }
+        $userId = $message['user_id'];
 
         $user = $this->bot->db->get('bot_users', [
             'user_id',
@@ -64,7 +78,10 @@ class QuestionModule extends Module
         ]);
 
         return is_array($user)
-            ? $this->formatUserLabel($user)
+            ? $this->formatUserLabel(array_merge($user, [
+                'sender_tag' => $message['sender_tag'] ?? null,
+                'is_admin' => $this->isAdminUser($userId)
+            ]))
             : 'Telegram user, Telegram ID ' . $userId;
     }
 
@@ -118,7 +135,7 @@ class QuestionModule extends Module
             if ($text === '') {
                 continue;
             }
-            $lines[] = 'User [' . $this->getUserLabelById($row['user_id']) . ']: ' . $text;
+            $lines[] = 'User [' . $this->getDialogUserLabel($chatId, $row['message_id']) . ']: ' . $text;
         }
 
         $lines = array_slice($lines, -self::RECENT_CHAT_LIMIT);
@@ -341,14 +358,20 @@ class QuestionModule extends Module
         $isChatCommentRequest = $this->chatCommentRequest;
         $chatId = $message->data['message']['chat']['id'] ?? null;
         $userId = $message->data['message']['from']['id'] ?? null;
-        $currentUserLabel = $this->formatUserLabel($message->data['message']['from'] ?? []);
         $incomingText = trim((string)($message->data['message']['text'] ?? $message->data['message']['caption'] ?? ''));
         $firstToken = strtolower((string)(preg_split('/\s+/', $incomingText, 2)[0] ?? ''));
         $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true);
 
         $chatSettings = $this->bot->getSettings($chatId);
         $hasPermission = isset($chatSettings['q']) && $chatSettings['q'] == 1;
-        $isAdmin = in_array($userId, $this->bot->adminIds) || $this->bot->checkPermissions('admin', $userId);
+        $isAdmin = $this->isAdminUser($userId);
+        $currentUserLabel = $this->formatUserLabel(array_merge(
+            $message->data['message']['from'] ?? [],
+            [
+                'sender_tag' => $message->data['message']['sender_tag'] ?? null,
+                'is_admin' => $isAdmin
+            ]
+        ));
 
         if (!$hasPermission && !$isAdmin) {
             if ($isExplicitQuestionCommand) {

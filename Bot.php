@@ -169,6 +169,7 @@ class Bot
                 "chat_id" => $this->incomingMessage->data['message']['chat']['id'],
                 "type" => $this->incomingMessage->type,
                 "message" => $this->incomingMessage->dbMessage,
+                "sender_tag" => $this->incomingMessage->data['message']['sender_tag'] ?? null,
                 "media_group_id" => $this->incomingMessage->data['message']['media_group_id'] ?? null,
                 "reply_to_message_id" => $this->incomingMessage->data['message']['reply_to_message']['message_id'] ?? null,
             ]);
