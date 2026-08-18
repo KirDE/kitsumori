@@ -291,6 +291,7 @@ class WalletModule extends Module
                 'chat_id' => $chatId,
                 'recipient_user_id' => $recipientId,
                 'action' => 'add',
+                'amount_milli[>]' => 0,
                 'created_at[>=]' => \Medoo\Medoo::raw('DATE_SUB(NOW(), INTERVAL 15 MINUTE)'),
             ],
         ]);
