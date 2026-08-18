@@ -297,13 +297,13 @@ class WalletModule extends Module
         ]);
         if ($recentCount > 0) {
             $decay = max(0.0, 1.0 - ($recentCount * 0.1));
-            $amountMilli = (int)($amountMilli * $decay);
+            $amountMilli = (int)round($amountMilli * $decay);
             $meta['decay'] = $decay;
         }
 
         $multiplier = $this->getUserMultiplier($chatId, $recipientId);
         if ($multiplier > 1.0 && $amountMilli > 0) {
-            $amountMilli = (int)($amountMilli * $multiplier);
+            $amountMilli = (int)round($amountMilli * $multiplier);
             $meta['sweetness_multiplier'] = $multiplier;
         }
 
@@ -316,7 +316,7 @@ class WalletModule extends Module
                 ],
             ]) ?? 0);
             if ($balance < 10 * self::FOX_SCALE) {
-                $amountMilli = (int)($amountMilli * 1.5);
+                $amountMilli = (int)round($amountMilli * 1.5);
                 $meta['low_balance_boost'] = 1.5;
             }
         }

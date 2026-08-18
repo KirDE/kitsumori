@@ -25,5 +25,8 @@ if ($incoming->type !== 'message_reaction') {
 if (($incoming->data['message_reaction']['message_id'] ?? null) !== 42) {
     throw new RuntimeException('Reaction payload was modified unexpectedly.');
 }
+if ((int)round(100 * (1.0 - 9 * 0.1)) !== 10) {
+    throw new RuntimeException('Reaction milli-token rounding is not stable.');
+}
 
 echo "Message reaction parsing test passed.\n";
