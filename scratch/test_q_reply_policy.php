@@ -19,6 +19,9 @@ $assertions = [
         $source,
         'разговора с другим участником'
     ),
+    'contentful reply sources keep their main meaning without forcing length' =>
+        str_contains($source, 'с основной мыслью этого источника') &&
+        str_contains($source, 'Длину ответа выбирай сама'),
     'both passive replies and optional mentions accept exact SKIP' => str_contains(
         $source,
         "(\$isPassiveDialog || \$isChatCommentRequest) && preg_match('/^\\[SKIP\\][.!]?\$/iu', trim(\$response))"
