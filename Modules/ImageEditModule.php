@@ -184,11 +184,28 @@ class ImageEditModule extends Module
         $ai = $this->bot->getModule('ai');
         $prompt = $ai->query($request, $fixed);
         
-        $usedProvider = $forcedProvider ?? AiModule::GEMINI;
         if (count($images) > 1) {
             $prompt = 'Use the first supplied image as the primary image to edit. Use all following images from the same album as additional visual references. ' . $prompt;
         }
-        $imageResponse = $ai->imageEdit($images, $prompt, $usedProvider);
+        $providers = $forcedProvider !== null
+            ? [$forcedProvider]
+            : [AiModule::GEMINI, AiModule::CHATGPT, AiModule::QWEN];
+        $imageResponse = ['error' => 'No image provider succeeded'];
+        $usedProvider = $providers[0];
+        foreach ($providers as $provider) {
+            $usedProvider = $provider;
+            try {
+                $imageResponse = $ai->imageEdit($images, $prompt, $provider);
+            } catch (\Throwable $e) {
+                $imageResponse = ['error' => 'Provider exception: ' . $e->getMessage()];
+            }
+            if (!empty($imageResponse['data'])) {
+                $this->bot->log("ImageEditModule: image editing succeeded with {$provider}");
+                break;
+            }
+            $error = mb_strimwidth((string)($imageResponse['error'] ?? 'Unknown error'), 0, 500, '...');
+            $this->bot->log("ImageEditModule: {$provider} failed, trying next provider if available: {$error}");
+        }
 
         if (!empty($imageResponse['data'])) {
             if ($walletModule) {

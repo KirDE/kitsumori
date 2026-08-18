@@ -55,7 +55,7 @@ class ImageModule extends Module
         }
 
         $command = $message->data['message']['text'] ?? '';
-        $forcedProvider = AiModule::GEMINI; // Default
+        $forcedProvider = null;
         
         // Determine provider based on command
         if (stripos($command, '/ic') === 0) {
@@ -72,17 +72,24 @@ class ImageModule extends Module
         $ai = $this->bot->getModule('ai');
         $prompt = $ai->query($request, $fixed);
         
-        $image = $ai->imageCreate($prompt, $forcedProvider);
-
-        // Fallback: if Gemini cannot display the generated image, retry with ChatGPT.
-        // Explicit provider commands such as /iq must not silently switch providers.
-        if ($forcedProvider === AiModule::GEMINI
-            && !empty($image['error'])
-            && (stripos($image['error'], 'Unable to show the generated image') !== false
-                || stripos($image['error'], 'Internal error encountered') !== false)
-        ) {
-            $forcedProvider = AiModule::CHATGPT;
-            $image = $ai->imageCreate($prompt, $forcedProvider);
+        $providers = $forcedProvider !== null
+            ? [$forcedProvider]
+            : [AiModule::GEMINI, AiModule::CHATGPT, AiModule::QWEN];
+        $image = ['error' => 'No image provider succeeded'];
+        $usedProvider = $providers[0];
+        foreach ($providers as $provider) {
+            $usedProvider = $provider;
+            try {
+                $image = $ai->imageCreate($prompt, $provider);
+            } catch (\Throwable $e) {
+                $image = ['error' => 'Provider exception: ' . $e->getMessage()];
+            }
+            if (!empty($image['data'])) {
+                $this->bot->log("ImageModule: image generation succeeded with {$provider}");
+                break;
+            }
+            $error = mb_strimwidth((string)($image['error'] ?? 'Unknown error'), 0, 500, '...');
+            $this->bot->log("ImageModule: {$provider} failed, trying next provider if available: {$error}");
         }
 
         if (!empty($image['data'])) {
@@ -100,7 +107,7 @@ class ImageModule extends Module
                 );
             }
 
-            $localPath = 'images/' . time() . '_' . $forcedProvider . '.png';
+            $localPath = 'images/' . time() . '_' . $usedProvider . '.png';
             file_put_contents($localPath, base64_decode($image['data']));
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true]);
