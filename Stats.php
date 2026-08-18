@@ -229,6 +229,14 @@ class Stats
     public function generateTopMessage(int $hours = 24, ?int $chatId = null, ?string $dateFrom = null, ?string $dateTo = null): string
     {
         $stats = $this->countMessagesByTypeAndUser($hours, $chatId, $dateFrom, $dateTo);
+
+        try {
+            foreach ($this->countReactionStats($hours, $chatId, $dateFrom, $dateTo) as $type => $users) {
+                $stats[$type] = $users;
+            }
+        } catch (\Throwable $e) {
+            // Keep legacy statistics available while a migration is pending.
+        }
         
         try {
             $treats = $this->countTreats($hours, $chatId, $dateFrom, $dateTo);
@@ -322,6 +330,8 @@ class Stats
             'game' => '🎮',
             'venue' => '🏛️',
             'boost_added' => '🚀',
+            'reactions_received' => '❤️',
+            'reactions_given' => '💞',
         ];
 
         // Type name mapping (Russian)
@@ -354,6 +364,8 @@ class Stats
             'game' => 'Игры',
             'venue' => 'Места',
             'boost_added' => 'Бусты',
+            'reactions_received' => 'Реакций получено',
+            'reactions_given' => 'Реакций поставлено',
         ];
 
         // Sort types by total message count (descending)
@@ -476,6 +488,40 @@ class Stats
         }
 
         return $message;
+    }
+
+    /**
+     * Count reaction additions during the requested period. Removals remain
+     * in the audit trail but are not themselves "given" reactions.
+     */
+    private function countReactionStats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
+    {
+        $where = ['AND' => [
+            'bot_name' => $this->botName(),
+            'action' => 'add',
+        ]];
+        if ($dateFrom && $dateTo) {
+            $where['AND']['created_at[<>]'] = [$dateFrom, $dateTo];
+        } else {
+            $where['AND']['created_at[>=]'] = date('Y-m-d H:i:s', time() - ($hours * 3600));
+        }
+        if ($chatId !== null) {
+            $where['AND']['chat_id'] = $chatId;
+        }
+
+        $events = $this->db()->select('bot_reaction_events', [
+            'recipient_user_id', 'actor_type', 'actor_id',
+        ], $where);
+        $stats = ['reactions_received' => [], 'reactions_given' => []];
+        foreach ($events as $event) {
+            $recipient = (int)$event['recipient_user_id'];
+            $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
+            if ($event['actor_type'] === 'user') {
+                $actor = (int)$event['actor_id'];
+                $stats['reactions_given'][$actor] = ($stats['reactions_given'][$actor] ?? 0) + 1;
+            }
+        }
+        return array_filter($stats);
     }
 
     /**
@@ -610,6 +656,9 @@ class Stats
                     $earned[$uid] = ($earned[$uid] ?? 0) + $amount;
                 } elseif (in_array($reason, $penaltyReasons)) {
                     $penalties[$uid] = ($penalties[$uid] ?? 0) + abs($amount);
+                } elseif ($reason === 'REACTION_RECEIVED') {
+                    // A removed reaction reverses prior earnings; it is not spending.
+                    continue;
                 } elseif ($amount < 0) {
                     $spent[$uid] = ($spent[$uid] ?? 0) + abs($amount);
                 }

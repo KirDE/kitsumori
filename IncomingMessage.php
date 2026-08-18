@@ -66,6 +66,10 @@ class IncomingMessage
 
     private function detectType(): ?string
     {
+        if (isset($this->data['message_reaction'])) {
+            return 'message_reaction';
+        }
+
         if (isset($this->data['callback_query'])) {
             return 'callback_query';
         }

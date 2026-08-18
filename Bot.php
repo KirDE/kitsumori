@@ -115,6 +115,28 @@ class Bot
             return true;
         }
 
+        // Reaction updates do not contain a top-level message. Route them
+        // before the normal message-only initialization path.
+        if ($this->incomingMessage->type === 'message_reaction') {
+            $reaction = $this->incomingMessage->data['message_reaction'] ?? [];
+            $this->chatId = (int)($reaction['chat']['id'] ?? 0);
+            $this->messageId = (int)($reaction['message_id'] ?? 0);
+            $this->userId = (int)($reaction['user']['id'] ?? 0);
+            $this->userName = (string)($reaction['user']['username'] ?? '');
+
+            if (!$this->chatId || !$this->messageId) {
+                return false;
+            }
+
+            $this->db = $this->initDatabase();
+            $this->registerModules();
+            $wallet = $this->getModule('wallet');
+            if ($wallet instanceof \kirde\KobametalBot\Modules\WalletModule) {
+                $wallet->handleReactionUpdate($this->incomingMessage->data);
+            }
+            return true;
+        }
+
         // Handle callback_query separately — it has no top-level 'message'
         if ($this->incomingMessage->type === 'callback_query') {
             $cbMessage = $this->incomingMessage->data['callback_query']['message'] ?? [];
