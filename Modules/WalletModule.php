@@ -855,6 +855,7 @@ class WalletModule extends Module
             'CHAT_REWARD' => 'Прочее общение',
             'TREAT_SPEND' => 'Угощения',
             'REACTION_RECEIVED' => 'Полученные реакции',
+            'REACTION_ROUNDING_ADJUSTMENT' => 'Полученные реакции',
         ];
 
         return $map[$type] ?? ($map[$reason] ?? $type);
