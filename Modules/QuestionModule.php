@@ -319,6 +319,68 @@ class QuestionModule extends Module
     {
         return 'Задать вопрос BABYMETAL.';
     }
+
+    /**
+     * Send a service reply that still acts as a valid anchor for the next
+     * passive /q reply. Without recording it, shouldHandle() cannot
+     * distinguish a reply to this bot message from unrelated bot output.
+     */
+    private function sendServiceDialogResponse(IncomingMessage $message, string $response): void
+    {
+        $chatId = $message->data['message']['chat']['id'] ?? null;
+        $userId = $message->data['message']['from']['id'] ?? null;
+        $messageId = $message->data['message']['message_id'] ?? null;
+        $replyToMessageId = $message->data['message']['reply_to_message']['message_id'] ?? null;
+
+        if (!$chatId || !$messageId) {
+            return;
+        }
+
+        $conversationId = $messageId;
+        if ($replyToMessageId) {
+            $replyConversationId = $this->bot->db->get('bot_ai_dialogs', 'conversation_id', [
+                'AND' => [
+                    'bot_name' => $this->bot->botName,
+                    'chat_id' => $chatId,
+                    'message_id' => $replyToMessageId
+                ]
+            ]);
+            if ($replyConversationId) {
+                $conversationId = $replyConversationId;
+            }
+        }
+
+        $sentMessage = $this->bot->sendMessage($response, [
+            'reply_to_message_id' => $messageId
+        ]);
+        $botMessageId = $sentMessage['result']['message_id'] ?? null;
+        if (!$botMessageId) {
+            return;
+        }
+
+        $this->bot->db->insert('bot_ai_dialogs', [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'conversation_id' => $conversationId,
+            'user_id' => $userId,
+            'message_id' => $messageId,
+            'reply_to_message_id' => $replyToMessageId,
+            'role' => 'user',
+            'content' => trim((string)($message->data['message']['text'] ?? ''))
+        ]);
+        $this->bot->db->insert('bot_ai_dialogs', [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'conversation_id' => $conversationId,
+            'user_id' => null,
+            'message_id' => $botMessageId,
+            'reply_to_message_id' => $messageId,
+            'role' => 'assistant',
+            'content' => $response
+        ]);
+        $this->upsertConversation($chatId, $conversationId, []);
+    }
+
     public function shouldHandle(IncomingMessage $message): bool
     {
         $text = trim($message->data['message']['text'] ?? $message->data['message']['caption'] ?? '');
@@ -385,11 +447,9 @@ class QuestionModule extends Module
         $memoryCommand = strtolower(trim((string)($params[0] ?? '')));
         if ($memoryCommand === 'memory' && count($params) === 1) {
             $memory = $this->getUserMemory($chatId, $userId);
-            $this->bot->sendMessage($memory !== ''
+            $this->sendServiceDialogResponse($message, $memory !== ''
                 ? "Я помню о тебе:\n" . $memory
-                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.', [
-                'reply_to_message_id' => $message->data['message']['message_id']
-            ]);
+                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.');
             return;
         }
         if ($memoryCommand === 'forget' && count($params) === 1) {
@@ -398,9 +458,7 @@ class QuestionModule extends Module
                 'chat_id' => $chatId,
                 'user_id' => $userId
             ]]);
-            $this->bot->sendMessage('Я удалил сохранённую долгосрочную память о тебе.', [
-                'reply_to_message_id' => $message->data['message']['message_id']
-            ]);
+            $this->sendServiceDialogResponse($message, 'Я удалил сохранённую долгосрочную память о тебе.');
             return;
         }
 
