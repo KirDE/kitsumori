@@ -54,6 +54,7 @@ class Bot
     /** @var \kirde\KobametalBot\Modules\Module[] */
     private $modules = [];
     private $config;
+    private bool $processingEditedMessage = false;
 
     public function __construct($testMessage = null, $testChat = null, $testInput = null)
     {
@@ -95,6 +96,21 @@ class Bot
             ]);
 
             $newMessage = $this->incomingMessage->dbMessage;
+            $latestEdit = $this->db->get("bot_message_edits", "edited_message", [
+                "AND" => [
+                    "bot_name" => $this->botName,
+                    "chat_id" => $this->chatId,
+                    "message_id" => $this->messageId
+                ],
+                "ORDER" => ["id" => "DESC"]
+            ]);
+
+            // Telegram may redeliver the same edited_message update. Do not
+            // re-run rules or create duplicate history rows for it.
+            if ($latestEdit !== null && $latestEdit !== false && hash_equals((string)$latestEdit, $newMessage)) {
+                return true;
+            }
+
             $editDate = isset($this->incomingMessage->data['message']['edit_date'])
                 ? date('Y-m-d H:i:s', $this->incomingMessage->data['message']['edit_date'])
                 : null;
@@ -112,6 +128,18 @@ class Bot
                 "edit_date" => $editDate
             ]);
 
+            $this->processingEditedMessage = true;
+            $this->settings = $this->getSettings($this->userId);
+            $this->register();
+            $this->chatActions = new ChatActions($this);
+            $this->registerModules();
+
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+
+            $this->processPendingDeletions();
+            $this->work();
             return true;
         }
 
@@ -333,7 +361,9 @@ class Bot
     {
         $this->log($this->incomingMessage->data);
         // combo
-        $this->chatActions->comboCheck();
+        if (!$this->processingEditedMessage) {
+            $this->chatActions->comboCheck();
+        }
 
 		if ($this->incomingMessage->type === 'callback_query') {
             $this->processCallbackQuery();
@@ -1058,6 +1088,10 @@ class Bot
         if(empty($text)) {
             return;
         }
+        if (!$this->claimEditedMessageAction('message', (string)$text, $param)) {
+            $this->log('Duplicate edited-message response suppressed for message ' . $this->messageId);
+            return;
+        }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
@@ -1158,6 +1192,43 @@ class Bot
 		}
 		return !empty($responses) ? end($responses) : null;
 	}
+
+    /**
+     * Reserve an outgoing action produced by an edited message. The same
+     * response may be triggered by several edit deliveries or later edits,
+     * but it must only be emitted once for a source Telegram message.
+     */
+    private function claimEditedMessageAction(string $actionType, string $payload, array $param = []): bool
+    {
+        if (!$this->processingEditedMessage) {
+            return true;
+        }
+
+        $targetChatId = (string)($param['chatId'] ?? $this->chatId);
+        $replyTo = (string)($param['reply_to_message_id'] ?? (!empty($param['reply']) ? $this->messageId : ''));
+        $signature = hash('sha256', json_encode([
+            'action' => $actionType,
+            'target_chat_id' => $targetChatId,
+            'source_message_id' => (string)$this->messageId,
+            'reply_to_message_id' => $replyTo,
+            'payload' => $payload,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+
+        if ($this->db->has('bot_edited_message_actions', ['action_hash' => $signature])) {
+            return false;
+        }
+
+        $statement = $this->db->insert('bot_edited_message_actions', [
+            'action_hash' => $signature,
+            'bot_name' => $this->botName,
+            'chat_id' => $this->chatId,
+            'message_id' => $this->messageId,
+            'action_type' => $actionType,
+            'payload' => $payload,
+        ]);
+
+        return $statement !== false && $statement->rowCount() === 1;
+    }
 
     public function sendToDev($message, $originalUrl = null)
     {
