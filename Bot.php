@@ -1218,16 +1218,76 @@ class Bot
             return false;
         }
 
-        $statement = $this->db->insert('bot_edited_message_actions', [
-            'action_hash' => $signature,
-            'bot_name' => $this->botName,
-            'chat_id' => $this->chatId,
-            'message_id' => $this->messageId,
-            'action_type' => $actionType,
-            'payload' => $payload,
-        ]);
+        try {
+            $statement = $this->db->insert('bot_edited_message_actions', [
+                'action_hash' => $signature,
+                'bot_name' => $this->botName,
+                'chat_id' => $this->chatId,
+                'message_id' => $this->messageId,
+                'action_type' => $actionType,
+                'payload' => $payload,
+            ]);
+        } catch (\PDOException $exception) {
+            // A concurrent delivery can win the unique-key race after has().
+            if ($this->db->has('bot_edited_message_actions', ['action_hash' => $signature])) {
+                return false;
+            }
+            throw $exception;
+        }
 
         return $statement !== false && $statement->rowCount() === 1;
+    }
+
+    /**
+     * Reserve a source-message action across both the original delivery and
+     * later edits. This is used for expensive passive actions (for example,
+     * downloading a media URL) whose outgoing filename may change between
+     * runs and therefore cannot be deduplicated by sendMessage().
+     */
+    public function claimSourceMessageAction(string $actionType, string $payload): bool
+    {
+        $signature = $this->sourceMessageActionHash($actionType, $payload);
+
+        if ($this->db->has('bot_edited_message_actions', ['action_hash' => $signature])) {
+            return false;
+        }
+
+        try {
+            $statement = $this->db->insert('bot_edited_message_actions', [
+                'action_hash' => $signature,
+                'bot_name' => $this->botName,
+                'chat_id' => $this->chatId,
+                'message_id' => $this->messageId,
+                'action_type' => $actionType,
+                'payload' => $payload,
+            ]);
+        } catch (\PDOException $exception) {
+            if ($this->db->has('bot_edited_message_actions', ['action_hash' => $signature])) {
+                return false;
+            }
+            throw $exception;
+        }
+
+        return $statement !== false && $statement->rowCount() === 1;
+    }
+
+    /** Release a failed reservation so a later edit can retry it. */
+    public function releaseSourceMessageAction(string $actionType, string $payload): void
+    {
+        $this->db->delete('bot_edited_message_actions', [
+            'action_hash' => $this->sourceMessageActionHash($actionType, $payload),
+        ]);
+    }
+
+    private function sourceMessageActionHash(string $actionType, string $payload): string
+    {
+        return hash('sha256', json_encode([
+            'action' => $actionType,
+            'bot_name' => $this->botName,
+            'chat_id' => (string)$this->chatId,
+            'source_message_id' => (string)$this->messageId,
+            'payload' => $payload,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
     }
 
     public function sendToDev($message, $originalUrl = null)

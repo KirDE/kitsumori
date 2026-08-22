@@ -110,6 +110,11 @@ class InstagramModule extends Module
     {
         $urls = $this->extractUrls($message, $incomingMessage);
         foreach ($urls as $url) {
+            if (!$this->bot->claimSourceMessageAction('media_download', $url)) {
+                $this->bot->log('Duplicate media download suppressed for message ' . $this->bot->messageId . ': ' . $url);
+                continue;
+            }
+
             $download = $this->downloadMediaForUrl($url);
 
             if ($download['status'] === 'quota') {
@@ -119,6 +124,7 @@ class InstagramModule extends Module
             }
 
             if ($download['status'] !== 'success') {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
                 $this->sendRetryMessage($download['message']);
                 continue;
             }
