@@ -1097,18 +1097,8 @@ class Bot
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
             if (StringsHelper::shouldCollapseLongResponse($text)) {
                 $htmlParts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::markdownToHtml($text),
+                    StringsHelper::collapseMarkdownResponse($text),
                     self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                $partCount = count($htmlParts);
-                $htmlParts = array_map(
-                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
-                        $part,
-                        $index + 1,
-                        $partCount
-                    ),
-                    $htmlParts,
-                    array_keys($htmlParts)
                 );
                 return $this->sendRichTextParts($htmlParts, 'html', $param);
             }
@@ -1143,18 +1133,8 @@ class Bot
 
             if ($shouldCollapse) {
                 $parts = StringsHelper::splitTelegramHtmlMessage(
-                    $text,
+                    StringsHelper::collapseHtmlResponse($text),
                     self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                $partCount = count($parts);
-                $parts = array_map(
-                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
-                        $part,
-                        $index + 1,
-                        $partCount
-                    ),
-                    $parts,
-                    array_keys($parts)
                 );
                 return $this->sendRichTextParts($parts, 'html', $param);
             }

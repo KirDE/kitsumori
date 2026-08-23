@@ -449,14 +449,46 @@ class StringsHelper
         return trim((string)$converter->convert($markdown));
     }
 
-    public static function wrapExpandableHtml(string $html, int $partNumber, int $partCount): string
+    public static function wrapExpandableHtml(
+        string $html,
+        int $partNumber = 1,
+        int $partCount = 1,
+        string $singlePartTitle = 'Читать далее'
+    ): string
     {
         $title = $partCount > 1
             ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
-            : 'Длинный ответ';
+            : $singlePartTitle;
 
         return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
             '</summary>' . $html . '</details>';
+    }
+
+    public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 10): string
+    {
+        $pages = self::splitMarkdownResponsePages($markdown, $visibleLines, 60000);
+        if (count($pages) <= 1) {
+            return self::markdownToHtml($markdown);
+        }
+
+        $visible = self::markdownToHtml(array_shift($pages));
+        $hidden = implode("\n", array_map(
+            static fn(string $page): string => self::markdownToHtml($page),
+            $pages
+        ));
+
+        return $visible . "\n" . self::wrapExpandableHtml($hidden);
+    }
+
+    public static function collapseHtmlResponse(string $html, int $visibleLines = 10): string
+    {
+        $pages = self::splitHtmlResponsePages($html, $visibleLines, 60000);
+        if (count($pages) <= 1) {
+            return $html;
+        }
+
+        $visible = array_shift($pages);
+        return $visible . "\n" . self::wrapExpandableHtml(implode("\n", $pages));
     }
 
     public static function shouldCollapseLongResponse(

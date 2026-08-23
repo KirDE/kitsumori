@@ -44,13 +44,17 @@ if (!StringsHelper::shouldCollapseLongResponse($reportedQuestionResponse)) {
     fwrite(STDERR, "The reported 17-line /q response was not collapsed.\n");
     exit(1);
 }
-$reportedExpandable = StringsHelper::wrapExpandableHtml(
-    StringsHelper::markdownToHtml($reportedQuestionResponse),
-    1,
-    1
-);
-if (!str_starts_with($reportedExpandable, '<details><summary>Длинный ответ</summary>')) {
-    fwrite(STDERR, "The reported /q response was not wrapped as one expandable message.\n");
+$reportedExpandable = StringsHelper::collapseMarkdownResponse($reportedQuestionResponse);
+if (str_starts_with($reportedExpandable, '<details>')) {
+    fwrite(STDERR, "The reported /q response hides its first page.\n");
+    exit(1);
+}
+if (!str_contains($reportedExpandable, '<details><summary>Читать далее</summary>')) {
+    fwrite(STDERR, "The reported /q response has no expandable continuation.\n");
+    exit(1);
+}
+if (substr_count($reportedExpandable, 'answer line') !== 17) {
+    fwrite(STDERR, "The expandable /q response lost visible or hidden content.\n");
     exit(1);
 }
 if (StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60000))) {
