@@ -177,7 +177,7 @@ class ChatActions
         ],
         [
             'keywords' => ['kurwa', 'курва'],
-            'reply'    => 'Bober',
+            'reply'    => 'Bobr',
             'match'    => 'contains',
         ],
     ];
