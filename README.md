@@ -13,7 +13,8 @@ php cli_babymetal_feed.php --prime # seed current results without publishing
 ```
 
 Optional `config.php` keys are `babymetalFeedChatId` (defaults to
-`@babymetalfeed`) and `babymetalFeedState`. Runtime state lives under `data/`
+`@babymetalfeed`), `babymetalFeedState`, and `botApiHost` (defaults to the
+existing local Telegram Bot API at `http://127.0.0.1:8081`). Runtime state lives under `data/`
 and is deliberately excluded from deployments. `ViktorMusic` is explicitly
 blocked by the YouTube filter.
 

@@ -36,7 +36,9 @@ final class BabymetalFeed
         $this->statePath = $statePath
             ?? (string)($config['babymetalFeedState'] ?? __DIR__ . '/data/babymetal-feed-state.json');
         $this->chatId = (string)($config['babymetalFeedChatId'] ?? '@babymetalfeed');
-        $host = rtrim((string)($config['botHost'] ?? 'http://127.0.0.1:8081'), '/');
+        // botHost is the public webhook URL in the existing configuration.
+        // Outgoing calls use the same local Telegram Bot API endpoint as Bot.php.
+        $host = rtrim((string)($config['botApiHost'] ?? 'http://127.0.0.1:8081'), '/');
         $token = (string)($config['botApiToken'] ?? '');
         if ($token === '') {
             throw new RuntimeException('botApiToken is missing');
