@@ -44,9 +44,9 @@ final class BabymetalFeed
         $this->telegramBase = $host . '/bot' . $token;
     }
 
-    public function run(bool $dryRun = false): array
+    public function run(bool $dryRun = false, bool $prime = false): array
     {
-        $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0'));
+        $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0') . ' prime=' . ($prime ? '1' : '0'));
         $items = array_merge(
             $this->collect('youtube', fn() => $this->fetchYouTube()),
             $this->collect('news', fn() => $this->fetchNews()),
@@ -67,27 +67,32 @@ final class BabymetalFeed
             if ($dryRun) {
                 continue;
             }
-            $caption = self::formatItem($item);
-            if (!empty($item['image'])) {
-                $this->sendPhoto((string)$item['image'], $caption);
-            } else {
-                $this->sendMessage($caption);
+            if (!$prime) {
+                $caption = self::formatItem($item);
+                if (!empty($item['image'])) {
+                    $this->sendPhoto((string)$item['image'], $caption);
+                } else {
+                    $this->sendMessage($caption);
+                }
+                $posted++;
             }
             $seen[$key] = true;
-            $posted++;
-            $this->log(json_encode([
-                'event' => 'posted_item', 'source' => $item['source'] ?? '',
-                'author' => $item['author'] ?? '', 'title' => $item['title'] ?? '',
-                'url' => $item['url'] ?? '', 'image' => !empty($item['image']),
-                'priority' => $item['priority'] ?? '',
-            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            if (!$prime) {
+                $this->log(json_encode([
+                    'event' => 'posted_item', 'source' => $item['source'] ?? '',
+                    'author' => $item['author'] ?? '', 'title' => $item['title'] ?? '',
+                    'url' => $item['url'] ?? '', 'image' => !empty($item['image']),
+                    'priority' => $item['priority'] ?? '',
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            }
         }
         if (!$dryRun) {
             $state['seen'] = array_slice(array_keys($seen), -3000);
             $this->saveState($state);
         }
         $this->log("posted={$posted} candidates={$candidates}");
-        return ['fetched' => count($items), 'candidates' => $candidates, 'posted' => $posted];
+        return ['fetched' => count($items), 'candidates' => $candidates,
+            'primed' => $prime ? $candidates : 0, 'posted' => $posted];
     }
 
     public static function stableItemKey(array $item): string

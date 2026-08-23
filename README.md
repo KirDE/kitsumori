@@ -9,6 +9,7 @@ Run it from CLI (normally every ten minutes):
 ```bash
 php cli_babymetal_feed.php
 php cli_babymetal_feed.php --dry-run
+php cli_babymetal_feed.php --prime # seed current results without publishing
 ```
 
 Optional `config.php` keys are `babymetalFeedChatId` (defaults to
