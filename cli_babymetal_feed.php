@@ -9,7 +9,7 @@ require __DIR__ . '/vendor/autoload.php';
 $config = include __DIR__ . '/config.php';
 $dryRun = in_array('--dry-run', $argv, true);
 $prime = in_array('--prime', $argv, true);
-$lockPath = (string)($config['babymetalFeedLock'] ?? sys_get_temp_dir() . '/kobametal-babymetal-feed.lock');
+$lockPath = (string)($config['babymetalFeedLock'] ?? __DIR__ . '/data/babymetal-feed.lock');
 $lock = fopen($lockPath, 'c');
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     fwrite(STDOUT, "already_running=1\n");
