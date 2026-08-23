@@ -28,20 +28,20 @@ foreach ($cases as [$input, $expected]) {
     }
 }
 
-$tenLines = implode("\n", array_fill(0, 10, 'line'));
-$elevenLines = $tenLines . "\nline";
-if (StringsHelper::shouldCollapseLongResponse($tenLines)) {
-    fwrite(STDERR, "A 10-line Rich Message was collapsed too early.\n");
+$twentyLines = implode("\n", array_fill(0, 20, 'line'));
+$twentyOneLines = $twentyLines . "\nline";
+if (StringsHelper::shouldCollapseLongResponse($twentyLines)) {
+    fwrite(STDERR, "A 20-line Rich Message was collapsed too early.\n");
     exit(1);
 }
-if (!StringsHelper::shouldCollapseLongResponse($elevenLines)) {
-    fwrite(STDERR, "An 11-line Rich Message was not collapsed.\n");
+if (!StringsHelper::shouldCollapseLongResponse($twentyOneLines)) {
+    fwrite(STDERR, "A 21-line Rich Message was not collapsed.\n");
     exit(1);
 }
 
-$reportedQuestionResponse = implode("\n", array_fill(0, 17, 'answer line'));
+$reportedQuestionResponse = implode("\n", array_fill(0, 25, 'answer line'));
 if (!StringsHelper::shouldCollapseLongResponse($reportedQuestionResponse)) {
-    fwrite(STDERR, "The reported 17-line /q response was not collapsed.\n");
+    fwrite(STDERR, "The 25-line /q response was not collapsed.\n");
     exit(1);
 }
 $reportedExpandable = StringsHelper::collapseMarkdownResponse($reportedQuestionResponse);
@@ -53,7 +53,7 @@ if (!str_contains($reportedExpandable, '<details><summary>Читать дале�
     fwrite(STDERR, "The reported /q response has no expandable continuation.\n");
     exit(1);
 }
-if (substr_count($reportedExpandable, 'answer line') !== 17) {
+if (substr_count($reportedExpandable, 'answer line') !== 25) {
     fwrite(STDERR, "The expandable /q response lost visible or hidden content.\n");
     exit(1);
 }

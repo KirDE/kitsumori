@@ -464,7 +464,7 @@ class StringsHelper
             '</summary>' . $html . '</details>';
     }
 
-    public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 10): string
+    public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 20): string
     {
         $pages = self::splitMarkdownResponsePages($markdown, $visibleLines, 60000);
         if (count($pages) <= 1) {
@@ -480,7 +480,7 @@ class StringsHelper
         return $visible . "\n" . self::wrapExpandableHtml($hidden);
     }
 
-    public static function collapseHtmlResponse(string $html, int $visibleLines = 10): string
+    public static function collapseHtmlResponse(string $html, int $visibleLines = 20): string
     {
         $pages = self::splitHtmlResponsePages($html, $visibleLines, 60000);
         if (count($pages) <= 1) {
@@ -493,7 +493,7 @@ class StringsHelper
 
     public static function shouldCollapseLongResponse(
         string $text,
-        int $lineLimit = 10,
+        int $lineLimit = 20,
         int $characterLimit = 4096
     ): bool {
         $normalized = str_replace(["\r\n", "\r"], "\n", trim($text));
