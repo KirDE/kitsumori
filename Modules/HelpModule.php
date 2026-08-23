@@ -45,12 +45,8 @@ class HelpModule extends Module
             }
 
             $description = $this->formatDescriptionCommands($module->getDescription());
-            // Code formatting prevents Telegram from turning commands into clickable links.
-            $commandsStr = implode(' ', array_map(
-                fn($command) => '<code>' . htmlspecialchars($command, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</code>',
-                $commands
-            ));
-            $commandEntries[] = "🔹 " . $commandsStr . "\n" . "└ <i>" . $description . "</i>";
+            $commandsStr = self::formatCommandRows($commands);
+            $commandEntries[] = $commandsStr . '<p>└ <i>' . $description . '</i></p>';
         }
 
         if (!empty($commandEntries)) {
@@ -78,6 +74,20 @@ class HelpModule extends Module
         if (!empty($sentIds)) {
             $this->bot->scheduleMessageDeletion($this->bot->chatId, $sentIds, 600);
         }
+    }
+
+    /**
+     * Keep every alias in its own Rich Message paragraph so Telegram exposes
+     * a separate copy action for each command instead of copying the row.
+     */
+    public static function formatCommandRows(array $commands): string
+    {
+        return implode('', array_map(
+            static fn(string $command): string => '<p>🔹 <code>' .
+                htmlspecialchars($command, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
+                '</code></p>',
+            $commands
+        ));
     }
 
     /**
