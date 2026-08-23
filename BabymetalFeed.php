@@ -89,7 +89,8 @@ final class BabymetalFeed
             }
         }
         if (!$dryRun) {
-            $state['seen'] = array_slice(array_keys($seen), -3000);
+            // Keep legacy title keys alongside immutable YouTube IDs during the migration.
+            $state['seen'] = array_slice(array_keys($seen), -10000);
             $this->saveState($state);
         }
         $this->log("posted={$posted} candidates={$candidates}");
