@@ -4,6 +4,7 @@ namespace kirde\KobametalBot;
 
 use DOMDocument;
 use DOMXPath;
+use PDO;
 use RuntimeException;
 
 final class BabymetalFeed
@@ -26,14 +27,16 @@ final class BabymetalFeed
     private const BLOCKED_WEB_DOMAINS = ['tiktok.com', 'www.tiktok.com', 'soundcloud.com'];
 
     private array $config;
-    private string $statePath;
+    private string $legacyStatePath;
     private string $chatId;
     private string $telegramBase;
+    private PDO $database;
+    private string $seenTable;
 
     public function __construct(array $config, ?string $statePath = null)
     {
         $this->config = $config;
-        $this->statePath = $statePath
+        $this->legacyStatePath = $statePath
             ?? (string)($config['babymetalFeedState'] ?? __DIR__ . '/data/babymetal-feed-state.json');
         $this->chatId = (string)($config['babymetalFeedChatId'] ?? '@babymetalfeed');
         // botHost is the public webhook URL in the existing configuration.
@@ -44,6 +47,19 @@ final class BabymetalFeed
             throw new RuntimeException('botApiToken is missing');
         }
         $this->telegramBase = $host . '/bot' . $token;
+
+        $prefix = (string)($config['dbPrefix'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
+            throw new RuntimeException('Invalid database prefix');
+        }
+        $this->seenTable = '`' . $prefix . 'bot_babymetal_feed_seen`';
+        $this->database = new PDO(
+            'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
+            (string)($config['dbUser'] ?? ''),
+            (string)($config['dbPass'] ?? ''),
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+        );
+        $this->importLegacyState();
     }
 
     public function run(bool $dryRun = false, bool $prime = false): array
@@ -56,10 +72,10 @@ final class BabymetalFeed
         );
         usort($items, fn(array $a, array $b) => $this->sortKey($a) <=> $this->sortKey($b));
 
-        $state = $this->loadState();
-        $seen = array_fill_keys($state['seen'] ?? [], true);
+        $seen = array_fill_keys($this->loadSeenKeys(), true);
         $posted = 0;
         $candidates = 0;
+        $newKeys = [];
         foreach ($items as $item) {
             $key = self::stableItemKey($item);
             if (isset($seen[$key])) {
@@ -79,6 +95,7 @@ final class BabymetalFeed
                 $posted++;
             }
             $seen[$key] = true;
+            $newKeys[] = $key;
             if (!$prime) {
                 $this->log(json_encode([
                     'event' => 'posted_item', 'source' => $item['source'] ?? '',
@@ -89,9 +106,7 @@ final class BabymetalFeed
             }
         }
         if (!$dryRun) {
-            // Keep legacy title keys alongside immutable YouTube IDs during the migration.
-            $state['seen'] = array_slice(array_keys($seen), -10000);
-            $this->saveState($state);
+            $this->saveSeenKeys($newKeys);
         }
         $this->log("posted={$posted} candidates={$candidates}");
         return ['fetched' => count($items), 'candidates' => $candidates,
@@ -352,24 +367,43 @@ final class BabymetalFeed
         return $body;
     }
 
-    private function loadState(): array
+    private function loadSeenKeys(): array
     {
-        if (!is_file($this->statePath)) {
-            return ['seen' => []];
-        }
-        $state = json_decode((string)file_get_contents($this->statePath), true);
-        return is_array($state) ? $state : ['seen' => []];
+        $statement = $this->database->query("SELECT `dedupe_key` FROM {$this->seenTable}");
+        return $statement->fetchAll(PDO::FETCH_COLUMN);
     }
 
-    private function saveState(array $state): void
+    private function saveSeenKeys(array $keys): void
     {
-        $dir = dirname($this->statePath);
-        if (!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) {
-            throw new RuntimeException("Cannot create state directory");
+        if ($keys === []) {
+            return;
         }
-        $temporary = $this->statePath . '.tmp.' . getmypid();
-        file_put_contents($temporary, json_encode($state, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT), LOCK_EX);
-        rename($temporary, $this->statePath);
+        $insert = $this->database->prepare(
+            "INSERT IGNORE INTO {$this->seenTable} (`dedupe_key`) VALUES (?)"
+        );
+        $this->database->beginTransaction();
+        try {
+            foreach ($keys as $key) {
+                $insert->execute([(string)$key]);
+            }
+            $this->database->commit();
+        } catch (\Throwable $error) {
+            $this->database->rollBack();
+            throw $error;
+        }
+    }
+
+    private function importLegacyState(): void
+    {
+        if (!is_file($this->legacyStatePath)) {
+            return;
+        }
+        if ((int)$this->database->query("SELECT COUNT(*) FROM {$this->seenTable}")->fetchColumn() > 0) {
+            return;
+        }
+        $state = json_decode((string)file_get_contents($this->legacyStatePath), true);
+        $keys = is_array($state) && is_array($state['seen'] ?? null) ? $state['seen'] : [];
+        $this->saveSeenKeys($keys);
     }
 
     private function sortKey(array $item): array
