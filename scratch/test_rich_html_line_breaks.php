@@ -30,23 +30,27 @@ foreach ($cases as [$input, $expected]) {
 
 $tenLines = implode("\n", array_fill(0, 10, 'line'));
 $elevenLines = $tenLines . "\nline";
-if (StringsHelper::shouldPaginateLongResponse($tenLines)) {
-    fwrite(STDERR, "A 10-line Rich Message was paginated too early.\n");
+if (StringsHelper::shouldCollapseLongResponse($tenLines)) {
+    fwrite(STDERR, "A 10-line Rich Message was collapsed too early.\n");
     exit(1);
 }
-if (!StringsHelper::shouldPaginateLongResponse($elevenLines)) {
-    fwrite(STDERR, "An 11-line Rich Message was not paginated.\n");
+if (!StringsHelper::shouldCollapseLongResponse($elevenLines)) {
+    fwrite(STDERR, "An 11-line Rich Message was not collapsed.\n");
     exit(1);
 }
 
 $reportedQuestionResponse = implode("\n", array_fill(0, 17, 'answer line'));
-if (!StringsHelper::shouldPaginateLongResponse($reportedQuestionResponse)) {
-    fwrite(STDERR, "The reported 17-line /q response was not paginated.\n");
+if (!StringsHelper::shouldCollapseLongResponse($reportedQuestionResponse)) {
+    fwrite(STDERR, "The reported 17-line /q response was not collapsed.\n");
     exit(1);
 }
-$reportedPages = StringsHelper::splitMarkdownResponsePages($reportedQuestionResponse, 10, 60000);
-if (count($reportedPages) !== 2) {
-    fwrite(STDERR, "The reported /q response did not split into two pages.\n");
+$reportedExpandable = StringsHelper::wrapExpandableHtml(
+    StringsHelper::markdownToHtml($reportedQuestionResponse),
+    1,
+    1
+);
+if (!str_starts_with($reportedExpandable, '<details><summary>Длинный ответ</summary>')) {
+    fwrite(STDERR, "The reported /q response was not wrapped as one expandable message.\n");
     exit(1);
 }
 if (StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60000))) {

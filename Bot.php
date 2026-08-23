@@ -21,7 +21,7 @@ class Bot
     const IMAGE_LIMIT = 30;
     private const LONG_RESPONSE_CACHE_TTL = 86400;
     private const RICH_MESSAGE_CHARACTER_LIMIT = 60000;
-    private const LONG_RESPONSE_LINES_PER_PAGE = 10;
+    private const LONG_RESPONSE_LINES_PER_PAGE = 200;
 
     /** Service event types that should be excluded from user stats and streak detection */
     const SERVICE_EVENT_TYPES = [
@@ -1095,6 +1095,23 @@ class Bot
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
+            if (StringsHelper::shouldCollapseLongResponse($text)) {
+                $htmlParts = StringsHelper::splitTelegramHtmlMessage(
+                    StringsHelper::markdownToHtml($text),
+                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
+                );
+                $partCount = count($htmlParts);
+                $htmlParts = array_map(
+                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
+                        $part,
+                        $index + 1,
+                        $partCount
+                    ),
+                    $htmlParts,
+                    array_keys($htmlParts)
+                );
+                return $this->sendRichTextParts($htmlParts, 'html', $param);
+            }
             if (StringsHelper::shouldPaginateLongResponse(
                 $text,
                 self::LONG_RESPONSE_LINES_PER_PAGE,
@@ -1115,6 +1132,7 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
+            $shouldCollapse = StringsHelper::shouldCollapseLongResponse($text);
             $shouldPaginate = StringsHelper::shouldPaginateLongResponse(
                 $text,
                 self::LONG_RESPONSE_LINES_PER_PAGE,
@@ -1122,6 +1140,24 @@ class Bot
             );
             $requiresRichTransport = mb_strlen($text, 'UTF-8') > 4096;
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
+
+            if ($shouldCollapse) {
+                $parts = StringsHelper::splitTelegramHtmlMessage(
+                    $text,
+                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
+                );
+                $partCount = count($parts);
+                $parts = array_map(
+                    static fn($part, $index) => StringsHelper::wrapExpandableHtml(
+                        $part,
+                        $index + 1,
+                        $partCount
+                    ),
+                    $parts,
+                    array_keys($parts)
+                );
+                return $this->sendRichTextParts($parts, 'html', $param);
+            }
 
             if ($shouldPaginate) {
                 $pages = StringsHelper::splitHtmlResponsePages(

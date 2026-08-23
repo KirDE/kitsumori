@@ -449,6 +449,28 @@ class StringsHelper
         return trim((string)$converter->convert($markdown));
     }
 
+    public static function wrapExpandableHtml(string $html, int $partNumber, int $partCount): string
+    {
+        $title = $partCount > 1
+            ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
+            : 'Длинный ответ';
+
+        return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
+            '</summary>' . $html . '</details>';
+    }
+
+    public static function shouldCollapseLongResponse(
+        string $text,
+        int $lineLimit = 10,
+        int $characterLimit = 4096
+    ): bool {
+        $normalized = str_replace(["\r\n", "\r"], "\n", trim($text));
+        $lineCount = $normalized === '' ? 0 : substr_count($normalized, "\n") + 1;
+
+        return $lineCount > $lineLimit
+            || mb_strlen($normalized, 'UTF-8') > $characterLimit;
+    }
+
     /**
      * Dependency-free fallback used when league/commonmark is not installed.
      * It prioritizes delivering every line over reproducing full Markdown.
@@ -468,7 +490,7 @@ class StringsHelper
 
     public static function shouldPaginateLongResponse(
         string $text,
-        int $lineLimit = 10,
+        int $lineLimit = 200,
         int $characterLimit = 60000
     ): bool
     {
