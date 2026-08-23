@@ -18,7 +18,9 @@ $assert(!BabymetalFeed::isRelevantVideo('BABYMETAL reaction', 'Fan Channel'), 'r
 $assert(!BabymetalFeed::isRelevantVideo('BABYMETAL live 2025', 'Fan Channel'), 'old video must be excluded');
 
 $item = ['source' => 'YouTube', 'author' => 'Author', 'title' => 'BABYMETAL Test'];
-$assert(BabymetalFeed::stableItemKey($item) === sha1('youtube|author|babymetal test'), 'legacy key compatibility failed');
+$assert(BabymetalFeed::stableItemKey($item) === sha1('youtube|author|babymetal test'), 'legacy fallback key compatibility failed');
+$video = $item + ['id' => 'youtube:abc123'];
+$assert(BabymetalFeed::stableItemKey($video) === sha1('youtube|youtube:abc123'), 'YouTube ID key failed');
 $formatted = BabymetalFeed::formatItem($item + ['text' => 'Different text', 'url' => 'https://example.com/?a=1&b=2']);
 $assert(str_contains($formatted, '<b>BABYMETAL Test</b>'), 'title formatting failed');
 $assert(str_contains($formatted, 'a=1&amp;b=2'), 'URL escaping failed');

@@ -100,6 +100,11 @@ final class BabymetalFeed
     public static function stableItemKey(array $item): string
     {
         $source = mb_strtolower(trim((string)($item['source'] ?? '')));
+        // YouTube result metadata can occasionally expose a different owner label
+        // for the same video. The immutable video ID prevents repeat posts.
+        if ($source === 'youtube' && !empty($item['id'])) {
+            return sha1($source . '|' . (string)$item['id']);
+        }
         $title = mb_strtolower(trim((string)($item['title'] ?? $item['text'] ?? '')));
         $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
         // Match the legacy Python key exactly for ASCII titles and retain Unicode words.
