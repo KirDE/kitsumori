@@ -21,7 +21,7 @@ class Bot
     const IMAGE_LIMIT = 30;
     private const LONG_RESPONSE_CACHE_TTL = 86400;
     private const RICH_MESSAGE_CHARACTER_LIMIT = 60000;
-    private const LONG_RESPONSE_LINES_PER_PAGE = 200;
+    private const LONG_RESPONSE_LINES_PER_PAGE = 10;
 
     /** Service event types that should be excluded from user stats and streak detection */
     const SERVICE_EVENT_TYPES = [

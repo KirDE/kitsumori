@@ -28,14 +28,25 @@ foreach ($cases as [$input, $expected]) {
     }
 }
 
-$twoHundredLines = implode("\n", array_fill(0, 200, 'line'));
-$twoHundredOneLines = $twoHundredLines . "\nline";
-if (StringsHelper::shouldPaginateLongResponse($twoHundredLines)) {
-    fwrite(STDERR, "A 200-line Rich Message was paginated too early.\n");
+$tenLines = implode("\n", array_fill(0, 10, 'line'));
+$elevenLines = $tenLines . "\nline";
+if (StringsHelper::shouldPaginateLongResponse($tenLines)) {
+    fwrite(STDERR, "A 10-line Rich Message was paginated too early.\n");
     exit(1);
 }
-if (!StringsHelper::shouldPaginateLongResponse($twoHundredOneLines)) {
-    fwrite(STDERR, "A 201-line Rich Message was not paginated.\n");
+if (!StringsHelper::shouldPaginateLongResponse($elevenLines)) {
+    fwrite(STDERR, "An 11-line Rich Message was not paginated.\n");
+    exit(1);
+}
+
+$reportedQuestionResponse = implode("\n", array_fill(0, 17, 'answer line'));
+if (!StringsHelper::shouldPaginateLongResponse($reportedQuestionResponse)) {
+    fwrite(STDERR, "The reported 17-line /q response was not paginated.\n");
+    exit(1);
+}
+$reportedPages = StringsHelper::splitMarkdownResponsePages($reportedQuestionResponse, 10, 60000);
+if (count($reportedPages) !== 2) {
+    fwrite(STDERR, "The reported /q response did not split into two pages.\n");
     exit(1);
 }
 if (StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60000))) {

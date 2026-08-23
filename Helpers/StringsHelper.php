@@ -468,7 +468,7 @@ class StringsHelper
 
     public static function shouldPaginateLongResponse(
         string $text,
-        int $lineLimit = 200,
+        int $lineLimit = 10,
         int $characterLimit = 60000
     ): bool
     {
