@@ -79,6 +79,7 @@ fabric.properties
 
 # Project specific
 config.php
+data/
 .idea
 /vendor/
 
@@ -86,4 +87,3 @@ config.php
 /songs/
 # Exclude index.php from being ignored
 !/songs/index.php
-

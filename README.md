@@ -1,5 +1,21 @@
 # Kobametal Bot
 
+The BABYMETAL feed collector is part of this repository. It gathers fresh
+YouTube, Google News, Bing News, and web mentions and publishes them through
+the Kobametal Telegram bot.
+
+Run it from CLI (normally every ten minutes):
+
+```bash
+php cli_babymetal_feed.php
+php cli_babymetal_feed.php --dry-run
+```
+
+Optional `config.php` keys are `babymetalFeedChatId` (defaults to
+`@babymetalfeed`) and `babymetalFeedState`. Runtime state lives under `data/`
+and is deliberately excluded from deployments. `ViktorMusic` is explicitly
+blocked by the YouTube filter.
+
 
 
 ## Getting started
