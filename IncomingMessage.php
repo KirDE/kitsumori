@@ -432,6 +432,20 @@ class IncomingMessage
     }
 
     /**
+     * Telegram can emit an edited_message together with a reaction update even
+     * though the stored message content did not change. Such synthetic edits
+     * must not re-run commands or passive content handlers.
+     */
+    public function hasSameStoredContent($storedContent): bool
+    {
+        if ($storedContent === null || $storedContent === false) {
+            return false;
+        }
+
+        return hash_equals((string)$storedContent, $this->dbMessage);
+    }
+
+    /**
      * Checks if the string contains ONLY emojis (multiple allowed, spaces ignored)
      */
     private function isOnlyEmojis(string $text): bool

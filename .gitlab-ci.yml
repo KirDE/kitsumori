@@ -18,6 +18,7 @@ feed_tests:
     - docker-php-ext-install mbstring
   script:
     - php scratch/test_babymetal_feed.php
+    - php scratch/test_message_reaction.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 

@@ -33,4 +33,28 @@ if (!str_contains($walletSource, "'REACTION_ROUNDING_ADJUSTMENT' => 'Получ�
     throw new RuntimeException('Reaction rounding adjustments are not grouped in /bd.');
 }
 
+$syntheticEditPayload = json_encode([
+    'update_id' => 9002,
+    'edited_message' => [
+        'message_id' => 43,
+        'from' => ['id' => 7, 'first_name' => 'Test'],
+        'chat' => ['id' => -100123, 'type' => 'supergroup'],
+        'date' => time() - 10,
+        'edit_date' => time(),
+        'text' => '/image fox in a spacesuit',
+        'entities' => [['type' => 'bot_command', 'offset' => 0, 'length' => 6]],
+    ],
+], JSON_UNESCAPED_UNICODE);
+
+$syntheticEdit = new IncomingMessage('test_bot', $syntheticEditPayload);
+if ($syntheticEdit->type !== 'edited_message') {
+    throw new RuntimeException('Synthetic reaction edit was not detected as edited_message.');
+}
+if (!$syntheticEdit->hasSameStoredContent('/image fox in a spacesuit')) {
+    throw new RuntimeException('An unchanged reaction edit would re-run its command.');
+}
+if ($syntheticEdit->hasSameStoredContent('/image different prompt')) {
+    throw new RuntimeException('A real content edit would be suppressed.');
+}
+
 echo "Message reaction parsing test passed.\n";
