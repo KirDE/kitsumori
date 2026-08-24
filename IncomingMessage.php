@@ -445,6 +445,20 @@ class IncomingMessage
         return hash_equals((string)$storedContent, $this->dbMessage);
     }
 
+    public function containsBotCommand(): bool
+    {
+        $message = $this->data['message'] ?? [];
+        foreach (['entities', 'caption_entities'] as $entityField) {
+            foreach (($message[$entityField] ?? []) as $entity) {
+                if (($entity['type'] ?? null) === 'bot_command' && (int)($entity['offset'] ?? -1) === 0) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /**
      * Checks if the string contains ONLY emojis (multiple allowed, spaces ignored)
      */

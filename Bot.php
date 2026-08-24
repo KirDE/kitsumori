@@ -138,6 +138,12 @@ class Bot
                 "edit_date" => $editDate
             ]);
 
+            // Edits are retained for history, but a command is a one-shot
+            // action. Changing its arguments must never execute it again.
+            if ($this->incomingMessage->containsBotCommand()) {
+                return true;
+            }
+
             $this->processingEditedMessage = true;
             $this->settings = $this->getSettings($this->userId);
             $this->register();

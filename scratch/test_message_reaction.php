@@ -56,5 +56,23 @@ if (!$syntheticEdit->hasSameStoredContent('/image fox in a spacesuit')) {
 if ($syntheticEdit->hasSameStoredContent('/image different prompt')) {
     throw new RuntimeException('A real content edit would be suppressed.');
 }
+if (!$syntheticEdit->containsBotCommand()) {
+    throw new RuntimeException('An edited command would be executed again.');
+}
+
+$plainEditPayload = json_encode([
+    'update_id' => 9003,
+    'edited_message' => [
+        'message_id' => 44,
+        'from' => ['id' => 7, 'first_name' => 'Test'],
+        'chat' => ['id' => -100123, 'type' => 'supergroup'],
+        'date' => time() - 10,
+        'edit_date' => time(),
+        'text' => 'corrected plain message',
+    ],
+], JSON_UNESCAPED_UNICODE);
+if ((new IncomingMessage('test_bot', $plainEditPayload))->containsBotCommand()) {
+    throw new RuntimeException('A plain edited message was mistaken for a command.');
+}
 
 echo "Message reaction parsing test passed.\n";
