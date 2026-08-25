@@ -19,6 +19,7 @@ feed_tests:
   script:
     - php scratch/test_babymetal_feed.php
     - php scratch/test_message_reaction.php
+    - php scratch/test_chat_member_user_sync.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 

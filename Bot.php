@@ -1714,10 +1714,19 @@ class Bot
                         "user_last_name" => $u['last_name'] ?? '',
                         "user_username" => $u['username'] ?? null
                     ];
-                    
-                    $this->db->update("bot_users", $newData, [
+
+                    $userWhere = [
                         "AND" => ["bot_name" => $this->botName, "user_id" => $userId]
-                    ]);
+                    ];
+                    if ($this->db->has("bot_users", $userWhere)) {
+                        $this->db->update("bot_users", $newData, $userWhere);
+                    } else {
+                        $this->db->insert("bot_users", array_merge($newData, [
+                            "bot_name" => $this->botName,
+                            "user_id" => $userId,
+                            "reg_date" => Medoo::raw("NOW()")
+                        ]));
+                    }
                 }
                 return $data['result']['status'];
             }
