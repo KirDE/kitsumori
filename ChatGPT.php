@@ -12,6 +12,7 @@ class ChatGPT
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-2';
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2';
+    const MAX_OUTPUT_TOKENS = 10000;
     private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/responses';
     private static string $imageURL = 'https://api.openai.com/v1/images';
@@ -62,7 +63,7 @@ class ChatGPT
             $data['instructions'] = $fixedPrompt;
         }
 
-        $data['max_output_tokens'] = 10000;
+        $data['max_output_tokens'] = self::MAX_OUTPUT_TOKENS;
 		self::log($data);
 		$response = static::call(self::$apiURL, $data);
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
@@ -99,7 +100,7 @@ class ChatGPT
 					]
 				]
             ],
-			"max_output_tokens" => 1024,
+				"max_output_tokens" => self::MAX_OUTPUT_TOKENS,
             "text" => [
                 "verbosity" => "medium"
             ],
@@ -293,5 +294,4 @@ class ChatGPT
         return preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/', '<a href="$2">$1</a>', $text);
     }
 }
-
 

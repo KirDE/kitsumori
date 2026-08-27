@@ -8,6 +8,8 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 
 class Gemini
 {
+    public const CURRENT_MODEL = 'gemini-3.1-pro-preview';
+    public const MAX_OUTPUT_TOKENS = 10000;
     private static $apiKey = '';
     private static $apiBase = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -19,7 +21,7 @@ class Gemini
         }
     }
 
-    public static function query($prompt, $fixedPrompt = '', $model = 'gemini-3-pro-preview')
+    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
         // Use streaming endpoint per provided scheme
         $url = self::modelUrl($model, 'streamGenerateContent');
@@ -48,7 +50,8 @@ class Gemini
         // Call streaming API
         $responseText = static::callStream($url, $data);
         if (is_array($responseText) && isset($responseText['error'])) {
-            return is_string($responseText['error']) ? $responseText['error'] : json_encode($responseText['error'], JSON_UNESCAPED_SLASHES);
+            $error = is_string($responseText['error']) ? $responseText['error'] : json_encode($responseText['error'], JSON_UNESCAPED_SLASHES);
+            return 'API Error: ' . $error;
         }
 
         // Try to parse SSE stream for text
@@ -61,7 +64,8 @@ class Gemini
         if (StringsHelper::isJson($responseText)) {
             $json = json_decode($responseText, true);
             if (!empty($json['error'])) {
-                return !empty($json['error']['message']) ? $json['error']['message'] : (is_string($json['error']) ? $json['error'] : json_encode($json['error'], JSON_UNESCAPED_SLASHES));
+                $error = !empty($json['error']['message']) ? $json['error']['message'] : (is_string($json['error']) ? $json['error'] : json_encode($json['error'], JSON_UNESCAPED_SLASHES));
+                return 'API Error: ' . $error;
             }
             return self::extractText($json);
         }
@@ -70,7 +74,7 @@ class Gemini
         return 'No response';
     }
 
-    public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = 'gemini-3-pro-preview')
+    public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
         $url = self::modelUrl($model, 'generateContent');
 
@@ -96,7 +100,7 @@ class Gemini
                 ]
             ],
             'generationConfig' => [
-                'maxOutputTokens' => 1024
+                'maxOutputTokens' => self::MAX_OUTPUT_TOKENS
             ]
         ];
 
@@ -104,7 +108,8 @@ class Gemini
         $response = static::call($url, $data);
 
         if (isset($response['error'])) {
-            return isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+            $error = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
+            return 'API Error: ' . $error;
         }
 
         return self::extractText($response);

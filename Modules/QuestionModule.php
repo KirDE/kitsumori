@@ -669,6 +669,7 @@ class QuestionModule extends Module
 
         $aiModule = $this->bot->getModule('ai');
         $response = '';
+        $imageBytes = null;
         try {
             if ($photoId) {
                 $imageBytes = $this->bot->downloadImage($photoId);
@@ -685,12 +686,20 @@ class QuestionModule extends Module
         }
 
         if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)) {
-            $this->bot->log('QuestionModule: empty/error response for explicit /q; trying Gemini fallback.');
-            try {
-                $response = $aiModule?->query($query, $fixed, 'gemini') ?? '';
-            } catch (\Throwable $e) {
-                $this->bot->log('QuestionModule fallback AI failure: ' . $e->getMessage());
-                $response = '';
+            foreach (['gemini', 'qwen'] as $fallbackProvider) {
+                $this->bot->log('QuestionModule: empty/error response for explicit /q; trying ' . $fallbackProvider . ' fallback.');
+                try {
+                    $response = $imageBytes
+                        ? ($aiModule?->uploadImage($imageBytes, $query, $fixed, $fallbackProvider) ?? '')
+                        : ($aiModule?->query($query, $fixed, $fallbackProvider) ?? '');
+                } catch (\Throwable $e) {
+                    $this->bot->log('QuestionModule ' . $fallbackProvider . ' fallback AI failure: ' . $e->getMessage());
+                    $response = '';
+                }
+
+                if (!$this->isAiFailureResponse($response)) {
+                    break;
+                }
             }
         }
 

@@ -6,6 +6,7 @@ class QwenAI
 {
     public const CURRENT_MODEL = 'qwen3.8-max';
     public const CURRENT_IMAGE_MODEL = 'wan2.7-image-pro'; //'qwen-image-3.0-pro';
+    public const MAX_OUTPUT_TOKENS = 10000;
     public const CURRENT_IMAGE_EDIT_MODEL = 'wan2.7-image-pro';
 
     private static string $apiKey = '';
@@ -42,12 +43,12 @@ class QwenAI
             [
                 'model' => $model,
                 'messages' => $messages,
-                'max_tokens' => 10000,
+                'max_tokens' => self::MAX_OUTPUT_TOKENS,
             ]
         );
 
         if (isset($response['error'])) {
-            return self::errorMessage($response);
+            return 'API Error: ' . self::errorMessage($response);
         }
 
         $text = $response['choices'][0]['message']['content'] ?? '';
@@ -84,12 +85,12 @@ class QwenAI
                         ['type' => 'text', 'text' => $text],
                     ],
                 ]],
-                'max_tokens' => 1024,
+                'max_tokens' => self::MAX_OUTPUT_TOKENS,
             ]
         );
 
         if (isset($response['error'])) {
-            return self::errorMessage($response);
+            return 'API Error: ' . self::errorMessage($response);
         }
 
         $content = $response['choices'][0]['message']['content'] ?? '';
