@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\IncomingMessage;
 
 class QuestionModule extends Module
@@ -466,7 +467,7 @@ class QuestionModule extends Module
         $replyToMessageId = $reply['message_id'] ?? null;
         $myMessageId = $message->data['message']['message_id'];
         $context = '';
-        $photoId = null;
+        $replyMedia = null;
         $replyTarget = $myMessageId;
         $isPassiveDialog = false;
         $conversationId = $myMessageId;
@@ -491,13 +492,7 @@ class QuestionModule extends Module
                 $context = $reply['caption'];
             }
             
-            if (isset($reply['photo']) && is_array($reply['photo'])) {
-                $photos = $reply['photo'];
-                $best = end($photos);
-                $photoId = $best['file_id'] ?? null;
-            } elseif (isset($reply['document']) && strpos($reply['document']['mime_type'] ?? '', 'image') !== false) {
-                $photoId = $reply['document']['file_id'];
-            }
+            $replyMedia = QuestionMedia::detect($reply);
         }
         
         if (empty($params)) {
@@ -669,15 +664,37 @@ class QuestionModule extends Module
 
         $aiModule = $this->bot->getModule('ai');
         $response = '';
-        $imageBytes = null;
-        try {
-            if ($photoId) {
-                $imageBytes = $this->bot->downloadImage($photoId);
-                if ($imageBytes) {
-                    $response = $aiModule?->uploadImage($imageBytes, $query, $fixed) ?? '';
+        $mediaBytes = null;
+        $mediaMimeType = '';
+        $mediaFileName = '';
+        if ($replyMedia) {
+            $reason = QuestionMedia::unavailableReason($replyMedia);
+            if ($reason !== null) {
+                $query .= "\n\n" . QuestionMedia::unavailableNote($replyMedia, $reason);
+            } elseif ($replyMedia['file_id'] !== '') {
+                $downloadedBytes = $this->bot->downloadImage($replyMedia['file_id']);
+                if ($downloadedBytes) {
+                    $preparedMedia = QuestionMedia::prepare($replyMedia, $downloadedBytes);
+                    if (!empty($preparedMedia['note'])) {
+                        $query .= "\n\n" . $preparedMedia['note'];
+                    }
+                    $mediaBytes = $preparedMedia['bytes'] ?? null;
+                    $mediaMimeType = (string)($preparedMedia['mime_type'] ?? '');
+                    $mediaFileName = (string)($preparedMedia['file_name'] ?? 'telegram-attachment');
                 } else {
-                    $response = $aiModule?->query($query, $fixed) ?? '';
+                    $query .= "\n\n" . QuestionMedia::unavailableNote($replyMedia, 'it could not be downloaded');
                 }
+            }
+        }
+        try {
+            if ($mediaBytes !== null) {
+                $response = $aiModule?->uploadMedia(
+                    $mediaBytes,
+                    $mediaMimeType,
+                    $mediaFileName,
+                    $query,
+                    $fixed
+                ) ?? '';
             } else {
                 $response = $aiModule?->query($query, $fixed) ?? '';
             }
@@ -689,8 +706,8 @@ class QuestionModule extends Module
             foreach (['gemini', 'qwen'] as $fallbackProvider) {
                 $this->bot->log('QuestionModule: empty/error response for explicit /q; trying ' . $fallbackProvider . ' fallback.');
                 try {
-                    $response = $imageBytes
-                        ? ($aiModule?->uploadImage($imageBytes, $query, $fixed, $fallbackProvider) ?? '')
+                    $response = $mediaBytes !== null
+                        ? ($aiModule?->uploadMedia($mediaBytes, $mediaMimeType, $mediaFileName, $query, $fixed, $fallbackProvider) ?? '')
                         : ($aiModule?->query($query, $fixed, $fallbackProvider) ?? '');
                 } catch (\Throwable $e) {
                     $this->bot->log('QuestionModule ' . $fallbackProvider . ' fallback AI failure: ' . $e->getMessage());

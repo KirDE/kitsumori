@@ -12,9 +12,9 @@ $assertions = [
         $questionSource,
         "foreach (['gemini', 'qwen'] as \$fallbackProvider)"
     ),
-    'image bytes are reused by fallback providers' => str_contains(
+    'media bytes are reused by fallback providers' => str_contains(
         $questionSource,
-        '? ($aiModule?->uploadImage($imageBytes, $query, $fixed, $fallbackProvider) ?? \'\')'
+        '? ($aiModule?->uploadMedia($mediaBytes, $mediaMimeType, $mediaFileName, $query, $fixed, $fallbackProvider) ?? \'\')'
     ),
     'Gemini uses the current pro preview model' => str_contains(
         $geminiSource,

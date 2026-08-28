@@ -81,9 +81,14 @@ class AiModule extends Module
 
     public function uploadImage($image, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
     {
+        return $this->uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $forcedProvider);
+    }
+
+    public function uploadMedia($bytes, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
+    {
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
-        return $provider::uploadImage($image, $prompt, $fixedPrompt);
+        return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt);
     }
 
     public function imageCreate($prompt = '', ?string $forcedProvider = null)

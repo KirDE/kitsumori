@@ -76,6 +76,11 @@ class Gemini
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
+        return self::uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $model);
+    }
+
+    public static function uploadMedia($image, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
+    {
         $url = self::modelUrl($model, 'generateContent');
 
         $parts = [];
@@ -87,7 +92,7 @@ class Gemini
         }
         $parts[] = [
             'inline_data' => [
-                'mime_type' => 'image/jpeg',
+                'mime_type' => $mimeType,
                 'data' => base64_encode($image)
             ]
         ];

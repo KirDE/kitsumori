@@ -72,6 +72,11 @@ class ChatGPT
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
+        return self::uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $model);
+    }
+
+    public static function uploadMedia($image, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
+    {
         $textContent = "";
         if (!empty($fixedPrompt)) {
             $textContent .= "System: " . $fixedPrompt . "\n";
@@ -83,6 +88,17 @@ class ChatGPT
             $textContent = "Describe this image.";
         }
 
+		$mediaContent = str_starts_with($mimeType, 'image/')
+            ? [
+                "type" => "input_image",
+                "image_url" => "data:" . $mimeType . ";base64," . base64_encode($image)
+            ]
+            : [
+                "type" => "input_file",
+                "filename" => basename($fileName),
+                "file_data" => "data:" . $mimeType . ";base64," . base64_encode($image)
+            ];
+
 		$data = [
 			'model' => $model,
 			"input" => [
@@ -93,10 +109,7 @@ class ChatGPT
 							"type" => "input_text",
 							"text" => $textContent
 						],
-						[
-							"type" =>"input_image",
-							"image_url" => "data:image/jpeg;base64,".base64_encode($image)
-						]
+						$mediaContent
 					]
 				]
             ],
@@ -104,15 +117,61 @@ class ChatGPT
             "text" => [
                 "verbosity" => "medium"
             ],
-            "reasoning" => [
+			"reasoning" => [
                 "effort" => "medium"
             ]
 		];
-		self::log($data);
+		$logData = $data;
+        $logData['input'][0]['content'][1] = [
+            'type' => $mediaContent['type'],
+            'media' => '[binary attachment omitted]',
+            'mime_type' => $mimeType,
+            'file_name' => basename($fileName),
+        ];
+		self::log($logData);
 		$response = static::call(self::$apiURL, $data);
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
 		return self::extractOutputText($response, $keepMarkdown);
 	}
+
+    public static function transcribeAudio(string $audio, string $mimeType, string $fileName): string
+    {
+        if ($audio === '') {
+            return '';
+        }
+        $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION)) ?: 'mp3';
+        $tempBase = tempnam(sys_get_temp_dir(), 'koba_audio_');
+        $tempPath = $tempBase . '.' . preg_replace('/[^a-z0-9]/', '', $extension);
+        @unlink($tempBase);
+        file_put_contents($tempPath, $audio);
+
+        $ch = curl_init('https://api.openai.com/v1/audio/transcriptions');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => [
+                'model' => 'gpt-4o-mini-transcribe',
+                'file' => new \CURLFile($tempPath, $mimeType, basename($fileName)),
+            ],
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$apiKey],
+            CURLOPT_TIMEOUT => 90,
+        ]);
+        $response = curl_exec($ch);
+        $error = $response === false ? curl_error($ch) : '';
+        curl_close($ch);
+        @unlink($tempPath);
+
+        if ($response === false) {
+            self::log('Audio transcription CURL error: ' . $error);
+            return '';
+        }
+        $decoded = json_decode($response, true);
+        if (!is_array($decoded) || empty($decoded['text'])) {
+            self::log(['audio_transcription_error' => $decoded['error']['message'] ?? 'No transcript returned']);
+            return '';
+        }
+        return trim((string)$decoded['text']);
+    }
 
     public static function imageEdit($images, $prompt = '')
     {
@@ -294,4 +353,3 @@ class ChatGPT
         return preg_replace('/\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/', '<a href="$2">$1</a>', $text);
     }
 }
-

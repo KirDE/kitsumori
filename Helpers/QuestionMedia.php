@@ -1,0 +1,277 @@
+<?php
+
+namespace kirde\KobametalBot\Helpers;
+
+use kirde\KobametalBot\ChatGPT;
+
+class QuestionMedia
+{
+    public const GIF_MAX_BYTES = 10 * 1024 * 1024;
+    public const GIF_MAX_DURATION = 60;
+    public const VIDEO_MAX_BYTES = 20 * 1024 * 1024;
+    public const VIDEO_MAX_DURATION = 180;
+    public const AUDIO_MAX_BYTES = 20 * 1024 * 1024;
+    public const AUDIO_MAX_DURATION = 600;
+    public const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+    public const DOCUMENT_MAX_CHARACTERS = 100000;
+    public const PDF_MAX_PAGES = 50;
+    public const VIDEO_FRAME_COUNT = 12;
+
+    public static function detect(array $reply): ?array
+    {
+        if (isset($reply['photo']) && is_array($reply['photo'])) {
+            $photos = $reply['photo'];
+            $best = end($photos);
+            return is_array($best) ? self::descriptor('image', $best, 'image/jpeg') : null;
+        }
+
+        $map = [
+            'animation' => ['gif', 'video/mp4'],
+            'video' => ['video', 'video/mp4'],
+            'video_note' => ['video', 'video/mp4'],
+            'audio' => ['audio', 'audio/mpeg'],
+            'voice' => ['audio', 'audio/ogg'],
+        ];
+        foreach ($map as $field => [$kind, $defaultMime]) {
+            if (isset($reply[$field]) && is_array($reply[$field])) {
+                return self::descriptor($kind, $reply[$field], $defaultMime);
+            }
+        }
+
+        if (!isset($reply['document']) || !is_array($reply['document'])) {
+            return null;
+        }
+
+        $document = $reply['document'];
+        $mime = strtolower((string)($document['mime_type'] ?? 'application/octet-stream'));
+        $kind = str_starts_with($mime, 'image/') ? 'image' : 'document';
+        return self::descriptor($kind, $document, $mime);
+    }
+
+    private static function descriptor(string $kind, array $media, string $defaultMime): array
+    {
+        return [
+            'kind' => $kind,
+            'file_id' => (string)($media['file_id'] ?? ''),
+            'file_size' => (int)($media['file_size'] ?? 0),
+            'duration' => (int)($media['duration'] ?? 0),
+            'mime_type' => strtolower((string)($media['mime_type'] ?? $defaultMime)),
+            'file_name' => (string)($media['file_name'] ?? self::defaultFileName($kind, $defaultMime)),
+        ];
+    }
+
+    private static function defaultFileName(string $kind, string $mime): string
+    {
+        $extension = match ($mime) {
+            'image/png' => 'png',
+            'audio/ogg' => 'ogg',
+            'audio/mpeg' => 'mp3',
+            'application/pdf' => 'pdf',
+            default => $kind === 'image' ? 'jpg' : ($kind === 'video' || $kind === 'gif' ? 'mp4' : 'bin'),
+        };
+        return 'telegram_' . $kind . '.' . $extension;
+    }
+
+    public static function unavailableReason(array $media, ?int $actualBytes = null): ?string
+    {
+        $bytes = $actualBytes ?? (int)$media['file_size'];
+        $duration = (int)$media['duration'];
+        [$maxBytes, $maxDuration] = match ($media['kind']) {
+            'gif' => [self::GIF_MAX_BYTES, self::GIF_MAX_DURATION],
+            'video' => [self::VIDEO_MAX_BYTES, self::VIDEO_MAX_DURATION],
+            'audio' => [self::AUDIO_MAX_BYTES, self::AUDIO_MAX_DURATION],
+            'document' => [self::DOCUMENT_MAX_BYTES, 0],
+            default => [self::DOCUMENT_MAX_BYTES, 0],
+        };
+
+        if ($bytes > 0 && $bytes > $maxBytes) {
+            return 'size limit exceeded';
+        }
+        if ($maxDuration > 0 && $duration > $maxDuration) {
+            return 'duration limit exceeded';
+        }
+        return null;
+    }
+
+    public static function unavailableNote(array $media, string $reason): string
+    {
+        $label = match ($media['kind']) {
+            'gif' => 'GIF/animation',
+            'video' => 'video',
+            'audio' => 'audio/voice message',
+            'document' => 'document',
+            default => 'media attachment',
+        };
+        return "Replied-to attachment: a {$label} was present, but {$reason}; its contents were not provided to you. " .
+            'Take its presence into account, but do not pretend that you saw, heard, or read its contents.';
+    }
+
+    /**
+     * Normalize a Telegram attachment for the provider-independent /q path.
+     * Returns optional prompt text and optional media bytes/MIME for a model.
+     */
+    public static function prepare(array $media, string $bytes): array
+    {
+        if (($reason = self::unavailableReason($media, strlen($bytes))) !== null) {
+            return ['note' => self::unavailableNote($media, $reason)];
+        }
+
+        return match ($media['kind']) {
+            'image' => [
+                'note' => 'The current question replies to the attached image.',
+                'bytes' => $bytes,
+                'mime_type' => self::safeImageMime($media['mime_type'], $bytes),
+                'file_name' => $media['file_name'],
+            ],
+            'gif', 'video' => self::prepareVideo($media, $bytes),
+            'audio' => self::prepareAudio($media, $bytes),
+            'document' => self::prepareDocument($media, $bytes),
+            default => ['note' => self::unavailableNote($media, 'its format is unsupported')],
+        };
+    }
+
+    private static function safeImageMime(string $mime, string $bytes): string
+    {
+        if (str_starts_with($mime, 'image/')) {
+            return $mime;
+        }
+        return str_starts_with($bytes, "\x89PNG") ? 'image/png' : 'image/jpeg';
+    }
+
+    private static function prepareVideo(array $media, string $bytes): array
+    {
+        $input = self::temporaryFile($bytes, pathinfo($media['file_name'], PATHINFO_EXTENSION) ?: 'mp4');
+        $sheet = $input . '.jpg';
+        $audio = $input . '.mp3';
+        $duration = max(1, (int)$media['duration']);
+        $fps = self::VIDEO_FRAME_COUNT / $duration;
+        $filter = 'fps=' . number_format($fps, 6, '.', '') .
+            ",scale='min(480,iw)':-2,tile=4x3:padding=4:margin=4";
+
+        self::runCommand([
+            'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', $input,
+            '-vf', $filter, '-frames:v', '1', '-q:v', '3', $sheet,
+        ]);
+        self::runCommand([
+            'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', $input,
+            '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', '-t', (string)self::VIDEO_MAX_DURATION, $audio,
+        ]);
+
+        $transcript = is_file($audio) && filesize($audio) > 0
+            ? ChatGPT::transcribeAudio((string)file_get_contents($audio), 'audio/mpeg', 'telegram-video.mp3')
+            : '';
+        $sheetBytes = is_file($sheet) ? (string)file_get_contents($sheet) : '';
+        @unlink($input);
+        @unlink($sheet);
+        @unlink($audio);
+
+        $note = 'The current question replies to a ' . ($media['kind'] === 'gif' ? 'GIF/animation' : 'video') .
+            '. The attached image is a contact sheet of up to 12 frames in chronological order.';
+        if ($transcript !== '') {
+            $note .= "\nAudio transcript:\n" . mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS);
+        }
+        if ($sheetBytes === '') {
+            $note .= '\nThe visual frames could not be extracted; do not pretend to have seen them.';
+            return ['note' => $note];
+        }
+        return [
+            'note' => $note,
+            'bytes' => $sheetBytes,
+            'mime_type' => 'image/jpeg',
+            'file_name' => 'video-contact-sheet.jpg',
+        ];
+    }
+
+    private static function prepareAudio(array $media, string $bytes): array
+    {
+        $transcript = ChatGPT::transcribeAudio($bytes, $media['mime_type'], $media['file_name']);
+        if ($transcript === '') {
+            return ['note' => self::unavailableNote($media, 'its speech could not be transcribed')];
+        }
+        return [
+            'note' => "The current question replies to an audio attachment. Audio transcript:\n" .
+                mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS),
+        ];
+    }
+
+    private static function prepareDocument(array $media, string $bytes): array
+    {
+        $mime = $media['mime_type'];
+        $extension = strtolower(pathinfo($media['file_name'], PATHINFO_EXTENSION));
+        if ($mime === 'application/pdf' || $extension === 'pdf') {
+            $pageCount = preg_match_all('~/Type\s*/Page\b~', $bytes);
+            if ($pageCount > self::PDF_MAX_PAGES) {
+                return ['note' => self::unavailableNote($media, 'it exceeded the PDF page limit')];
+            }
+            return [
+                'note' => 'The current question replies to the attached PDF document.',
+                'bytes' => $bytes,
+                'mime_type' => 'application/pdf',
+                'file_name' => $media['file_name'] ?: 'document.pdf',
+            ];
+        }
+
+        if ($mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || $extension === 'docx') {
+            $text = self::extractDocxText($bytes);
+        } elseif (in_array($extension, ['txt', 'md', 'csv', 'json'], true) ||
+            str_starts_with($mime, 'text/') || $mime === 'application/json') {
+            $text = self::normalizeText($bytes);
+        } else {
+            return ['note' => self::unavailableNote($media, 'its document format is unsupported')];
+        }
+
+        if ($text === '') {
+            return ['note' => self::unavailableNote($media, 'no readable text could be extracted')];
+        }
+        $truncated = mb_strlen($text) > self::DOCUMENT_MAX_CHARACTERS;
+        $text = mb_substr($text, 0, self::DOCUMENT_MAX_CHARACTERS);
+        return [
+            'note' => "The current question replies to document \"" .
+                preg_replace('/[\r\n\x00-\x1F\x7F]+/u', ' ', basename($media['file_name'])) .
+                "\". Extracted text" . ($truncated ? ' (truncated to the processing limit)' : '') . ":\n" . $text,
+        ];
+    }
+
+    private static function extractDocxText(string $bytes): string
+    {
+        if (!class_exists(\ZipArchive::class)) {
+            return '';
+        }
+        $path = self::temporaryFile($bytes, 'docx');
+        $zip = new \ZipArchive();
+        if ($zip->open($path) !== true) {
+            @unlink($path);
+            return '';
+        }
+        $xml = (string)$zip->getFromName('word/document.xml');
+        $zip->close();
+        @unlink($path);
+        $xml = str_replace(['</w:p>', '</w:tr>', '<w:tab/>'], ["\n", "\n", "\t"], $xml);
+        return self::normalizeText(html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1, 'UTF-8'));
+    }
+
+    private static function normalizeText(string $text): string
+    {
+        if (!mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8, Windows-1252, ISO-8859-1');
+        }
+        $text = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', ' ', $text);
+        return trim(preg_replace('/[ \t]+/u', ' ', (string)$text));
+    }
+
+    private static function temporaryFile(string $bytes, string $extension): string
+    {
+        $base = tempnam(sys_get_temp_dir(), 'koba_q_');
+        $path = $base . '.' . preg_replace('/[^a-z0-9]/i', '', $extension);
+        @unlink($base);
+        file_put_contents($path, $bytes);
+        return $path;
+    }
+
+    private static function runCommand(array $arguments): bool
+    {
+        $command = implode(' ', array_map('escapeshellarg', $arguments)) . ' 2>/dev/null';
+        exec($command, $output, $exitCode);
+        return $exitCode === 0;
+    }
+}

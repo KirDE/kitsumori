@@ -64,6 +64,14 @@ class QwenAI
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL): string
     {
+        return self::uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $model);
+    }
+
+    public static function uploadMedia($image, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL): string
+    {
+        if (!str_starts_with($mimeType, 'image/')) {
+            return 'API Error: This Qwen fallback does not support the attached file type';
+        }
         $text = trim(($fixedPrompt !== '' ? "System: {$fixedPrompt}\n" : '') . (string)$prompt);
         if ($text === '') {
             $text = 'Describe this image.';
@@ -79,7 +87,7 @@ class QwenAI
                         [
                             'type' => 'image_url',
                             'image_url' => [
-                                'url' => self::dataUrl((string)$image),
+                                'url' => 'data:' . $mimeType . ';base64,' . base64_encode((string)$image),
                             ],
                         ],
                         ['type' => 'text', 'text' => $text],
