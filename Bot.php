@@ -343,7 +343,14 @@ class Bot
                 $this->sendMessage('Новый пользователь: ' .
                     $mention .
                     ' (' . ($this->incomingMessage->data['message']['from']['first_name'] ?: '') . ' ' .
-                    (!empty($this->incomingMessage->data['message']['from']['last_name']) ? $this->incomingMessage->data['message']['from']['last_name'] : '') . ")", ['chatId' => 810000036]);
+                    (!empty($this->incomingMessage->data['message']['from']['last_name']) ? $this->incomingMessage->data['message']['from']['last_name'] : '') . ")\n" .
+                    'Чат: ' . StringsHelper::formatTelegramChatLink(
+                        $this->incomingMessage->data['message']['chat'],
+                        (string)($this->incomingMessage->data['message']['message_id'] ?? '')
+                    ) . "\n" .
+                    'ID чата: <code>' . (int)$this->incomingMessage->data['message']['chat']['id'] . '</code>',
+                    ['chatId' => 810000036]
+                );
 
             } else {
                 // Update record only if data changed
