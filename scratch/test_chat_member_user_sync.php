@@ -12,7 +12,15 @@ $checks = [
     'inserted users keep the bot and Telegram identifiers' =>
         str_contains($botSource, '"bot_name" => $this->botName')
             && str_contains($botSource, '"user_id" => $userId'),
+    'membership lookup exposes the fresh Telegram profile to callers' =>
+        str_contains($botSource, '?array &$memberUser = null')
+            && str_contains($botSource, '$memberUser = $u;'),
 ];
+
+$evaSource = file_get_contents(dirname(__DIR__) . '/Eva.php');
+$checks['Eva formatting prefers the fresh Telegram profile'] =
+    str_contains($evaSource, '$memberUsers[(string)$randomUserId] = $memberUser;')
+        && str_contains($evaSource, '$memberUsers[(string)$uid] ?? $userDataMap[(string)$uid] ?? []');
 
 foreach ($checks as $description => $passed) {
     if (!$passed) {

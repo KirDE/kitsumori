@@ -1696,7 +1696,7 @@ class Bot
         return $matches[0] ?? [];
     }
 
-    public function checkMemberStatus($chatId, $userId)
+    public function checkMemberStatus($chatId, $userId, ?array &$memberUser = null)
     {
         $url = $this->urlBase . "/getChatMember";
         $post = ['chat_id' => $chatId, 'user_id' => $userId];
@@ -1716,6 +1716,7 @@ class Bot
             if (isset($data['ok']) && $data['ok'] && isset($data['result']['status'])) {
                 if (isset($data['result']['user'])) {
                     $u = $data['result']['user'];
+                    $memberUser = $u;
                     $newData = [
                         "user_first_name" => $u['first_name'] ?? '',
                         "user_last_name" => $u['last_name'] ?? '',

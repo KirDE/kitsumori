@@ -46,10 +46,15 @@ class Eva
         shuffle($userIds);
         
         $validUserIds = [];
+        $memberUsers = [];
         foreach ($userIds as $randomUserId) {
-            $status = $this->bot->checkMemberStatus($chatId, $randomUserId);
+            $memberUser = null;
+            $status = $this->bot->checkMemberStatus($chatId, $randomUserId, $memberUser);
             if (in_array($status, ['member', 'administrator', 'creator', 'restricted'])) {
                 $validUserIds[] = $randomUserId;
+                if (is_array($memberUser)) {
+                    $memberUsers[(string)$randomUserId] = $memberUser;
+                }
                 if (count($validUserIds) >= 10) {
                     break;
                 }
@@ -73,12 +78,15 @@ class Eva
         
         $userDataMap = [];
         foreach ($usersData as $ud) {
-            $userDataMap[$ud['user_id']] = $ud;
+            $userDataMap[(string)$ud['user_id']] = $ud;
         }
         
         $mentions10 = [];
         foreach ($validUserIds as $uid) {
-            $mentions10[] = StringsHelper::formatTelegramMention($uid, $userDataMap[$uid] ?? []);
+            // Prefer the fresh getChatMember profile. The DB may contain an old or
+            // incomplete row, and Telegram IDs can exceed a 32-bit INT.
+            $userData = $memberUsers[(string)$uid] ?? $userDataMap[(string)$uid] ?? [];
+            $mentions10[] = StringsHelper::formatTelegramMention($uid, $userData);
         }
 
         // Announce 10 users
