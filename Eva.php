@@ -51,10 +51,21 @@ class Eva
             $memberUser = null;
             $status = $this->bot->checkMemberStatus($chatId, $randomUserId, $memberUser);
             if (in_array($status, ['member', 'administrator', 'creator', 'restricted'])) {
-                $validUserIds[] = $randomUserId;
-                if (is_array($memberUser)) {
-                    $memberUsers[(string)$randomUserId] = $memberUser;
+                // Telegram can exceptionally return an active User object with
+                // an empty first_name and no username. Such a profile cannot be
+                // presented meaningfully, so keep looking instead of exposing
+                // an internal User#123 placeholder as an Eva candidate.
+                $hasDisplayIdentity = is_array($memberUser) && (
+                    trim((string)($memberUser['first_name'] ?? '')) !== '' ||
+                    trim((string)($memberUser['last_name'] ?? '')) !== '' ||
+                    trim((string)($memberUser['username'] ?? '')) !== ''
+                );
+                if (!$hasDisplayIdentity) {
+                    $this->bot->log('Eva: skipped member without a display identity: ' . $randomUserId);
+                    continue;
                 }
+                $validUserIds[] = $randomUserId;
+                $memberUsers[(string)$randomUserId] = $memberUser;
                 if (count($validUserIds) >= 10) {
                     break;
                 }

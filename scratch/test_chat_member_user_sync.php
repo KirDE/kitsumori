@@ -21,6 +21,13 @@ $evaSource = file_get_contents(dirname(__DIR__) . '/Eva.php');
 $checks['Eva formatting prefers the fresh Telegram profile'] =
     str_contains($evaSource, '$memberUsers[(string)$randomUserId] = $memberUser;')
         && str_contains($evaSource, '$memberUsers[(string)$uid] ?? $userDataMap[(string)$uid] ?? []');
+$checks['Eva skips active Telegram members without any display identity'] =
+    str_contains($evaSource, '$hasDisplayIdentity = is_array($memberUser)')
+        && str_contains($evaSource, 'Eva: skipped member without a display identity')
+        && str_contains($evaSource, 'if (!$hasDisplayIdentity)');
+$checks['empty Telegram profiles do not overwrite useful stored profiles'] =
+    str_contains($botSource, '$hasDisplayIdentity = trim((string)$newData[\'user_first_name\'])')
+        && str_contains($botSource, 'if (!$hasDisplayIdentity)');
 
 foreach ($checks as $description => $passed) {
     if (!$passed) {

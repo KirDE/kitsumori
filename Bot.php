@@ -1723,6 +1723,15 @@ class Bot
                         "user_username" => $u['username'] ?? null
                     ];
 
+                    // Do not replace a previously useful profile with a rare,
+                    // malformed Telegram response containing no display identity.
+                    $hasDisplayIdentity = trim((string)$newData['user_first_name']) !== '' ||
+                        trim((string)$newData['user_last_name']) !== '' ||
+                        trim((string)($newData['user_username'] ?? '')) !== '';
+                    if (!$hasDisplayIdentity) {
+                        return $data['result']['status'];
+                    }
+
                     $userWhere = [
                         "AND" => ["bot_name" => $this->botName, "user_id" => $userId]
                     ];
