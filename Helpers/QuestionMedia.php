@@ -25,6 +25,17 @@ class QuestionMedia
             return is_array($best) ? self::descriptor('image', $best, 'image/jpeg') : null;
         }
 
+        if (isset($reply['sticker']) && is_array($reply['sticker'])) {
+            $sticker = $reply['sticker'];
+            if (!empty($sticker['is_video'])) {
+                return self::descriptor('video', $sticker, 'video/webm');
+            }
+            if (!empty($sticker['is_animated'])) {
+                return self::descriptor('document', $sticker, 'application/x-tgsticker');
+            }
+            return self::descriptor('image', $sticker, 'image/webp');
+        }
+
         $map = [
             'animation' => ['gif', 'video/mp4'],
             'video' => ['video', 'video/mp4'],
@@ -64,6 +75,8 @@ class QuestionMedia
     {
         $extension = match ($mime) {
             'image/png' => 'png',
+            'image/webp' => 'webp',
+            'video/webm' => 'webm',
             'audio/ogg' => 'ogg',
             'audio/mpeg' => 'mp3',
             'application/pdf' => 'pdf',
@@ -93,7 +106,7 @@ class QuestionMedia
         return null;
     }
 
-    public static function unavailableNote(array $media, string $reason): string
+    public static function unavailableNote(array $media, string $reason, bool $isCurrentMessage = false): string
     {
         $label = match ($media['kind']) {
             'gif' => 'GIF/animation',
@@ -102,7 +115,8 @@ class QuestionMedia
             'document' => 'document',
             default => 'media attachment',
         };
-        return "Replied-to attachment: a {$label} was present, but {$reason}; its contents were not provided to you. " .
+        $owner = $isCurrentMessage ? 'Current user attachment' : 'Replied-to attachment';
+        return "{$owner}: a {$label} was present, but {$reason}; its contents were not provided to you. " .
             'Take its presence into account, but do not pretend that you saw, heard, or read its contents.';
     }
 
@@ -110,23 +124,25 @@ class QuestionMedia
      * Normalize a Telegram attachment for the provider-independent /q path.
      * Returns optional prompt text and optional media bytes/MIME for a model.
      */
-    public static function prepare(array $media, string $bytes): array
+    public static function prepare(array $media, string $bytes, bool $isCurrentMessage = false): array
     {
         if (($reason = self::unavailableReason($media, strlen($bytes))) !== null) {
-            return ['note' => self::unavailableNote($media, $reason)];
+            return ['note' => self::unavailableNote($media, $reason, $isCurrentMessage)];
         }
 
         return match ($media['kind']) {
             'image' => [
-                'note' => 'The current question replies to the attached image.',
+                'note' => $isCurrentMessage
+                    ? 'The current user message contains the attached image. Treat the image itself as their contribution to the dialogue.'
+                    : 'The current question replies to the attached image.',
                 'bytes' => $bytes,
                 'mime_type' => self::safeImageMime($media['mime_type'], $bytes),
                 'file_name' => $media['file_name'],
             ],
-            'gif', 'video' => self::prepareVideo($media, $bytes),
-            'audio' => self::prepareAudio($media, $bytes),
-            'document' => self::prepareDocument($media, $bytes),
-            default => ['note' => self::unavailableNote($media, 'its format is unsupported')],
+            'gif', 'video' => self::prepareVideo($media, $bytes, $isCurrentMessage),
+            'audio' => self::prepareAudio($media, $bytes, $isCurrentMessage),
+            'document' => self::prepareDocument($media, $bytes, $isCurrentMessage),
+            default => ['note' => self::unavailableNote($media, 'its format is unsupported', $isCurrentMessage)],
         };
     }
 
@@ -138,7 +154,7 @@ class QuestionMedia
         return str_starts_with($bytes, "\x89PNG") ? 'image/png' : 'image/jpeg';
     }
 
-    private static function prepareVideo(array $media, string $bytes): array
+    private static function prepareVideo(array $media, string $bytes, bool $isCurrentMessage): array
     {
         $input = self::temporaryFile($bytes, pathinfo($media['file_name'], PATHINFO_EXTENSION) ?: 'mp4');
         $sheet = $input . '.jpg';
@@ -165,8 +181,12 @@ class QuestionMedia
         @unlink($sheet);
         @unlink($audio);
 
-        $note = 'The current question replies to a ' . ($media['kind'] === 'gif' ? 'GIF/animation' : 'video') .
+        $note = ($isCurrentMessage ? 'The current user message contains a ' : 'The current question replies to a ') .
+            ($media['kind'] === 'gif' ? 'GIF/animation' : 'video') .
             '. The attached image is a contact sheet of up to 12 frames in chronological order.';
+        if ($isCurrentMessage) {
+            $note .= ' Treat this media itself as the user\'s contribution to the dialogue.';
+        }
         if ($transcript !== '') {
             $note .= "\nAudio transcript:\n" . mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS);
         }
@@ -182,29 +202,33 @@ class QuestionMedia
         ];
     }
 
-    private static function prepareAudio(array $media, string $bytes): array
+    private static function prepareAudio(array $media, string $bytes, bool $isCurrentMessage): array
     {
         $transcript = ChatGPT::transcribeAudio($bytes, $media['mime_type'], $media['file_name']);
         if ($transcript === '') {
-            return ['note' => self::unavailableNote($media, 'its speech could not be transcribed')];
+            return ['note' => self::unavailableNote($media, 'its speech could not be transcribed', $isCurrentMessage)];
         }
         return [
-            'note' => "The current question replies to an audio attachment. Audio transcript:\n" .
+            'note' => ($isCurrentMessage
+                ? 'The current user message contains an audio attachment.'
+                : 'The current question replies to an audio attachment.') . " Audio transcript:\n" .
                 mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS),
         ];
     }
 
-    private static function prepareDocument(array $media, string $bytes): array
+    private static function prepareDocument(array $media, string $bytes, bool $isCurrentMessage): array
     {
         $mime = $media['mime_type'];
         $extension = strtolower(pathinfo($media['file_name'], PATHINFO_EXTENSION));
         if ($mime === 'application/pdf' || $extension === 'pdf') {
             $pageCount = preg_match_all('~/Type\s*/Page\b~', $bytes);
             if ($pageCount > self::PDF_MAX_PAGES) {
-                return ['note' => self::unavailableNote($media, 'it exceeded the PDF page limit')];
+                return ['note' => self::unavailableNote($media, 'it exceeded the PDF page limit', $isCurrentMessage)];
             }
             return [
-                'note' => 'The current question replies to the attached PDF document.',
+                'note' => $isCurrentMessage
+                    ? 'The current user message contains the attached PDF document.'
+                    : 'The current question replies to the attached PDF document.',
                 'bytes' => $bytes,
                 'mime_type' => 'application/pdf',
                 'file_name' => $media['file_name'] ?: 'document.pdf',
@@ -217,16 +241,16 @@ class QuestionMedia
             str_starts_with($mime, 'text/') || $mime === 'application/json') {
             $text = self::normalizeText($bytes);
         } else {
-            return ['note' => self::unavailableNote($media, 'its document format is unsupported')];
+            return ['note' => self::unavailableNote($media, 'its document format is unsupported', $isCurrentMessage)];
         }
 
         if ($text === '') {
-            return ['note' => self::unavailableNote($media, 'no readable text could be extracted')];
+            return ['note' => self::unavailableNote($media, 'no readable text could be extracted', $isCurrentMessage)];
         }
         $truncated = mb_strlen($text) > self::DOCUMENT_MAX_CHARACTERS;
         $text = mb_substr($text, 0, self::DOCUMENT_MAX_CHARACTERS);
         return [
-            'note' => "The current question replies to document \"" .
+            'note' => ($isCurrentMessage ? 'The current user message contains document "' : 'The current question replies to document "') .
                 preg_replace('/[\r\n\x00-\x1F\x7F]+/u', ' ', basename($media['file_name'])) .
                 "\". Extracted text" . ($truncated ? ' (truncated to the processing limit)' : '') . ":\n" . $text,
         ];

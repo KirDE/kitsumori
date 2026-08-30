@@ -468,6 +468,7 @@ class QuestionModule extends Module
         $myMessageId = $message->data['message']['message_id'];
         $context = '';
         $replyMedia = null;
+        $currentMedia = QuestionMedia::detect($message->data['message']);
         $replyTarget = $myMessageId;
         $isPassiveDialog = false;
         $conversationId = $myMessageId;
@@ -509,7 +510,13 @@ class QuestionModule extends Module
              }
              
              if (empty($params) || (count($params) === 1 && trim($params[0]) === '')) {
-                 if (!empty($context) && !$this->bot->db->has('bot_ai_dialogs', ['AND' => ['bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'message_id' => $replyToMessageId]])) {
+                 if ($currentMedia && $isPassiveDialog) {
+                     // A media-only reply is meaningful dialogue content. Do not
+                     // replace it with the legacy empty-question "growl" prompt.
+                     $params = ['[media attachment]'];
+                 } elseif ($currentMedia && $isExplicitQuestionCommand) {
+                     $params = ['Прокомментируй вложение.'];
+                 } elseif (!empty($context) && !$this->bot->db->has('bot_ai_dialogs', ['AND' => ['bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'message_id' => $replyToMessageId]])) {
                      $params = [$context];
                      $context = '';
                      $replyTarget = $replyToMessageId; 
@@ -667,14 +674,16 @@ class QuestionModule extends Module
         $mediaBytes = null;
         $mediaMimeType = '';
         $mediaFileName = '';
-        if ($replyMedia) {
-            $reason = QuestionMedia::unavailableReason($replyMedia);
+        $questionMedia = $currentMedia ?? $replyMedia;
+        $isCurrentMessageMedia = $currentMedia !== null;
+        if ($questionMedia) {
+            $reason = QuestionMedia::unavailableReason($questionMedia);
             if ($reason !== null) {
-                $query .= "\n\n" . QuestionMedia::unavailableNote($replyMedia, $reason);
-            } elseif ($replyMedia['file_id'] !== '') {
-                $downloadedBytes = $this->bot->downloadImage($replyMedia['file_id']);
+                $query .= "\n\n" . QuestionMedia::unavailableNote($questionMedia, $reason, $isCurrentMessageMedia);
+            } elseif ($questionMedia['file_id'] !== '') {
+                $downloadedBytes = $this->bot->downloadImage($questionMedia['file_id']);
                 if ($downloadedBytes) {
-                    $preparedMedia = QuestionMedia::prepare($replyMedia, $downloadedBytes);
+                    $preparedMedia = QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia);
                     if (!empty($preparedMedia['note'])) {
                         $query .= "\n\n" . $preparedMedia['note'];
                     }
@@ -682,7 +691,7 @@ class QuestionModule extends Module
                     $mediaMimeType = (string)($preparedMedia['mime_type'] ?? '');
                     $mediaFileName = (string)($preparedMedia['file_name'] ?? 'telegram-attachment');
                 } else {
-                    $query .= "\n\n" . QuestionMedia::unavailableNote($replyMedia, 'it could not be downloaded');
+                    $query .= "\n\n" . QuestionMedia::unavailableNote($questionMedia, 'it could not be downloaded', $isCurrentMessageMedia);
                 }
             }
         }

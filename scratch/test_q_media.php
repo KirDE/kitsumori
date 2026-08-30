@@ -30,6 +30,17 @@ $textDocument = QuestionMedia::detect([
     ],
 ]);
 $preparedText = QuestionMedia::prepare($textDocument, "one\ntwo\nthree");
+$currentImage = QuestionMedia::detect([
+    'photo' => [['file_id' => 'small'], ['file_id' => 'best', 'file_size' => 42]],
+]);
+$preparedCurrentImage = QuestionMedia::prepare($currentImage, "\xFF\xD8fake-jpeg", true);
+$staticSticker = QuestionMedia::detect([
+    'sticker' => ['file_id' => 'sticker-id', 'file_size' => 99],
+]);
+$videoSticker = QuestionMedia::detect([
+    'sticker' => ['file_id' => 'video-sticker-id', 'is_video' => true],
+]);
+$questionModuleSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
 
 $assertions = [
     'video replies are detected' => $video['kind'] === 'video' && $video['file_id'] === 'video-id',
@@ -41,6 +52,30 @@ $assertions = [
     ),
     'plain text documents are added to model context' =>
         str_contains($preparedText['note'], 'one') && str_contains($preparedText['note'], 'three'),
+    'current-message images are identified as user dialogue content' =>
+        $currentImage['file_id'] === 'best' &&
+        str_contains($preparedCurrentImage['note'], 'current user message') &&
+        str_contains($preparedCurrentImage['note'], 'contribution to the dialogue'),
+    'static stickers are passed as WebP images' =>
+        $staticSticker['kind'] === 'image' && $staticSticker['mime_type'] === 'image/webp',
+    'video stickers are processed as WebM videos' =>
+        $videoSticker['kind'] === 'video' && $videoSticker['mime_type'] === 'video/webm',
+    'current message media is detected' => str_contains(
+        $questionModuleSource,
+        "QuestionMedia::detect(\$message->data['message'])"
+    ),
+    'current media takes precedence over replied-to media' => str_contains(
+        $questionModuleSource,
+        '$questionMedia = $currentMedia ?? $replyMedia'
+    ),
+    'media-only passive replies bypass the empty-question growl' => str_contains(
+        $questionModuleSource,
+        "\$params = ['[media attachment]']"
+    ),
+    'provider receives current media bytes' => str_contains(
+        $questionModuleSource,
+        'QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)'
+    ),
 ];
 
 foreach ($assertions as $description => $passed) {
