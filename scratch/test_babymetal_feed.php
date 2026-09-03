@@ -61,13 +61,15 @@ $priorityItems = BabymetalFeed::parseYouTubeApiItems([
         'id' => ['videoId' => 'priority123'],
         'snippet' => [
             'title' => 'METALVERSE new performance',
-            'channelTitle' => 'Metalverseworld',
+            // The channel handle is @metalverseworld, but YouTube returns the
+            // display title METALVERSE in search results and feeds.
+            'channelTitle' => 'METALVERSE',
         ],
     ]],
 ]);
 $assert(
     ($priorityItems[0]['priority'] ?? '') === 'priority',
-    'Metalverseworld must be marked as a priority mention'
+    '@metalverseworld (channelTitle METALVERSE) must be a priority mention'
 );
 $legacyPendingItems = BabymetalFeed::normalizeYouTubeApiItemUrls([[
     'id' => 'youtube:legacy123',
