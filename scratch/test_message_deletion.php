@@ -6,9 +6,7 @@ $summarySource = (string)file_get_contents($root . '/Modules/SummaryModule.php')
 $workerSource = (string)file_get_contents($root . '/cli_delete_messages.php');
 
 $checks = [
-    'summary keeps rich transport' => str_contains($summarySource, "'uncollapsed_rich' => true"),
-    'ephemeral rich bypasses expandable details' => str_contains($botSource, "if (!empty(\$param['uncollapsed_rich']))"),
-    'summary does not use standard transport' => !str_contains($summarySource, "'standard_transport' => true"),
+    'summary uses standard transport' => str_contains($summarySource, "'standard_transport' => true"),
     'scheduler launches independent worker' => str_contains($botSource, 'cli_delete_messages.php'),
     'worker waits until deadline' => str_contains($workerSource, 'sleep($waitSeconds)'),
     'worker deletes through standard API' => str_contains($workerSource, "'/deleteMessage'"),
@@ -20,6 +18,23 @@ foreach ($checks as $label => $passed) {
         fwrite(STDERR, "Failed: {$label}\n");
         exit(1);
     }
+}
+
+require_once $root . '/Helpers/StringsHelper.php';
+$telegramHtml = \kirde\KobametalBot\Helpers\StringsHelper::markdownToTelegramHtml(
+    "## Topic\n\n- One\n- [Two](https://example.com)"
+);
+foreach (['<h2', '<ul', '<li', '<p>'] as $unsupportedTag) {
+    if (str_contains($telegramHtml, $unsupportedTag)) {
+        fwrite(STDERR, "Unsupported standard Telegram tag remained: {$unsupportedTag}\n");
+        exit(1);
+    }
+}
+if (!str_contains($telegramHtml, '<b>Topic</b>') ||
+    !str_contains($telegramHtml, '• One') ||
+    !str_contains($telegramHtml, '<a href="https://example.com">Two</a>')) {
+    fwrite(STDERR, "Markdown was not preserved as supported Telegram HTML.\n");
+    exit(1);
 }
 
 $command = escapeshellarg(PHP_BINARY) . ' ' .

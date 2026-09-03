@@ -116,7 +116,7 @@ class SummaryModule extends Module
                 'reply' => true,
                 'return_all' => true,
                 'parse_mode' => 'markdown',
-                'uncollapsed_rich' => true,
+                'standard_transport' => true,
             ]);
             
             // Schedule summary messages for deletion after 10 minutes

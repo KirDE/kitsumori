@@ -1116,15 +1116,11 @@ class Bot
             return;
         }
         $parseMode = $param['parse_mode'] ?? null;
+        if (!empty($param['standard_transport'])) {
+            return $this->sendStandardTextMessage((string)$text, $param);
+        }
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
-            // Ephemeral rich responses must keep a one-call/one-ID mapping.
-            // The expandable <details> representation can be emitted by the
-            // local Bot API as additional Telegram messages whose IDs are not
-            // returned to the application.
-            if (!empty($param['uncollapsed_rich'])) {
-                return $this->sendRichTextParts($parts, 'markdown', $param);
-            }
             if (StringsHelper::shouldCollapseLongResponse($text)) {
                 $htmlParts = StringsHelper::splitTelegramHtmlMessage(
                     StringsHelper::collapseMarkdownResponse($text),
@@ -1238,6 +1234,62 @@ class Bot
 		}
 		return !empty($responses) ? end($responses) : null;
 	}
+
+    /**
+     * Send text through Telegram's standard sendMessage method.
+     *
+     * Rich Messages may be expanded by the local Bot API into multiple
+     * Telegram messages while returning only one message ID. Ephemeral
+     * responses must use the standard method so every message can be tracked
+     * and deleted reliably.
+     */
+    private function sendStandardTextMessage(string $text, array $param = [])
+    {
+        $parseMode = strtolower((string)($param['parse_mode'] ?? 'html'));
+        if (in_array($parseMode, ['markdown', 'markdownv2'], true)) {
+            $text = StringsHelper::markdownToTelegramHtml($text);
+            $parseMode = 'html';
+        }
+
+        if ($parseMode === 'html') {
+            $text = StringsHelper::sanitizeTelegramHtml($text);
+            $messages = StringsHelper::splitTelegramHtmlMessage($text, 4000);
+        } else {
+            $messages = StringsHelper::splitMarkdownMessage($text, 4000);
+        }
+
+        $chatId = $param['chatId'] ?? $this->chatId;
+        $responses = [];
+        foreach (array_values($messages) as $index => $message) {
+            $post = [
+                'chat_id' => $chatId,
+                'text' => $message,
+            ];
+            if ($parseMode !== '') {
+                $post['parse_mode'] = $parseMode;
+            }
+            if ($index === 0) {
+                if (!empty($param['reply_to_message_id'])) {
+                    $post['reply_to_message_id'] = $param['reply_to_message_id'];
+                } elseif (!empty($param['reply']) && isset($this->messageId)) {
+                    $post['reply_to_message_id'] = $this->messageId;
+                }
+                if (!empty($param['reply_markup'])) {
+                    $post['reply_markup'] = $param['reply_markup'];
+                }
+            }
+            if (!empty($param['nopreview'])) {
+                $post['disable_web_page_preview'] = 1;
+            }
+            $responses[] = $this->send($this->urlBase . '/sendMessage', $post);
+        }
+
+        if (!empty($param['return_all'])) {
+            return $responses;
+        }
+        return $responses[0] ?? null;
+    }
+
     /**
      * Reserve an outgoing action produced by an edited message. The same
      * response may be triggered by several edit deliveries or later edits,
