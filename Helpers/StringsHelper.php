@@ -8,6 +8,7 @@ use DOMNode;
 
 class StringsHelper
 {
+    private const TELEGRAM_MESSAGE_FORMAT = 'telegram_message_v1';
 
     public static function formatTelegramMention(int $userId, ?array $userData = null): string
     {
@@ -629,7 +630,7 @@ class StringsHelper
                 return self::flattenRichMessage($decoded);
             }
         }
-        return $message;
+        return self::extractStoredText($message);
     }
 
     private static function collectRichMessageText(mixed $node, array &$texts): void
@@ -650,5 +651,89 @@ class StringsHelper
                 self::collectRichMessageText($value, $texts);
             }
         }
+    }
+
+    /**
+     * Convert incoming text or caption and its entities into a plain string.
+     * Extracts hidden URLs (text_link) and appends them to the text so they
+     * can be counted by existing URL matchers.
+     */
+    public static function extractTextWithLinks(array $message): string
+    {
+        $text = (string)($message['text'] ?? $message['caption'] ?? '');
+        $entities = $message['entities'] ?? $message['caption_entities'] ?? [];
+        if (!is_array($entities) || $entities === []) {
+            return $text;
+        }
+        $hiddenUrls = [];
+        foreach ($entities as $entity) {
+            if (($entity['type'] ?? '') === 'text_link' && !empty($entity['url'])) {
+                $url = (string)$entity['url'];
+                if (!str_contains($text, $url)) {
+                    $hiddenUrls[] = $url;
+                }
+            }
+        }
+        if ($hiddenUrls !== []) {
+            $text .= "\n" . implode("\n", array_unique($hiddenUrls));
+        }
+        return $text;
+    }
+
+    /**
+     * Store a media file ID together with its normalized caption without a
+     * database migration. Consumers must use extractStoredFileId/Text().
+     */
+    public static function buildStoredMediaMessage(string $fileId, array $message): string
+    {
+        if ($fileId === '') {
+            return '';
+        }
+
+        return (string)json_encode([
+            '_format' => self::TELEGRAM_MESSAGE_FORMAT,
+            'file_id' => $fileId,
+            'text' => self::extractTextWithLinks($message),
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /**
+     * Extract the stored file_id from a legacy string or a V1 JSON envelope.
+     */
+    public static function extractStoredFileId(string $storedMessage): ?string
+    {
+        $decoded = self::decodeStoredMediaMessage($storedMessage);
+        if ($decoded !== null) {
+            return isset($decoded['file_id']) && is_string($decoded['file_id']) && $decoded['file_id'] !== ''
+                ? $decoded['file_id']
+                : null;
+        }
+        return $storedMessage !== '' ? $storedMessage : null;
+    }
+
+    /**
+     * Extract the stored text from a legacy string or a V1 JSON envelope.
+     */
+    public static function extractStoredText(string $storedMessage): string
+    {
+        $decoded = self::decodeStoredMediaMessage($storedMessage);
+        if ($decoded !== null) {
+            return isset($decoded['text']) && is_string($decoded['text']) ? $decoded['text'] : '';
+        }
+        return $storedMessage;
+    }
+
+    private static function decodeStoredMediaMessage(string $storedMessage): ?array
+    {
+        if ($storedMessage === '' || $storedMessage[0] !== '{') {
+            return null;
+        }
+
+        $decoded = json_decode($storedMessage, true);
+        if (!is_array($decoded) || ($decoded['_format'] ?? null) !== self::TELEGRAM_MESSAGE_FORMAT) {
+            return null;
+        }
+
+        return $decoded;
     }
 }

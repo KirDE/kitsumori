@@ -162,21 +162,22 @@ class Stats
                 }
             }
             
-            // Check for URLs in text/commands
-            if (in_array($type, ['text', 'bot_command', 'rich_message'], true)) {
-                if (preg_match_all($urlPattern, $content, $matches)) {
-                    $count = count($matches[0]);
-                    if ($count > 0) {
-                        if (!isset($stats['url'])) {
-                            $stats['url'] = [];
-                        }
-                        if (!isset($stats['url'][$userId])) {
-                            $stats['url'][$userId] = 0;
-                        }
-                        $stats['url'][$userId] += $count;
+            // Count URLs in normalized text for every message type, including
+            // media captions stored in the V1 envelope.
+            if (preg_match_all($urlPattern, $content, $matches)) {
+                $count = count($matches[0]);
+                if ($count > 0) {
+                    if (!isset($stats['url'])) {
+                        $stats['url'] = [];
                     }
+                    if (!isset($stats['url'][$userId])) {
+                        $stats['url'][$userId] = 0;
+                    }
+                    $stats['url'][$userId] += $count;
                 }
+            }
 
+            if (in_array($type, ['text', 'bot_command', 'rich_message'], true)) {
                 // Special words check with streak deduplication
                 foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
                     if (preg_match($pattern, $content)) {

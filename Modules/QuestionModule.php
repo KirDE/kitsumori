@@ -132,7 +132,11 @@ class QuestionModule extends Module
             if (isset($excluded[(string)$row['message_id']])) {
                 continue;
             }
-            $text = trim(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', ' ', (string)$row['message']));
+            $text = \kirde\KobametalBot\Helpers\StringsHelper::getPlainMessageText(
+                (string)$row['message'],
+                $row['type'] ?? null
+            );
+            $text = trim(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', ' ', $text));
             if ($text === '') {
                 continue;
             }

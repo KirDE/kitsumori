@@ -1,0 +1,60 @@
+<?php
+
+require_once __DIR__ . '/../Helpers/StringsHelper.php';
+require_once __DIR__ . '/../IncomingMessage.php';
+
+use kirde\KobametalBot\Helpers\StringsHelper;
+use kirde\KobametalBot\IncomingMessage;
+
+function assertSameValue(mixed $expected, mixed $actual, string $label): void
+{
+    if ($expected !== $actual) {
+        fwrite(STDERR, $label . " failed\nExpected: " . var_export($expected, true)
+            . "\nActual: " . var_export($actual, true) . "\n");
+        exit(1);
+    }
+}
+
+$caption = 'Источник';
+$hiddenUrl = 'https://example.com/story';
+$input = json_encode([
+    'update_id' => 1,
+    'message' => [
+        'message_id' => 10,
+        'from' => ['id' => 20],
+        'chat' => ['id' => -30],
+        'date' => 1,
+        'photo' => [
+            ['file_id' => 'small'],
+            ['file_id' => 'best-photo'],
+        ],
+        'caption' => $caption,
+        'caption_entities' => [
+            ['type' => 'text_link', 'offset' => 0, 'length' => 8, 'url' => $hiddenUrl],
+            ['type' => 'text_link', 'offset' => 0, 'length' => 8, 'url' => $hiddenUrl],
+        ],
+    ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+$incoming = new IncomingMessage('test_bot', $input);
+assertSameValue('photo', $incoming->type, 'photo type');
+assertSameValue('best-photo', StringsHelper::extractStoredFileId($incoming->dbMessage), 'envelope file ID');
+assertSameValue($caption . "\n" . $hiddenUrl, StringsHelper::extractStoredText($incoming->dbMessage), 'caption and hidden URL');
+assertSameValue('legacy-file-id', StringsHelper::extractStoredFileId('legacy-file-id'), 'legacy file ID');
+assertSameValue('legacy text', StringsHelper::extractStoredText('legacy text'), 'legacy text');
+assertSameValue('{"other":"json"}', StringsHelper::extractStoredText('{"other":"json"}'), 'unrelated JSON');
+
+$rich = json_encode(['blocks' => [['text' => 'Rich text'], ['markdown' => 'https://example.org']]], JSON_UNESCAPED_SLASHES);
+assertSameValue("Rich text\nhttps://example.org", StringsHelper::getPlainMessageText($rich, 'rich_message'), 'legacy rich message');
+
+$visibleUrl = 'https://example.net';
+assertSameValue(
+    $visibleUrl,
+    StringsHelper::extractTextWithLinks([
+        'text' => $visibleUrl,
+        'entities' => [['type' => 'text_link', 'url' => $visibleUrl]],
+    ]),
+    'visible URL is not duplicated'
+);
+
+echo "message storage tests passed\n";

@@ -269,45 +269,53 @@ class IncomingMessage
                 break;
             case 'text':
             case 'bot_command':
-                $this->dbMessage = $message['text'] ?? '';
+                $this->dbMessage = \kirde\KobametalBot\Helpers\StringsHelper::extractTextWithLinks($message);
                 break;
 
             case 'animation':
-                $this->dbMessage = $message['animation']['file_id'] ?? '';
+                $fileId = $message['animation']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'photo':
                 // photo is an array, the last element is the best quality
                 if (!empty($message['photo']) && is_array($message['photo'])) {
                     $best = end($message['photo']);
-                    $this->dbMessage = $best['file_id'] ?? '';
+                    $fileId = $best['file_id'] ?? '';
                 } else {
-                    $this->dbMessage = '';
+                    $fileId = '';
                 }
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'audio':
-                $this->dbMessage = $message['audio']['file_id'] ?? '';
+                $fileId = $message['audio']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'voice':
-                $this->dbMessage = $message['voice']['file_id'] ?? '';
+                $fileId = $message['voice']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'video':
-                $this->dbMessage = $message['video']['file_id'] ?? '';
+                $fileId = $message['video']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'video_note':
-                $this->dbMessage = $message['video_note']['file_id'] ?? '';
+                $fileId = $message['video_note']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'sticker':
-                $this->dbMessage = $message['sticker']['file_id'] ?? '';
+                $fileId = $message['sticker']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'document':
-                $this->dbMessage = $message['document']['file_id'] ?? '';
+                $fileId = $message['document']['file_id'] ?? '';
+                $this->dbMessage = Helpers\StringsHelper::buildStoredMediaMessage((string)$fileId, $message);
                 break;
 
             case 'location':

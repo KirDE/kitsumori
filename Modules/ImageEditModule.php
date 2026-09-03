@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
+use kirde\KobametalBot\Helpers\StringsHelper;
 
 class ImageEditModule extends Module
 {
@@ -92,8 +93,8 @@ class ImageEditModule extends Module
             ]) ?: [];
 
             foreach ($albumRows as $albumRow) {
-                $albumPhotoId = $albumRow['message'] ?? null;
-                if (is_string($albumPhotoId) && $albumPhotoId !== '' && !in_array($albumPhotoId, $photoIds, true)) {
+                $albumPhotoId = StringsHelper::extractStoredFileId((string)($albumRow['message'] ?? ''));
+                if ($albumPhotoId !== null && $albumPhotoId !== '' && !in_array($albumPhotoId, $photoIds, true)) {
                     $photoIds[] = $albumPhotoId;
                 }
             }
