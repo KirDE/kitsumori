@@ -15,7 +15,6 @@ final class BabymetalFeed
     // of 100 calls/day. Keep 20 calls outside this collector's budget for
     // deployments, manual checks, and other consumers of the same project.
     private const YOUTUBE_API_DAILY_CALL_BUDGET = 80;
-    private const YOUTUBE_API_BACKFILL_ITEMS_PER_RUN = 5;
     private const TELEGRAM_SEND_INTERVAL_MICROSECONDS = 1100000;
     private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
     private const SEARCH_QUERIES = [
@@ -43,9 +42,6 @@ final class BabymetalFeed
     private string $telegramBase;
     private PDO $database;
     private string $seenTable;
-    private bool $youtubeBackfillPendingFetched = false;
-    private bool $youtubeBackfillPendingReadyToAck = false;
-    private int $youtubeBackfillPendingBatchSize = 0;
     private float $lastTelegramSendAt = 0.0;
 
     public function __construct(array $config, ?string $statePath = null)
@@ -79,9 +75,6 @@ final class BabymetalFeed
 
     public function run(bool $dryRun = false, bool $prime = false): array
     {
-        $this->youtubeBackfillPendingFetched = false;
-        $this->youtubeBackfillPendingReadyToAck = false;
-        $this->youtubeBackfillPendingBatchSize = 0;
         $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0') . ' prime=' . ($prime ? '1' : '0'));
         $items = array_merge(
             $this->collect('youtube', fn() => $this->fetchYouTube(100, !$dryRun)),
@@ -133,7 +126,6 @@ final class BabymetalFeed
         }
         if (!$dryRun) {
             $this->saveSeenKeys($newKeys);
-            $this->ackYouTubeApiBackfill();
         }
         $this->log("posted={$posted} candidates={$candidates}");
         return ['fetched' => count($items), 'candidates' => $candidates,
@@ -258,23 +250,18 @@ final class BabymetalFeed
                         'window' => $window, 'query' => $query,
                     ];
                     if (count($items) >= $limit) {
-                        $this->youtubeBackfillPendingReadyToAck =
-                            $this->youtubeBackfillPendingFetched;
                         return $items;
                     }
                 }
             }
         }
-        $this->youtubeBackfillPendingReadyToAck = $this->youtubeBackfillPendingFetched;
         return $items;
     }
 
     /**
      * Supplement the web search with quota-controlled Data API searches.
-     * The current search.list quota is 100 calls/day. Regular polling reserves
-     * one call every 30 minutes; spare calls progressively page through the
-     * complete historical result set. videoDuration=short includes Shorts and
-     * other videos below four minutes; relevance filtering is applied locally.
+     * The current search.list quota is 100 calls/day. Poll every 30 minutes for
+     * newly published short videos; relevance filtering is applied locally.
      */
     private function fetchYouTubeApi(int $limit, bool $commitProgress): array
     {
@@ -288,26 +275,23 @@ final class BabymetalFeed
             ?? __DIR__ . '/data/youtube-api-fetch.json');
         $now = time();
         $state = $this->loadYouTubeApiState($statePath, $now);
-        $items = [];
-        $deliveredPending = false;
-
-        $pending = is_array($state['backfill_pending'] ?? null)
-            ? $state['backfill_pending']
-            : null;
-        if ($commitProgress && $pending !== null && is_array($pending['items'] ?? null)) {
-            $pendingItems = self::normalizeYouTubeApiItemUrls($pending['items']);
-            $items = array_slice(
-                $pendingItems,
-                0,
-                self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
-            );
-            $deliveredPending = true;
-            $this->youtubeBackfillPendingBatchSize = count($items);
-            $this->log('youtube_api_backfill=pending items=' . count($items));
+        if ($commitProgress && self::discardYouTubeApiBackfillState($state)) {
+            $this->saveYouTubeApiState($statePath, $state);
+            $this->log('youtube_api_backfill=disabled discarded_state=1');
         }
 
         $lastFetch = (int)($state['last_success_at'] ?? 0);
-        $regularSucceeded = false;
+        // A missing/reset state must start from now instead of replaying the
+        // newest API page as history.
+        if ($lastFetch <= 0) {
+            if ($commitProgress) {
+                $state['last_success_at'] = $now;
+                $this->saveYouTubeApiState($statePath, $state);
+                $this->log('youtube_api=primed reason=incremental_only');
+                return [];
+            }
+            $lastFetch = $now;
+        }
         if ($lastFetch > 0 && $now - $lastFetch < self::YOUTUBE_API_INTERVAL_SECONDS) {
             $this->log('youtube_api=skipped reason=interval');
         } elseif (!$this->youtubeApiCallAvailable($state)) {
@@ -327,73 +311,14 @@ final class BabymetalFeed
             }
             $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
             $currentItems = self::parseYouTubeApiItems($decoded, $limit, 'api_incremental');
-            $regularSucceeded = true;
             if ($commitProgress) {
                 $state['last_success_at'] = $now;
-                // On a completely fresh installation, the regular first page is
-                // also page one of the historical walk, so do not spend a second
-                // call fetching it again.
-                if ($lastFetch <= 0 && !isset($state['backfill_started_at'])) {
-                    $this->stageYouTubeApiBackfillPage($state, $decoded, $currentItems, $now);
-                    $pending = $state['backfill_pending'] ?? null;
-                    $deliveredPending = true;
-                    $currentItems = array_slice(
-                        $currentItems,
-                        0,
-                        self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
-                    );
-                    $this->youtubeBackfillPendingBatchSize = count($currentItems);
-                }
                 $this->saveYouTubeApiState($statePath, $state);
             }
-            $items = self::mergeYouTubeApiItems($items, $currentItems);
             $this->log('youtube_api=success items=' . count($currentItems) . ' calls=1');
+            return $currentItems;
         }
-
-        // Dry-runs may validate the live API, but must never advance the feed or
-        // historical cursor because their candidates are intentionally not sent.
-        if (!$commitProgress) {
-            return $items;
-        }
-
-        if ($regularSucceeded && $pending === null
-            && empty($state['backfill_complete_at'])
-            && $this->youtubeApiBackfillAllowed($state, $now)) {
-            try {
-                $search = [
-                    'part' => 'snippet',
-                    'q' => self::YOUTUBE_API_QUERY,
-                    'type' => 'video',
-                    'order' => 'date',
-                    'videoDuration' => 'short',
-                    'maxResults' => max(1, min(50, $limit)),
-                ];
-                if (!empty($state['backfill_next_page_token'])) {
-                    $search['pageToken'] = (string)$state['backfill_next_page_token'];
-                }
-                $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
-                $backfillItems = self::parseYouTubeApiItems($decoded, $limit, 'api_backfill');
-                $this->stageYouTubeApiBackfillPage($state, $decoded, $backfillItems, $now);
-                $deliveredPending = true;
-                $this->saveYouTubeApiState($statePath, $state);
-                $backfillBatch = array_slice(
-                    $backfillItems,
-                    0,
-                    self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
-                );
-                $this->youtubeBackfillPendingBatchSize = count($backfillBatch);
-                $items = self::mergeYouTubeApiItems($items, $backfillBatch);
-                $this->log('youtube_api_backfill=success items=' . count($backfillItems)
-                    . ' calls_used=' . (int)$state['calls_used']);
-            } catch (\Throwable $error) {
-                // A historical-page failure must not discard the successful
-                // incremental page fetched immediately before it.
-                $this->log('youtube_api_backfill=error type=' . $error::class);
-            }
-        }
-
-        $this->youtubeBackfillPendingFetched = $deliveredPending;
-        return $items;
+        return [];
     }
 
     public static function youtubeApiPublishedAfterTimestamp(int $lastSuccessfulFetch): int
@@ -455,20 +380,6 @@ final class BabymetalFeed
         return (int)($state['calls_used'] ?? 0) < self::YOUTUBE_API_DAILY_CALL_BUDGET;
     }
 
-    private function youtubeApiBackfillAllowed(array $state, int $now): bool
-    {
-        $used = (int)($state['calls_used'] ?? 0);
-        return self::youtubeApiBackfillFitsBudget(
-            $used,
-            self::youtubeApiRemainingRegularCalls($now)
-        );
-    }
-
-    public static function youtubeApiBackfillFitsBudget(int $callsUsed, int $remainingRegularCalls): bool
-    {
-        return $callsUsed + max(0, $remainingRegularCalls) < self::YOUTUBE_API_DAILY_CALL_BUDGET;
-    }
-
     public static function youtubeApiQuotaDate(int $timestamp): string
     {
         return (new \DateTimeImmutable('@' . $timestamp))
@@ -476,70 +387,22 @@ final class BabymetalFeed
             ->format('Y-m-d');
     }
 
-    public static function youtubeApiRemainingRegularCalls(int $timestamp): int
+    public static function discardYouTubeApiBackfillState(array &$state): bool
     {
-        $now = (new \DateTimeImmutable('@' . $timestamp))
-            ->setTimezone(new \DateTimeZone('America/Los_Angeles'));
-        $nextMidnight = $now->modify('tomorrow')->setTime(0, 0);
-        return (int)ceil(($nextMidnight->getTimestamp() - $timestamp)
-            / self::YOUTUBE_API_INTERVAL_SECONDS);
-    }
-
-    private function stageYouTubeApiBackfillPage(
-        array &$state,
-        array $response,
-        array $items,
-        int $now
-    ): void {
-        $state['backfill_started_at'] ??= $now;
-        $state['backfill_pending'] = [
-            'items' => $items,
-            'next_page_token' => (string)($response['nextPageToken'] ?? ''),
-            'fetched_at' => $now,
+        $keys = [
+            'backfill_started_at',
+            'backfill_pending',
+            'backfill_next_page_token',
+            'backfill_complete_at',
         ];
-    }
-
-    private function ackYouTubeApiBackfill(): void
-    {
-        if (!$this->youtubeBackfillPendingReadyToAck) {
-            return;
+        $changed = false;
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $state)) {
+                unset($state[$key]);
+                $changed = true;
+            }
         }
-        $statePath = (string)($this->config['babymetalYouTubeApiState']
-            ?? __DIR__ . '/data/youtube-api-fetch.json');
-        if (!is_file($statePath)) {
-            return;
-        }
-        $state = $this->loadYouTubeApiState($statePath, time());
-        $pending = is_array($state['backfill_pending'] ?? null)
-            ? $state['backfill_pending']
-            : null;
-        if ($pending === null) {
-            return;
-        }
-        $nextPageToken = trim((string)($pending['next_page_token'] ?? ''));
-        $pendingItems = is_array($pending['items'] ?? null)
-            ? array_values($pending['items'])
-            : [];
-        $remainingItems = array_slice($pendingItems, $this->youtubeBackfillPendingBatchSize);
-        if ($remainingItems !== []) {
-            $state['backfill_pending']['items'] = $remainingItems;
-            $this->saveYouTubeApiState($statePath, $state);
-            $this->youtubeBackfillPendingFetched = false;
-            $this->youtubeBackfillPendingReadyToAck = false;
-            $this->youtubeBackfillPendingBatchSize = 0;
-            return;
-        }
-        unset($state['backfill_pending']);
-        if ($nextPageToken === '') {
-            unset($state['backfill_next_page_token']);
-            $state['backfill_complete_at'] = time();
-        } else {
-            $state['backfill_next_page_token'] = $nextPageToken;
-        }
-        $this->saveYouTubeApiState($statePath, $state);
-        $this->youtubeBackfillPendingFetched = false;
-        $this->youtubeBackfillPendingReadyToAck = false;
-        $this->youtubeBackfillPendingBatchSize = 0;
+        return $changed;
     }
 
     private function saveYouTubeApiState(string $statePath, array $state): void

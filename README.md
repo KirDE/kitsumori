@@ -20,20 +20,14 @@ state file is imported automatically when present. `ViktorMusic` is explicitly
 blocked by the YouTube filter.
 
 The collector supplements the web search with YouTube Data API `search.list`
-every 30 minutes, requesting short-duration videos so Shorts are not missed.
+every 30 minutes, requesting newly published short-duration videos so Shorts are not missed.
 Store the API key in `.youtube-api-key` (mode `600`), or configure
 `youtubeApiKey` / `youtubeApiKeyFile`. The current default `search.list` bucket
-is 100 calls per Pacific day. This collector limits itself to 80: up to 48 are
-reserved for the half-hour incremental checks and spare calls progressively
-page backwards through the complete search history. The remaining 20-call
-margin is available for deployments, manual checks, and other project users.
-
-The historical page token and an uncommitted page are persisted in
-`data/youtube-api-fetch.json`, so the backfill resumes across runs and a page is
-only advanced after its candidates have been processed. A fresh first search
-has no time cutoff. The web search remains enabled as a fallback and for longer
-videos; incremental API searches overlap the previous successful poll by five
-minutes.
+is 100 calls per Pacific day. This collector limits itself to 80, leaving a
+20-call margin for deployments, manual checks, and other project users.
+Historical backfill is disabled; legacy pending pages and cursors are discarded.
+The web search remains enabled as a fallback and for longer videos; incremental
+API searches overlap the previous successful poll by five minutes.
 
 
 
