@@ -1116,6 +1116,9 @@ class Bot
             return;
         }
         $parseMode = $param['parse_mode'] ?? null;
+        if (!empty($param['standard_transport'])) {
+            return $this->sendStandardTextMessage((string)$text, $param);
+        }
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
             if (StringsHelper::shouldCollapseLongResponse($text)) {
@@ -1231,6 +1234,61 @@ class Bot
 		}
 		return !empty($responses) ? end($responses) : null;
 	}
+
+    /**
+     * Send text through Telegram's standard sendMessage method.
+     *
+     * Rich Messages may be expanded by the local Bot API into multiple
+     * Telegram messages while returning only one message ID. Ephemeral
+     * responses must use the standard method so every message can be tracked
+     * and deleted reliably.
+     */
+    private function sendStandardTextMessage(string $text, array $param = [])
+    {
+        $parseMode = strtolower((string)($param['parse_mode'] ?? 'html'));
+        if (in_array($parseMode, ['markdown', 'markdownv2'], true)) {
+            $text = StringsHelper::markdownToHtml($text);
+            $parseMode = 'html';
+        }
+
+        if ($parseMode === 'html') {
+            $text = StringsHelper::sanitizeTelegramHtml($text);
+            $messages = StringsHelper::splitTelegramHtmlMessage($text, 4000);
+        } else {
+            $messages = StringsHelper::splitMarkdownMessage($text, 4000);
+        }
+
+        $chatId = $param['chatId'] ?? $this->chatId;
+        $responses = [];
+        foreach (array_values($messages) as $index => $message) {
+            $post = [
+                'chat_id' => $chatId,
+                'text' => $message,
+            ];
+            if ($parseMode !== '') {
+                $post['parse_mode'] = $parseMode;
+            }
+            if ($index === 0) {
+                if (!empty($param['reply_to_message_id'])) {
+                    $post['reply_to_message_id'] = $param['reply_to_message_id'];
+                } elseif (!empty($param['reply']) && isset($this->messageId)) {
+                    $post['reply_to_message_id'] = $this->messageId;
+                }
+                if (!empty($param['reply_markup'])) {
+                    $post['reply_markup'] = $param['reply_markup'];
+                }
+            }
+            if (!empty($param['nopreview'])) {
+                $post['disable_web_page_preview'] = 1;
+            }
+            $responses[] = $this->send($this->urlBase . '/sendMessage', $post);
+        }
+
+        if (!empty($param['return_all'])) {
+            return $responses;
+        }
+        return $responses[0] ?? null;
+    }
 
     /**
      * Reserve an outgoing action produced by an edited message. The same
@@ -1562,6 +1620,59 @@ class Bot
             $pending[] = ['chat_id' => $chatId, 'message_id' => $msgId, 'delete_after' => $deleteAfter];
         }
         $cache->set($key, $pending, 7200); // Cache TTL = 2h (generous buffer)
+
+        $jobDir = sys_get_temp_dir() . '/kobametal_delete_jobs';
+        if (!is_dir($jobDir) && !mkdir($jobDir, 0700, true) && !is_dir($jobDir)) {
+            $this->log('Could not create delayed-message deletion job directory');
+            return;
+        }
+
+        $jobPath = $jobDir . '/delete_' . bin2hex(random_bytes(16)) . '.json';
+        $job = [
+            'chat_id' => (string)$chatId,
+            'message_ids' => array_values(array_unique(array_map('intval', $messageIds))),
+            'delete_after' => $deleteAfter,
+        ];
+        if (file_put_contents(
+            $jobPath,
+            json_encode($job, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            LOCK_EX
+        ) === false) {
+            $this->log('Could not create delayed-message deletion job');
+            return;
+        }
+        chmod($jobPath, 0600);
+
+        $phpBinary = $this->findCliPhpBinary();
+        if ($phpBinary === null || !function_exists('exec')) {
+            $this->log('Could not launch delayed-message deletion worker; inbound-message fallback remains active');
+            return;
+        }
+
+        $command = 'nohup ' . escapeshellarg($phpBinary) . ' ' .
+            escapeshellarg(__DIR__ . '/cli_delete_messages.php') . ' ' .
+            escapeshellarg($jobPath) . ' >/dev/null 2>&1 &';
+        $output = [];
+        $exitCode = 1;
+        exec($command, $output, $exitCode);
+        if ($exitCode !== 0) {
+            $this->log('Could not launch delayed-message deletion worker; exit code ' . $exitCode);
+        }
+    }
+
+    private function findCliPhpBinary(): ?string
+    {
+        $candidates = [
+            dirname(PHP_BINARY) . '/php',
+            dirname(dirname(PHP_BINARY)) . '/bin/php',
+            '/usr/bin/php',
+        ];
+        foreach (array_unique($candidates) as $candidate) {
+            if (is_file($candidate) && is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+        return null;
     }
 
     /**
