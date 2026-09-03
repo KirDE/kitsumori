@@ -50,6 +50,10 @@ $apiItems = BabymetalFeed::parseYouTubeApiItems([
 ]);
 $assert(count($apiItems) === 1, 'YouTube API relevance filtering failed');
 $assert($apiItems[0]['id'] === 'youtube:short123', 'YouTube API ID normalization failed');
+$assert(
+    $apiItems[0]['url'] === 'https://www.youtube.com/shorts/short123',
+    'YouTube API items must link directly to the Shorts route'
+);
 $assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
 $assert($apiItems[0]['window'] === 'api_incremental', 'YouTube API source metadata failed');
 

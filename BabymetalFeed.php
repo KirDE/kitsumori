@@ -241,9 +241,14 @@ final class BabymetalFeed
                     $thumbs = $video['thumbnail']['thumbnails'] ?? [];
                     $lastThumb = $thumbs ? end($thumbs) : [];
                     $channel = mb_strtolower(trim($author));
+                    $youtubePath = (string)($video['navigationEndpoint']['commandMetadata']
+                        ['webCommandMetadata']['url'] ?? '');
+                    $videoUrl = str_starts_with($youtubePath, '/shorts/')
+                        ? 'https://www.youtube.com/shorts/' . rawurlencode($id)
+                        : 'https://www.youtube.com/watch?v=' . rawurlencode($id);
                     $items[] = [
                         'id' => 'youtube:' . $id,
-                        'url' => 'https://www.youtube.com/watch?v=' . $id,
+                        'url' => $videoUrl,
                         'text' => $title, 'title' => $title, 'source' => 'YouTube',
                         'author' => $author, 'image' => $lastThumb['url'] ?? null,
                         'published' => $video['publishedTimeText']['simpleText'] ?? '',
@@ -574,7 +579,10 @@ final class BabymetalFeed
             $channel = mb_strtolower(trim($author));
             $items[] = [
                 'id' => 'youtube:' . $id,
-                'url' => 'https://www.youtube.com/watch?v=' . rawurlencode($id),
+                // API searches are intentionally limited to short-duration
+                // results for Shorts discovery. A direct Shorts URL avoids the
+                // watch-page redirect to m.youtube.com in Telegram clients.
+                'url' => 'https://www.youtube.com/shorts/' . rawurlencode($id),
                 'text' => $title,
                 'title' => $title,
                 'source' => 'YouTube',
