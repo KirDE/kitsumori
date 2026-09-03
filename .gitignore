@@ -1,5 +1,6 @@
 # Project specific
 config.php
+.youtube-api-key
 data/
 .env
 .idea

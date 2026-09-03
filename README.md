@@ -19,6 +19,13 @@ stored in the prefixed MySQL table `bot_babymetal_feed_seen`. A legacy JSON
 state file is imported automatically when present. `ViktorMusic` is explicitly
 blocked by the YouTube filter.
 
+The collector supplements the web search with YouTube Data API `search.list`
+every 30 minutes, requesting recent short-duration videos so Shorts are not
+missed. Store the API key in `.youtube-api-key` (mode `600`), or configure
+`youtubeApiKey` / `youtubeApiKeyFile`. One search costs 100 quota units, about
+4,800 units per day at the configured interval. The web search remains enabled
+as a fallback and for longer videos.
+
 
 
 ## Getting started

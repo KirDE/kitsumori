@@ -25,4 +25,38 @@ $formatted = BabymetalFeed::formatItem($item + ['text' => 'Different text', 'url
 $assert(str_contains($formatted, '<b>BABYMETAL Test</b>'), 'title formatting failed');
 $assert(str_contains($formatted, 'a=1&amp;b=2'), 'URL escaping failed');
 
+$apiItems = BabymetalFeed::parseYouTubeApiItems([
+    'items' => [
+        [
+            'id' => ['videoId' => 'short123'],
+            'snippet' => [
+                'title' => 'BABYMETAL backstage short',
+                'channelTitle' => 'Fan Channel',
+                'publishedAt' => '2026-09-03T08:00:00Z',
+                'thumbnails' => [
+                    'default' => ['url' => 'https://img.example/default.jpg'],
+                    'high' => ['url' => 'https://img.example/high.jpg'],
+                ],
+            ],
+        ],
+        [
+            'id' => ['videoId' => 'reaction123'],
+            'snippet' => [
+                'title' => 'BABYMETAL reaction',
+                'channelTitle' => 'Reaction Channel',
+            ],
+        ],
+    ],
+]);
+$assert(count($apiItems) === 1, 'YouTube API relevance filtering failed');
+$assert($apiItems[0]['id'] === 'youtube:short123', 'YouTube API ID normalization failed');
+$assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
+$assert($apiItems[0]['window'] === 'api_last_week', 'YouTube API source metadata failed');
+
+$source = (string)file_get_contents(__DIR__ . '/../BabymetalFeed.php');
+$assert(str_contains($source, "'videoDuration' => 'short'"), 'YouTube API search must include short videos');
+$assert(str_contains($source, "'X-Goog-Api-Key: ' . \$key"), 'YouTube API key must be sent in a header');
+$assert(!str_contains($source, "'key' => \$key"), 'YouTube API key must not be placed in the URL');
+$assert(str_contains($source, 'YOUTUBE_API_INTERVAL_SECONDS = 1800'), 'YouTube API interval must be 30 minutes');
+
 fwrite(STDOUT, "babymetal_feed_tests=ok\n");

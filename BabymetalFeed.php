@@ -9,6 +9,9 @@ use RuntimeException;
 
 final class BabymetalFeed
 {
+    private const YOUTUBE_API_INTERVAL_SECONDS = 1800;
+    private const YOUTUBE_API_LOOKBACK_SECONDS = 604800;
+    private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
     private const SEARCH_QUERIES = [
         'babymetal OR metalverse', 'babymetal live', 'babymetal 2026',
         'babymetal concert', 'babymetal fancam', 'babymetal festival', 'metalverse',
@@ -180,7 +183,20 @@ final class BabymetalFeed
     private function fetchYouTube(int $limit = 100): array
     {
         $items = [];
+        try {
+            $items = $this->fetchYouTubeApi(min(50, $limit));
+        } catch (\Throwable $error) {
+            // API quota, credentials, or state persistence must never disable
+            // the existing web-search fallback.
+            $this->log('youtube_api=error type=' . $error::class);
+        }
         $seen = [];
+        foreach ($items as $item) {
+            $id = preg_replace('/^youtube:/', '', (string)($item['id'] ?? ''));
+            if ($id !== '') {
+                $seen[$id] = true;
+            }
+        }
         foreach (self::SEARCH_QUERIES as $query) {
             foreach (self::SEARCH_FILTERS as $window => $sp) {
                 $url = 'https://www.youtube.com/results?search_query=' . rawurlencode($query) . '&hl=en&sp=' . $sp;
@@ -216,6 +232,121 @@ final class BabymetalFeed
                         return $items;
                     }
                 }
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * Supplement the web search with one quota-controlled Data API search.
+     * search.list costs 100 quota units, so a 30-minute interval uses about
+     * 4,800 units/day. videoDuration=short includes Shorts and other videos
+     * below four minutes; the existing relevance filter removes unrelated hits.
+     */
+    private function fetchYouTubeApi(int $limit): array
+    {
+        $key = $this->youtubeApiKey();
+        if ($key === null) {
+            $this->log('youtube_api=disabled reason=missing_key');
+            return [];
+        }
+
+        $statePath = (string)($this->config['babymetalYouTubeApiState']
+            ?? __DIR__ . '/data/youtube-api-fetch.json');
+        $now = time();
+        $state = is_file($statePath)
+            ? json_decode((string)file_get_contents($statePath), true)
+            : [];
+        $lastFetch = is_array($state) ? (int)($state['last_success_at'] ?? 0) : 0;
+        if ($lastFetch > 0 && $now - $lastFetch < self::YOUTUBE_API_INTERVAL_SECONDS) {
+            $this->log('youtube_api=skipped reason=interval');
+            return [];
+        }
+
+        $params = http_build_query([
+            'part' => 'snippet',
+            'q' => self::YOUTUBE_API_QUERY,
+            'type' => 'video',
+            'order' => 'date',
+            'videoDuration' => 'short',
+            'publishedAfter' => gmdate('Y-m-d\TH:i:s\Z', $now - self::YOUTUBE_API_LOOKBACK_SECONDS),
+            'maxResults' => max(1, min(50, $limit)),
+        ]);
+        $response = $this->request(
+            'https://www.googleapis.com/youtube/v3/search?' . $params,
+            null,
+            ['X-Goog-Api-Key: ' . $key, 'Accept: application/json']
+        );
+        $decoded = json_decode($response, true);
+        if (!is_array($decoded)) {
+            throw new RuntimeException('YouTube Data API returned invalid JSON');
+        }
+
+        $this->saveYouTubeApiState($statePath, $now);
+        $items = self::parseYouTubeApiItems($decoded, $limit);
+        $this->log('youtube_api=success items=' . count($items) . ' quota_units=100');
+        return $items;
+    }
+
+    private function youtubeApiKey(): ?string
+    {
+        $key = trim((string)($this->config['youtubeApiKey'] ?? ''));
+        $keyPath = (string)($this->config['youtubeApiKeyFile'] ?? __DIR__ . '/.youtube-api-key');
+        if ($key === '' && is_readable($keyPath)) {
+            $key = trim((string)file_get_contents($keyPath));
+        }
+        return $key !== '' ? $key : null;
+    }
+
+    private function saveYouTubeApiState(string $statePath, int $timestamp): void
+    {
+        $directory = dirname($statePath);
+        if (!is_dir($directory) && !mkdir($directory, 0770, true) && !is_dir($directory)) {
+            throw new RuntimeException('Could not create YouTube API state directory');
+        }
+        $temporary = $statePath . '.tmp.' . bin2hex(random_bytes(6));
+        $payload = json_encode(['last_success_at' => $timestamp], JSON_UNESCAPED_SLASHES);
+        if (file_put_contents($temporary, $payload, LOCK_EX) === false || !rename($temporary, $statePath)) {
+            @unlink($temporary);
+            throw new RuntimeException('Could not persist YouTube API state');
+        }
+    }
+
+    public static function parseYouTubeApiItems(array $response, int $limit = 50): array
+    {
+        $items = [];
+        foreach ($response['items'] ?? [] as $entry) {
+            $id = trim((string)($entry['id']['videoId'] ?? ''));
+            $snippet = is_array($entry['snippet'] ?? null) ? $entry['snippet'] : [];
+            $title = html_entity_decode(trim((string)($snippet['title'] ?? '')), ENT_QUOTES | ENT_HTML5);
+            $author = html_entity_decode(trim((string)($snippet['channelTitle'] ?? '')), ENT_QUOTES | ENT_HTML5);
+            if ($id === '' || $title === '' || !self::isRelevantVideo($title, $author)) {
+                continue;
+            }
+            $thumbnails = is_array($snippet['thumbnails'] ?? null) ? $snippet['thumbnails'] : [];
+            $image = null;
+            foreach (['maxres', 'standard', 'high', 'medium', 'default'] as $size) {
+                if (!empty($thumbnails[$size]['url'])) {
+                    $image = (string)$thumbnails[$size]['url'];
+                    break;
+                }
+            }
+            $channel = mb_strtolower(trim($author));
+            $items[] = [
+                'id' => 'youtube:' . $id,
+                'url' => 'https://www.youtube.com/watch?v=' . rawurlencode($id),
+                'text' => $title,
+                'title' => $title,
+                'source' => 'YouTube',
+                'author' => $author !== '' ? $author : 'YouTube',
+                'image' => $image,
+                'published' => (string)($snippet['publishedAt'] ?? ''),
+                'priority' => in_array($channel, self::PRIORITY_CHANNELS, true) ? 'priority' : '',
+                'window' => 'api_last_week',
+                'query' => self::YOUTUBE_API_QUERY,
+            ];
+            if (count($items) >= $limit) {
+                break;
             }
         }
         return $items;

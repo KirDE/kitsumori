@@ -38,6 +38,12 @@ deploy_production:
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
     - chmod 600 ~/.ssh/known_hosts
   script:
+    - test -s "$YOUTUBE_API_KEY_FILE"
+    - |
+      rsync -az --chmod=F600 --delay-updates \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        "$YOUTUBE_API_KEY_FILE" \
+        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.youtube-api-key"
     # Publish and apply schema migrations before the application code that uses them.
     - |
       rsync -az --delay-updates \
@@ -53,6 +59,7 @@ deploy_production:
         --exclude='/.git/' \
         --exclude='/.gitlab-ci.yml' \
         --exclude='/config.php' \
+        --exclude='/.youtube-api-key' \
         --exclude='/.env' \
         --exclude='/vendor/' \
         --exclude='/images/' \
@@ -67,5 +74,13 @@ deploy_production:
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "test -s '$DEPLOY_PATH/.youtube-api-key' && test \"\$(stat -c %a '$DEPLOY_PATH/.youtube-api-key')\" = 600"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_babymetal_feed.php --dry-run | awk '/^youtube_api=(success|skipped)/ { api=1; print } /^source_done=youtube/ { youtube=1; print } /^posted=/ { posted=1; print } END { exit !(api && youtube && posted) }'"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
