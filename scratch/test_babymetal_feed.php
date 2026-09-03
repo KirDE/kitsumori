@@ -51,8 +51,8 @@ $apiItems = BabymetalFeed::parseYouTubeApiItems([
 $assert(count($apiItems) === 1, 'YouTube API relevance filtering failed');
 $assert($apiItems[0]['id'] === 'youtube:short123', 'YouTube API ID normalization failed');
 $assert(
-    $apiItems[0]['url'] === 'https://www.youtube.com/shorts/short123',
-    'YouTube API items must link directly to the Shorts route'
+    $apiItems[0]['url'] === 'https://youtu.be/short123',
+    'YouTube API items must use the verified youtu.be app-link domain'
 );
 $assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
 $assert($apiItems[0]['window'] === 'api_incremental', 'YouTube API source metadata failed');
@@ -61,8 +61,8 @@ $legacyPendingItems = BabymetalFeed::normalizeYouTubeApiItemUrls([[
     'url' => 'https://www.youtube.com/watch?v=legacy123',
 ]]);
 $assert(
-    $legacyPendingItems[0]['url'] === 'https://www.youtube.com/shorts/legacy123',
-    'Persisted API queue URLs must migrate to the direct Shorts route'
+    $legacyPendingItems[0]['url'] === 'https://youtu.be/legacy123',
+    'Persisted API queue URLs must migrate to the youtu.be app-link domain'
 );
 
 $source = (string)file_get_contents(__DIR__ . '/../BabymetalFeed.php');

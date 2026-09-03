@@ -244,7 +244,7 @@ final class BabymetalFeed
                     $youtubePath = (string)($video['navigationEndpoint']['commandMetadata']
                         ['webCommandMetadata']['url'] ?? '');
                     $videoUrl = str_starts_with($youtubePath, '/shorts/')
-                        ? 'https://www.youtube.com/shorts/' . rawurlencode($id)
+                        ? 'https://youtu.be/' . rawurlencode($id)
                         : 'https://www.youtube.com/watch?v=' . rawurlencode($id);
                     $items[] = [
                         'id' => 'youtube:' . $id,
@@ -580,10 +580,10 @@ final class BabymetalFeed
             $channel = mb_strtolower(trim($author));
             $items[] = [
                 'id' => 'youtube:' . $id,
-                // API searches are intentionally limited to short-duration
-                // results for Shorts discovery. A direct Shorts URL avoids the
-                // watch-page redirect to m.youtube.com in Telegram clients.
-                'url' => 'https://www.youtube.com/shorts/' . rawurlencode($id),
+                // youtu.be is a verified Android app-link domain and avoids the
+                // www.youtube.com -> m.youtube.com WebView redirect observed in
+                // Telegram for Shorts URLs.
+                'url' => 'https://youtu.be/' . rawurlencode($id),
                 'text' => $title,
                 'title' => $title,
                 'source' => 'YouTube',
@@ -625,7 +625,7 @@ final class BabymetalFeed
         foreach ($items as &$item) {
             $id = preg_replace('/^youtube:/', '', (string)($item['id'] ?? ''));
             if ($id !== '') {
-                $item['url'] = 'https://www.youtube.com/shorts/' . rawurlencode($id);
+                $item['url'] = 'https://youtu.be/' . rawurlencode($id);
             }
         }
         unset($item);
