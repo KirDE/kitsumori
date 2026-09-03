@@ -58,5 +58,17 @@ $assert(str_contains($source, "'videoDuration' => 'short'"), 'YouTube API search
 $assert(str_contains($source, "'X-Goog-Api-Key: ' . \$key"), 'YouTube API key must be sent in a header');
 $assert(!str_contains($source, "'key' => \$key"), 'YouTube API key must not be placed in the URL');
 $assert(str_contains($source, 'YOUTUBE_API_INTERVAL_SECONDS = 1800'), 'YouTube API interval must be 30 minutes');
+$assert(
+    BabymetalFeed::youtubeApiPublishedAfterTimestamp(100000, 0) === 78400,
+    'Initial YouTube API lookup must be limited to six hours'
+);
+$assert(
+    BabymetalFeed::youtubeApiPublishedAfterTimestamp(100000, 99000) === 98700,
+    'Incremental YouTube API lookup must overlap the last successful poll'
+);
+$assert(
+    BabymetalFeed::youtubeApiPublishedAfterTimestamp(1000000, 1) === 395200,
+    'YouTube API outage recovery must be bounded to one week'
+);
 
 fwrite(STDOUT, "babymetal_feed_tests=ok\n");

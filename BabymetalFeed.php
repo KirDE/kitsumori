@@ -11,6 +11,8 @@ final class BabymetalFeed
 {
     private const YOUTUBE_API_INTERVAL_SECONDS = 1800;
     private const YOUTUBE_API_LOOKBACK_SECONDS = 604800;
+    private const YOUTUBE_API_INITIAL_LOOKBACK_SECONDS = 21600;
+    private const YOUTUBE_API_OVERLAP_SECONDS = 300;
     private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
     private const SEARCH_QUERIES = [
         'babymetal OR metalverse', 'babymetal live', 'babymetal 2026',
@@ -269,7 +271,10 @@ final class BabymetalFeed
             'type' => 'video',
             'order' => 'date',
             'videoDuration' => 'short',
-            'publishedAfter' => gmdate('Y-m-d\TH:i:s\Z', $now - self::YOUTUBE_API_LOOKBACK_SECONDS),
+            'publishedAfter' => gmdate(
+                'Y-m-d\TH:i:s\Z',
+                self::youtubeApiPublishedAfterTimestamp($now, $lastFetch)
+            ),
             'maxResults' => max(1, min(50, $limit)),
         ]);
         $response = $this->request(
@@ -286,6 +291,17 @@ final class BabymetalFeed
         $items = self::parseYouTubeApiItems($decoded, $limit);
         $this->log('youtube_api=success items=' . count($items) . ' quota_units=100');
         return $items;
+    }
+
+    public static function youtubeApiPublishedAfterTimestamp(int $now, int $lastSuccessfulFetch): int
+    {
+        if ($lastSuccessfulFetch <= 0) {
+            return $now - self::YOUTUBE_API_INITIAL_LOOKBACK_SECONDS;
+        }
+        return max(
+            $lastSuccessfulFetch - self::YOUTUBE_API_OVERLAP_SECONDS,
+            $now - self::YOUTUBE_API_LOOKBACK_SECONDS
+        );
     }
 
     private function youtubeApiKey(): ?string

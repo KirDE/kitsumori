@@ -24,7 +24,9 @@ every 30 minutes, requesting recent short-duration videos so Shorts are not
 missed. Store the API key in `.youtube-api-key` (mode `600`), or configure
 `youtubeApiKey` / `youtubeApiKeyFile`. One search costs 100 quota units, about
 4,800 units per day at the configured interval. The web search remains enabled
-as a fallback and for longer videos.
+as a fallback and for longer videos. API searches continue from the last
+successful poll with a five-minute overlap; the first poll is limited to the
+latest six hours to avoid flooding the feed with an old Shorts backlog.
 
 
 
