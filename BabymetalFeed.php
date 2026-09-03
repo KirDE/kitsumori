@@ -15,6 +15,8 @@ final class BabymetalFeed
     // of 100 calls/day. Keep 20 calls outside this collector's budget for
     // deployments, manual checks, and other consumers of the same project.
     private const YOUTUBE_API_DAILY_CALL_BUDGET = 80;
+    private const YOUTUBE_API_BACKFILL_ITEMS_PER_RUN = 5;
+    private const TELEGRAM_SEND_INTERVAL_MICROSECONDS = 1100000;
     private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
     private const SEARCH_QUERIES = [
         'babymetal OR metalverse', 'babymetal live', 'babymetal 2026',
@@ -41,6 +43,8 @@ final class BabymetalFeed
     private string $seenTable;
     private bool $youtubeBackfillPendingFetched = false;
     private bool $youtubeBackfillPendingReadyToAck = false;
+    private int $youtubeBackfillPendingBatchSize = 0;
+    private float $lastTelegramSendAt = 0.0;
 
     public function __construct(array $config, ?string $statePath = null)
     {
@@ -75,6 +79,7 @@ final class BabymetalFeed
     {
         $this->youtubeBackfillPendingFetched = false;
         $this->youtubeBackfillPendingReadyToAck = false;
+        $this->youtubeBackfillPendingBatchSize = 0;
         $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0') . ' prime=' . ($prime ? '1' : '0'));
         $items = array_merge(
             $this->collect('youtube', fn() => $this->fetchYouTube(100, !$dryRun)),
@@ -97,16 +102,24 @@ final class BabymetalFeed
                 continue;
             }
             if (!$prime) {
+                $this->waitForTelegramSendSlot();
                 $caption = self::formatItem($item);
                 if (!empty($item['image'])) {
                     $this->sendPhoto((string)$item['image'], $caption);
                 } else {
                     $this->sendMessage($caption);
                 }
+                $this->lastTelegramSendAt = microtime(true);
                 $posted++;
+                // Persist each successful delivery immediately. If Telegram
+                // rate-limits a later item, the next run will not duplicate the
+                // items that were already accepted.
+                $this->saveSeenKeys([$key]);
             }
             $seen[$key] = true;
-            $newKeys[] = $key;
+            if ($prime) {
+                $newKeys[] = $key;
+            }
             if (!$prime) {
                 $this->log(json_encode([
                     'event' => 'posted_item', 'source' => $item['source'] ?? '',
@@ -275,8 +288,13 @@ final class BabymetalFeed
             ? $state['backfill_pending']
             : null;
         if ($commitProgress && $pending !== null && is_array($pending['items'] ?? null)) {
-            $items = $pending['items'];
+            $items = array_slice(
+                array_values($pending['items']),
+                0,
+                self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
+            );
             $deliveredPending = true;
+            $this->youtubeBackfillPendingBatchSize = count($items);
             $this->log('youtube_api_backfill=pending items=' . count($items));
         }
 
@@ -301,7 +319,6 @@ final class BabymetalFeed
             }
             $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
             $currentItems = self::parseYouTubeApiItems($decoded, $limit, 'api_incremental');
-            $items = self::mergeYouTubeApiItems($items, $currentItems);
             $regularSucceeded = true;
             if ($commitProgress) {
                 $state['last_success_at'] = $now;
@@ -312,9 +329,16 @@ final class BabymetalFeed
                     $this->stageYouTubeApiBackfillPage($state, $decoded, $currentItems, $now);
                     $pending = $state['backfill_pending'] ?? null;
                     $deliveredPending = true;
+                    $currentItems = array_slice(
+                        $currentItems,
+                        0,
+                        self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
+                    );
+                    $this->youtubeBackfillPendingBatchSize = count($currentItems);
                 }
                 $this->saveYouTubeApiState($statePath, $state);
             }
+            $items = self::mergeYouTubeApiItems($items, $currentItems);
             $this->log('youtube_api=success items=' . count($currentItems) . ' calls=1');
         }
 
@@ -344,7 +368,13 @@ final class BabymetalFeed
                 $this->stageYouTubeApiBackfillPage($state, $decoded, $backfillItems, $now);
                 $deliveredPending = true;
                 $this->saveYouTubeApiState($statePath, $state);
-                $items = self::mergeYouTubeApiItems($items, $backfillItems);
+                $backfillBatch = array_slice(
+                    $backfillItems,
+                    0,
+                    self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
+                );
+                $this->youtubeBackfillPendingBatchSize = count($backfillBatch);
+                $items = self::mergeYouTubeApiItems($items, $backfillBatch);
                 $this->log('youtube_api_backfill=success items=' . count($backfillItems)
                     . ' calls_used=' . (int)$state['calls_used']);
             } catch (\Throwable $error) {
@@ -479,6 +509,18 @@ final class BabymetalFeed
             return;
         }
         $nextPageToken = trim((string)($pending['next_page_token'] ?? ''));
+        $pendingItems = is_array($pending['items'] ?? null)
+            ? array_values($pending['items'])
+            : [];
+        $remainingItems = array_slice($pendingItems, $this->youtubeBackfillPendingBatchSize);
+        if ($remainingItems !== []) {
+            $state['backfill_pending']['items'] = $remainingItems;
+            $this->saveYouTubeApiState($statePath, $state);
+            $this->youtubeBackfillPendingFetched = false;
+            $this->youtubeBackfillPendingReadyToAck = false;
+            $this->youtubeBackfillPendingBatchSize = 0;
+            return;
+        }
         unset($state['backfill_pending']);
         if ($nextPageToken === '') {
             unset($state['backfill_next_page_token']);
@@ -489,6 +531,7 @@ final class BabymetalFeed
         $this->saveYouTubeApiState($statePath, $state);
         $this->youtubeBackfillPendingFetched = false;
         $this->youtubeBackfillPendingReadyToAck = false;
+        $this->youtubeBackfillPendingBatchSize = 0;
     }
 
     private function saveYouTubeApiState(string $statePath, array $state): void
@@ -653,6 +696,18 @@ final class BabymetalFeed
     {
         $this->telegram('sendMessage', ['chat_id' => $this->chatId, 'text' => $text,
             'disable_web_page_preview' => false, 'parse_mode' => 'HTML']);
+    }
+
+    private function waitForTelegramSendSlot(): void
+    {
+        if ($this->lastTelegramSendAt <= 0) {
+            return;
+        }
+        $elapsed = (int)round((microtime(true) - $this->lastTelegramSendAt) * 1000000);
+        $remaining = self::TELEGRAM_SEND_INTERVAL_MICROSECONDS - $elapsed;
+        if ($remaining > 0) {
+            usleep($remaining);
+        }
     }
 
     private function sendPhoto(string $photo, string $caption): void

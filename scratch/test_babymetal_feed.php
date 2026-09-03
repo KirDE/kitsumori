@@ -86,6 +86,8 @@ $assert(
 $assert(str_contains($source, "'pageToken'"), 'Historical YouTube API lookup must support pagination');
 $assert(str_contains($source, 'backfill_pending'), 'Historical pages must survive posting failures');
 $assert(str_contains($source, 'YOUTUBE_API_DAILY_CALL_BUDGET = 80'), 'YouTube API must retain a daily safety margin');
+$assert(str_contains($source, 'YOUTUBE_API_BACKFILL_ITEMS_PER_RUN = 5'), 'Historical delivery must be rate-limited per run');
+$assert(str_contains($source, 'TELEGRAM_SEND_INTERVAL_MICROSECONDS = 1100000'), 'Telegram sends must be paced');
 
 $reflection = new ReflectionClass(BabymetalFeed::class);
 $feed = $reflection->newInstanceWithoutConstructor();
@@ -93,7 +95,9 @@ $statePath = sys_get_temp_dir() . '/kobametal-youtube-state-' . bin2hex(random_b
 $reflection->getProperty('config')->setValue($feed, ['babymetalYouTubeApiState' => $statePath]);
 $state = ['quota_date' => '2026-09-03', 'calls_used' => 2];
 $stage = $reflection->getMethod('stageYouTubeApiBackfillPage');
-$arguments = [&$state, ['nextPageToken' => 'next-page'], [$apiItems[0]], 123456];
+$secondApiItem = $apiItems[0];
+$secondApiItem['id'] = 'youtube:short456';
+$arguments = [&$state, ['nextPageToken' => 'next-page'], [$apiItems[0], $secondApiItem], 123456];
 $stage->invokeArgs($feed, $arguments);
 $save = $reflection->getMethod('saveYouTubeApiState');
 $save->invoke($feed, $statePath, $state);
@@ -103,6 +107,19 @@ $assert(
     'Fetched historical page must remain pending before delivery acknowledgement'
 );
 $reflection->getProperty('youtubeBackfillPendingReadyToAck')->setValue($feed, true);
+$reflection->getProperty('youtubeBackfillPendingBatchSize')->setValue($feed, 1);
+$reflection->getMethod('ackYouTubeApiBackfill')->invoke($feed);
+$persisted = json_decode((string)file_get_contents($statePath), true);
+$assert(
+    count($persisted['backfill_pending']['items'] ?? []) === 1,
+    'Partial historical delivery must retain the unprocessed page remainder'
+);
+$assert(
+    !isset($persisted['backfill_next_page_token']),
+    'Continuation token must not advance while a page still has pending items'
+);
+$reflection->getProperty('youtubeBackfillPendingReadyToAck')->setValue($feed, true);
+$reflection->getProperty('youtubeBackfillPendingBatchSize')->setValue($feed, 1);
 $reflection->getMethod('ackYouTubeApiBackfill')->invoke($feed);
 $persisted = json_decode((string)file_get_contents($statePath), true);
 $assert(!isset($persisted['backfill_pending']), 'Acknowledged historical page must clear pending data');
