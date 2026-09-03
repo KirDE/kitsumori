@@ -56,6 +56,14 @@ $assert(
 );
 $assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
 $assert($apiItems[0]['window'] === 'api_incremental', 'YouTube API source metadata failed');
+$legacyPendingItems = BabymetalFeed::normalizeYouTubeApiItemUrls([[
+    'id' => 'youtube:legacy123',
+    'url' => 'https://www.youtube.com/watch?v=legacy123',
+]]);
+$assert(
+    $legacyPendingItems[0]['url'] === 'https://www.youtube.com/shorts/legacy123',
+    'Persisted API queue URLs must migrate to the direct Shorts route'
+);
 
 $source = (string)file_get_contents(__DIR__ . '/../BabymetalFeed.php');
 $assert(str_contains($source, "'videoDuration' => 'short'"), 'YouTube API search must include short videos');

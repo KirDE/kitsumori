@@ -293,8 +293,9 @@ final class BabymetalFeed
             ? $state['backfill_pending']
             : null;
         if ($commitProgress && $pending !== null && is_array($pending['items'] ?? null)) {
+            $pendingItems = self::normalizeYouTubeApiItemUrls($pending['items']);
             $items = array_slice(
-                array_values($pending['items']),
+                $pendingItems,
                 0,
                 self::YOUTUBE_API_BACKFILL_ITEMS_PER_RUN
             );
@@ -617,6 +618,18 @@ final class BabymetalFeed
             }
         }
         return $merged;
+    }
+
+    public static function normalizeYouTubeApiItemUrls(array $items): array
+    {
+        foreach ($items as &$item) {
+            $id = preg_replace('/^youtube:/', '', (string)($item['id'] ?? ''));
+            if ($id !== '') {
+                $item['url'] = 'https://www.youtube.com/shorts/' . rawurlencode($id);
+            }
+        }
+        unset($item);
+        return array_values($items);
     }
 
     private function fetchNews(int $limit = 20): array
