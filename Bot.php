@@ -1247,7 +1247,7 @@ class Bot
     {
         $parseMode = strtolower((string)($param['parse_mode'] ?? 'html'));
         if (in_array($parseMode, ['markdown', 'markdownv2'], true)) {
-            $text = StringsHelper::markdownToTelegramHtml($text);
+            $text = StringsHelper::markdownToHtml($text);
             $parseMode = 'html';
         }
 

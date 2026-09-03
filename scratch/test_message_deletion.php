@@ -20,23 +20,6 @@ foreach ($checks as $label => $passed) {
     }
 }
 
-require_once $root . '/Helpers/StringsHelper.php';
-$telegramHtml = \kirde\KobametalBot\Helpers\StringsHelper::markdownToTelegramHtml(
-    "## Topic\n\n- One\n- [Two](https://example.com)"
-);
-foreach (['<h2', '<ul', '<li', '<p>'] as $unsupportedTag) {
-    if (str_contains($telegramHtml, $unsupportedTag)) {
-        fwrite(STDERR, "Unsupported standard Telegram tag remained: {$unsupportedTag}\n");
-        exit(1);
-    }
-}
-if (!str_contains($telegramHtml, '<b>Topic</b>') ||
-    !str_contains($telegramHtml, '• One') ||
-    !str_contains($telegramHtml, '<a href="https://example.com">Two</a>')) {
-    fwrite(STDERR, "Markdown was not preserved as supported Telegram HTML.\n");
-    exit(1);
-}
-
 $command = escapeshellarg(PHP_BINARY) . ' ' .
     escapeshellarg($root . '/cli_delete_messages.php') . ' ' .
     escapeshellarg('/tmp/not-a-kobametal-job.json') . ' 2>&1';
