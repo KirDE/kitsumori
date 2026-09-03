@@ -22,7 +22,6 @@ feed_tests:
     - php scratch/test_chat_member_user_sync.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_q_media.php
-    - php scratch/test_message_deletion.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
@@ -44,7 +43,6 @@ deploy_production:
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
         cli_migrate.php migrations \
-        cli_delete_messages.php \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \

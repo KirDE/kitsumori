@@ -112,12 +112,7 @@ class SummaryModule extends Module
             ';
             
             $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
-            $responses = $this->bot->sendMessage($summary, [
-                'reply' => true,
-                'return_all' => true,
-                'parse_mode' => 'markdown',
-                'standard_transport' => true,
-            ]);
+            $responses = $this->bot->sendMessage($summary, ['reply' => true, 'return_all' => true, 'parse_mode' => 'markdown']);
             
             // Schedule summary messages for deletion after 10 minutes
             $chatId = $this->bot->chatId;
