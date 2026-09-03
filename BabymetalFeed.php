@@ -10,9 +10,11 @@ use RuntimeException;
 final class BabymetalFeed
 {
     private const YOUTUBE_API_INTERVAL_SECONDS = 1800;
-    private const YOUTUBE_API_LOOKBACK_SECONDS = 604800;
-    private const YOUTUBE_API_INITIAL_LOOKBACK_SECONDS = 21600;
     private const YOUTUBE_API_OVERLAP_SECONDS = 300;
+    // The YouTube Data API currently grants search.list its own default bucket
+    // of 100 calls/day. Keep 20 calls outside this collector's budget for
+    // deployments, manual checks, and other consumers of the same project.
+    private const YOUTUBE_API_DAILY_CALL_BUDGET = 80;
     private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
     private const SEARCH_QUERIES = [
         'babymetal OR metalverse', 'babymetal live', 'babymetal 2026',
@@ -37,6 +39,8 @@ final class BabymetalFeed
     private string $telegramBase;
     private PDO $database;
     private string $seenTable;
+    private bool $youtubeBackfillPendingFetched = false;
+    private bool $youtubeBackfillPendingReadyToAck = false;
 
     public function __construct(array $config, ?string $statePath = null)
     {
@@ -69,9 +73,11 @@ final class BabymetalFeed
 
     public function run(bool $dryRun = false, bool $prime = false): array
     {
+        $this->youtubeBackfillPendingFetched = false;
+        $this->youtubeBackfillPendingReadyToAck = false;
         $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0') . ' prime=' . ($prime ? '1' : '0'));
         $items = array_merge(
-            $this->collect('youtube', fn() => $this->fetchYouTube()),
+            $this->collect('youtube', fn() => $this->fetchYouTube(100, !$dryRun)),
             $this->collect('news', fn() => $this->fetchNews()),
             $this->collect('web', fn() => $this->fetchWeb()),
         );
@@ -112,6 +118,7 @@ final class BabymetalFeed
         }
         if (!$dryRun) {
             $this->saveSeenKeys($newKeys);
+            $this->ackYouTubeApiBackfill();
         }
         $this->log("posted={$posted} candidates={$candidates}");
         return ['fetched' => count($items), 'candidates' => $candidates,
@@ -182,11 +189,11 @@ final class BabymetalFeed
         return implode("\n\n", $parts);
     }
 
-    private function fetchYouTube(int $limit = 100): array
+    private function fetchYouTube(int $limit = 100, bool $commitApiProgress = true): array
     {
         $items = [];
         try {
-            $items = $this->fetchYouTubeApi(min(50, $limit));
+            $items = $this->fetchYouTubeApi(min(50, $limit), $commitApiProgress);
         } catch (\Throwable $error) {
             // API quota, credentials, or state persistence must never disable
             // the existing web-search fallback.
@@ -231,21 +238,25 @@ final class BabymetalFeed
                         'window' => $window, 'query' => $query,
                     ];
                     if (count($items) >= $limit) {
+                        $this->youtubeBackfillPendingReadyToAck =
+                            $this->youtubeBackfillPendingFetched;
                         return $items;
                     }
                 }
             }
         }
+        $this->youtubeBackfillPendingReadyToAck = $this->youtubeBackfillPendingFetched;
         return $items;
     }
 
     /**
-     * Supplement the web search with one quota-controlled Data API search.
-     * search.list costs 100 quota units, so a 30-minute interval uses about
-     * 4,800 units/day. videoDuration=short includes Shorts and other videos
-     * below four minutes; the existing relevance filter removes unrelated hits.
+     * Supplement the web search with quota-controlled Data API searches.
+     * The current search.list quota is 100 calls/day. Regular polling reserves
+     * one call every 30 minutes; spare calls progressively page through the
+     * complete historical result set. videoDuration=short includes Shorts and
+     * other videos below four minutes; relevance filtering is applied locally.
      */
-    private function fetchYouTubeApi(int $limit): array
+    private function fetchYouTubeApi(int $limit, bool $commitProgress): array
     {
         $key = $this->youtubeApiKey();
         if ($key === null) {
@@ -256,52 +267,103 @@ final class BabymetalFeed
         $statePath = (string)($this->config['babymetalYouTubeApiState']
             ?? __DIR__ . '/data/youtube-api-fetch.json');
         $now = time();
-        $state = is_file($statePath)
-            ? json_decode((string)file_get_contents($statePath), true)
-            : [];
-        $lastFetch = is_array($state) ? (int)($state['last_success_at'] ?? 0) : 0;
+        $state = $this->loadYouTubeApiState($statePath, $now);
+        $items = [];
+        $deliveredPending = false;
+
+        $pending = is_array($state['backfill_pending'] ?? null)
+            ? $state['backfill_pending']
+            : null;
+        if ($commitProgress && $pending !== null && is_array($pending['items'] ?? null)) {
+            $items = $pending['items'];
+            $deliveredPending = true;
+            $this->log('youtube_api_backfill=pending items=' . count($items));
+        }
+
+        $lastFetch = (int)($state['last_success_at'] ?? 0);
+        $regularSucceeded = false;
         if ($lastFetch > 0 && $now - $lastFetch < self::YOUTUBE_API_INTERVAL_SECONDS) {
             $this->log('youtube_api=skipped reason=interval');
-            return [];
+        } elseif (!$this->youtubeApiCallAvailable($state)) {
+            $this->log('youtube_api=skipped reason=daily_budget');
+        } else {
+            $search = [
+                'part' => 'snippet',
+                'q' => self::YOUTUBE_API_QUERY,
+                'type' => 'video',
+                'order' => 'date',
+                'videoDuration' => 'short',
+                'maxResults' => max(1, min(50, $limit)),
+            ];
+            $publishedAfter = self::youtubeApiPublishedAfterTimestamp($lastFetch);
+            if ($publishedAfter > 0) {
+                $search['publishedAfter'] = gmdate('Y-m-d\TH:i:s\Z', $publishedAfter);
+            }
+            $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
+            $currentItems = self::parseYouTubeApiItems($decoded, $limit, 'api_incremental');
+            $items = self::mergeYouTubeApiItems($items, $currentItems);
+            $regularSucceeded = true;
+            if ($commitProgress) {
+                $state['last_success_at'] = $now;
+                // On a completely fresh installation, the regular first page is
+                // also page one of the historical walk, so do not spend a second
+                // call fetching it again.
+                if ($lastFetch <= 0 && !isset($state['backfill_started_at'])) {
+                    $this->stageYouTubeApiBackfillPage($state, $decoded, $currentItems, $now);
+                    $pending = $state['backfill_pending'] ?? null;
+                    $deliveredPending = true;
+                }
+                $this->saveYouTubeApiState($statePath, $state);
+            }
+            $this->log('youtube_api=success items=' . count($currentItems) . ' calls=1');
         }
 
-        $params = http_build_query([
-            'part' => 'snippet',
-            'q' => self::YOUTUBE_API_QUERY,
-            'type' => 'video',
-            'order' => 'date',
-            'videoDuration' => 'short',
-            'publishedAfter' => gmdate(
-                'Y-m-d\TH:i:s\Z',
-                self::youtubeApiPublishedAfterTimestamp($now, $lastFetch)
-            ),
-            'maxResults' => max(1, min(50, $limit)),
-        ]);
-        $response = $this->request(
-            'https://www.googleapis.com/youtube/v3/search?' . $params,
-            null,
-            ['X-Goog-Api-Key: ' . $key, 'Accept: application/json']
-        );
-        $decoded = json_decode($response, true);
-        if (!is_array($decoded)) {
-            throw new RuntimeException('YouTube Data API returned invalid JSON');
+        // Dry-runs may validate the live API, but must never advance the feed or
+        // historical cursor because their candidates are intentionally not sent.
+        if (!$commitProgress) {
+            return $items;
         }
 
-        $this->saveYouTubeApiState($statePath, $now);
-        $items = self::parseYouTubeApiItems($decoded, $limit);
-        $this->log('youtube_api=success items=' . count($items) . ' quota_units=100');
+        if ($regularSucceeded && $pending === null
+            && empty($state['backfill_complete_at'])
+            && $this->youtubeApiBackfillAllowed($state, $now)) {
+            try {
+                $search = [
+                    'part' => 'snippet',
+                    'q' => self::YOUTUBE_API_QUERY,
+                    'type' => 'video',
+                    'order' => 'date',
+                    'videoDuration' => 'short',
+                    'maxResults' => max(1, min(50, $limit)),
+                ];
+                if (!empty($state['backfill_next_page_token'])) {
+                    $search['pageToken'] = (string)$state['backfill_next_page_token'];
+                }
+                $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
+                $backfillItems = self::parseYouTubeApiItems($decoded, $limit, 'api_backfill');
+                $this->stageYouTubeApiBackfillPage($state, $decoded, $backfillItems, $now);
+                $deliveredPending = true;
+                $this->saveYouTubeApiState($statePath, $state);
+                $items = self::mergeYouTubeApiItems($items, $backfillItems);
+                $this->log('youtube_api_backfill=success items=' . count($backfillItems)
+                    . ' calls_used=' . (int)$state['calls_used']);
+            } catch (\Throwable $error) {
+                // A historical-page failure must not discard the successful
+                // incremental page fetched immediately before it.
+                $this->log('youtube_api_backfill=error type=' . $error::class);
+            }
+        }
+
+        $this->youtubeBackfillPendingFetched = $deliveredPending;
         return $items;
     }
 
-    public static function youtubeApiPublishedAfterTimestamp(int $now, int $lastSuccessfulFetch): int
+    public static function youtubeApiPublishedAfterTimestamp(int $lastSuccessfulFetch): int
     {
         if ($lastSuccessfulFetch <= 0) {
-            return $now - self::YOUTUBE_API_INITIAL_LOOKBACK_SECONDS;
+            return 0;
         }
-        return max(
-            $lastSuccessfulFetch - self::YOUTUBE_API_OVERLAP_SECONDS,
-            $now - self::YOUTUBE_API_LOOKBACK_SECONDS
-        );
+        return max(0, $lastSuccessfulFetch - self::YOUTUBE_API_OVERLAP_SECONDS);
     }
 
     private function youtubeApiKey(): ?string
@@ -314,21 +376,140 @@ final class BabymetalFeed
         return $key !== '' ? $key : null;
     }
 
-    private function saveYouTubeApiState(string $statePath, int $timestamp): void
+    private function loadYouTubeApiState(string $statePath, int $now): array
+    {
+        $decoded = is_file($statePath)
+            ? json_decode((string)file_get_contents($statePath), true)
+            : [];
+        $state = is_array($decoded) ? $decoded : [];
+        $quotaDate = self::youtubeApiQuotaDate($now);
+        if (($state['quota_date'] ?? '') !== $quotaDate) {
+            $state['quota_date'] = $quotaDate;
+            $state['calls_used'] = 0;
+        }
+        return $state;
+    }
+
+    private function requestYouTubeApiSearch(
+        array $search,
+        string $key,
+        array &$state,
+        string $statePath
+    ): array {
+        // Count and persist the attempt before sending it; rejected and failed
+        // API calls can still consume the provider-side daily allowance.
+        $state['calls_used'] = (int)($state['calls_used'] ?? 0) + 1;
+        $this->saveYouTubeApiState($statePath, $state);
+        $response = $this->request(
+            'https://www.googleapis.com/youtube/v3/search?' . http_build_query($search),
+            null,
+            ['X-Goog-Api-Key: ' . $key, 'Accept: application/json']
+        );
+        $decoded = json_decode($response, true);
+        if (!is_array($decoded)) {
+            throw new RuntimeException('YouTube Data API returned invalid JSON');
+        }
+        return $decoded;
+    }
+
+    private function youtubeApiCallAvailable(array $state): bool
+    {
+        return (int)($state['calls_used'] ?? 0) < self::YOUTUBE_API_DAILY_CALL_BUDGET;
+    }
+
+    private function youtubeApiBackfillAllowed(array $state, int $now): bool
+    {
+        $used = (int)($state['calls_used'] ?? 0);
+        return self::youtubeApiBackfillFitsBudget(
+            $used,
+            self::youtubeApiRemainingRegularCalls($now)
+        );
+    }
+
+    public static function youtubeApiBackfillFitsBudget(int $callsUsed, int $remainingRegularCalls): bool
+    {
+        return $callsUsed + max(0, $remainingRegularCalls) < self::YOUTUBE_API_DAILY_CALL_BUDGET;
+    }
+
+    public static function youtubeApiQuotaDate(int $timestamp): string
+    {
+        return (new \DateTimeImmutable('@' . $timestamp))
+            ->setTimezone(new \DateTimeZone('America/Los_Angeles'))
+            ->format('Y-m-d');
+    }
+
+    public static function youtubeApiRemainingRegularCalls(int $timestamp): int
+    {
+        $now = (new \DateTimeImmutable('@' . $timestamp))
+            ->setTimezone(new \DateTimeZone('America/Los_Angeles'));
+        $nextMidnight = $now->modify('tomorrow')->setTime(0, 0);
+        return (int)ceil(($nextMidnight->getTimestamp() - $timestamp)
+            / self::YOUTUBE_API_INTERVAL_SECONDS);
+    }
+
+    private function stageYouTubeApiBackfillPage(
+        array &$state,
+        array $response,
+        array $items,
+        int $now
+    ): void {
+        $state['backfill_started_at'] ??= $now;
+        $state['backfill_pending'] = [
+            'items' => $items,
+            'next_page_token' => (string)($response['nextPageToken'] ?? ''),
+            'fetched_at' => $now,
+        ];
+    }
+
+    private function ackYouTubeApiBackfill(): void
+    {
+        if (!$this->youtubeBackfillPendingReadyToAck) {
+            return;
+        }
+        $statePath = (string)($this->config['babymetalYouTubeApiState']
+            ?? __DIR__ . '/data/youtube-api-fetch.json');
+        if (!is_file($statePath)) {
+            return;
+        }
+        $state = $this->loadYouTubeApiState($statePath, time());
+        $pending = is_array($state['backfill_pending'] ?? null)
+            ? $state['backfill_pending']
+            : null;
+        if ($pending === null) {
+            return;
+        }
+        $nextPageToken = trim((string)($pending['next_page_token'] ?? ''));
+        unset($state['backfill_pending']);
+        if ($nextPageToken === '') {
+            unset($state['backfill_next_page_token']);
+            $state['backfill_complete_at'] = time();
+        } else {
+            $state['backfill_next_page_token'] = $nextPageToken;
+        }
+        $this->saveYouTubeApiState($statePath, $state);
+        $this->youtubeBackfillPendingFetched = false;
+        $this->youtubeBackfillPendingReadyToAck = false;
+    }
+
+    private function saveYouTubeApiState(string $statePath, array $state): void
     {
         $directory = dirname($statePath);
         if (!is_dir($directory) && !mkdir($directory, 0770, true) && !is_dir($directory)) {
             throw new RuntimeException('Could not create YouTube API state directory');
         }
         $temporary = $statePath . '.tmp.' . bin2hex(random_bytes(6));
-        $payload = json_encode(['last_success_at' => $timestamp], JSON_UNESCAPED_SLASHES);
+        $payload = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (file_put_contents($temporary, $payload, LOCK_EX) === false || !rename($temporary, $statePath)) {
             @unlink($temporary);
             throw new RuntimeException('Could not persist YouTube API state');
         }
     }
 
-    public static function parseYouTubeApiItems(array $response, int $limit = 50): array
+    public static function parseYouTubeApiItems(
+        array $response,
+        int $limit = 50,
+        string $window = 'api_incremental'
+    ): array
     {
         $items = [];
         foreach ($response['items'] ?? [] as $entry) {
@@ -358,7 +539,7 @@ final class BabymetalFeed
                 'image' => $image,
                 'published' => (string)($snippet['publishedAt'] ?? ''),
                 'priority' => in_array($channel, self::PRIORITY_CHANNELS, true) ? 'priority' : '',
-                'window' => 'api_last_week',
+                'window' => $window,
                 'query' => self::YOUTUBE_API_QUERY,
             ];
             if (count($items) >= $limit) {
@@ -366,6 +547,25 @@ final class BabymetalFeed
             }
         }
         return $items;
+    }
+
+    private static function mergeYouTubeApiItems(array ...$groups): array
+    {
+        $merged = [];
+        $seen = [];
+        foreach ($groups as $items) {
+            foreach ($items as $item) {
+                $id = (string)($item['id'] ?? '');
+                if ($id !== '' && isset($seen[$id])) {
+                    continue;
+                }
+                if ($id !== '') {
+                    $seen[$id] = true;
+                }
+                $merged[] = $item;
+            }
+        }
+        return $merged;
     }
 
     private function fetchNews(int $limit = 20): array

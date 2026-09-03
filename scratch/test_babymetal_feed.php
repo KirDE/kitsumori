@@ -51,7 +51,7 @@ $apiItems = BabymetalFeed::parseYouTubeApiItems([
 $assert(count($apiItems) === 1, 'YouTube API relevance filtering failed');
 $assert($apiItems[0]['id'] === 'youtube:short123', 'YouTube API ID normalization failed');
 $assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
-$assert($apiItems[0]['window'] === 'api_last_week', 'YouTube API source metadata failed');
+$assert($apiItems[0]['window'] === 'api_incremental', 'YouTube API source metadata failed');
 
 $source = (string)file_get_contents(__DIR__ . '/../BabymetalFeed.php');
 $assert(str_contains($source, "'videoDuration' => 'short'"), 'YouTube API search must include short videos');
@@ -59,16 +59,57 @@ $assert(str_contains($source, "'X-Goog-Api-Key: ' . \$key"), 'YouTube API key mu
 $assert(!str_contains($source, "'key' => \$key"), 'YouTube API key must not be placed in the URL');
 $assert(str_contains($source, 'YOUTUBE_API_INTERVAL_SECONDS = 1800'), 'YouTube API interval must be 30 minutes');
 $assert(
-    BabymetalFeed::youtubeApiPublishedAfterTimestamp(100000, 0) === 78400,
-    'Initial YouTube API lookup must be limited to six hours'
+    BabymetalFeed::youtubeApiPublishedAfterTimestamp(0) === 0,
+    'Initial YouTube API lookup must not impose a time boundary'
 );
 $assert(
-    BabymetalFeed::youtubeApiPublishedAfterTimestamp(100000, 99000) === 98700,
+    BabymetalFeed::youtubeApiPublishedAfterTimestamp(99000) === 98700,
     'Incremental YouTube API lookup must overlap the last successful poll'
 );
 $assert(
-    BabymetalFeed::youtubeApiPublishedAfterTimestamp(1000000, 1) === 395200,
-    'YouTube API outage recovery must be bounded to one week'
+    BabymetalFeed::youtubeApiBackfillFitsBudget(30, 49),
+    'Historical paging must use quota that is not needed by regular polls'
 );
+$assert(
+    !BabymetalFeed::youtubeApiBackfillFitsBudget(31, 49),
+    'Historical paging must preserve the regular-poll quota reserve'
+);
+$assert(
+    BabymetalFeed::youtubeApiQuotaDate(strtotime('2026-09-03T06:00:00Z')) === '2026-09-02',
+    'YouTube quota date must reset at Pacific midnight'
+);
+$assert(
+    BabymetalFeed::youtubeApiRemainingRegularCalls(strtotime('2026-09-03T19:00:00Z')) === 24,
+    'Quota planning must reserve all half-hour polls until Pacific midnight'
+);
+
+$assert(str_contains($source, "'pageToken'"), 'Historical YouTube API lookup must support pagination');
+$assert(str_contains($source, 'backfill_pending'), 'Historical pages must survive posting failures');
+$assert(str_contains($source, 'YOUTUBE_API_DAILY_CALL_BUDGET = 80'), 'YouTube API must retain a daily safety margin');
+
+$reflection = new ReflectionClass(BabymetalFeed::class);
+$feed = $reflection->newInstanceWithoutConstructor();
+$statePath = sys_get_temp_dir() . '/kobametal-youtube-state-' . bin2hex(random_bytes(6)) . '.json';
+$reflection->getProperty('config')->setValue($feed, ['babymetalYouTubeApiState' => $statePath]);
+$state = ['quota_date' => '2026-09-03', 'calls_used' => 2];
+$stage = $reflection->getMethod('stageYouTubeApiBackfillPage');
+$arguments = [&$state, ['nextPageToken' => 'next-page'], [$apiItems[0]], 123456];
+$stage->invokeArgs($feed, $arguments);
+$save = $reflection->getMethod('saveYouTubeApiState');
+$save->invoke($feed, $statePath, $state);
+$persisted = json_decode((string)file_get_contents($statePath), true);
+$assert(
+    ($persisted['backfill_pending']['next_page_token'] ?? '') === 'next-page',
+    'Fetched historical page must remain pending before delivery acknowledgement'
+);
+$reflection->getProperty('youtubeBackfillPendingReadyToAck')->setValue($feed, true);
+$reflection->getMethod('ackYouTubeApiBackfill')->invoke($feed);
+$persisted = json_decode((string)file_get_contents($statePath), true);
+$assert(!isset($persisted['backfill_pending']), 'Acknowledged historical page must clear pending data');
+$assert(
+    ($persisted['backfill_next_page_token'] ?? '') === 'next-page',
+    'Acknowledged historical page must persist the continuation token'
+);
+@unlink($statePath);
 
 fwrite(STDOUT, "babymetal_feed_tests=ok\n");
