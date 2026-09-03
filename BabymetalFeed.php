@@ -29,6 +29,7 @@ final class BabymetalFeed
     private const PRIORITY_CHANNELS = [
         'babymetal', 'babymetal official', 'babyklok', 'electric callboy',
         'summer sonic', 'loudwire', 'kerrang!', 'kerrang', 'rock sound',
+        'metalverseworld',
     ];
     private const RELEVANT_CHANNELS = ['babymetal', 'babymetal official', 'metalverse'];
     private const EXCLUDED_CHANNELS = ['viktormusic'];

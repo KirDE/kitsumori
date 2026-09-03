@@ -56,6 +56,19 @@ $assert(
 );
 $assert($apiItems[0]['image'] === 'https://img.example/high.jpg', 'YouTube API thumbnail selection failed');
 $assert($apiItems[0]['window'] === 'api_incremental', 'YouTube API source metadata failed');
+$priorityItems = BabymetalFeed::parseYouTubeApiItems([
+    'items' => [[
+        'id' => ['videoId' => 'priority123'],
+        'snippet' => [
+            'title' => 'METALVERSE new performance',
+            'channelTitle' => 'Metalverseworld',
+        ],
+    ]],
+]);
+$assert(
+    ($priorityItems[0]['priority'] ?? '') === 'priority',
+    'Metalverseworld must be marked as a priority mention'
+);
 $legacyPendingItems = BabymetalFeed::normalizeYouTubeApiItemUrls([[
     'id' => 'youtube:legacy123',
     'url' => 'https://www.youtube.com/watch?v=legacy123',
