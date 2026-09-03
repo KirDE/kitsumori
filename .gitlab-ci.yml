@@ -23,6 +23,7 @@ feed_tests:
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_q_media.php
     - php scratch/test_message_storage.php
+    - php scratch/test_media_storage.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 

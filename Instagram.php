@@ -202,8 +202,10 @@ class Instagram
                         $this->log("URL #$urlIdx: got JSON instead of video, next...");
                         break; // next URL
                     }
-                    $localPath = 'images/' . ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4';
-                    file_put_contents($localPath, $video);
+                    $localPath = Helpers\MediaStorage::storeDownloadedVideo(
+                        ($this->meta['r_id'] ?? uniqid('ig_', true)) . '.mp4',
+                        $video
+                    );
                     $this->log("OK from URL #$urlIdx (HTTP $httpCode)");
                     return $localPath;
                 }
@@ -240,8 +242,10 @@ class Instagram
             Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
             $img = @file_get_contents($imgUrl);
             if ($img !== false) {
-                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_' . $idx . '.jpg';
-                file_put_contents($path, $img);
+                $path = Helpers\MediaStorage::storeDownloadedImage(
+                    ($meta['r_id'] ?? uniqid('ig_', true)) . '_' . $idx . '.jpg',
+                    $img
+                );
                 $saved[] = $path;
                 $idx++;
             } else {
@@ -370,8 +374,10 @@ class Instagram
         foreach ($videoIndices as $vIndex) {
             $videoBytes = $this->downloadVideoFromLinks($videoLinksBySlide[$vIndex]);
             if ($videoBytes !== false && $videoBytes !== '') {
-                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4';
-                file_put_contents($path, $videoBytes);
+                $path = Helpers\MediaStorage::storeDownloadedVideo(
+                    ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4',
+                    $videoBytes
+                );
 
                 $item = [
                     'path' => $path,
@@ -415,8 +421,10 @@ class Instagram
                     // Reached API rate limit or got JSON error instead of image
                     continue;
                 }
-                $path = 'images/' . ($meta['r_id'] ?? uniqid('ig_', true)) . '_p_' . $imgIndex . '.jpg';
-                file_put_contents($path, $imgBytes);
+                $path = Helpers\MediaStorage::storeDownloadedImage(
+                    ($meta['r_id'] ?? uniqid('ig_', true)) . '_p_' . $imgIndex . '.jpg',
+                    $imgBytes
+                );
 
                 $media[] = [
                     'path' => $path,

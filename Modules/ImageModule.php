@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\MediaStorage;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
@@ -107,8 +108,10 @@ class ImageModule extends Module
                 );
             }
 
-            $localPath = 'images/' . time() . '_' . $usedProvider . '.png';
-            file_put_contents($localPath, base64_decode($image['data']));
+            $localPath = MediaStorage::storeGeneratedImage(
+                time() . '_' . $usedProvider . '.png',
+                base64_decode($image['data'])
+            );
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true]);
         } else if (!empty($image['error'])) {
