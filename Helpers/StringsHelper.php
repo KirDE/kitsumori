@@ -449,6 +449,63 @@ class StringsHelper
         return trim((string)$converter->convert($markdown));
     }
 
+    /**
+     * Convert Markdown to the smaller HTML subset accepted by Telegram's
+     * standard sendMessage endpoint. Rich Message-only block tags are
+     * represented with line breaks and ordinary supported formatting.
+     */
+    public static function markdownToTelegramHtml(string $markdown): string
+    {
+        if (!class_exists(\League\CommonMark\GithubFlavoredMarkdownConverter::class)) {
+            return self::basicMarkdownToTelegramHtml($markdown);
+        }
+
+        $html = self::markdownToHtml($markdown);
+        $html = preg_replace('/<h[1-6]\b[^>]*>(.*?)<\/h[1-6]>/is', "<b>$1</b>\n", $html) ?? $html;
+        $html = preg_replace('/<li\b[^>]*>/i', '• ', $html) ?? $html;
+        $html = preg_replace('/<\/li>/i', "\n", $html) ?? $html;
+        $html = preg_replace('/<\/?(?:ul|ol)\b[^>]*>/i', '', $html) ?? $html;
+        $html = preg_replace('/<p\b[^>]*>/i', '', $html) ?? $html;
+        $html = preg_replace('/<\/p>/i', "\n\n", $html) ?? $html;
+        $html = preg_replace('/<hr\s*\/?>/i', "\n", $html) ?? $html;
+        $html = preg_replace('/<tr\b[^>]*>/i', '', $html) ?? $html;
+        $html = preg_replace('/<\/tr>/i', "\n", $html) ?? $html;
+        $html = preg_replace('/<t[dh]\b[^>]*>/i', '', $html) ?? $html;
+        $html = preg_replace('/<\/t[dh]>/i', "  ", $html) ?? $html;
+        $html = preg_replace('/<\/?table\b[^>]*>/i', '', $html) ?? $html;
+        $html = strip_tags(
+            $html,
+            '<b><strong><i><em><u><ins><s><strike><del><code><pre><a><span><blockquote><tg-spoiler>'
+        );
+        $html = preg_replace("/\n{3,}/", "\n\n", $html) ?? $html;
+
+        return trim($html);
+    }
+
+    private static function basicMarkdownToTelegramHtml(string $markdown): string
+    {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", trim($markdown)));
+        $result = [];
+        foreach ($lines as $line) {
+            $line = htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $line = preg_replace(
+                '/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/u',
+                '<a href="$2">$1</a>',
+                $line
+            ) ?? $line;
+            $line = preg_replace('/`([^`]+)`/u', '<code>$1</code>', $line) ?? $line;
+            $line = preg_replace('/\*\*([^*]+)\*\*/u', '<b>$1</b>', $line) ?? $line;
+            if (preg_match('/^#{1,6}\s+(.+)$/u', $line, $match)) {
+                $line = '<b>' . $match[1] . '</b>';
+            } elseif (preg_match('/^[-*+]\s+(.+)$/u', $line, $match)) {
+                $line = '• ' . $match[1];
+            }
+            $result[] = $line;
+        }
+
+        return trim(implode("\n", $result));
+    }
+
     public static function wrapExpandableHtml(
         string $html,
         int $partNumber = 1,
