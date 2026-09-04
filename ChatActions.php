@@ -247,7 +247,7 @@ class ChatActions
         }
 
         foreach ($messages as &$message) {
-            $message['message'] = Helpers\StringsHelper::getPlainMessageText(
+            $message['message'] = Helpers\StringsHelper::getComboMessageKey(
                 (string)($message['message'] ?? ''),
                 $message['type'] ?? null
             );

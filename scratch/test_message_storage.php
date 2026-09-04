@@ -40,12 +40,23 @@ $incoming = new IncomingMessage('test_bot', $input);
 assertSameValue('photo', $incoming->type, 'photo type');
 assertSameValue('best-photo', StringsHelper::extractStoredFileId($incoming->dbMessage), 'envelope file ID');
 assertSameValue($caption . "\n" . $hiddenUrl, StringsHelper::extractStoredText($incoming->dbMessage), 'caption and hidden URL');
+assertSameValue('photo:file:best-photo', StringsHelper::getComboMessageKey($incoming->dbMessage, 'photo'), 'photo combo key uses file ID');
+
+$uncaptionedPhotoA = StringsHelper::buildStoredMediaMessage('photo-a', []);
+$uncaptionedPhotoB = StringsHelper::buildStoredMediaMessage('photo-b', []);
+assertSameValue(false, StringsHelper::getComboMessageKey($uncaptionedPhotoA, 'photo') === StringsHelper::getComboMessageKey($uncaptionedPhotoB, 'photo'), 'different uncaptioned photos do not match');
+assertSameValue(true, StringsHelper::getComboMessageKey($uncaptionedPhotoA, 'photo') === StringsHelper::getComboMessageKey($uncaptionedPhotoA, 'photo'), 'same uncaptioned photo matches');
+$captionedPhotoA = StringsHelper::buildStoredMediaMessage('captioned-photo-a', ['caption' => 'same caption']);
+$captionedPhotoB = StringsHelper::buildStoredMediaMessage('captioned-photo-b', ['caption' => 'same caption']);
+assertSameValue(false, StringsHelper::getComboMessageKey($captionedPhotoA, 'photo') === StringsHelper::getComboMessageKey($captionedPhotoB, 'photo'), 'different photos with the same caption do not match');
+assertSameValue('photo:file:legacy-file-id', StringsHelper::getComboMessageKey('legacy-file-id', 'photo'), 'legacy photo combo key');
 assertSameValue('legacy-file-id', StringsHelper::extractStoredFileId('legacy-file-id'), 'legacy file ID');
 assertSameValue('legacy text', StringsHelper::extractStoredText('legacy text'), 'legacy text');
 assertSameValue('{"other":"json"}', StringsHelper::extractStoredText('{"other":"json"}'), 'unrelated JSON');
 
 $rich = json_encode(['blocks' => [['text' => 'Rich text'], ['markdown' => 'https://example.org']]], JSON_UNESCAPED_SLASHES);
 assertSameValue("Rich text\nhttps://example.org", StringsHelper::getPlainMessageText($rich, 'rich_message'), 'legacy rich message');
+assertSameValue('same words', StringsHelper::getComboMessageKey('same words', 'text'), 'text combo key uses text');
 
 $visibleUrl = 'https://example.net';
 assertSameValue(

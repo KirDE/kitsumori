@@ -633,6 +633,26 @@ class StringsHelper
         return self::extractStoredText($message);
     }
 
+    /**
+     * Return the value used to decide whether consecutive messages form a
+     * combo. Media must be compared by Telegram file ID rather than caption:
+     * otherwise every uncaptioned upload has the same empty text.
+     */
+    public static function getComboMessageKey(string $message, ?string $type = null): string
+    {
+        $mediaTypes = [
+            'animation', 'photo', 'audio', 'voice', 'video',
+            'video_note', 'sticker', 'document',
+        ];
+
+        if (in_array($type, $mediaTypes, true)) {
+            $fileId = self::extractStoredFileId($message);
+            return $fileId !== null ? $type . ':file:' . $fileId : $type . ':empty';
+        }
+
+        return self::getPlainMessageText($message, $type);
+    }
+
     private static function collectRichMessageText(mixed $node, array &$texts): void
     {
         if (!is_array($node)) {

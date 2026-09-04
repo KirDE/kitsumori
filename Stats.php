@@ -113,7 +113,8 @@ class Stats
             
             $userId = $message['user_id'];
             $msgChatId = $message['chat_id'] ?? 0;
-            $content = StringsHelper::getPlainMessageText((string)($message['message'] ?? ''), $type);
+            $plainContent = StringsHelper::getPlainMessageText((string)($message['message'] ?? ''), $type);
+            $comboKey = StringsHelper::getComboMessageKey((string)($message['message'] ?? ''), $type);
 
             // Handle message streak tracking for special words
             if (!isset($activeStreakUser[$msgChatId]) || $activeStreakUser[$msgChatId] !== $userId) {
@@ -129,7 +130,7 @@ class Stats
             } else {
                 // Check if there is an active combo for this chat
                 if (isset($activeCombos[$msgChatId])) {
-                    if ($content === $activeCombos[$msgChatId]['text']) {
+                    if ($comboKey === $activeCombos[$msgChatId]['key']) {
                         if ($userId !== $activeCombos[$msgChatId]['last_user']) {
                             $activeCombos[$msgChatId]['count']++;
                             $activeCombos[$msgChatId]['participants'][] = $userId;
@@ -139,7 +140,8 @@ class Stats
                         // Combo broken! End the previous one and start a new one
                         $endComboFunc($msgChatId);
                         $activeCombos[$msgChatId] = [
-                            'text' => $content,
+                            'key' => $comboKey,
+                            'text' => $plainContent,
                             'count' => 1,
                             'starter_id' => $userId,
                             'first_message_id' => $message['message_id'],
@@ -151,7 +153,8 @@ class Stats
                 } else {
                     // Start new combo
                     $activeCombos[$msgChatId] = [
-                        'text' => $content,
+                        'key' => $comboKey,
+                        'text' => $plainContent,
                         'count' => 1,
                         'starter_id' => $userId,
                         'first_message_id' => $message['message_id'],
@@ -164,7 +167,7 @@ class Stats
             
             // Count URLs in normalized text for every message type, including
             // media captions stored in the V1 envelope.
-            if (preg_match_all($urlPattern, $content, $matches)) {
+            if (preg_match_all($urlPattern, $plainContent, $matches)) {
                 $count = count($matches[0]);
                 if ($count > 0) {
                     if (!isset($stats['url'])) {
