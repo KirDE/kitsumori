@@ -2,9 +2,11 @@
 
 require_once __DIR__ . '/../Helpers/StringsHelper.php';
 require_once __DIR__ . '/../IncomingMessage.php';
+require_once __DIR__ . '/../Stats.php';
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Stats;
 
 function assertSameValue(mixed $expected, mixed $actual, string $label): void
 {
@@ -57,6 +59,8 @@ assertSameValue('{"other":"json"}', StringsHelper::extractStoredText('{"other":"
 $rich = json_encode(['blocks' => [['text' => 'Rich text'], ['markdown' => 'https://example.org']]], JSON_UNESCAPED_SLASHES);
 assertSameValue("Rich text\nhttps://example.org", StringsHelper::getPlainMessageText($rich, 'rich_message'), 'legacy rich message');
 assertSameValue('same words', StringsHelper::getComboMessageKey('same words', 'text'), 'text combo key uses text');
+assertSameValue(['word_jojo'], Stats::detectSpecialWords('Джо Джо'), 'JoJo special-word detection');
+assertSameValue(['word_jojo'], Stats::detectSpecialWords('jojo'), 'compact JoJo special-word detection');
 
 $visibleUrl = 'https://example.net';
 assertSameValue(

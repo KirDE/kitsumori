@@ -22,6 +22,17 @@ class Stats
         $this->bot = $bot;
     }
 
+    public static function detectSpecialWords(string $content): array
+    {
+        $matches = [];
+        foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
+            if (preg_match($pattern, $content)) {
+                $matches[] = $wordType;
+            }
+        }
+        return $matches;
+    }
+
     private function db(): \Medoo\Medoo
     {
         return $this->bot->db;
@@ -182,20 +193,18 @@ class Stats
 
             if (in_array($type, ['text', 'bot_command', 'rich_message'], true)) {
                 // Special words check with streak deduplication
-                foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
-                    if (preg_match($pattern, $content)) {
-                        // Check if we already counted this special word in the current streak
-                        if (empty($specialWordsSeenInStreak[$msgChatId][$wordType])) {
-                            $specialWordsSeenInStreak[$msgChatId][$wordType] = true;
-                            
-                            if (!isset($stats[$wordType])) {
-                                $stats[$wordType] = [];
-                            }
-                            if (!isset($stats[$wordType][$userId])) {
-                                $stats[$wordType][$userId] = 0;
-                            }
-                            $stats[$wordType][$userId]++;
+                foreach (self::detectSpecialWords($plainContent) as $wordType) {
+                    // Check if we already counted this special word in the current streak
+                    if (empty($specialWordsSeenInStreak[$msgChatId][$wordType])) {
+                        $specialWordsSeenInStreak[$msgChatId][$wordType] = true;
+
+                        if (!isset($stats[$wordType])) {
+                            $stats[$wordType] = [];
                         }
+                        if (!isset($stats[$wordType][$userId])) {
+                            $stats[$wordType][$userId] = 0;
+                        }
+                        $stats[$wordType][$userId]++;
                     }
                 }
             }
