@@ -61,6 +61,8 @@ assertSameValue("Rich text\nhttps://example.org", StringsHelper::getPlainMessage
 assertSameValue('same words', StringsHelper::getComboMessageKey('same words', 'text'), 'text combo key uses text');
 assertSameValue(['word_jojo'], Stats::detectSpecialWords('Джо Джо'), 'JoJo special-word detection');
 assertSameValue(['word_jojo'], Stats::detectSpecialWords('jojo'), 'compact JoJo special-word detection');
+assertSameValue(true, Stats::isSystemUserId(777000), 'Telegram service user is excluded from statistics');
+assertSameValue(false, Stats::isSystemUserId(777001), 'regular users remain in statistics');
 
 $visibleUrl = 'https://example.net';
 assertSameValue(

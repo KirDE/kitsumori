@@ -9,6 +9,8 @@ use kirde\KobametalBot\Helpers\StringsHelper;
  */
 class Stats
 {
+    private const TELEGRAM_SYSTEM_USER_ID = 777000;
+
     private const SPECIAL_WORDS_MAP = [
         'word_jojo' => '/\b(джо джо|jo jo|jojo|джоджо)\b/iu',
         'word_frieren' => '/\b(frieren|фрирен)\b/iu',
@@ -31,6 +33,11 @@ class Stats
             }
         }
         return $matches;
+    }
+
+    public static function isSystemUserId(int $userId): bool
+    {
+        return $userId === self::TELEGRAM_SYSTEM_USER_ID;
     }
 
     private function db(): \Medoo\Medoo
@@ -124,6 +131,16 @@ class Stats
             
             $userId = $message['user_id'];
             $msgChatId = $message['chat_id'] ?? 0;
+
+            // Telegram uses 777000 as the synthetic author of automatic
+            // channel posts. It may break a human streak/combo, but it must
+            // never compete with people in message or content statistics.
+            if (self::isSystemUserId((int)$userId)) {
+                unset($activeStreakUser[$msgChatId], $specialWordsSeenInStreak[$msgChatId]);
+                $endComboFunc($msgChatId);
+                continue;
+            }
+
             $plainContent = StringsHelper::getPlainMessageText((string)($message['message'] ?? ''), $type);
             $comboKey = StringsHelper::getComboMessageKey((string)($message['message'] ?? ''), $type);
 
@@ -528,10 +545,14 @@ class Stats
         $stats = ['reactions_received' => [], 'reactions_given' => []];
         foreach ($events as $event) {
             $recipient = (int)$event['recipient_user_id'];
-            $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
+            if (!self::isSystemUserId($recipient)) {
+                $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
+            }
             if ($event['actor_type'] === 'user') {
                 $actor = (int)$event['actor_id'];
-                $stats['reactions_given'][$actor] = ($stats['reactions_given'][$actor] ?? 0) + 1;
+                if (!self::isSystemUserId($actor)) {
+                    $stats['reactions_given'][$actor] = ($stats['reactions_given'][$actor] ?? 0) + 1;
+                }
             }
         }
         return array_filter($stats);
@@ -545,7 +566,8 @@ class Stats
         $where = [
             "AND" => [
                 "bot_token_ledger.bot_name" => $this->botName(),
-                "bot_token_ledger.reason" => 'TREAT_SPEND'
+                "bot_token_ledger.reason" => 'TREAT_SPEND',
+                "bot_token_ledger.user_id[!]" => self::TELEGRAM_SYSTEM_USER_ID,
             ]
         ];
 
@@ -643,7 +665,7 @@ class Stats
             $where["AND"]["chat_id"] = $chatId;
         }
 
-        $where["AND"]["user_id[!]"] = 777000;
+        $where["AND"]["user_id[!]"] = self::TELEGRAM_SYSTEM_USER_ID;
 
         $result = $this->db()->select("bot_token_ledger", [
             "user_id",
