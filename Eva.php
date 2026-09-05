@@ -10,11 +10,42 @@ use kirde\KobametalBot\Helpers\StringsHelper;
  */
 class Eva
 {
+    public const DEFAULT_DAILY_TITLE = 'Ева дня';
+    public const NEXT_DAILY_TITLE_STATE_PREFIX = 'eva_next_title_';
+
     private Bot $bot;
 
     public function __construct(Bot $bot)
     {
         $this->bot = $bot;
+    }
+
+    public static function normalizeDailyTitle($title): string
+    {
+        $title = trim((string)$title);
+        return $title !== '' ? $title : self::DEFAULT_DAILY_TITLE;
+    }
+
+    public static function nextDailyTitleStateKey($chatId): string
+    {
+        return self::NEXT_DAILY_TITLE_STATE_PREFIX . $chatId;
+    }
+
+    public static function dailyTitleFromCurrentState($rawState): string
+    {
+        if (!is_string($rawState) || $rawState === '') {
+            return self::DEFAULT_DAILY_TITLE;
+        }
+
+        $data = json_decode($rawState, true);
+        return self::normalizeDailyTitle(is_array($data) ? ($data['title'] ?? '') : '');
+    }
+
+    private function getNextDailyTitle($chatId): string
+    {
+        return self::normalizeDailyTitle(
+            $this->bot->getState(self::nextDailyTitleStateKey($chatId))
+        );
     }
 
     /**
@@ -129,7 +160,9 @@ class Eva
         $finalUserId = $users3[$finalIdx];
         $finalMention = $mentions3[$finalIdx];
         
-        $message = "Ева дня сегодня — " . $finalMention . " 🦊✨";
+        $dailyTitle = $this->getNextDailyTitle($chatId);
+        $safeDailyTitle = htmlspecialchars($dailyTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $message = $safeDailyTitle . " сегодня — " . $finalMention . " 🦊✨";
         $this->bot->sendMessage($message, ['chatId' => $chatId]);
 
         // Record the pick in bot_state: {userId: ["YYYY-MM-DD", ...]}
@@ -146,8 +179,13 @@ class Eva
         // Store current Eva in bot_state with timestamp for 24h expiry check
         $this->bot->setState("eva_current_" . $chatId, json_encode([
             'user_id' => $finalUserId,
-            'timestamp' => time()
-        ]));
+            'timestamp' => time(),
+            'title' => $dailyTitle,
+        ], JSON_UNESCAPED_UNICODE));
+
+        // The override applies to one successful pick only. An empty value makes
+        // subsequent picks fall back to DEFAULT_DAILY_TITLE.
+        $this->bot->setState(self::nextDailyTitleStateKey($chatId), '');
     }
 
 }

@@ -62,7 +62,12 @@ class EvaModule extends Module
             ]);
             
             $mention = StringsHelper::formatTelegramMention($evaUserId, $userData ?: []);
-            $reply = "Ева дня сегодня <code>" . $mention . "</code>";
+            $dailyTitle = htmlspecialchars(
+                Eva::dailyTitleFromCurrentState($this->bot->getState("eva_current_" . $chatId)),
+                ENT_QUOTES | ENT_SUBSTITUTE,
+                'UTF-8'
+            );
+            $reply = $dailyTitle . " сегодня <code>" . $mention . "</code>";
             $this->bot->sendMessage($reply, ['chatId' => $chatId, 'reply' => true]);
         } else {
             $eva = new Eva($this->bot);

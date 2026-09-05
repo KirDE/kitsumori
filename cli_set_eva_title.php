@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+use kirde\KobametalBot\Eva;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$options = getopt('', ['chat-id:', 'title:']);
+$chatId = trim((string)($options['chat-id'] ?? ''));
+$title = trim((string)($options['title'] ?? ''));
+
+if ($chatId === '' || !preg_match('/^-?\d+$/', $chatId) || $title === '') {
+    fwrite(STDERR, "Usage: php cli_set_eva_title.php --chat-id=CHAT_ID --title=TITLE\n");
+    exit(1);
+}
+
+$config = include __DIR__ . '/config.php';
+$prefix = (string)($config['dbPrefix'] ?? '');
+if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
+    throw new RuntimeException('Invalid database prefix.');
+}
+
+$pdo = new PDO(
+    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',
+    $config['dbUser'],
+    $config['dbPass'],
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+);
+
+$table = '`' . $prefix . 'bot_state`';
+$state = Eva::nextDailyTitleStateKey($chatId);
+$botName = '@' . (string)($config['botName'] ?? '');
+$statement = $pdo->prepare(
+    "INSERT INTO {$table} (bot_name, state, value) VALUES (?, ?, ?) " .
+    'ON DUPLICATE KEY UPDATE value = VALUES(value)'
+);
+$statement->execute([$botName, $state, $title]);
+
+echo "Next daily title set for chat {$chatId}.\n";
