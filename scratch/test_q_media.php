@@ -41,6 +41,7 @@ $videoSticker = QuestionMedia::detect([
     'sticker' => ['file_id' => 'video-sticker-id', 'is_video' => true],
 ]);
 $questionModuleSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
+$imageModuleSource = file_get_contents(__DIR__ . '/../Modules/ImageModule.php');
 
 $assertions = [
     'video replies are detected' => $video['kind'] === 'video' && $video['file_id'] === 'video-id',
@@ -75,6 +76,30 @@ $assertions = [
     'provider receives current media bytes' => str_contains(
         $questionModuleSource,
         'QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)'
+    ),
+    '/i detects media on the current message' => str_contains(
+        $imageModuleSource,
+        "QuestionMedia::detect(\$message->data['message'])"
+    ),
+    '/i detects media on the replied-to message' => str_contains(
+        $imageModuleSource,
+        'QuestionMedia::detect($reply)'
+    ),
+    '/i gives current media precedence over replied-to media' => str_contains(
+        $imageModuleSource,
+        '$questionMedia = $currentMedia ?? $replyMedia'
+    ),
+    '/i uses the shared media preparation path' => str_contains(
+        $imageModuleSource,
+        'QuestionMedia::prepare('
+    ),
+    '/i sends prepared visual media to the prompt model' => str_contains(
+        $imageModuleSource,
+        '$ai->uploadMedia('
+    ),
+    '/i includes replied-to text or caption context' => str_contains(
+        $imageModuleSource,
+        'Replied-to message context:'
     ),
 ];
 

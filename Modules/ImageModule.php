@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\MediaStorage;
+use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
@@ -68,10 +69,60 @@ class ImageModule extends Module
         }
 
         $request = !empty($params) ? implode(' ', $params) : 'Случайная картинка о BABYMETAL';
+        $reply = $message->data['message']['reply_to_message'] ?? null;
+        $replyText = is_array($reply)
+            ? trim((string)($reply['text'] ?? $reply['caption'] ?? ''))
+            : '';
+        if ($replyText !== '') {
+            $request .= "\n\nReplied-to message context:\n" . $replyText;
+        }
+
+        $currentMedia = QuestionMedia::detect($message->data['message']);
+        $replyMedia = is_array($reply) ? QuestionMedia::detect($reply) : null;
+        $questionMedia = $currentMedia ?? $replyMedia;
+        $isCurrentMessageMedia = $currentMedia !== null;
+        $preparedMedia = null;
+        if ($questionMedia) {
+            $reason = QuestionMedia::unavailableReason($questionMedia);
+            if ($reason !== null) {
+                $request .= "\n\n" . QuestionMedia::unavailableNote(
+                    $questionMedia,
+                    $reason,
+                    $isCurrentMessageMedia
+                );
+            } elseif ($questionMedia['file_id'] !== '') {
+                $downloadedBytes = $this->bot->downloadImage($questionMedia['file_id']);
+                if ($downloadedBytes) {
+                    $preparedMedia = QuestionMedia::prepare(
+                        $questionMedia,
+                        $downloadedBytes,
+                        $isCurrentMessageMedia
+                    );
+                    if (!empty($preparedMedia['note'])) {
+                        $request .= "\n\n" . $preparedMedia['note'];
+                    }
+                } else {
+                    $request .= "\n\n" . QuestionMedia::unavailableNote(
+                        $questionMedia,
+                        'it could not be downloaded',
+                        $isCurrentMessageMedia
+                    );
+                }
+            }
+        }
+
         $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
         
         $ai = $this->bot->getModule('ai');
-        $prompt = $ai->query($request, $fixed);
+        $prompt = !empty($preparedMedia['bytes'])
+            ? $ai->uploadMedia(
+                $preparedMedia['bytes'],
+                (string)$preparedMedia['mime_type'],
+                (string)$preparedMedia['file_name'],
+                $request,
+                $fixed
+            )
+            : $ai->query($request, $fixed);
         
         $providers = $forcedProvider !== null
             ? [$forcedProvider]
