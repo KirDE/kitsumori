@@ -25,6 +25,26 @@ $formatted = BabymetalFeed::formatItem($item + ['text' => 'Different text', 'url
 $assert(str_contains($formatted, '<b>BABYMETAL Test</b>'), 'title formatting failed');
 $assert(str_contains($formatted, 'a=1&amp;b=2'), 'URL escaping failed');
 
+$entityFormatted = BabymetalFeed::formatItem([
+    'source' => 'YouTube',
+    'author' => 'Creator &amp; Guest',
+    'title' => 'We&apos;re back &amp; watching &#34;&lt;BABYMETAL&gt;&#34;',
+    'text' => 'We&apos;re back &amp; watching &#34;&lt;BABYMETAL&gt;&#34;',
+    'url' => 'https://example.com/video',
+]);
+$assert(str_contains($entityFormatted, 'We&apos;re back &amp; watching'), 'HTML entities must decode exactly once before escaping.');
+$assert(!str_contains($entityFormatted, '&amp;apos;'), 'Apostrophe entities must not be printed literally.');
+$assert(str_contains($entityFormatted, '&quot;&lt;BABYMETAL&gt;&quot;'), 'Decoded title HTML must remain escaped.');
+$assert(str_contains($entityFormatted, 'Creator &amp; Guest'), 'Author entities must normalize safely.');
+$assert(
+    BabymetalFeed::stableItemKey([
+        'source' => 'Web', 'title' => 'We&apos;re BABYMETAL', 'author' => 'A',
+    ]) === BabymetalFeed::stableItemKey([
+        'source' => 'Web', 'title' => "We're BABYMETAL", 'author' => 'A',
+    ]),
+    'Entity and decoded titles must share a stable key.'
+);
+
 $apiItems = BabymetalFeed::parseYouTubeApiItems([
     'items' => [
         [

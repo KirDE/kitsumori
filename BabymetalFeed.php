@@ -134,20 +134,20 @@ final class BabymetalFeed
 
     public static function stableItemKey(array $item): string
     {
-        $source = mb_strtolower(trim((string)($item['source'] ?? '')));
+        $source = mb_strtolower(self::decodeDisplayText($item['source'] ?? ''));
         // YouTube result metadata can occasionally expose a different owner label
         // for the same video. The immutable video ID prevents repeat posts.
         if ($source === 'youtube' && !empty($item['id'])) {
             return sha1($source . '|' . (string)$item['id']);
         }
-        $title = mb_strtolower(trim((string)($item['title'] ?? $item['text'] ?? '')));
+        $title = mb_strtolower(self::decodeDisplayText($item['title'] ?? $item['text'] ?? ''));
         $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
         // Match the legacy Python key exactly for ASCII titles and retain Unicode words.
         $title = preg_replace('/[^a-z0-9\s]+/u', '', $title) ?? $title;
         if (in_array($source, ['google news', 'bing news', 'web'], true)) {
             $base = $source . '|' . $title;
         } else {
-            $author = mb_strtolower(trim((string)($item['author'] ?? '')));
+            $author = mb_strtolower(self::decodeDisplayText($item['author'] ?? ''));
             $base = $source . '|' . $author . '|' . $title;
         }
         return sha1($base);
@@ -169,10 +169,10 @@ final class BabymetalFeed
 
     public static function formatItem(array $item): string
     {
-        $rawTitle = trim((string)($item['title'] ?? ''));
-        $rawText = trim((string)($item['text'] ?? ''));
-        $rawAuthor = trim((string)($item['author'] ?? ''));
-        $rawSource = trim((string)($item['source'] ?? ''));
+        $rawTitle = self::decodeDisplayText($item['title'] ?? '');
+        $rawText = self::decodeDisplayText($item['text'] ?? '');
+        $rawAuthor = self::decodeDisplayText($item['author'] ?? '');
+        $rawSource = self::decodeDisplayText($item['source'] ?? '');
         $text = mb_strlen($rawText) > 280 ? mb_substr($rawText, 0, 277) . '...' : $rawText;
         $duplicate = $rawTitle !== '' && $text !== '' && (
             mb_strtolower($rawTitle) === mb_strtolower($text)
@@ -194,6 +194,15 @@ final class BabymetalFeed
         }
         $parts[] = '<a href="' . self::escape((string)$item['url']) . '">' . self::escape($rawSource) . '</a>';
         return implode("\n\n", $parts);
+    }
+
+    private static function decodeDisplayText($value): string
+    {
+        return trim(html_entity_decode(
+            (string)$value,
+            ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5,
+            'UTF-8'
+        ));
     }
 
     private function fetchYouTube(int $limit = 100, bool $commitApiProgress = true): array
