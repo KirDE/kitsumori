@@ -184,15 +184,15 @@ final class BabymetalFeed
             $parts[] = '📌 <b>Priority mention</b>';
         }
         if ($rawTitle !== '') {
-            $parts[] = '<b>' . self::escape($rawTitle) . '</b>';
+            $parts[] = '<b>' . self::escapeText($rawTitle) . '</b>';
         }
         if ($rawAuthor !== '' && !in_array($rawAuthor, [$rawSource, 'Web Search'], true)) {
-            $parts[] = self::escape($rawAuthor);
+            $parts[] = self::escapeText($rawAuthor);
         }
         if ($text !== '' && !$duplicate) {
-            $parts[] = self::escape($text);
+            $parts[] = self::escapeText($text);
         }
-        $parts[] = '<a href="' . self::escape((string)$item['url']) . '">' . self::escape($rawSource) . '</a>';
+        $parts[] = '<a href="' . self::escapeAttribute((string)$item['url']) . '">' . self::escapeText($rawSource) . '</a>';
         return implode("\n\n", $parts);
     }
 
@@ -773,9 +773,14 @@ final class BabymetalFeed
         return isset($query[$name]) ? urldecode((string)$query[$name]) : null;
     }
 
-    private static function escape(string $value): string
+    private static function escapeText(string $value): string
     {
-        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        return htmlspecialchars($value, ENT_NOQUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+    }
+
+    private static function escapeAttribute(string $value): string
+    {
+        return htmlspecialchars($value, ENT_COMPAT | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
     }
 
     private function log(string|false $message): void

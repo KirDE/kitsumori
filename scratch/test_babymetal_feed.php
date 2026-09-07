@@ -32,10 +32,21 @@ $entityFormatted = BabymetalFeed::formatItem([
     'text' => 'We&apos;re back &amp; watching &#34;&lt;BABYMETAL&gt;&#34;',
     'url' => 'https://example.com/video',
 ]);
-$assert(str_contains($entityFormatted, 'We&apos;re back &amp; watching'), 'HTML entities must decode exactly once before escaping.');
-$assert(!str_contains($entityFormatted, '&amp;apos;'), 'Apostrophe entities must not be printed literally.');
-$assert(str_contains($entityFormatted, '&quot;&lt;BABYMETAL&gt;&quot;'), 'Decoded title HTML must remain escaped.');
+$assert(str_contains($entityFormatted, "We're back &amp; watching"), 'HTML entities must decode exactly once before Telegram text escaping.');
+$assert(!str_contains($entityFormatted, '&apos;') && !str_contains($entityFormatted, '&amp;apos;'), 'Apostrophes must remain literal in Telegram text nodes.');
+$assert(str_contains($entityFormatted, '"&lt;BABYMETAL&gt;"'), 'Decoded title HTML must remain escaped while quotes stay literal in text nodes.');
 $assert(str_contains($entityFormatted, 'Creator &amp; Guest'), 'Author entities must normalize safely.');
+
+$authorFormatted = BabymetalFeed::formatItem([
+    'source' => 'YouTube',
+    'author' => 'Andy&apos;s music room',
+    'title' => 'Babymetal 2026',
+    'text' => '',
+    'url' => 'https://example.com/?q="x"&a=1',
+]);
+$assert(str_contains($authorFormatted, "Andy's music room"), 'Author apostrophe entities must render as literal apostrophes.');
+$assert(!str_contains($authorFormatted, '&apos;'), 'Author must not contain Telegram-unsupported &apos;.');
+$assert(str_contains($authorFormatted, 'href="https://example.com/?q=&quot;x&quot;&amp;a=1"'), 'Link attributes must escape quotes and ampersands independently.');
 $assert(
     BabymetalFeed::stableItemKey([
         'source' => 'Web', 'title' => 'We&apos;re BABYMETAL', 'author' => 'A',
