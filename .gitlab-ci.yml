@@ -14,7 +14,7 @@ feed_tests:
   stage: validate
   image: php:8.3-cli-alpine
   before_script:
-    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev
+    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev ffmpeg
     - docker-php-ext-install mbstring
   script:
     - php scratch/test_babymetal_feed.php
@@ -25,6 +25,7 @@ feed_tests:
     - php scratch/test_message_storage.php
     - php scratch/test_media_storage.php
     - php scratch/test_eva_pagination.php
+    - php scratch/test_video_download_plans.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
@@ -41,6 +42,10 @@ deploy_production:
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
     - chmod 600 ~/.ssh/known_hosts
   script:
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null"
     - test -s "$YOUTUBE_API_KEY_FILE"
     - |
       rsync -az --chmod=F600 --delay-updates \

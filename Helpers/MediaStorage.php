@@ -15,6 +15,29 @@ final class MediaStorage
         return $path;
     }
 
+    public static function storeDownloadedVideoFile(string $filename, string $sourcePath): string
+    {
+        if (!is_file($sourcePath)) {
+            throw new RuntimeException('Downloaded video source does not exist.');
+        }
+
+        $directory = self::downloadedVideosDirectory();
+        self::ensureDirectory($directory);
+        $safeFilename = basename($filename);
+        if ($safeFilename === '' || $safeFilename === '.' || $safeFilename === '..') {
+            throw new RuntimeException('Invalid media filename.');
+        }
+
+        $path = $directory . '/' . $safeFilename;
+        if (!rename($sourcePath, $path)) {
+            if (!copy($sourcePath, $path) || !unlink($sourcePath)) {
+                throw new RuntimeException('Unable to move downloaded video into storage.');
+            }
+        }
+        self::rotateVideoDirectory($directory, self::VIDEO_LIMIT_BYTES);
+        return $path;
+    }
+
     public static function storeDownloadedImage(string $filename, string $bytes): string
     {
         return self::store(self::downloadedImagesDirectory(), $filename, $bytes);

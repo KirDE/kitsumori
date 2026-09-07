@@ -6,6 +6,8 @@ use RuntimeException;
 
 class Instagram
 {
+    public const TELEGRAM_VIDEO_LIMIT_BYTES = 1_900_000_000;
+
     // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
     const USED_API_KEYS = [
         'REMOVED_HISTORICAL_SECRET', // 03.07.2026 dead
@@ -168,6 +170,174 @@ class Instagram
         }
 
         return array_values(array_unique($urls));
+    }
+
+    public static function buildVideoDownloadPlans(array $links): array
+    {
+        $ready = [];
+        $videoOnly = [];
+        $audioOnly = [];
+
+        foreach ($links as $link) {
+            if (!is_array($link) || empty($link['link'])) {
+                continue;
+            }
+
+            $size = self::linkSize($link);
+            if ($size !== null && $size >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
+                continue;
+            }
+
+            $knownVideoCodec = self::linkKnownVideoCodec($link);
+            if ($knownVideoCodec !== null && $knownVideoCodec !== 'h264') {
+                continue;
+            }
+
+            $kind = self::linkStreamKind($link);
+            if ($kind === 'audio') {
+                $audioOnly[] = $link;
+            } elseif ($kind === 'video') {
+                $videoOnly[] = $link;
+            } else {
+                $ready[] = $link;
+            }
+        }
+
+        usort($audioOnly, static function (array $a, array $b): int {
+            return self::linkAudioScore($b) <=> self::linkAudioScore($a);
+        });
+
+        $plans = [];
+        // Some providers label adaptive video streams only by resolution. Add
+        // ready-looking video links as assembly fallbacks too: the ready plan
+        // is tried first at equal quality, then ffprobe decides whether it
+        // actually contains audio.
+        $potentialVideoStreams = array_merge($videoOnly, $ready);
+        foreach ($potentialVideoStreams as $video) {
+            foreach ($audioOnly as $audio) {
+                $videoSize = self::linkSize($video);
+                $audioSize = self::linkSize($audio);
+                if ($videoSize !== null && $audioSize !== null &&
+                    ($videoSize + $audioSize) >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
+                    continue;
+                }
+                $plans[] = [
+                    'kind' => 'assemble',
+                    'height' => self::linkResolution($video),
+                    'audio_score' => self::linkAudioScore($audio),
+                    'video' => $video,
+                    'audio' => $audio,
+                ];
+            }
+        }
+
+        foreach ($ready as $link) {
+            $plans[] = [
+                'kind' => 'ready',
+                'height' => self::linkResolution($link),
+                'link' => $link,
+            ];
+        }
+
+        usort($plans, static function (array $a, array $b): int {
+            $resolution = ($b['height'] ?? 0) <=> ($a['height'] ?? 0);
+            if ($resolution !== 0) {
+                return $resolution;
+            }
+            // At equal resolution a ready file avoids needless downloading and
+            // encoding. A higher-resolution assembled stream still wins.
+            $kind = (($a['kind'] ?? '') === 'ready' ? 0 : 1)
+                <=> (($b['kind'] ?? '') === 'ready' ? 0 : 1);
+            if ($kind !== 0) {
+                return $kind;
+            }
+            return ($b['audio_score'] ?? 0) <=> ($a['audio_score'] ?? 0);
+        });
+
+        return $plans;
+    }
+
+    private static function linkStreamKind(array $link): string
+    {
+        if (array_key_exists('hasVideo', $link) && !$link['hasVideo']) {
+            return 'audio';
+        }
+        if (array_key_exists('hasAudio', $link) && !$link['hasAudio']) {
+            return 'video';
+        }
+
+        $quality = strtolower((string)($link['quality'] ?? ''));
+        $mime = strtolower((string)($link['mimeType'] ?? $link['mime_type'] ?? $link['type'] ?? ''));
+        if (preg_match('/(?:audio[_ -]?only|only[_ -]?audio|without[_ -]?video|no[_ -]?video)/', $quality) ||
+            str_starts_with($mime, 'audio/')) {
+            return 'audio';
+        }
+        if (preg_match('/(?:video[_ -]?only|only[_ -]?video|without[_ -]?audio|no[_ -]?audio)/', $quality)) {
+            return 'video';
+        }
+        if (str_contains($quality, 'audio') && !str_contains($quality, 'video')) {
+            return 'audio';
+        }
+        return 'ready';
+    }
+
+    private static function linkSize(array $link): ?int
+    {
+        foreach (['contentLength', 'content_length', 'filesize', 'fileSize', 'size'] as $key) {
+            if (isset($link[$key]) && is_numeric($link[$key])) {
+                return max(0, (int)$link[$key]);
+            }
+        }
+        return null;
+    }
+
+    private static function linkResolution(array $link): int
+    {
+        if (!empty($link['height']) && is_numeric($link['height'])) {
+            return (int)$link['height'];
+        }
+        $quality = (string)($link['quality'] ?? '');
+        if (preg_match('/(\d{3,4})p/i', $quality, $matches)) {
+            return (int)$matches[1];
+        }
+        if (preg_match('/video_render_(\d+)/i', $quality, $matches)) {
+            return (int)$matches[1];
+        }
+        return 0;
+    }
+
+    private static function linkAudioScore(array $link): int
+    {
+        foreach (['bitrate', 'audioBitrate', 'abr'] as $key) {
+            if (isset($link[$key]) && is_numeric($link[$key])) {
+                return (int)$link[$key];
+            }
+        }
+        return self::linkSize($link) ?? 0;
+    }
+
+    private static function linkKnownVideoCodec(array $link): ?string
+    {
+        $haystack = strtolower(implode(' ', array_filter([
+            (string)($link['codec'] ?? ''),
+            (string)($link['vcodec'] ?? ''),
+            (string)($link['videoCodec'] ?? ''),
+            (string)($link['mimeType'] ?? $link['mime_type'] ?? ''),
+            (string)($link['link'] ?? ''),
+        ])));
+        if (preg_match('/(?:h264|avc1)/', $haystack)) {
+            return 'h264';
+        }
+        if (preg_match('/(?:av01|\bav1\b)/', $haystack)) {
+            return 'av1';
+        }
+        if (preg_match('/(?:vp09|\bvp9\b)/', $haystack)) {
+            return 'vp9';
+        }
+        if (preg_match('/(?:h265|hevc|hev1|hvc1)/', $haystack)) {
+            return 'hevc';
+        }
+        return null;
     }
 
     /**
@@ -344,19 +514,31 @@ class Instagram
     {
         $meta = empty($this->meta) ? $this->getMeta() : $this->meta;
 
-        // Group video links by slide index and track their thumbnails
+        // Group video and separate audio links by slide index, and track video
+        // thumbnails so carousel covers are not emitted as duplicate photos.
         $videoLinksBySlide = [];
+        $audioLinksBySlide = [];
+        $allAudioLinks = [];
         $videoThumbs = [];
         if (!empty($meta['links']) && is_array($meta['links'])) {
             foreach ($meta['links'] as $link) {
                 if (empty($link['link'])) continue;
-                $quality = $link['quality'] ?? '';
+                $quality = (string)($link['quality'] ?? '');
+                $streamKind = self::linkStreamKind($link);
+                $slideIndex = self::linkSlideIndex($link);
 
-                if (stripos($quality, 'video') !== false) {
-                    $slideIndex = 0;
-                    if (preg_match('/_(\d+)$/', $quality, $m)) {
-                        $slideIndex = (int)$m[1];
-                    }
+                if ($streamKind === 'audio') {
+                    $audioLinksBySlide[$slideIndex][] = $link;
+                    $allAudioLinks[] = $link;
+                    continue;
+                }
+
+                $mime = strtolower((string)($link['mimeType'] ?? $link['mime_type'] ?? $link['type'] ?? ''));
+                $looksLikeVideo = $streamKind === 'video'
+                    || stripos($quality, 'video') !== false
+                    || str_starts_with($mime, 'video/')
+                    || preg_match('/\d{3,4}p/i', $quality) === 1;
+                if ($looksLikeVideo) {
                     $videoLinksBySlide[$slideIndex][] = $link;
 
                     if (!empty($link['thumb'])) {
@@ -372,26 +554,23 @@ class Instagram
         $videoIndices = array_keys($videoLinksBySlide);
         sort($videoIndices);
         foreach ($videoIndices as $vIndex) {
-            $videoBytes = $this->downloadVideoFromLinks($videoLinksBySlide[$vIndex]);
-            if ($videoBytes !== false && $videoBytes !== '') {
-                $path = Helpers\MediaStorage::storeDownloadedVideo(
-                    ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4',
-                    $videoBytes
-                );
+            $candidateLinks = array_merge(
+                $videoLinksBySlide[$vIndex],
+                $audioLinksBySlide[$vIndex] ?? ($vIndex === 0 ? $allAudioLinks : [])
+            );
+            $filename = ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4';
+            $path = $this->downloadBestVideoFile($candidateLinks, $filename);
+            if ($path !== false) {
 
                 $item = [
                     'path' => $path,
                     'type' => 'video'
                 ];
 
-                try {
-                    $dimensions = $this->getVideoDimensions($path);
-                    $item['width'] = $dimensions['width'];
-                    $item['height'] = $dimensions['height'];
-                    $item['duration'] = $dimensions['duration'];
-                } catch (\Throwable $e) {
-                    // ignore / skip dimensions if analysis fails
-                }
+                $dimensions = $this->getVideoDimensions($path);
+                $item['width'] = $dimensions['width'];
+                $item['height'] = $dimensions['height'];
+                $item['duration'] = $dimensions['duration'];
 
                 $media[] = $item;
             }
@@ -434,6 +613,249 @@ class Instagram
         }
 
         return $media;
+    }
+
+    private static function linkSlideIndex(array $link): int
+    {
+        foreach (['slide', 'slideIndex', 'index'] as $key) {
+            if (isset($link[$key]) && is_numeric($link[$key])) {
+                return max(0, (int)$link[$key]);
+            }
+        }
+
+        $quality = (string)($link['quality'] ?? '');
+        if (preg_match('/_(\d{1,2})$/', $quality, $matches)) {
+            return (int)$matches[1];
+        }
+        return 0;
+    }
+
+    /**
+     * Prefer a higher-resolution self-assembled video+audio pair over a lower
+     * quality ready file. Every returned file is H.264/AAC and below Telegram's
+     * upload limit.
+     */
+    private function downloadBestVideoFile(array $links, string $filename)
+    {
+        foreach (self::buildVideoDownloadPlans($links) as $planIndex => $plan) {
+            $temporaryFiles = [];
+            try {
+                $output = $this->temporaryMediaPath('.mp4');
+                $temporaryFiles[] = $output;
+
+                if ($plan['kind'] === 'assemble') {
+                    $videoInput = $this->downloadLinkToTemporaryFile($plan['video']['link']);
+                    if ($videoInput !== false) {
+                        $temporaryFiles[] = $videoInput;
+                    }
+                    $audioInput = $this->downloadLinkToTemporaryFile($plan['audio']['link']);
+                    if ($audioInput !== false) {
+                        $temporaryFiles[] = $audioInput;
+                    }
+                    if ($videoInput === false || $audioInput === false) {
+                        continue;
+                    }
+                    if (!$this->assembleTelegramVideo($videoInput, $audioInput, $output)) {
+                        continue;
+                    }
+                } else {
+                    $input = $this->downloadLinkToTemporaryFile($plan['link']['link']);
+                    if ($input === false) {
+                        continue;
+                    }
+                    $temporaryFiles[] = $input;
+                    if (!$this->normalizeReadyTelegramVideo($input, $output)) {
+                        continue;
+                    }
+                }
+
+                if (!$this->isTelegramCompatibleVideo($output)) {
+                    $this->log("Video plan #$planIndex failed final A/V validation.");
+                    continue;
+                }
+
+                $path = Helpers\MediaStorage::storeDownloadedVideoFile($filename, $output);
+                $temporaryFiles = array_values(array_diff($temporaryFiles, [$output]));
+                $this->log(
+                    "Video plan #$planIndex selected: {$plan['kind']}, " .
+                    (int)($plan['height'] ?? 0) . 'p, ' . filesize($path) . ' bytes.'
+                );
+                return $path;
+            } catch (\Throwable $exception) {
+                $this->log("Video plan #$planIndex failed: " . $exception->getMessage());
+            } finally {
+                foreach ($temporaryFiles as $temporaryFile) {
+                    if (is_file($temporaryFile)) {
+                        @unlink($temporaryFile);
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function downloadLinkToTemporaryFile(string $url)
+    {
+        $path = $this->temporaryMediaPath('.part');
+        $handle = fopen($path, 'wb');
+        if ($handle === false) {
+            return false;
+        }
+
+        Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
+        $curl = curl_init($url);
+        curl_setopt_array($curl, [
+            CURLOPT_FILE => $handle,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_CONNECTTIMEOUT => 20,
+            CURLOPT_TIMEOUT => 600,
+            CURLOPT_MAXREDIRS => 5,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_FAILONERROR => false,
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_PROGRESSFUNCTION => static function ($resource, $downloadSize, $downloaded): int {
+                return $downloaded >= self::TELEGRAM_VIDEO_LIMIT_BYTES ? 1 : 0;
+            },
+        ]);
+        $success = curl_exec($curl);
+        $httpCode = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
+        curl_close($curl);
+        fclose($handle);
+
+        $size = is_file($path) ? filesize($path) : 0;
+        if (!$success || $httpCode >= 400 || $size <= 0 || $size >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
+            @unlink($path);
+            return false;
+        }
+        return $path;
+    }
+
+    private function assembleTelegramVideo(string $videoInput, string $audioInput, string $output): bool
+    {
+        $videoProbe = $this->probeMedia($videoInput);
+        $audioProbe = $this->probeMedia($audioInput);
+        if (!$this->hasStream($videoProbe, 'video') || !$this->hasStream($audioProbe, 'audio')) {
+            return false;
+        }
+
+        if ($this->streamCodec($videoProbe, 'video') !== 'h264') {
+            return false;
+        }
+
+        $audioCompatible = $this->streamCodec($audioProbe, 'audio') === 'aac';
+        $arguments = $audioCompatible
+            ? ['-c', 'copy']
+            : ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k'];
+
+        if (!$this->runFfmpeg([$videoInput, $audioInput], $output, $arguments)) {
+            return false;
+        }
+        return $this->fitsTelegramVideoLimit($output);
+    }
+
+    private function normalizeReadyTelegramVideo(string $input, string $output): bool
+    {
+        $probe = $this->probeMedia($input);
+        if (!$this->hasStream($probe, 'video') || !$this->hasStream($probe, 'audio')) {
+            return false;
+        }
+
+        if ($this->streamCodec($probe, 'video') !== 'h264') {
+            return false;
+        }
+
+        $audioCompatible = $this->streamCodec($probe, 'audio') === 'aac';
+        $arguments = $audioCompatible
+            ? ['-c', 'copy']
+            : ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k'];
+        if (!$this->runFfmpeg([$input], $output, $arguments)) {
+            return false;
+        }
+        return $this->fitsTelegramVideoLimit($output);
+    }
+
+    private function fitsTelegramVideoLimit(string $output): bool
+    {
+        clearstatcache(true, $output);
+        return is_file($output)
+            && filesize($output) > 0
+            && filesize($output) < self::TELEGRAM_VIDEO_LIMIT_BYTES;
+    }
+
+    private function runFfmpeg(array $inputs, string $output, array $codecArguments): bool
+    {
+        $parts = ['ffmpeg', '-y', '-loglevel', 'error'];
+        foreach ($inputs as $input) {
+            $parts[] = '-i';
+            $parts[] = $input;
+        }
+        $parts = array_merge($parts, ['-map', '0:v:0']);
+        if (count($inputs) > 1) {
+            $parts = array_merge($parts, ['-map', '1:a:0']);
+        } else {
+            $parts = array_merge($parts, ['-map', '0:a:0']);
+        }
+        $parts = array_merge($parts, $codecArguments, ['-movflags', '+faststart', '-shortest', $output]);
+        $command = implode(' ', array_map('escapeshellarg', $parts)) . ' 2>&1';
+        exec($command, $lines, $exitCode);
+        if ($exitCode !== 0) {
+            $this->log('ffmpeg failed: ' . implode(' ', array_slice($lines, -4)));
+            return false;
+        }
+        return is_file($output) && filesize($output) > 0;
+    }
+
+    private function probeMedia(string $path): ?array
+    {
+        $command = 'ffprobe -v error -print_format json -show_streams -show_format ' .
+            escapeshellarg($path) . ' 2>/dev/null';
+        $output = shell_exec($command);
+        $data = is_string($output) ? json_decode($output, true) : null;
+        return is_array($data) ? $data : null;
+    }
+
+    private function hasStream(?array $probe, string $type): bool
+    {
+        foreach (($probe['streams'] ?? []) as $stream) {
+            if (($stream['codec_type'] ?? '') === $type) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function streamCodec(?array $probe, string $type): string
+    {
+        foreach (($probe['streams'] ?? []) as $stream) {
+            if (($stream['codec_type'] ?? '') === $type) {
+                return strtolower((string)($stream['codec_name'] ?? ''));
+            }
+        }
+        return '';
+    }
+
+    private function isTelegramCompatibleVideo(string $path): bool
+    {
+        if (!is_file($path) || filesize($path) >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
+            return false;
+        }
+        $probe = $this->probeMedia($path);
+        return $this->hasStream($probe, 'video')
+            && $this->hasStream($probe, 'audio')
+            && $this->streamCodec($probe, 'video') === 'h264'
+            && $this->streamCodec($probe, 'audio') === 'aac';
+    }
+
+    private function temporaryMediaPath(string $suffix): string
+    {
+        $base = tempnam(sys_get_temp_dir(), 'koba-media-');
+        if ($base === false) {
+            throw new RuntimeException('Unable to allocate a temporary media file.');
+        }
+        @unlink($base);
+        return $base . $suffix;
     }
 
     /**
