@@ -20,11 +20,22 @@ if ($apiKey === '') {
 
 new ChatGPT();
 
-$reply = trim(ChatGPT::query(
-    'Reply with exactly: OK',
-    'Return only the requested text, with no punctuation or formatting.'
-));
-if ($reply === '' || str_starts_with($reply, 'API Error:')) {
+$structured = ChatGPT::queryStructured(
+    'Return OK and no memory change.',
+    'Follow the supplied schema.',
+    [
+        'type' => 'object',
+        'properties' => [
+            'reply' => ['type' => 'string'],
+            'memory_action' => ['type' => 'string', 'enum' => ['none']],
+            'memory' => ['type' => 'string'],
+        ],
+        'required' => ['reply', 'memory_action', 'memory'],
+        'additionalProperties' => false,
+    ],
+    'koba_deploy_smoke'
+);
+if (!empty($structured['error']) || trim((string)($structured['reply'] ?? '')) === '') {
     fwrite(STDERR, "text_model=failed\n");
     exit(1);
 }

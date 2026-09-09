@@ -69,6 +69,50 @@ class ChatGPT
         return self::extractOutputText($response, $keepMarkdown);
 	}
 
+    public static function queryStructured(
+        $prompt,
+        $fixedPrompt,
+        array $schema,
+        string $schemaName,
+        $model = self::CURRENT_MODEL
+    ): array {
+        $data = [
+            'model' => $model,
+            'input' => [
+                [
+                    'role' => 'user',
+                    'content' => [
+                        [
+                            'type' => 'input_text',
+                            'text' => $prompt,
+                        ],
+                    ],
+                ],
+            ],
+            'text' => [
+                'verbosity' => 'medium',
+                'format' => self::jsonSchemaFormat($schema, $schemaName),
+            ],
+            'reasoning' => [
+                'effort' => 'low',
+            ],
+            'tools' => [
+                [
+                    'type' => 'web_search',
+                ],
+            ],
+            'frequency_penalty' => 0,
+            'presence_penalty' => 0,
+            'max_output_tokens' => self::MAX_OUTPUT_TOKENS,
+        ];
+        if (!empty($fixedPrompt)) {
+            $data['instructions'] = $fixedPrompt;
+        }
+
+        self::log($data);
+        return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+    }
+
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
         return self::uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $model);
@@ -132,6 +176,65 @@ class ChatGPT
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
 		return self::extractOutputText($response, $keepMarkdown);
 	}
+
+    public static function uploadMediaStructured(
+        $image,
+        string $mimeType,
+        string $fileName,
+        $prompt,
+        $fixedPrompt,
+        array $schema,
+        string $schemaName,
+        $model = self::CURRENT_MODEL
+    ): array {
+        $mediaContent = str_starts_with($mimeType, 'image/')
+            ? [
+                'type' => 'input_image',
+                'image_url' => 'data:' . $mimeType . ';base64,' . base64_encode($image),
+            ]
+            : [
+                'type' => 'input_file',
+                'filename' => basename($fileName),
+                'file_data' => 'data:' . $mimeType . ';base64,' . base64_encode($image),
+            ];
+
+        $data = [
+            'model' => $model,
+            'input' => [
+                [
+                    'role' => 'user',
+                    'content' => [
+                        [
+                            'type' => 'input_text',
+                            'text' => $prompt !== '' ? $prompt : 'Describe this attachment.',
+                        ],
+                        $mediaContent,
+                    ],
+                ],
+            ],
+            'max_output_tokens' => self::MAX_OUTPUT_TOKENS,
+            'text' => [
+                'verbosity' => 'medium',
+                'format' => self::jsonSchemaFormat($schema, $schemaName),
+            ],
+            'reasoning' => [
+                'effort' => 'medium',
+            ],
+        ];
+        if (!empty($fixedPrompt)) {
+            $data['instructions'] = $fixedPrompt;
+        }
+
+        $logData = $data;
+        $logData['input'][0]['content'][1] = [
+            'type' => $mediaContent['type'],
+            'media' => '[binary attachment omitted]',
+            'mime_type' => $mimeType,
+            'file_name' => basename($fileName),
+        ];
+        self::log($logData);
+        return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+    }
 
     public static function transcribeAudio(string $audio, string $mimeType, string $fileName): string
     {
@@ -345,6 +448,34 @@ class ChatGPT
         }
 
         return '';
+    }
+
+    private static function jsonSchemaFormat(array $schema, string $schemaName): array
+    {
+        return [
+            'type' => 'json_schema',
+            'name' => preg_replace('/[^a-zA-Z0-9_-]/', '_', $schemaName),
+            'strict' => true,
+            'schema' => $schema,
+        ];
+    }
+
+    private static function extractStructuredOutput($response): array
+    {
+        if (is_array($response) && isset($response['error'])) {
+            $message = is_array($response['error'])
+                ? json_encode($response['error'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+                : (string)$response['error'];
+            return ['error' => $message];
+        }
+
+        $text = self::extractOutputText($response, true);
+        $decoded = json_decode($text, true);
+        if (!is_array($decoded)) {
+            return ['error' => 'Structured response was missing or invalid'];
+        }
+
+        return $decoded;
     }
 
     private static function formatLinks(string $text): string

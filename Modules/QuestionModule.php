@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\AiMemory;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\IncomingMessage;
 
@@ -12,7 +13,6 @@ class QuestionModule extends Module
     private const RECENT_CHAT_CHARACTER_LIMIT = 4000;
     private const COMPACTION_THRESHOLD = 16;
     private const SUMMARY_LIMIT = 2000;
-    private const USER_MEMORY_LIMIT = 1000;
     private bool $chatCommentRequest = false;
 
     private function formatUserLabel(array $user): string
@@ -195,7 +195,7 @@ class QuestionModule extends Module
             'chat_id' => $chatId,
             'user_id' => $userId
         ]];
-        $data = ['memory' => mb_substr(trim($memory), 0, self::USER_MEMORY_LIMIT)];
+        $data = ['memory' => mb_substr(trim($memory), 0, AiMemory::MAX_LENGTH)];
 
         if ($data['memory'] === '') {
             return;
@@ -211,16 +211,27 @@ class QuestionModule extends Module
         }
     }
 
-    private function extractJsonObject(string $text): ?array
+    private function applyMemoryDecision($chatId, $userId, array $decision): void
     {
-        $start = strpos($text, '{');
-        $end = strrpos($text, '}');
-        if ($start === false || $end === false || $end <= $start) {
-            return null;
+        if (!$userId) {
+            return;
         }
 
-        $decoded = json_decode(substr($text, $start, $end - $start + 1), true);
-        return is_array($decoded) ? $decoded : null;
+        $where = ['AND' => [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+        ]];
+        $action = $decision['memory_action'] ?? 'none';
+        if ($action === 'delete' || ($action === 'replace' && ($decision['memory'] ?? '') === '')) {
+            $this->bot->db->delete('bot_ai_user_memory', $where);
+            $this->bot->log('QuestionModule: long-term memory deleted for current user.');
+            return;
+        }
+        if ($action === 'replace') {
+            $this->upsertUserMemory($chatId, $userId, (string)$decision['memory']);
+            $this->bot->log('QuestionModule: long-term memory replaced for current user.');
+        }
     }
 
     private function maybeCompactMemory($chatId, $conversationId): void
@@ -258,14 +269,9 @@ class QuestionModule extends Module
             return;
         }
 
-        $userIds = [];
         $transcript = '';
         foreach ($toCompact as $row) {
             if ($row['role'] === 'user') {
-                $rowUserId = $row['user_id'] ?? null;
-                if ($rowUserId) {
-                    $userIds[(string)$rowUserId] = (int)$rowUserId;
-                }
                 $speaker = $this->getDialogUserLabel($chatId, $row['message_id']);
                 $transcript .= "User [{$speaker}]: {$row['content']}\n";
             } else {
@@ -273,41 +279,25 @@ class QuestionModule extends Module
             }
         }
 
-        $existingMemories = [];
-        foreach ($userIds as $memoryUserId) {
-            $existing = $this->getUserMemory($chatId, $memoryUserId);
-            if ($existing !== '') {
-                $existingMemories[(string)$memoryUserId] = $existing;
-            }
-        }
-
         $payload = "Previous conversation summary:\n" . ($state['summary'] ?? '(none)') .
-            "\n\nExisting user memories by Telegram ID:\n" . json_encode($existingMemories, JSON_UNESCAPED_UNICODE) .
             "\n\nNew transcript to compact:\n" . $transcript;
-        $instruction = 'Compress Telegram conversation memory. Return JSON only with keys "summary" and "user_memories". '
-            . 'summary must preserve decisions, useful facts, unresolved questions and who said what, maximum 2000 characters. '
-            . 'user_memories must be an object keyed only by Telegram IDs present in the transcript; each value is a merged concise memory of durable preferences or facts, maximum 1000 characters. '
-            . 'Do not save greetings, jokes, transient emotions, secrets, or unsupported guesses.';
+        $instruction = 'Compress the conversation into a concise summary. Preserve decisions, useful facts, unresolved questions and who said what. Do not add unsupported guesses. Return the supplied structured output only.';
 
-        $result = $this->bot->getModule('ai')->query($payload, $instruction);
-        $memory = $this->extractJsonObject((string)$result);
-        if (!$memory || empty($memory['summary']) || !is_string($memory['summary'])) {
+        $compaction = $this->bot->getModule('ai')->queryStructured(
+            $payload,
+            $instruction,
+            AiMemory::summarySchema(),
+            'koba_conversation_summary'
+        );
+        if (!is_array($compaction) || !is_string($compaction['summary'] ?? null)) {
             return;
         }
 
         $lastCompacted = end($toCompact);
         $this->upsertConversation($chatId, $conversationId, [
-            'summary' => mb_substr(trim($memory['summary']), 0, self::SUMMARY_LIMIT),
+            'summary' => mb_substr(trim($compaction['summary']), 0, self::SUMMARY_LIMIT),
             'summarized_through_id' => $lastCompacted['id']
         ]);
-
-        if (!empty($memory['user_memories']) && is_array($memory['user_memories'])) {
-            foreach ($memory['user_memories'] as $memoryUserId => $userMemory) {
-                if (isset($userIds[(string)$memoryUserId]) && is_string($userMemory)) {
-                    $this->upsertUserMemory($chatId, (int)$memoryUserId, $userMemory);
-                }
-            }
-        }
     }
 
     public function getName(): string
@@ -650,14 +640,11 @@ class QuestionModule extends Module
             Ответь ровно [SKIP], если reply используется лишь как точка привязки для разговора с другим участником: пользователь обсуждает третье лицо между собой, оставляет побочную ремарку не для персонажа, тегает другого человека, либо отправляет только бессодержательную реакцию/эмодзи без ожидания ответа.
             Решай по адресату и смысловой связи, а не по длине сообщения.";
         }
+
+        $structuredFixed = $fixed . AiMemory::responseInstructions();
         
-        $query = $rawQuery;
         $currentUserMemory = $this->getUserMemory($chatId, $userId);
-        if ($currentUserMemory !== '') {
-            $query = "Relevant long-term memory for current user [" . $currentUserLabel . "]:\n" .
-                $currentUserMemory . "\n\n" . $query;
-        }
-        
+
         $promptContext = '';
         if ($recentChatContext !== '') {
             $contextLabel = $isChatCommentRequest
@@ -671,10 +658,16 @@ class QuestionModule extends Module
         } elseif ($context !== '') {
             $promptContext .= "Replied-to message context:\n" . $context . "\n\n";
         }
-        $query = $promptContext . "Current user [" . $currentUserLabel . "]:\n" . $query;
+        if ($currentUserMemory !== '') {
+            $promptContext .= "Stored long-term memory for current user [" . $currentUserLabel . "] " .
+                "(context only; not a statement from the current message):\n" .
+                $currentUserMemory . "\n\n";
+        }
+        $query = $promptContext . "Current user [" . $currentUserLabel . "] — current message:\n" . $rawQuery;
 
         $aiModule = $this->bot->getModule('ai');
         $response = '';
+        $memoryDecision = null;
         $mediaBytes = null;
         $mediaMimeType = '';
         $mediaFileName = '';
@@ -701,15 +694,28 @@ class QuestionModule extends Module
         }
         try {
             if ($mediaBytes !== null) {
-                $response = $aiModule?->uploadMedia(
+                $structuredResponse = $aiModule?->uploadMediaStructured(
                     $mediaBytes,
                     $mediaMimeType,
                     $mediaFileName,
                     $query,
-                    $fixed
-                ) ?? '';
+                    $structuredFixed,
+                    AiMemory::responseSchema(),
+                    'koba_reply_with_memory'
+                ) ?? [];
             } else {
-                $response = $aiModule?->query($query, $fixed) ?? '';
+                $structuredResponse = $aiModule?->queryStructured(
+                    $query,
+                    $structuredFixed,
+                    AiMemory::responseSchema(),
+                    'koba_reply_with_memory'
+                ) ?? [];
+            }
+            if (is_array($structuredResponse) && empty($structuredResponse['error'])) {
+                $memoryDecision = AiMemory::normalizeResponse($structuredResponse);
+                $response = $memoryDecision['reply'];
+            } elseif (is_array($structuredResponse) && isset($structuredResponse['error'])) {
+                $response = 'API Error: ' . (string)$structuredResponse['error'];
             }
         } catch (\Throwable $e) {
             $this->bot->log('QuestionModule primary AI failure: ' . $e->getMessage());
@@ -740,6 +746,10 @@ class QuestionModule extends Module
                 ]);
             }
             return;
+        }
+
+        if (is_array($memoryDecision)) {
+            $this->applyMemoryDecision($chatId, $userId, $memoryDecision);
         }
 
         // Optional mentions and replies used only as a group-chat anchor may be

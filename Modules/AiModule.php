@@ -79,6 +79,21 @@ class AiModule extends Module
         return $provider::query($prompt, $fixedPrompt);
     }
 
+    public function queryStructured(
+        $prompt,
+        $fixedPrompt,
+        array $schema,
+        string $schemaName,
+        ?string $forcedProvider = null
+    ): array {
+        $this->bot->sendChatAction('typing');
+        $provider = $this->getProviderClass($forcedProvider);
+        if (!method_exists($provider, 'queryStructured')) {
+            return ['error' => 'Provider does not support structured output'];
+        }
+        return $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName);
+    }
+
     public function uploadImage($image, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
     {
         return $this->uploadMedia($image, 'image/jpeg', 'telegram-image.jpg', $prompt, $fixedPrompt, $forcedProvider);
@@ -89,6 +104,32 @@ class AiModule extends Module
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt);
+    }
+
+    public function uploadMediaStructured(
+        $bytes,
+        string $mimeType,
+        string $fileName,
+        $prompt,
+        $fixedPrompt,
+        array $schema,
+        string $schemaName,
+        ?string $forcedProvider = null
+    ): array {
+        $this->bot->sendChatAction('typing');
+        $provider = $this->getProviderClass($forcedProvider);
+        if (!method_exists($provider, 'uploadMediaStructured')) {
+            return ['error' => 'Provider does not support structured output'];
+        }
+        return $provider::uploadMediaStructured(
+            $bytes,
+            $mimeType,
+            $fileName,
+            $prompt,
+            $fixedPrompt,
+            $schema,
+            $schemaName
+        );
     }
 
     public function imageCreate($prompt = '', ?string $forcedProvider = null)
