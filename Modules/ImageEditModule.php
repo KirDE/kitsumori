@@ -191,7 +191,7 @@ class ImageEditModule extends Module
         }
         $providers = $forcedProvider !== null
             ? [$forcedProvider]
-            : [AiModule::GEMINI, AiModule::CHATGPT, AiModule::QWEN];
+            : [AiModule::CHATGPT, AiModule::GEMINI, AiModule::QWEN];
         $imageResponse = ['error' => 'No image provider succeeded'];
         $usedProvider = $providers[0];
         foreach ($providers as $provider) {

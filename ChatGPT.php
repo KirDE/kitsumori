@@ -8,10 +8,10 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1';
-    const CURRENT_MODEL = 'gpt-5.6';
+    const CURRENT_MODEL = 'gpt-6-astra';
     const MINI_MODEL = 'gpt-5-mini';
-    const CURRENT_IMAGE_MODEL = 'gpt-image-2';
-    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2';
+    const CURRENT_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
+    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.5-sunburst';
     const MAX_OUTPUT_TOKENS = 10000;
     private static string $apiKey = '';
     private static string $apiURL = 'https://api.openai.com/v1/responses';
@@ -55,7 +55,6 @@ class ChatGPT
                     'type' => 'web_search'
                 ]
             ],
-            'temperature' => 1.0,
             'frequency_penalty' => 0,
             'presence_penalty' => 0
         ];
