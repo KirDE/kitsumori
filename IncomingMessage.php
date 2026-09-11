@@ -215,6 +215,9 @@ class IncomingMessage
         if (isset($message['boost_added'])) {
             return 'boost_added';
         }
+        if (isset($message['community_chat_joined'])) {
+            return 'community_chat_joined';
+        }
         if (isset($message['chat_background_set'])) {
             return 'chat_background_set';
         }
@@ -428,6 +431,13 @@ class IncomingMessage
 
             case 'boost_added':
                 $this->dbMessage = (string)($message['boost_added']['boost_count'] ?? 1);
+                break;
+
+            case 'community_chat_joined':
+                $this->dbMessage = json_encode(
+                    $message['community_chat_joined'],
+                    JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES
+                );
                 break;
 
             case 'chat_background_set':

@@ -360,6 +360,7 @@ class Stats
             'game' => '🎮',
             'venue' => '🏛️',
             'boost_added' => '🚀',
+            'community_chat_joined' => '🌐',
             'reactions_received' => '❤️',
             'reactions_given' => '💞',
         ];
@@ -394,6 +395,7 @@ class Stats
             'game' => 'Игры',
             'venue' => 'Места',
             'boost_added' => 'Бусты',
+            'community_chat_joined' => 'Вступления в сообщество',
             'reactions_received' => 'Реакций получено',
             'reactions_given' => 'Реакций поставлено',
         ];
@@ -423,8 +425,11 @@ class Stats
             $userMention = StringsHelper::formatTelegramMention((int)$topUserId, $userData[$topUserId] ?? null);
             
             // Get emoji and name for type
-            $emoji = $typeEmojis[$type] ?? '📝';
-            $typeName = $typeNames[$type] ?? ucfirst($type);
+            $normalizedType = is_string($type) && $type !== '' ? $type : 'unknown';
+            $emoji = $typeEmojis[$normalizedType] ?? '❓';
+            $typeName = $typeNames[$normalizedType] ?? (
+                $normalizedType === 'unknown' ? 'Неизвестные события' : ucfirst($normalizedType)
+            );
             
             $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.\n";
         }

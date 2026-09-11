@@ -64,6 +64,29 @@ assertSameValue(['word_jojo'], Stats::detectSpecialWords('jojo'), 'compact JoJo 
 assertSameValue(true, Stats::isSystemUserId(777000), 'Telegram service user is excluded from statistics');
 assertSameValue(false, Stats::isSystemUserId(777001), 'regular users remain in statistics');
 
+$communityJoinedInput = json_encode([
+    'update_id' => 2,
+    'message' => [
+        'message_id' => 838641,
+        'from' => ['id' => 810000034],
+        'chat' => ['id' => -1009000000004],
+        'date' => 1789140069,
+        'community_chat_joined' => [
+            'community' => [
+                'id' => 8900000000010,
+                'name' => 'Example Community',
+            ],
+        ],
+    ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$communityJoined = new IncomingMessage('test_bot', $communityJoinedInput);
+assertSameValue('community_chat_joined', $communityJoined->type, 'community join type');
+assertSameValue(
+    ['community' => ['id' => 8900000000010, 'name' => 'Example Community']],
+    json_decode($communityJoined->dbMessage, true),
+    'community join payload'
+);
+
 $visibleUrl = 'https://example.net';
 assertSameValue(
     $visibleUrl,
