@@ -13,6 +13,7 @@ final class SocialContextRetriever
     private const MAX_TOPIC_CANDIDATES = 32;
     private const MAX_PER_TERM_CANDIDATES = 32;
     private const MAX_ENTITY_LINKS = 4;
+    private const MAX_ENTITY_ACTIVITY_DAYS = 7;
     private const MAX_PAIR_EXCHANGES = 4;
     private const MAX_AUTHOR_EXAMPLES = 4;
 
@@ -23,7 +24,7 @@ final class SocialContextRetriever
         'как', 'какая', 'какой', 'когда', 'кто', 'ли', 'мне', 'может', 'мы', 'на', 'над',
         'надо', 'наш', 'не', 'него', 'нее', 'нет', 'но', 'ну', 'о', 'об', 'он', 'она', 'они',
         'от', 'по', 'под', 'при', 'про', 'с', 'со', 'так', 'такая', 'такое', 'такой', 'там',
-        'сколько', 'тебе', 'тебя', 'то', 'тоже', 'тот', 'ты', 'у', 'уже', 'что', 'чего', 'чем', 'эта',
+        'вчера', 'завтра', 'сегодня', 'сколько', 'тебе', 'тебя', 'то', 'тоже', 'тот', 'ты', 'у', 'уже', 'что', 'чего', 'чем', 'эта',
         'эти', 'это', 'этот', 'я', 'the', 'this', 'that', 'what', 'who', 'with', 'from',
         'have', 'has', 'was', 'were', 'are', 'and', 'but', 'for', 'not', 'you', 'your',
         'коба', 'кобы', 'кобе', 'кобу', 'кобой', 'koba',
@@ -44,18 +45,24 @@ final class SocialContextRetriever
     /** @return list<string> */
     public static function extractTerms(string $text): array
     {
-        $text = preg_replace('~https?://\S+|@[\p{L}\p{N}_]+~u', ' ', mb_strtolower($text));
+        $text = preg_replace('~https?://\S+|@[\p{L}\p{N}_]+~u', ' ', $text);
         $tokens = preg_split('/[^\p{L}\p{N}_-]+/u', (string)$text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $terms = [];
+        $emphasized = [];
+        $ordinary = [];
         foreach ($tokens as $token) {
             $token = trim($token, "_- ");
-            if (mb_strlen($token) < 4 || in_array($token, self::STOP_WORDS, true) || preg_match('/^\d+$/', $token)) {
+            $normalized = mb_strtolower($token);
+            if (mb_strlen($normalized) < 4 || in_array($normalized, self::STOP_WORDS, true) || preg_match('/^\d+$/', $normalized)) {
                 continue;
             }
-            $terms[$token] = true;
+            if (preg_match('/^\p{Lu}/u', $token)) {
+                $emphasized[$normalized] = true;
+            } else {
+                $ordinary[$normalized] = true;
+            }
         }
 
-        return array_slice(array_keys($terms), 0, self::MAX_TERMS);
+        return array_slice(array_keys($emphasized + $ordinary), 0, self::MAX_TERMS);
     }
 
     /** @param list<string> $terms */
@@ -78,7 +85,8 @@ final class SocialContextRetriever
 
     /**
      * @return array{terms:list<string>, topic_episodes:list<array<string,mixed>>,
-     *               entity_links:list<array<string,mixed>>,
+     *               entity_links:list<array<string,mixed>>, named_participants:list<array<string,mixed>>,
+     *               entity_activity:list<array<string,mixed>>, entity_activity_summary:?array<string,mixed>,
      *               pair_exchanges:list<array<string,mixed>>, reply_author_examples:list<array<string,mixed>>}
      */
     public function retrieve(
@@ -89,6 +97,8 @@ final class SocialContextRetriever
         int|string|null $replyUserId
     ): array {
         $terms = self::extractTerms($text);
+        $emphasizedTerms = $this->extractEmphasizedTerms($text, $terms);
+        $namedParticipants = $this->resolveNamedParticipants($emphasizedTerms, $chatId, $beforeMessageId);
         $topicEvidence = $terms === [] ? ['episodes' => [], 'entity_links' => []] : $this->findTopicEvidence(
             $chatId,
             $beforeMessageId,
@@ -102,11 +112,20 @@ final class SocialContextRetriever
         $replyAuthorExamples = $replyUserId !== null
             ? $this->findReplyAuthorExamples($chatId, $beforeMessageId, $replyUserId)
             : [];
+        $entityActivity = $this->findEntityActivity(
+            $chatId,
+            $beforeMessageId,
+            $text,
+            $namedParticipants
+        );
 
         return [
             'terms' => $terms,
             'topic_episodes' => $topicEvidence['episodes'],
             'entity_links' => $topicEvidence['entity_links'],
+            'named_participants' => $namedParticipants,
+            'entity_activity' => $entityActivity,
+            'entity_activity_summary' => $this->summarizeConsecutiveActivity($entityActivity),
             'pair_exchanges' => $pairExchanges,
             'reply_author_examples' => $replyAuthorExamples,
         ];
@@ -308,10 +327,223 @@ final class SocialContextRetriever
         $score = preg_match('/бух|выпи|\bпил|нажрал|набубен|алкаш|пив/u', $evidence) === 1
             ? 30.0
             : 0.0;
-        if ($hasNumber && preg_match('/литр|\bмл\b|пив|бутыл|круж|бокал|бан(?:к|оч|ок|ки|ка)/u', $evidence) === 1) {
+        $asksDuration = preg_match('/дн(?:я|ей|ём|ем|и)?|сут(?:к|ок)|недел|месяц/u', $query) === 1;
+        if ($asksDuration && $score > 0.0 && preg_match('/кажд[^\n]{0,20}дн/u', $evidence) === 1) {
+            $score += 60.0;
+        } elseif (!$asksDuration && $hasNumber && preg_match('/литр|\bмл\b|пив|бутыл|круж|бокал|бан(?:к|оч|ок|ки|ка)/u', $evidence) === 1) {
             $score += 50.0;
         }
         return $score;
+    }
+
+    /**
+     * Resolve explicit capitalized names against registered Telegram profile
+     * fields. The g/h variants cover common Igor/Ihor transliteration without
+     * inventing a free-form nickname relationship.
+     *
+     * @param list<string> $terms
+     * @return list<array<string,mixed>>
+     */
+    private function resolveNamedParticipants(array $terms, int|string $chatId, int $beforeMessageId): array
+    {
+        if ($terms === []) {
+            return [];
+        }
+        $variants = [];
+        foreach ($terms as $term) {
+            $normalized = $this->normalizeEntityToken($term);
+            foreach (array_unique([$term, $normalized, str_replace('g', 'h', $normalized), str_replace('h', 'g', $normalized)]) as $variant) {
+                if (mb_strlen($variant) >= 4) {
+                    $variants[mb_strtolower($variant)] = $term;
+                }
+            }
+        }
+        if ($variants === []) {
+            return [];
+        }
+
+        $placeholderLists = ['first' => [], 'last' => [], 'username' => []];
+        $params = [':bot_name' => $this->botName];
+        foreach (array_keys($variants) as $index => $variant) {
+            foreach (array_keys($placeholderLists) as $field) {
+                $placeholder = ':' . $field . '_name_' . $index;
+                $placeholderLists[$field][] = $placeholder;
+                $params[$placeholder] = $variant;
+            }
+        }
+        $statement = $this->db->query(
+            "SELECT user_id, user_first_name, user_last_name, user_username
+             FROM {$this->usersTable}
+             WHERE bot_name = :bot_name AND (
+                LOWER(COALESCE(user_first_name, '')) IN (" . implode(', ', $placeholderLists['first']) . ") OR
+                LOWER(COALESCE(user_last_name, '')) IN (" . implode(', ', $placeholderLists['last']) . ") OR
+                LOWER(COALESCE(user_username, '')) IN (" . implode(', ', $placeholderLists['username']) . ")
+             )",
+            $params
+        );
+        $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+            ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+            : [];
+        $resolved = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            if (!isset($row['user_id'])) {
+                continue;
+            }
+            $profileValues = [
+                mb_strtolower((string)($row['user_first_name'] ?? '')),
+                mb_strtolower((string)($row['user_last_name'] ?? '')),
+                mb_strtolower((string)($row['user_username'] ?? '')),
+            ];
+            $matchedTerm = null;
+            foreach ($profileValues as $value) {
+                $normalized = $this->normalizeEntityToken($value);
+                foreach (array_unique([$value, $normalized, str_replace('g', 'h', $normalized), str_replace('h', 'g', $normalized)]) as $variant) {
+                    if (isset($variants[$variant])) {
+                        $matchedTerm = $variants[$variant];
+                        break 2;
+                    }
+                }
+            }
+            if ($matchedTerm === null) {
+                continue;
+            }
+            $activityStatement = $this->db->query(
+                "SELECT MAX(message_id) AS last_message_id
+                 FROM {$this->table}
+                 WHERE bot_name = :activity_bot_name AND chat_id = :activity_chat_id
+                   AND message_id < :activity_before_message_id AND user_id = :activity_user_id",
+                [
+                    ':activity_bot_name' => $this->botName,
+                    ':activity_chat_id' => (string)$chatId,
+                    ':activity_before_message_id' => $beforeMessageId,
+                    ':activity_user_id' => (string)$row['user_id'],
+                ]
+            );
+            $activityRows = is_object($activityStatement) && method_exists($activityStatement, 'fetchAll')
+                ? $activityStatement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            $lastMessageId = (int)($activityRows[0]['last_message_id'] ?? 0);
+            if ($lastMessageId <= 0) {
+                continue;
+            }
+            $resolved[] = array_merge($row, [
+                'term' => $matchedTerm,
+                '_last_message_id' => $lastMessageId,
+            ]);
+        }
+        usort($resolved, static fn(array $left, array $right): int =>
+            $right['_last_message_id'] <=> $left['_last_message_id']
+        );
+        $bestByTerm = [];
+        foreach ($resolved as $row) {
+            $term = (string)$row['term'];
+            if (isset($bestByTerm[$term])) {
+                continue;
+            }
+            unset($row['_last_message_id']);
+            $bestByTerm[$term] = $row;
+        }
+        return array_values($bestByTerm);
+    }
+
+    /**
+     * @param list<array<string,mixed>> $participants
+     * @return list<array<string,mixed>>
+     */
+    private function findEntityActivity(
+        int|string $chatId,
+        int $beforeMessageId,
+        string $query,
+        array $participants
+    ): array {
+        if ($participants === [] || preg_match('/бух|выпи|\bпил|выжр|напил|нажрал|набубен|алко/u', mb_strtolower($query)) !== 1) {
+            return [];
+        }
+        $activityPattern = 'пив|бар|бух|вып|выжр|литр|порт|алко|круж|бутыл|пинт|лагер|стаут|пшенич|набуб|нажир|водк|текил';
+        $rows = [];
+        foreach ($participants as $participant) {
+            $statement = $this->db->query(
+                "SELECT message_id, user_id, type, message, date
+                 FROM {$this->table}
+                 WHERE bot_name = :bot_name AND chat_id = :chat_id
+                   AND message_id < :before_message_id AND user_id = :user_id
+                   AND date >= DATE_SUB(NOW(), INTERVAL 14 DAY)
+                   AND LOWER(message) REGEXP :activity_pattern
+                 ORDER BY date DESC LIMIT 160",
+                [
+                    ':bot_name' => $this->botName,
+                    ':chat_id' => (string)$chatId,
+                    ':before_message_id' => $beforeMessageId,
+                    ':user_id' => (string)$participant['user_id'],
+                    ':activity_pattern' => $activityPattern,
+                ]
+            );
+            $found = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            foreach (is_array($found) ? $found : [] as $row) {
+                $row['_participant_term'] = $participant['term'];
+                $rows[] = $row;
+            }
+        }
+
+        $bestByDay = [];
+        foreach ($rows as $row) {
+            $day = substr((string)($row['date'] ?? ''), 0, 10);
+            if ($day === '') {
+                continue;
+            }
+            $message = (string)($row['message'] ?? '');
+            if (preg_match('/\bзавтра\b/u', mb_strtolower($message)) === 1) {
+                continue;
+            }
+            $quality = (preg_match('/\d/u', $message) ? 20 : 0) +
+                (preg_match('/литр|пив|бутыл|круж|пинт|порт|стаут|лагер|пшенич/u', mb_strtolower($message)) ? 10 : 0);
+            if (!isset($bestByDay[$day]) || $quality > $bestByDay[$day]['_quality']) {
+                $row['_quality'] = $quality;
+                $bestByDay[$day] = $row;
+            }
+        }
+        krsort($bestByDay);
+        $result = array_slice(array_values($bestByDay), 0, self::MAX_ENTITY_ACTIVITY_DAYS);
+        foreach ($result as &$row) {
+            unset($row['_quality']);
+        }
+        unset($row);
+        return $result;
+    }
+
+    /**
+     * A conservative lower bound: consecutive calendar dates with authored
+     * activity evidence, ending on the newest supported date.
+     *
+     * @param list<array<string,mixed>> $activity
+     * @return array{days:int,from:string,to:string}|null
+     */
+    private function summarizeConsecutiveActivity(array $activity): ?array
+    {
+        $dates = array_values(array_unique(array_filter(array_map(
+            static fn(array $row): string => substr((string)($row['date'] ?? ''), 0, 10),
+            $activity
+        ))));
+        rsort($dates);
+        if ($dates === []) {
+            return null;
+        }
+        $to = new \DateTimeImmutable($dates[0]);
+        $from = $to;
+        foreach (array_slice($dates, 1) as $date) {
+            $candidate = new \DateTimeImmutable($date);
+            if ($candidate->format('Y-m-d') !== $from->modify('-1 day')->format('Y-m-d')) {
+                break;
+            }
+            $from = $candidate;
+        }
+        return [
+            'days' => (int)$to->diff($from)->days + 1,
+            'from' => $from->format('Y-m-d'),
+            'to' => $to->format('Y-m-d'),
+        ];
     }
 
     /** @return list<string> */
