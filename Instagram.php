@@ -632,8 +632,8 @@ class Instagram
 
     /**
      * Prefer a higher-resolution self-assembled video+audio pair over a lower
-     * quality ready file. Every returned file is H.264/AAC and below Telegram's
-     * upload limit.
+     * quality ready file. Every returned file is H.264, has AAC when an audio
+     * stream is present, and stays below Telegram's upload limit.
      */
     private function downloadBestVideoFile(array $links, string $filename)
     {
@@ -758,7 +758,7 @@ class Instagram
     private function normalizeReadyTelegramVideo(string $input, string $output): bool
     {
         $probe = $this->probeMedia($input);
-        if (!$this->hasStream($probe, 'video') || !$this->hasStream($probe, 'audio')) {
+        if (!$this->hasStream($probe, 'video')) {
             return false;
         }
 
@@ -766,11 +766,12 @@ class Instagram
             return false;
         }
 
-        $audioCompatible = $this->streamCodec($probe, 'audio') === 'aac';
+        $hasAudio = $this->hasStream($probe, 'audio');
+        $audioCompatible = !$hasAudio || $this->streamCodec($probe, 'audio') === 'aac';
         $arguments = $audioCompatible
             ? ['-c', 'copy']
             : ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k'];
-        if (!$this->runFfmpeg([$input], $output, $arguments)) {
+        if (!$this->runFfmpeg([$input], $output, $arguments, $hasAudio)) {
             return false;
         }
         return $this->fitsTelegramVideoLimit($output);
@@ -784,7 +785,12 @@ class Instagram
             && filesize($output) < self::TELEGRAM_VIDEO_LIMIT_BYTES;
     }
 
-    private function runFfmpeg(array $inputs, string $output, array $codecArguments): bool
+    private function runFfmpeg(
+        array $inputs,
+        string $output,
+        array $codecArguments,
+        bool $includeAudio = true
+    ): bool
     {
         $parts = ['ffmpeg', '-y', '-loglevel', 'error'];
         foreach ($inputs as $input) {
@@ -792,10 +798,12 @@ class Instagram
             $parts[] = $input;
         }
         $parts = array_merge($parts, ['-map', '0:v:0']);
-        if (count($inputs) > 1) {
-            $parts = array_merge($parts, ['-map', '1:a:0']);
-        } else {
-            $parts = array_merge($parts, ['-map', '0:a:0']);
+        if ($includeAudio) {
+            if (count($inputs) > 1) {
+                $parts = array_merge($parts, ['-map', '1:a:0']);
+            } else {
+                $parts = array_merge($parts, ['-map', '0:a:0']);
+            }
         }
         $parts = array_merge($parts, $codecArguments, ['-movflags', '+faststart', '-shortest', $output]);
         $command = implode(' ', array_map('escapeshellarg', $parts)) . ' 2>&1';
@@ -843,9 +851,9 @@ class Instagram
         }
         $probe = $this->probeMedia($path);
         return $this->hasStream($probe, 'video')
-            && $this->hasStream($probe, 'audio')
             && $this->streamCodec($probe, 'video') === 'h264'
-            && $this->streamCodec($probe, 'audio') === 'aac';
+            && (!$this->hasStream($probe, 'audio')
+                || $this->streamCodec($probe, 'audio') === 'aac');
     }
 
     private function temporaryMediaPath(string $suffix): string

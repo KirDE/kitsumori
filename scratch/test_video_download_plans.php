@@ -79,8 +79,26 @@ $reflection = new ReflectionClass(Instagram::class);
 $instagram = $reflection->newInstanceWithoutConstructor();
 $assemble = $reflection->getMethod('assembleTelegramVideo');
 $compatible = $reflection->getMethod('isTelegramCompatibleVideo');
+$normalize = $reflection->getMethod('normalizeReadyTelegramVideo');
 $assert($assemble->invoke($instagram, $video, $audio, $output) === true, 'FFmpeg assembly failed.');
 $assert($compatible->invoke($instagram, $output) === true, 'Assembled output is not Telegram-compatible.');
+
+$silentOutput = $directory . '/silent-output.mp4';
+$assert(
+    $normalize->invoke($instagram, $video, $silentOutput) === true,
+    'Silent H.264 video must be accepted.'
+);
+$assert(
+    $compatible->invoke($instagram, $silentOutput) === true,
+    'Silent H.264 output is not Telegram-compatible.'
+);
+$silentProbeOutput = shell_exec(
+    'ffprobe -v error -print_format json -show_streams ' . escapeshellarg($silentOutput)
+);
+$silentProbe = json_decode((string)$silentProbeOutput, true);
+$silentStreamTypes = array_column($silentProbe['streams'] ?? [], 'codec_type');
+$assert(in_array('video', $silentStreamTypes, true), 'Silent output must contain video.');
+$assert(!in_array('audio', $silentStreamTypes, true), 'Silent output must remain without audio.');
 
 foreach (glob($directory . '/*') ?: [] as $file) {
     unlink($file);
