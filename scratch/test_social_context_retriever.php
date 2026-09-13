@@ -25,14 +25,32 @@ final class SocialContextDb
     public function query(string $sql, array $params): SocialContextStatement
     {
         $this->queries[] = [$sql, $params];
+        if (str_contains($sql, 'LOWER(user_username)')) {
+            return new SocialContextStatement([
+                ['user_id' => 2, 'user_username' => 'akula_demo'],
+                ['user_id' => 1, 'user_username' => 'DemoObserver'],
+            ]);
+        }
         if (str_contains($sql, 'MATCH(m.message)')) {
+            if (str_contains($sql, 'm.date DESC, relevance DESC')) {
+                return new SocialContextStatement([[
+                    'message_id' => 90,
+                    'user_id' => 3,
+                    'message' => 'Акула купила билет.',
+                    'parent_message_id' => 89,
+                    'parent_user_id' => 1,
+                    'parent_message' => 'Ладно, @akula_demo, но спросим и @DemoObserver',
+                    'relevance' => 2.0,
+                ]]);
+            }
             return new SocialContextStatement([[
                 'message_id' => 50,
                 'user_id' => 2,
-                'message' => 'Акулу так прозвали после поездки.',
-                'parent_message_id' => 49,
-                'parent_user_id' => 3,
-                'parent_message' => 'Почему именно акула?',
+                'message' => 'Акула акула акула акула.',
+                'parent_message_id' => null,
+                'parent_user_id' => null,
+                'parent_message' => null,
+                'relevance' => 50.0,
             ]]);
         }
         if (str_contains($sql, 'AND m.user_id = :reply_user')) {
@@ -62,6 +80,7 @@ $terms = SocialContextRetriever::extractTerms('Коба, кто такая Ак�
 $result = $retriever->retrieve(-100, 100, 'Кто такая акула?', 1, 2);
 $migration = file_get_contents(__DIR__ . '/../migrations/012_social_context_search.sql');
 $deploySmoke = file_get_contents(__DIR__ . '/../cli_social_context_smoke.php');
+$questionSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
 
 $assertions = [
     'rare local entity is selected for retrieval' => in_array('акула', $terms, true),
@@ -75,7 +94,19 @@ $assertions = [
         ($db->queries[0][1][':chat_id'] ?? null) === '-100' &&
         ($db->queries[0][1][':before_message_id'] ?? null) === 100,
     'retrieval includes historical evidence' =>
-        ($result['topic_episodes'][0]['message_id'] ?? null) === 50,
+        ($result['topic_episodes'][0]['message_id'] ?? null) === 90,
+    'resolved username near a matching reply outranks repeated keywords' =>
+        ($result['entity_links'][0]['username'] ?? null) === 'akula_demo' &&
+        ($result['entity_links'][0]['user_id'] ?? null) === 2 &&
+        ($result['entity_links'][0]['parent_message_id'] ?? null) === 89 &&
+        count($result['entity_links']) === 1,
+    'resolved identity is explicitly labelled in the model context' =>
+        str_contains($questionSource, 'Resolved participant identity evidence:') &&
+        str_contains($questionSource, "' resolves to User ['"),
+    'topic retrieval combines relevance and recency candidate pools' =>
+        count(array_filter($db->queries, static fn (array $query): bool =>
+            str_contains($query[0], 'MATCH(m.message)')
+        )) === 2,
     'retrieval includes direct exchanges for the active pair' =>
         ($result['pair_exchanges'][0]['message_id'] ?? null) === 40,
     'retrieval includes reply-author style evidence' =>
