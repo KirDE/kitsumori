@@ -32,6 +32,28 @@ final class SocialContextDb
             ]);
         }
         if (str_contains($sql, 'MATCH(m.message)')) {
+            if (($params[':search_match'] ?? '') === 'игор*') {
+                return new SocialContextStatement([[
+                    'message_id' => 81,
+                    'user_id' => 5,
+                    'message' => 'Ты сейчас про Игоря говоришь?',
+                    'parent_message_id' => 80,
+                    'parent_user_id' => 6,
+                    'parent_message' => 'Ну 3.5 литра за вечер вроде бы нормально.',
+                    'relevance' => 1.0,
+                ]]);
+            }
+            if (str_contains((string)($params[':search_match'] ?? ''), 'игор*')) {
+                return new SocialContextStatement([[
+                    'message_id' => 82,
+                    'user_id' => 7,
+                    'message' => 'Пока не бухали.',
+                    'parent_message_id' => 79,
+                    'parent_user_id' => 8,
+                    'parent_message' => 'Мы вместе бухали.',
+                    'relevance' => 20.0,
+                ]]);
+            }
             if (str_contains($sql, 'm.date DESC, relevance DESC')) {
                 return new SocialContextStatement([[
                     'message_id' => 90,
@@ -78,6 +100,7 @@ $db = new SocialContextDb();
 $retriever = new SocialContextRetriever($db, 'test_', '@KobaMetalBot');
 $terms = SocialContextRetriever::extractTerms('Коба, кто такая Акула и почему её так называют?');
 $result = $retriever->retrieve(-100, 100, 'Кто такая акула?', 1, 2);
+$quantityResult = $retriever->retrieve(-100, 100, 'Коба, сколько бухал Игорь?', 1, null);
 $migration = file_get_contents(__DIR__ . '/../migrations/012_social_context_search.sql');
 $deploySmoke = file_get_contents(__DIR__ . '/../cli_social_context_smoke.php');
 $questionSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
@@ -86,9 +109,13 @@ $assertions = [
     'rare local entity is selected for retrieval' => in_array('акула', $terms, true),
     'question and koba stop words are excluded' =>
         !in_array('коба', $terms, true) && !in_array('кто', $terms, true) && !in_array('такая', $terms, true),
+    'quantity question word is excluded from topical terms' =>
+        !in_array('сколько', $quantityResult['terms'], true) &&
+        $quantityResult['terms'] === ['бухал', 'игорь'],
     'Russian inflections use a conservative fulltext prefix' =>
         SocialContextRetriever::buildBooleanSearch(['акула']) === 'акул*' &&
-        SocialContextRetriever::buildBooleanSearch(['акулой']) === 'акул*',
+        SocialContextRetriever::buildBooleanSearch(['акулой']) === 'акул*' &&
+        SocialContextRetriever::buildBooleanSearch(['игорь']) === 'игор*',
     'historical topic search uses fulltext and current chat boundary' =>
         str_contains($db->queries[0][0], 'MATCH(m.message)') &&
         ($db->queries[0][1][':chat_id'] ?? null) === '-100' &&
@@ -104,9 +131,12 @@ $assertions = [
         str_contains($questionSource, 'Resolved participant identity evidence:') &&
         str_contains($questionSource, "' resolves to User ['"),
     'topic retrieval combines relevance and recency candidate pools' =>
-        count(array_filter($db->queries, static fn (array $query): bool =>
+        count(array_filter(array_slice($db->queries, 0, 6), static fn (array $query): bool =>
             str_contains($query[0], 'MATCH(m.message)')
-        )) === 2,
+        )) >= 2,
+    'per-term pool preserves named quantitative evidence' =>
+        ($quantityResult['topic_episodes'][0]['message_id'] ?? null) === 81 &&
+        str_contains((string)($quantityResult['topic_episodes'][0]['parent_message'] ?? ''), '3.5'),
     'retrieval includes direct exchanges for the active pair' =>
         ($result['pair_exchanges'][0]['message_id'] ?? null) === 40,
     'retrieval includes reply-author style evidence' =>
