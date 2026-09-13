@@ -9,6 +9,11 @@ use RuntimeException;
 
 final class OriginalMediaRepository
 {
+    private const MANAGED_IMAGE_DIRECTORIES = [
+        'images/generated',
+        'images/downloaded/images',
+    ];
+
     private string $table;
     private string $projectRoot;
 
@@ -129,6 +134,62 @@ final class OriginalMediaRepository
         ];
     }
 
+    /**
+     * Build a basename index for relocation of legacy log paths. A basename is
+     * intentionally kept mapped to every candidate so callers can reject
+     * ambiguous matches instead of guessing.
+     *
+     * @return array<string, list<string>>
+     */
+    public function buildManagedImageBasenameIndex(): array
+    {
+        $index = [];
+        foreach (self::MANAGED_IMAGE_DIRECTORIES as $relativeDirectory) {
+            $directory = realpath($this->projectRoot . DIRECTORY_SEPARATOR . $relativeDirectory);
+            if ($directory === false || !is_dir($directory)) {
+                continue;
+            }
+
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS)
+            );
+            foreach ($iterator as $file) {
+                if (!$file->isFile()) {
+                    continue;
+                }
+                $index[$file->getBasename()][] = $file->getPathname();
+            }
+        }
+
+        return $index;
+    }
+
+    /**
+     * Resolve a path recorded before the image-storage relocation. Direct
+     * managed paths win; otherwise exactly one same-basename candidate is
+     * required in managed storage.
+     *
+     * @param array<string, list<string>> $basenameIndex
+     * @return array{status:'direct'|'relocated'|'ambiguous'|'missing', path:?string}
+     */
+    public function resolveBackfillPath(string $loggedPath, array $basenameIndex): array
+    {
+        if ($this->metadata($loggedPath) !== null) {
+            return ['status' => 'direct', 'path' => $loggedPath];
+        }
+
+        $basename = basename(str_replace('\\', '/', $loggedPath));
+        $candidates = array_values(array_unique($basenameIndex[$basename] ?? []));
+        if (count($candidates) > 1) {
+            return ['status' => 'ambiguous', 'path' => null];
+        }
+        if (count($candidates) !== 1 || $this->metadata($candidates[0]) === null) {
+            return ['status' => 'missing', 'path' => null];
+        }
+
+        return ['status' => 'relocated', 'path' => $candidates[0]];
+    }
+
     public static function inferSourceKind(string $path): string
     {
         $normalized = str_replace('\\', '/', $path);
@@ -170,7 +231,7 @@ final class OriginalMediaRepository
 
     private function isManagedImagePath(string $path): bool
     {
-        foreach (['images/generated', 'images/downloaded/images'] as $relativeDirectory) {
+        foreach (self::MANAGED_IMAGE_DIRECTORIES as $relativeDirectory) {
             $directory = realpath($this->projectRoot . DIRECTORY_SEPARATOR . $relativeDirectory);
             if ($directory !== false && str_starts_with($path, rtrim($directory, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR)) {
                 return true;
