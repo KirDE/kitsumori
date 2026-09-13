@@ -29,6 +29,8 @@ feed_tests:
     - php scratch/test_media_storage.php
     - php scratch/test_eva_pagination.php
     - php scratch/test_video_download_plans.php
+    - php scratch/test_original_media.php
+    - php scratch/test_original_media_log_backfill.php
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
@@ -59,12 +61,16 @@ deploy_production:
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php migrations \
+        cli_migrate.php cli_backfill_original_media.php migrations Helpers \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_migrate.php"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_backfill_original_media.php --require-results"
     - |
       rsync -az --delay-updates \
         --exclude='/.git/' \
@@ -85,6 +91,10 @@ deploy_production:
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_backfill_original_media.php --apply"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \

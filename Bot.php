@@ -6,6 +6,7 @@ namespace kirde\KobametalBot;
 
 use CURLFile;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\OriginalMediaRepository;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use ReflectionClass;
 use Medoo\Medoo;
@@ -55,6 +56,7 @@ class Bot
     private $modules = [];
     private $config;
     private bool $processingEditedMessage = false;
+    private ?OriginalMediaRepository $originalMediaRepository = null;
 
     public function __construct($testMessage = null, $testChat = null, $testInput = null)
     {
@@ -1350,7 +1352,9 @@ class Bot
     public function sendDocument($path, $param = [])
     {
         $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        if(!empty($param['reply_to_message_id'])) {
+            $post['reply_to_message_id'] = $param['reply_to_message_id'];
+        } elseif(!empty($param['reply'])) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1359,9 +1363,13 @@ class Bot
         if(!empty($param['parse_mode'])) {
             $post['parse_mode'] = $param['parse_mode'];
         }
-        $post['document'] = new CurlFile($path);
+        $post['document'] = new CurlFile(
+            $path,
+            (string)($param['mime_type'] ?? ''),
+            (string)($param['filename'] ?? basename((string)$path))
+        );
         $url = $this->urlBase."/sendDocument";
-        $this->send($url, $post);
+        return $this->send($url, $post);
     }
 
     public function sendPhoto($path, $param = [])
@@ -1378,7 +1386,15 @@ class Bot
         }
         $post['photo'] = new CurlFile($path);
         $url = $this->urlBase."/sendPhoto";
-        $this->send($url, $post);
+        $response = $this->send($url, $post);
+        if (!empty($response['ok']) && !empty($response['result']['message_id'])) {
+            $this->rememberOriginalImage(
+                (int)$response['result']['message_id'],
+                (string)$path,
+                (string)($param['source_kind'] ?? OriginalMediaRepository::inferSourceKind((string)$path))
+            );
+        }
+        return $response;
     }
 
     public function runModule($moduleName, $params = [])
@@ -1502,7 +1518,76 @@ class Bot
         }
         $post['media'] = json_encode($media);
         $url = $this->urlBase . "/sendMediaGroup";
-        return $this->send($url, $post);
+        $response = $this->send($url, $post);
+        if (!empty($response['ok']) && is_array($response['result'] ?? null)) {
+            foreach ($response['result'] as $index => $sentMessage) {
+                $pathData = $paths[$index] ?? null;
+                $path = is_array($pathData) ? ($pathData['path'] ?? null) : $pathData;
+                $type = is_array($pathData) ? ($pathData['type'] ?? 'photo') : 'photo';
+                if ($type !== 'photo' || !is_string($path) || empty($sentMessage['message_id'])) {
+                    continue;
+                }
+                $sourceKind = is_array($pathData)
+                    ? (string)($pathData['source_kind'] ?? OriginalMediaRepository::inferSourceKind($path))
+                    : OriginalMediaRepository::inferSourceKind($path);
+                $this->rememberOriginalImage((int)$sentMessage['message_id'], $path, $sourceKind);
+            }
+        }
+        return $response;
+    }
+
+    /**
+     * @return array{path:string, original_name:string, mime_type:string, file_size:int,
+     *               sha256:string, source_kind:string}|null
+     */
+    public function findOriginalImage(int $messageId): ?array
+    {
+        try {
+            return $this->getOriginalMediaRepository()?->find(
+                (string)$this->botName,
+                $this->chatId,
+                $messageId
+            );
+        } catch (\Throwable $error) {
+            $this->log('Unable to find original image: ' . $error->getMessage());
+            return null;
+        }
+    }
+
+    private function rememberOriginalImage(int $messageId, string $path, string $sourceKind): void
+    {
+        try {
+            $repository = $this->getOriginalMediaRepository();
+            if ($repository !== null && !$repository->remember(
+                (string)$this->botName,
+                $this->chatId,
+                $messageId,
+                $path,
+                $sourceKind
+            )) {
+                $this->log("Original image was not recorded for message {$messageId}: unsupported path or file.");
+            }
+        } catch (\Throwable $error) {
+            // Telegram has already accepted the photo. Recording failure must
+            // not turn a successful delivery into a duplicate retry.
+            $this->log("Unable to record original image for message {$messageId}: " . $error->getMessage());
+        }
+    }
+
+    private function getOriginalMediaRepository(): ?OriginalMediaRepository
+    {
+        if ($this->originalMediaRepository !== null) {
+            return $this->originalMediaRepository;
+        }
+        if (!isset($this->db) || !isset($this->db->pdo) || !$this->db->pdo instanceof PDO) {
+            return null;
+        }
+        $this->originalMediaRepository = new OriginalMediaRepository(
+            $this->db->pdo,
+            $this->getDbPrefix(),
+            __DIR__
+        );
+        return $this->originalMediaRepository;
     }
 
     public function sendAudio($audio, $param = [])

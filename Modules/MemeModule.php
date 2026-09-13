@@ -340,9 +340,11 @@ class MemeModule extends Module
         $this->drawTextWithOutline($image, $p3, 36, 421, 1590, $fontPath, 800, 200);
         $this->drawTextWithOutline($image, $p4, 36, 1263, 1590, $fontPath, 800, 200);
 
-        $tempPath = __DIR__ . '/../images/meme_' . time() . '_' . rand(1000, 9999) . '.png';
-        if (!is_dir(dirname($tempPath))) {
-            mkdir(dirname($tempPath), 0777, true);
+        $tempPath = tempnam(sys_get_temp_dir(), 'koba-meme-');
+        if ($tempPath === false) {
+            $this->bot->sendMessage('Ошибка: не удалось подготовить временный файл.', ['reply' => true]);
+            imagedestroy($image);
+            return;
         }
 
         imagepng($image, $tempPath);
@@ -352,8 +354,12 @@ class MemeModule extends Module
             \kirde\KobametalBot\Helpers\ImageHelper::addWatermark($tempPath);
         }
 
-        $this->bot->sendPhoto($tempPath, ['reply' => true]);
+        $storedPath = \kirde\KobametalBot\Helpers\MediaStorage::storeGeneratedImage(
+            'meme_' . time() . '_' . bin2hex(random_bytes(4)) . '.png',
+            (string)file_get_contents($tempPath)
+        );
         @unlink($tempPath);
+        $this->bot->sendPhoto($storedPath, ['reply' => true, 'source_kind' => 'meme']);
     }
 
     /**

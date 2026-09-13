@@ -589,6 +589,7 @@ class InstagramModule extends Module
             'reply' => true,
             'caption' => $caption,
             'parse_mode' => 'html',
+            'source_kind' => 'instagram',
         ]);
     }
 

@@ -607,7 +607,8 @@ class Instagram
 
                 $media[] = [
                     'path' => $path,
-                    'type' => 'photo'
+                    'type' => 'photo',
+                    'source_kind' => 'instagram'
                 ];
             }
         }
