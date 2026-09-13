@@ -30,6 +30,16 @@ final class ReplyChainContextDb
                 'user_id' => 10,
                 'message' => 'Предыдущее сообщение собеседника',
                 'type' => 'text',
+                'reply_to_message_id' => 90,
+            ];
+        }
+        if ($table === 'bot_messages' && $messageId === 90) {
+            return [
+                'message_id' => 90,
+                'user_id' => 30,
+                'message' => 'Начало длинной цепочки',
+                'type' => 'text',
+                'reply_to_message_id' => null,
             ];
         }
         if ($table === 'bot_users' && ($where['AND']['user_id'] ?? null) === 10) {
@@ -38,6 +48,14 @@ final class ReplyChainContextDb
                 'user_first_name' => 'Earlier',
                 'user_last_name' => 'User',
                 'user_username' => 'earlier_user',
+            ];
+        }
+        if ($table === 'bot_users' && ($where['AND']['user_id'] ?? null) === 30) {
+            return [
+                'user_id' => 30,
+                'user_first_name' => 'Root',
+                'user_last_name' => 'User',
+                'user_username' => 'root_user',
             ];
         }
         return null;
@@ -69,16 +87,20 @@ $result = $method->invoke($module, -100, [
 ]);
 
 $prompt = $result['prompt'] ?? '';
-$earlierPosition = strpos($prompt, 'Earlier message from user');
-$directPosition = strpos($prompt, 'Directly replied-to message from user');
+$earlierPosition = strpos($prompt, 'Earlier message 100 from user');
+$directPosition = strpos($prompt, 'Directly replied-to message 200 from user');
 $assertions = [
     'direct reply author is explicit' => str_contains(
         $prompt,
-        'Directly replied-to message from user [Replied User, @replied_user, Telegram ID 20]'
+        'Directly replied-to message 200 from user [Replied User, @replied_user, Telegram ID 20]'
     ),
     'omitted Telegram nested reply is restored from storage' => str_contains(
         $prompt,
-        'Earlier message from user [Earlier User, @earlier_user, Telegram ID 10]'
+        'Earlier message 100 from user [Earlier User, @earlier_user, Telegram ID 10]'
+    ),
+    'reply chain continues beyond one stored parent' => str_contains(
+        $prompt,
+        'Earlier message 90 from user [Root User, @root_user, Telegram ID 30]'
     ),
     'reply chain is ordered from earlier to direct message' =>
         $earlierPosition !== false && $directPosition !== false && $earlierPosition < $directPosition,

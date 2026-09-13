@@ -13,7 +13,7 @@ $assertions = [
     'recent chat uses message-specific labels' => str_contains($questionSource, "getDialogUserLabel(\$chatId, \$row['message_id'])"),
     'direct reply context explicitly identifies its author' => str_contains(
         $questionSource,
-        "Directly replied-to message from user ["
+        "\$entry['direct'] ? 'Directly replied-to message' : 'Earlier message'"
     ),
     'nested reply link is recovered from stored message metadata' => str_contains(
         $questionSource,
