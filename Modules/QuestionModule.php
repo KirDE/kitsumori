@@ -1045,6 +1045,8 @@ class QuestionModule extends Module
             return;
         }
 
+        $response = self::enforceConsecutiveActivityAnswer($response, $rawQuery, $socialContext);
+
         if (is_array($memoryDecision)) {
             $this->applyMemoryDecision($chatId, $userId, $memoryDecision);
         }
@@ -1108,5 +1110,41 @@ class QuestionModule extends Module
         }
 
         return preg_match('/^(?:API Error:|No response\.?$)/iu', trim($response)) === 1;
+    }
+
+    private static function enforceConsecutiveActivityAnswer(
+        string $response,
+        string $query,
+        string $socialContext
+    ): string {
+        $normalizedQuery = mb_strtolower($query);
+        if (!str_contains($normalizedQuery, 'сколько') ||
+            preg_match('/\bдн(?:я|ей|и|ём|ем)\b/u', $normalizedQuery) !== 1) {
+            return $response;
+        }
+
+        if (preg_match(
+            '/Conservative consecutive lower bound from these dated messages: (\d+) days, (\d{4}-\d{2}-\d{2}) through (\d{4}-\d{2}-\d{2})\./u',
+            $socialContext,
+            $matches
+        ) !== 1) {
+            return $response;
+        }
+
+        $days = (int)$matches[1];
+        $from = new \DateTimeImmutable($matches[2]);
+        $to = new \DateTimeImmutable($matches[3]);
+        $dayWord = $days % 10 === 1 && $days % 100 !== 11
+            ? 'день'
+            : (($days % 10 >= 2 && $days % 10 <= 4 && ($days % 100 < 12 || $days % 100 > 14)) ? 'дня' : 'дней');
+        $period = $from->format('d.m') . '–' . $to->format('d.m');
+        $signature = '— Коба-метал';
+        if (preg_match('/(?:^|\n)(—[^\n]+)\s*$/u', trim($response), $signatureMatch) === 1) {
+            $signature = trim($signatureMatch[1]);
+        }
+
+        return 'Минимум **' . $days . ' ' . $dayWord . ' подряд — ' . $period .
+            "**. Это подтверждаемая нижняя граница по датированным сообщениям; точная дата начала может быть раньше.\n\n" .
+            $signature;
     }
 }

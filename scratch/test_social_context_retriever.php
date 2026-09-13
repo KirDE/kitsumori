@@ -133,6 +133,7 @@ $retriever = new SocialContextRetriever($db, 'test_', '@KobaMetalBot');
 $terms = SocialContextRetriever::extractTerms('Коба, кто такая Акула и почему её так называют?');
 $result = $retriever->retrieve(-100, 100, 'Кто такая акула?', 1, 2);
 $quantityResult = $retriever->retrieve(-100, 100, 'Коба, сколько бухал Игорь?', 1, null);
+$drinkingResult = $retriever->retrieve(-100, 100, 'Коба, сколько дней пьёт Игорь?', 1, null);
 $migration = file_get_contents(__DIR__ . '/../migrations/012_social_context_search.sql');
 $deploySmoke = file_get_contents(__DIR__ . '/../cli_social_context_smoke.php');
 $questionSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
@@ -181,6 +182,24 @@ $assertions = [
         ($quantityResult['entity_activity_summary']['days'] ?? null) === 4 &&
         ($quantityResult['entity_activity_summary']['from'] ?? null) === '2026-09-09' &&
         ($quantityResult['entity_activity_summary']['to'] ?? null) === '2026-09-12',
+    'present-tense drinking form activates dated participant evidence' =>
+        ($drinkingResult['entity_activity_summary']['days'] ?? null) === 4,
+    'duration answers are postconditioned on the computed lower bound' => (static function () use ($questionSource): bool {
+        if (!str_contains($questionSource, 'enforceConsecutiveActivityAnswer')) {
+            return false;
+        }
+        require_once __DIR__ . '/../Modules/Module.php';
+        require_once __DIR__ . '/../Modules/QuestionModule.php';
+        $method = new ReflectionMethod(kirde\KobametalBot\Modules\QuestionModule::class, 'enforceConsecutiveActivityAnswer');
+        $answer = $method->invoke(
+            null,
+            "Два дня.\n— Коба-метал",
+            'Коба, сколько дней пьёт Игорь?',
+            'Conservative consecutive lower bound from these dated messages: 4 days, 2026-09-09 through 2026-09-12.'
+        );
+        return str_contains($answer, '**4 дня подряд — 09.09–12.09**') &&
+            !str_contains($answer, 'Два дня') && str_ends_with($answer, '— Коба-метал');
+    })(),
     'model context labels resolved names and dated participant activity' =>
         str_contains($questionSource, 'matches registered Telegram profile User [') &&
         str_contains($questionSource, 'Recent dated activity from the resolved participant') &&

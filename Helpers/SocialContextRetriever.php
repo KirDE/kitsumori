@@ -456,7 +456,7 @@ final class SocialContextRetriever
         string $query,
         array $participants
     ): array {
-        if ($participants === [] || preg_match('/бух|выпи|\bпил|выжр|напил|нажрал|набубен|алко/u', mb_strtolower($query)) !== 1) {
+        if ($participants === [] || preg_match('/бух|выпи|\bпил|пь[её]т|пьют|выжр|напил|нажрал|набубен|алко/u', mb_strtolower($query)) !== 1) {
             return [];
         }
         $activityPattern = 'пив|бар|бух|вып|выжр|литр|порт|алко|круж|бутыл|пинт|лагер|стаут|пшенич|набуб|нажир|водк|текил';
