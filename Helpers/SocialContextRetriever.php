@@ -11,6 +11,7 @@ final class SocialContextRetriever
     private const MAX_TERMS = 4;
     private const MAX_TOPIC_EPISODES = 4;
     private const MAX_TOPIC_CANDIDATES = 32;
+    private const MAX_PER_TERM_CANDIDATES = 32;
     private const MAX_ENTITY_LINKS = 4;
     private const MAX_PAIR_EXCHANGES = 4;
     private const MAX_AUTHOR_EXAMPLES = 4;
@@ -22,7 +23,7 @@ final class SocialContextRetriever
         'как', 'какая', 'какой', 'когда', 'кто', 'ли', 'мне', 'может', 'мы', 'на', 'над',
         'надо', 'наш', 'не', 'него', 'нее', 'нет', 'но', 'ну', 'о', 'об', 'он', 'она', 'они',
         'от', 'по', 'под', 'при', 'про', 'с', 'со', 'так', 'такая', 'такое', 'такой', 'там',
-        'тебе', 'тебя', 'то', 'тоже', 'тот', 'ты', 'у', 'уже', 'что', 'чего', 'чем', 'эта',
+        'сколько', 'тебе', 'тебя', 'то', 'тоже', 'тот', 'ты', 'у', 'уже', 'что', 'чего', 'чем', 'эта',
         'эти', 'это', 'этот', 'я', 'the', 'this', 'that', 'what', 'who', 'with', 'from',
         'have', 'has', 'was', 'were', 'are', 'and', 'but', 'for', 'not', 'you', 'your',
         'коба', 'кобы', 'кобе', 'кобу', 'кобой', 'koba',
@@ -64,7 +65,7 @@ final class SocialContextRetriever
             // MariaDB FULLTEXT has no Russian morphology. A conservative noun/
             // adjective ending trim lets «акула» find «акулу» and «акулой».
             if (preg_match('/[а-яё]/u', $term) && mb_strlen($term) >= 5) {
-                foreach (['иями', 'ями', 'ами', 'ого', 'ему', 'ому', 'ыми', 'ими', 'ой', 'ей', 'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'а', 'я', 'ы', 'и', 'у', 'ю', 'е', 'о'] as $suffix) {
+                foreach (['иями', 'ями', 'ами', 'ого', 'ему', 'ому', 'ыми', 'ими', 'ой', 'ей', 'ам', 'ям', 'ах', 'ях', 'ов', 'ев', 'а', 'я', 'ы', 'и', 'у', 'ю', 'е', 'о', 'ь'] as $suffix) {
                     if (str_ends_with($term, $suffix) && mb_strlen($term) - mb_strlen($suffix) >= 4) {
                         $term = mb_substr($term, 0, -mb_strlen($suffix));
                         break;
@@ -91,7 +92,8 @@ final class SocialContextRetriever
         $topicEvidence = $terms === [] ? ['episodes' => [], 'entity_links' => []] : $this->findTopicEvidence(
             $chatId,
             $beforeMessageId,
-            $terms
+            $terms,
+            $text
         );
         $pairExchanges = $currentUserId !== null && $replyUserId !== null &&
             (string)$currentUserId !== (string)$replyUserId
@@ -118,7 +120,7 @@ final class SocialContextRetriever
      * @param list<string> $terms
      * @return array{episodes:list<array<string,mixed>>,entity_links:list<array<string,mixed>>}
      */
-    private function findTopicEvidence(int|string $chatId, int $beforeMessageId, array $terms): array
+    private function findTopicEvidence(int|string $chatId, int $beforeMessageId, array $terms, string $text): array
     {
         $search = self::buildBooleanSearch($terms);
         $baseSql = "SELECT
@@ -159,6 +161,34 @@ final class SocialContextRetriever
             }
         }
 
+        // A combined Boolean query treats unprefixed terms as alternatives.
+        // Guarantee a small recent pool for every individual term so a common
+        // intent word (for example «бухал») cannot crowd the named subject
+        // («Игорь») out before reranking.
+        foreach ($terms as $term) {
+            $termSearch = self::buildBooleanSearch([$term]);
+            $termParams = $params;
+            $termParams[':search'] = $termSearch;
+            $termParams[':search_match'] = $termSearch;
+            $statement = $this->db->query(
+                $baseSql . ' ORDER BY m.date DESC, relevance DESC LIMIT ' . self::MAX_PER_TERM_CANDIDATES,
+                $termParams
+            );
+            $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            foreach (is_array($rows) ? $rows : [] as $row) {
+                if (empty($row['message_id'])) {
+                    continue;
+                }
+                $key = (string)$row['message_id'];
+                if (!isset($candidates[$key]) ||
+                    (float)($row['relevance'] ?? 0) > (float)($candidates[$key]['relevance'] ?? 0)) {
+                    $candidates[$key] = $row;
+                }
+            }
+        }
+
         $resolvedUsers = $this->resolveMentionedUsers($candidates);
         foreach ($candidates as &$candidate) {
             $candidate['_resolved_mentions'] = [];
@@ -178,14 +208,25 @@ final class SocialContextRetriever
         }
         unset($candidate);
 
-        uasort($candidates, static function (array $left, array $right): int {
-            $score = static function (array $row): float {
+        $quantityIntent = preg_match('/\bсколько\b/ui', $text) === 1;
+        $emphasizedTerms = $this->extractEmphasizedTerms($text, $terms);
+        uasort($candidates, function (array $left, array $right) use ($terms, $quantityIntent, $emphasizedTerms, $text): int {
+            $score = function (array $row) use ($terms, $quantityIntent, $emphasizedTerms, $text): float {
                 $resolvedMention = !empty($row['_resolved_mentions']) ? 100.0 : 0.0;
                 $replyEvidence = !empty($row['parent_message_id']) ? 15.0 : 0.0;
+                $evidenceText = (string)($row['message'] ?? '') . "\n" . (string)($row['parent_message'] ?? '');
+                $termCoverage = 12.0 * $this->countMatchingTerms($evidenceText, $terms);
+                $emphasizedEntity = 35.0 * $this->countMatchingTerms($evidenceText, $emphasizedTerms);
+                $hasNumber = preg_match('/(?<!\p{L})\d+(?:[.,]\d+)?/u', $evidenceText) === 1;
+                $quantityEvidence = $quantityIntent && $hasNumber
+                    ? 20.0
+                    : 0.0;
+                $intentEvidence = $this->scoreIntentEvidence($text, $evidenceText, $hasNumber);
                 // Cap term-frequency influence: repetition is useful, but must
                 // never outweigh a resolved participant mention.
                 $fulltext = min(max((float)($row['relevance'] ?? 0), 0.0), 10.0);
-                return $resolvedMention + $replyEvidence + $fulltext;
+                return $resolvedMention + $replyEvidence + $termCoverage + $emphasizedEntity +
+                    $quantityEvidence + $intentEvidence + $fulltext;
             };
             $comparison = $score($right) <=> $score($left);
             return $comparison !== 0
@@ -224,6 +265,53 @@ final class SocialContextRetriever
             'episodes' => $episodes,
             'entity_links' => array_values($entityLinks),
         ];
+    }
+
+    /** @param list<string> $terms @return list<string> */
+    private function extractEmphasizedTerms(string $text, array $terms): array
+    {
+        preg_match_all('/(?<![\p{L}\p{N}_-])(\p{Lu}[\p{L}\p{N}_-]{3,})/u', $text, $matches);
+        $allowed = array_fill_keys($terms, true);
+        $result = [];
+        foreach ($matches[1] ?? [] as $match) {
+            $normalized = mb_strtolower(trim((string)$match, "_- "));
+            if (isset($allowed[$normalized])) {
+                $result[$normalized] = true;
+            }
+        }
+        return array_keys($result);
+    }
+
+    /** @param list<string> $terms */
+    private function countMatchingTerms(string $text, array $terms): int
+    {
+        $text = mb_strtolower($text);
+        $matched = 0;
+        foreach ($terms as $term) {
+            $prefix = rtrim(self::buildBooleanSearch([$term]), '*');
+            if ($prefix !== '' && mb_strpos($text, $prefix) !== false) {
+                $matched++;
+            }
+        }
+        return $matched;
+    }
+
+    private function scoreIntentEvidence(string $query, string $evidence, bool $hasNumber): float
+    {
+        $query = mb_strtolower($query);
+        $evidence = mb_strtolower($evidence);
+
+        if (preg_match('/бух|выпи|\bпил|напил|нажрал|набубен|алко/u', $query) !== 1) {
+            return 0.0;
+        }
+
+        $score = preg_match('/бух|выпи|\bпил|нажрал|набубен|алкаш|пив/u', $evidence) === 1
+            ? 30.0
+            : 0.0;
+        if ($hasNumber && preg_match('/литр|\bмл\b|пив|бутыл|круж|бокал|бан(?:к|оч|ок|ки|ка)/u', $evidence) === 1) {
+            $score += 50.0;
+        }
+        return $score;
     }
 
     /** @return list<string> */
