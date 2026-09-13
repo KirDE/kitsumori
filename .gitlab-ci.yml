@@ -22,6 +22,8 @@ feed_tests:
     - php scratch/test_chat_member_user_sync.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
+    - php scratch/test_q_user_metadata.php
+    - php scratch/test_q_reply_chain_context.php
     - php scratch/test_q_memory_structured.php
     - php scratch/test_image_provider_fallback.php
     - php scratch/test_q_media.php

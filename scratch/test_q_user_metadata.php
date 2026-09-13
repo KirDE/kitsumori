@@ -11,6 +11,18 @@ $assertions = [
     'current q author includes sender tag' => str_contains($questionSource, "\$message->data['message']['sender_tag'] ?? null"),
     'dialog history reads stored sender tag' => str_contains($questionSource, "['user_id', 'sender_tag']"),
     'recent chat uses message-specific labels' => str_contains($questionSource, "getDialogUserLabel(\$chatId, \$row['message_id'])"),
+    'direct reply context explicitly identifies its author' => str_contains(
+        $questionSource,
+        "Directly replied-to message from user ["
+    ),
+    'nested reply link is recovered from stored message metadata' => str_contains(
+        $questionSource,
+        "\$storedReply['reply_to_message_id']"
+    ),
+    'direct reply author memory is separated from current user memory' => str_contains(
+        $questionSource,
+        'Stored long-term memory for directly replied-to user ['
+    ),
     'migration adds sender tag column' => str_contains($migrationSource, 'ADD COLUMN IF NOT EXISTS `sender_tag`'),
 ];
 
