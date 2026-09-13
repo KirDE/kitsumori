@@ -56,6 +56,14 @@ $pdo = (new ReflectionClass(PDO::class))->newInstanceWithoutConstructor();
 $repository = new OriginalMediaRepository($pdo, '', $root);
 $pngMetadata = $repository->metadata($png);
 $jpgMetadata = $repository->metadata($jpg);
+$basenameIndex = $repository->buildManagedImageBasenameIndex();
+$relocatedPng = $repository->resolveBackfillPath($root . '/images/ai.png', $basenameIndex);
+$directJpg = $repository->resolveBackfillPath($jpg, $basenameIndex);
+
+$duplicatePng = $downloaded . '/ai.png';
+copy($png, $duplicatePng);
+$ambiguousIndex = $repository->buildManagedImageBasenameIndex();
+$ambiguousPng = $repository->resolveBackfillPath($root . '/images/ai.png', $ambiguousIndex);
 
 $bot = new OriginalMediaTestBot();
 $bot->original = [
@@ -81,6 +89,12 @@ $assertions = [
         $jpgMetadata['mime_type'] === 'image/jpeg',
     'files outside managed image storage are rejected' =>
         $repository->metadata(__FILE__) === null,
+    'legacy path resolves to a unique relocated original' =>
+        $relocatedPng['status'] === 'relocated' && $relocatedPng['path'] === $png,
+    'existing managed path is resolved directly' =>
+        $directJpg['status'] === 'direct' && $directJpg['path'] === $jpg,
+    'ambiguous relocated basename is rejected' =>
+        $ambiguousPng === ['status' => 'ambiguous', 'path' => null],
     'source kinds are inferred' =>
         OriginalMediaRepository::inferSourceKind($png) === 'ai_generated' &&
         OriginalMediaRepository::inferSourceKind($downloaded . '/post_0.jpg') === 'instagram' &&
@@ -113,6 +127,7 @@ foreach ($assertions as $description => $passed) {
 
 unlink($png);
 unlink($jpg);
+unlink($duplicatePng);
 rmdir($generated);
 rmdir($downloaded);
 rmdir(dirname($downloaded));
