@@ -25,6 +25,7 @@ feed_tests:
     - php scratch/test_q_user_metadata.php
     - php scratch/test_q_reply_chain_context.php
     - php scratch/test_social_context_retriever.php
+    - php scratch/test_social_claim_extractor.php
     - php scratch/test_q_memory_structured.php
     - php scratch/test_image_provider_fallback.php
     - php scratch/test_q_media.php
@@ -64,7 +65,7 @@ deploy_production:
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_backfill_original_media.php cli_social_context_smoke.php migrations Helpers \
+        cli_migrate.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
@@ -106,6 +107,10 @@ deploy_production:
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_openai_smoke.php"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_social_claim_smoke.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \

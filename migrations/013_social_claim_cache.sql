@@ -1,0 +1,40 @@
+CREATE TABLE IF NOT EXISTS `{{prefix}}bot_social_claim_queries` (
+    `bot_name` VARCHAR(64) NOT NULL,
+    `chat_id` BIGINT NOT NULL,
+    `query_hash` CHAR(64) NOT NULL,
+    `extractor_version` VARCHAR(32) NOT NULL,
+    `source_fingerprint` CHAR(64) NOT NULL,
+    `query_text` VARCHAR(1000) NOT NULL,
+    `intent` VARCHAR(100) NOT NULL,
+    `relation_key` VARCHAR(100) NOT NULL,
+    `object_key` VARCHAR(255) NOT NULL,
+    `answer_mode` VARCHAR(16) NOT NULL,
+    `expires_at` DATETIME NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (`bot_name`, `chat_id`, `query_hash`, `extractor_version`),
+    KEY `idx_social_claim_queries_expiry` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `{{prefix}}bot_social_claims` (
+    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `bot_name` VARCHAR(64) NOT NULL,
+    `chat_id` BIGINT NOT NULL,
+    `query_hash` CHAR(64) NOT NULL,
+    `extractor_version` VARCHAR(32) NOT NULL,
+    `claim_key` CHAR(64) NOT NULL,
+    `subject_user_id` BIGINT NULL,
+    `subject_label` VARCHAR(255) NOT NULL,
+    `relation_key` VARCHAR(100) NOT NULL,
+    `object_key` VARCHAR(255) NOT NULL,
+    `polarity` VARCHAR(16) NOT NULL,
+    `modality` VARCHAR(20) NOT NULL,
+    `confidence` DECIMAL(4,3) NOT NULL,
+    `source_message_ids` TEXT NOT NULL,
+    `evidence_text` TEXT NOT NULL,
+    `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uq_social_claim` (`bot_name`, `chat_id`, `query_hash`, `extractor_version`, `claim_key`),
+    KEY `idx_social_claim_subject` (`bot_name`, `chat_id`, `subject_user_id`),
+    KEY `idx_social_claim_relation_object` (`bot_name`, `chat_id`, `relation_key`, `object_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
