@@ -84,14 +84,17 @@ class AiModule extends Module
         $fixedPrompt,
         array $schema,
         string $schemaName,
-        ?string $forcedProvider = null
+        ?string $forcedProvider = null,
+        ?string $model = null
     ): array {
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'queryStructured')) {
             return ['error' => 'Provider does not support structured output'];
         }
-        return $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName);
+        return $model !== null
+            ? $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName, $model)
+            : $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName);
     }
 
     public function uploadImage($image, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)

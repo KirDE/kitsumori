@@ -16,6 +16,9 @@ final class SocialContextRetriever
     private const MAX_ENTITY_ACTIVITY_DAYS = 7;
     private const MAX_PAIR_EXCHANGES = 4;
     private const MAX_AUTHOR_EXAMPLES = 4;
+    private const MAX_CLAIM_CANDIDATES = 144;
+    private const MAX_CLAIM_CANDIDATES_PER_AUTHOR = 12;
+    private const MAX_CLAIM_POOL_PER_ORDER = 600;
 
     private const STOP_WORDS = [
         'а', 'без', 'бы', 'был', 'была', 'были', 'было', 'быть', 'в', 'вам', 'вас', 'весь',
@@ -129,6 +132,178 @@ final class SocialContextRetriever
             'pair_exchanges' => $pairExchanges,
             'reply_author_examples' => $replyAuthorExamples,
         ];
+    }
+
+    /**
+     * Build a broad, diverse candidate pool for structured claim extraction.
+     * These rows are evidence candidates only; callers must not treat message
+     * authors as subjects of the relation until the claim extractor verifies
+     * the statement, polarity and modality.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function retrieveClaimCandidates(
+        int|string $chatId,
+        int $beforeMessageId,
+        string $text,
+        ?array $plannedTerms = null
+    ): array {
+        $terms = $plannedTerms === null
+            ? self::extractTerms($text)
+            : $this->normalizePlannedTerms($plannedTerms);
+        if ($terms === []) {
+            return [];
+        }
+
+        $search = self::buildBooleanSearch($terms);
+        $sql = "SELECT
+                    m.message_id, m.user_id, m.reply_to_message_id, m.type, m.message, m.date,
+                    u.user_first_name, u.user_last_name, u.user_username,
+                    p.message_id AS parent_message_id, p.user_id AS parent_user_id,
+                    p.type AS parent_type, p.message AS parent_message, p.date AS parent_date,
+                    pu.user_first_name AS parent_user_first_name,
+                    pu.user_last_name AS parent_user_last_name,
+                    pu.user_username AS parent_user_username,
+                    MATCH(m.message) AGAINST (:search IN BOOLEAN MODE) AS relevance
+                FROM {$this->table} m
+                LEFT JOIN {$this->usersTable} u
+                  ON u.bot_name = m.bot_name AND u.user_id = m.user_id
+                LEFT JOIN {$this->table} p
+                  ON p.bot_name = m.bot_name AND p.chat_id = m.chat_id
+                 AND p.message_id = m.reply_to_message_id
+                LEFT JOIN {$this->usersTable} pu
+                  ON pu.bot_name = p.bot_name AND pu.user_id = p.user_id
+                WHERE m.bot_name = :bot_name AND m.chat_id = :chat_id
+                  AND m.message_id < :before_message_id
+                  AND m.type IN ('text', 'bot_command', 'rich_message')
+                  AND MATCH(m.message) AGAINST (:search_match IN BOOLEAN MODE)";
+        $params = [
+            ':search' => $search,
+            ':search_match' => $search,
+            ':bot_name' => $this->botName,
+            ':chat_id' => (string)$chatId,
+            ':before_message_id' => $beforeMessageId,
+        ];
+
+        $pool = [];
+        foreach (['relevance DESC, m.date DESC', 'm.date DESC, relevance DESC'] as $order) {
+            $statement = $this->db->query(
+                $sql . " ORDER BY {$order} LIMIT " . self::MAX_CLAIM_POOL_PER_ORDER,
+                $params
+            );
+            $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            foreach (is_array($rows) ? $rows : [] as $row) {
+                if (!empty($row['message_id'])) {
+                    $pool[(string)$row['message_id']] = $row;
+                }
+            }
+        }
+
+        foreach ($terms as $term) {
+            $termSearch = self::buildBooleanSearch([$term]);
+            $termParams = $params;
+            $termParams[':search'] = $termSearch;
+            $termParams[':search_match'] = $termSearch;
+            $statement = $this->db->query(
+                $sql . ' ORDER BY m.date DESC, relevance DESC LIMIT ' . self::MAX_CLAIM_POOL_PER_ORDER,
+                $termParams
+            );
+            $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            foreach (is_array($rows) ? $rows : [] as $row) {
+                if (!empty($row['message_id'])) {
+                    $pool[(string)$row['message_id']] = $row;
+                }
+            }
+        }
+
+        $byAuthor = [];
+        foreach ($pool as $row) {
+            $author = (string)($row['user_id'] ?? 'unknown');
+            $byAuthor[$author][] = $row;
+        }
+
+        $selectedByAuthor = [];
+        foreach ($byAuthor as $author => $rows) {
+            foreach ($rows as &$row) {
+                $row['_claim_score'] = self::claimEvidenceScore($row);
+            }
+            unset($row);
+            usort($rows, static fn(array $left, array $right): int =>
+                ((float)($right['_claim_score'] ?? 0) <=> (float)($left['_claim_score'] ?? 0)) ?:
+                ((int)($right['message_id'] ?? 0) <=> (int)($left['message_id'] ?? 0))
+            );
+            $selected = array_slice($rows, 0, 8);
+            usort($rows, static fn(array $left, array $right): int =>
+                (int)($left['message_id'] ?? 0) <=> (int)($right['message_id'] ?? 0)
+            );
+            $selected = array_merge($selected, array_slice($rows, 0, 2), array_slice($rows, -2));
+            $selectedByAuthor[$author] = [];
+            foreach ($selected as $row) {
+                $selectedByAuthor[$author][(string)$row['message_id']] = $row;
+            }
+        }
+        uasort($selectedByAuthor, static fn(array $left, array $right): int =>
+            ((float)(reset($right)['_claim_score'] ?? 0) <=> (float)(reset($left)['_claim_score'] ?? 0))
+        );
+        $result = [];
+        for ($round = 0; $round < self::MAX_CLAIM_CANDIDATES_PER_AUTHOR; $round++) {
+            foreach ($selectedByAuthor as $rows) {
+                $row = array_values($rows)[$round] ?? null;
+                if ($row === null) {
+                    continue;
+                }
+                unset($row['_claim_score']);
+                $result[] = $row;
+                if (count($result) >= self::MAX_CLAIM_CANDIDATES) {
+                    return $result;
+                }
+            }
+        }
+        return $result;
+    }
+
+    /** @param list<mixed> $plannedTerms @return list<string> */
+    private function normalizePlannedTerms(array $plannedTerms): array
+    {
+        $terms = [];
+        $searches = [];
+        foreach (array_slice($plannedTerms, 0, 8) as $term) {
+            $tokens = preg_split('/[^\p{L}\p{N}_-]+/u', mb_strtolower(trim((string)$term)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            foreach ($tokens as $token) {
+                if (mb_strlen($token) >= 4 && !in_array($token, self::STOP_WORDS, true)) {
+                    $search = self::buildBooleanSearch([$token]);
+                    if (!isset($searches[$search])) {
+                        $terms[$token] = true;
+                        $searches[$search] = true;
+                    }
+                }
+            }
+        }
+        return array_slice(array_keys($terms), 0, 8);
+    }
+
+    /** @param array<string,mixed> $row */
+    private static function claimEvidenceScore(array $row): float
+    {
+        $text = mb_strtolower((string)($row['message'] ?? '') . "\n" . (string)($row['parent_message'] ?? ''));
+        $score = min(10.0, max(0.0, (float)($row['relevance'] ?? 0)));
+        if (preg_match('/(?:^|[^\p{L}])(я|мы|мне|меня|у меня|наш[аи]?)(?:[^\p{L}]|$)/u', $text) === 1) {
+            $score += 25.0;
+        }
+        if (preg_match('/был|была|были|ездил|ездила|летал|летала|жил|жила|тусил|тусила|пребыва|остал|видел|видела/u', $text) === 1) {
+            $score += 25.0;
+        }
+        if (preg_match('/\bне\b|если|план|собира|поед|полет|хотел|хотела|вроде/u', $text) === 1) {
+            $score += 20.0;
+        }
+        if (!empty($row['parent_message_id'])) {
+            $score += 5.0;
+        }
+        return $score;
     }
 
     /**
