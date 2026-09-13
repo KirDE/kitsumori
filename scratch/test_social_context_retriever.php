@@ -25,6 +25,38 @@ final class SocialContextDb
     public function query(string $sql, array $params): SocialContextStatement
     {
         $this->queries[] = [$sql, $params];
+        if (str_contains($sql, 'LOWER(COALESCE(user_first_name')) {
+            return in_array('ihor', $params, true)
+                ? new SocialContextStatement([
+                    [
+                        'user_id' => 5,
+                        'user_first_name' => 'Ihor',
+                        'user_last_name' => 'Example',
+                        'user_username' => 'DemoRiver007',
+                    ],
+                    [
+                        'user_id' => 6,
+                        'user_first_name' => 'Игорь',
+                        'user_last_name' => '',
+                        'user_username' => '',
+                    ],
+                ])
+                : new SocialContextStatement([]);
+        }
+        if (str_contains($sql, 'MAX(message_id) AS last_message_id')) {
+            return new SocialContextStatement([[
+                'last_message_id' => ($params[':activity_user_id'] ?? null) === '5' ? 90 : 12,
+            ]]);
+        }
+        if (str_contains($sql, 'REGEXP :activity_pattern')) {
+            return new SocialContextStatement([
+                ['message_id' => 80, 'user_id' => 5, 'type' => 'text', 'message' => 'Пиво завтра', 'date' => '2026-09-13 19:00:00'],
+                ['message_id' => 76, 'user_id' => 5, 'type' => 'text', 'message' => '3,5 литра пива', 'date' => '2026-09-09 19:00:00'],
+                ['message_id' => 77, 'user_id' => 5, 'type' => 'text', 'message' => 'Всего лишь 3 пивка', 'date' => '2026-09-10 19:00:00'],
+                ['message_id' => 78, 'user_id' => 5, 'type' => 'text', 'message' => 'Средняя пшеничка', 'date' => '2026-09-11 19:00:00'],
+                ['message_id' => 79, 'user_id' => 5, 'type' => 'text', 'message' => 'Четвёртый портер', 'date' => '2026-09-12 19:00:00'],
+            ]);
+        }
         if (str_contains($sql, 'LOWER(user_username)')) {
             return new SocialContextStatement([
                 ['user_id' => 2, 'user_username' => 'akula_demo'],
@@ -111,7 +143,7 @@ $assertions = [
         !in_array('коба', $terms, true) && !in_array('кто', $terms, true) && !in_array('такая', $terms, true),
     'quantity question word is excluded from topical terms' =>
         !in_array('сколько', $quantityResult['terms'], true) &&
-        $quantityResult['terms'] === ['бухал', 'игорь'],
+        $quantityResult['terms'] === ['игорь', 'бухал'],
     'Russian inflections use a conservative fulltext prefix' =>
         SocialContextRetriever::buildBooleanSearch(['акула']) === 'акул*' &&
         SocialContextRetriever::buildBooleanSearch(['акулой']) === 'акул*' &&
@@ -137,6 +169,22 @@ $assertions = [
     'per-term pool preserves named quantitative evidence' =>
         ($quantityResult['topic_episodes'][0]['message_id'] ?? null) === 81 &&
         str_contains((string)($quantityResult['topic_episodes'][0]['parent_message'] ?? ''), '3.5'),
+    'capitalized name resolves through Igor-Ihor profile variants' =>
+        count($quantityResult['named_participants'] ?? []) === 1 &&
+        ($quantityResult['named_participants'][0]['user_id'] ?? null) === 5 &&
+        ($quantityResult['named_participants'][0]['term'] ?? null) === 'игорь',
+    'resolved participant activity is grouped into dated evidence' =>
+        count($quantityResult['entity_activity'] ?? []) === 4 &&
+        ($quantityResult['entity_activity'][0]['message_id'] ?? null) === 79 &&
+        ($quantityResult['entity_activity'][3]['message_id'] ?? null) === 76,
+    'future activity is excluded and consecutive lower bound is calculated' =>
+        ($quantityResult['entity_activity_summary']['days'] ?? null) === 4 &&
+        ($quantityResult['entity_activity_summary']['from'] ?? null) === '2026-09-09' &&
+        ($quantityResult['entity_activity_summary']['to'] ?? null) === '2026-09-12',
+    'model context labels resolved names and dated participant activity' =>
+        str_contains($questionSource, 'matches registered Telegram profile User [') &&
+        str_contains($questionSource, 'Recent dated activity from the resolved participant') &&
+        str_contains($questionSource, '$dialogSearchContext'),
     'retrieval includes direct exchanges for the active pair' =>
         ($result['pair_exchanges'][0]['message_id'] ?? null) === 40,
     'retrieval includes reply-author style evidence' =>
