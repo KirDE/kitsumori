@@ -287,8 +287,23 @@ class QuestionModule extends Module
         $excluded = array_fill_keys(array_map('strval', $excludedMessageIds), true);
         $included = [];
         $topicLines = [];
+        $entityLines = [];
         $pairLines = [];
         $authorLines = [];
+
+        foreach ($retrieved['entity_links'] ?? [] as $link) {
+            $userId = $link['user_id'] ?? null;
+            $username = trim((string)($link['username'] ?? ''));
+            if ($userId === null || $username === '') {
+                continue;
+            }
+            $evidenceIds = array_values(array_filter([
+                $link['parent_message_id'] ?? null,
+                $link['message_id'] ?? null,
+            ]));
+            $entityLines[] = 'Mention @' . ltrim($username, '@') . ' resolves to User [' .
+                $this->getUserLabelById($userId) . ']; evidence messages: ' . implode(' -> ', $evidenceIds) . '.';
+        }
 
         $append = function (array $row, string $idKey, string $userKey, string $messageKey, string $typeKey, array &$lines) use (
             $chatId,
@@ -327,6 +342,9 @@ class QuestionModule extends Module
         }
 
         $parts = [];
+        if ($entityLines !== []) {
+            $parts[] = "Resolved participant identity evidence:\n" . implode("\n", $entityLines);
+        }
         if ($topicLines !== []) {
             $parts[] = 'Historical messages matching local terms [' . implode(', ', $retrieved['terms']) . "]:\n" .
                 implode("\n", $topicLines);
