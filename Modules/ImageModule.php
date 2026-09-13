@@ -160,11 +160,11 @@ class ImageModule extends Module
             }
 
             $localPath = MediaStorage::storeGeneratedImage(
-                time() . '_' . $usedProvider . '.png',
+                time() . '_' . $usedProvider . '_' . bin2hex(random_bytes(4)) . '.png',
                 base64_decode($image['data'])
             );
             ImageHelper::addWatermark($localPath);
-            $this->bot->sendPhoto($localPath, ['reply' => true]);
+            $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_generated']);
         } else if (!empty($image['error'])) {
             $this->bot->sendMessage($image['error'], ['reply' => true]);
         } else {

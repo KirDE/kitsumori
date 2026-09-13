@@ -225,11 +225,11 @@ class ImageEditModule extends Module
             }
 
             $localPath = MediaStorage::storeGeneratedImage(
-                time() . '_edit_' . $usedProvider . '.png',
+                time() . '_edit_' . $usedProvider . '_' . bin2hex(random_bytes(4)) . '.png',
                 base64_decode($imageResponse['data'])
             );
             ImageHelper::addWatermark($localPath);
-            $this->bot->sendPhoto($localPath, ['reply' => true]);
+            $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_edited']);
         } else if (!empty($imageResponse['error'])) {
             $this->bot->sendMessage($imageResponse['error'], ['reply' => true]);
         } else {
