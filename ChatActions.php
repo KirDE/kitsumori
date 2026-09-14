@@ -161,7 +161,7 @@ class ChatActions
         ],
         [
             'keywords' => ['pmc'],
-            'reply'    => 'https://t.me/babymetal/4115',
+            'reply'    => 'https://t.me/babymetall/4115',
             'match'    => 'exact',
         ],
         [
