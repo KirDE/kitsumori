@@ -8,7 +8,7 @@ class QuestionMedia
 {
     public const GIF_MAX_BYTES = 10 * 1024 * 1024;
     public const GIF_MAX_DURATION = 60;
-    public const VIDEO_MAX_BYTES = 20 * 1024 * 1024;
+    public const VIDEO_MAX_BYTES = 200 * 1024 * 1024;
     public const VIDEO_MAX_DURATION = 180;
     public const AUDIO_MAX_BYTES = 20 * 1024 * 1024;
     public const AUDIO_MAX_DURATION = 600;
@@ -146,6 +146,31 @@ class QuestionMedia
         };
     }
 
+    /**
+     * Prepare media already downloaded to disk. Large videos stay out of PHP
+     * memory while ffmpeg extracts the compact contact sheet and audio track.
+     */
+    public static function prepareFile(array $media, string $path, bool $isCurrentMessage = false): array
+    {
+        $actualBytes = is_file($path) ? filesize($path) : false;
+        if ($actualBytes === false) {
+            return ['note' => self::unavailableNote($media, 'it could not be downloaded', $isCurrentMessage)];
+        }
+        if (($reason = self::unavailableReason($media, (int)$actualBytes)) !== null) {
+            return ['note' => self::unavailableNote($media, $reason, $isCurrentMessage)];
+        }
+
+        if (in_array($media['kind'], ['gif', 'video'], true)) {
+            return self::prepareVideoFile($media, $path, $isCurrentMessage);
+        }
+
+        $bytes = file_get_contents($path);
+        if ($bytes === false) {
+            return ['note' => self::unavailableNote($media, 'it could not be read', $isCurrentMessage)];
+        }
+        return self::prepare($media, $bytes, $isCurrentMessage);
+    }
+
     private static function safeImageMime(string $mime, string $bytes): string
     {
         if (str_starts_with($mime, 'image/')) {
@@ -157,6 +182,15 @@ class QuestionMedia
     private static function prepareVideo(array $media, string $bytes, bool $isCurrentMessage): array
     {
         $input = self::temporaryFile($bytes, pathinfo($media['file_name'], PATHINFO_EXTENSION) ?: 'mp4');
+        try {
+            return self::prepareVideoFile($media, $input, $isCurrentMessage);
+        } finally {
+            @unlink($input);
+        }
+    }
+
+    private static function prepareVideoFile(array $media, string $input, bool $isCurrentMessage): array
+    {
         $sheet = $input . '.jpg';
         $audio = $input . '.mp3';
         $duration = max(1, (int)$media['duration']);
@@ -173,13 +207,15 @@ class QuestionMedia
             '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', '-t', (string)self::VIDEO_MAX_DURATION, $audio,
         ]);
 
-        $transcript = is_file($audio) && filesize($audio) > 0
-            ? ChatGPT::transcribeAudio((string)file_get_contents($audio), 'audio/mpeg', 'telegram-video.mp3')
-            : '';
-        $sheetBytes = is_file($sheet) ? (string)file_get_contents($sheet) : '';
-        @unlink($input);
-        @unlink($sheet);
-        @unlink($audio);
+        try {
+            $transcript = is_file($audio) && filesize($audio) > 0
+                ? ChatGPT::transcribeAudio((string)file_get_contents($audio), 'audio/mpeg', 'telegram-video.mp3')
+                : '';
+            $sheetBytes = is_file($sheet) ? (string)file_get_contents($sheet) : '';
+        } finally {
+            @unlink($sheet);
+            @unlink($audio);
+        }
 
         $note = ($isCurrentMessage ? 'The current user message contains a ' : 'The current question replies to a ') .
             ($media['kind'] === 'gif' ? 'GIF/animation' : 'video') .
