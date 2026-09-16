@@ -23,6 +23,8 @@ class Bot
     private const LONG_RESPONSE_CACHE_TTL = 86400;
     private const RICH_MESSAGE_CHARACTER_LIMIT = 60000;
     private const LONG_RESPONSE_LINES_PER_PAGE = 200;
+    private const LOCAL_FILE_READY_TIMEOUT_MS = 180000;
+    private const LOCAL_FILE_READY_POLL_MICROSECONDS = 250000;
 
     /** Service event types that should be excluded from user stats and streak detection */
     const SERVICE_EVENT_TYPES = [
@@ -778,7 +780,10 @@ class Bot
             $this->urlBase . '/getFile?file_id=' . rawurlencode((string)$fileId)
         );
         if ($localFilePath !== null) {
-            if (is_file($localFilePath) && $this->copyFileStream($localFilePath, $destination, $maxBytes)) {
+            if (
+                str_starts_with($localFilePath, '/') &&
+                $this->copyLocalFileWhenReady($localFilePath, $destination, $maxBytes)
+            ) {
                 $this->log('Successfully streamed local Telegram file to temporary storage.');
                 return true;
             }
@@ -830,6 +835,41 @@ class Bot
         $json = json_decode($response, true);
         $path = $json['result']['file_path'] ?? null;
         return !empty($json['ok']) && is_string($path) && $path !== '' ? $path : null;
+    }
+
+    /**
+     * In local mode getFile may return an absolute path while the Bot API is
+     * still downloading a large file into that location. Wait for the file
+     * to become readable instead of treating that short window as a permanent
+     * media failure.
+     */
+    private function copyLocalFileWhenReady(
+        string $source,
+        string $destination,
+        int $maxBytes,
+        int $timeoutMs = self::LOCAL_FILE_READY_TIMEOUT_MS,
+        int $pollMicroseconds = self::LOCAL_FILE_READY_POLL_MICROSECONDS,
+        ?callable $sleep = null
+    ): bool {
+        $deadline = hrtime(true) + max(0, $timeoutMs) * 1000000;
+        $sleep ??= static function (int $microseconds): void {
+            usleep($microseconds);
+        };
+
+        do {
+            clearstatcache(true, $source);
+            if (is_file($source) && is_readable($source) && $this->copyFileStream($source, $destination, $maxBytes)) {
+                return true;
+            }
+
+            if (hrtime(true) >= $deadline) {
+                break;
+            }
+            $sleep(max(1, $pollMicroseconds));
+        } while (true);
+
+        @unlink($destination);
+        return false;
     }
 
     private function copyFileStream(string $source, string $destination, int $maxBytes): bool

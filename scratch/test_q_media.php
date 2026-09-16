@@ -64,11 +64,28 @@ $botSource = file_get_contents(__DIR__ . '/../Bot.php');
 $streamSource = tempnam(sys_get_temp_dir(), 'koba_stream_source_');
 $streamDestination = tempnam(sys_get_temp_dir(), 'koba_stream_destination_');
 $oversizedDestination = tempnam(sys_get_temp_dir(), 'koba_stream_oversized_');
+$delayedSource = tempnam(sys_get_temp_dir(), 'koba_delayed_source_');
+$delayedDestination = tempnam(sys_get_temp_dir(), 'koba_delayed_destination_');
+@unlink($delayedSource);
 file_put_contents($streamSource, str_repeat('a', 4096));
 $copyFileStream = new ReflectionMethod(Bot::class, 'copyFileStream');
+$copyLocalFileWhenReady = new ReflectionMethod(Bot::class, 'copyLocalFileWhenReady');
 $botWithoutConstructor = (new ReflectionClass(Bot::class))->newInstanceWithoutConstructor();
 $streamCopySucceeded = $copyFileStream->invoke($botWithoutConstructor, $streamSource, $streamDestination, 4096);
 $oversizedStreamRejected = !$copyFileStream->invoke($botWithoutConstructor, $streamSource, $oversizedDestination, 4095);
+$sleepCalls = 0;
+$delayedCopySucceeded = $copyLocalFileWhenReady->invoke(
+    $botWithoutConstructor,
+    $delayedSource,
+    $delayedDestination,
+    4096,
+    1000,
+    1,
+    static function (int $microseconds) use (&$sleepCalls, $delayedSource): void {
+        $sleepCalls++;
+        file_put_contents($delayedSource, str_repeat('b', 4096));
+    }
+);
 
 $assertions = [
     'video replies are detected' => $video['kind'] === 'video' && $video['file_id'] === 'video-id',
@@ -138,6 +155,8 @@ $assertions = [
         $streamCopySucceeded && filesize($streamDestination) === 4096,
     'streamed download removes files exceeding the byte limit' =>
         $oversizedStreamRejected && !file_exists($oversizedDestination),
+    'local mode waits for a large file path to become readable' =>
+        $delayedCopySucceeded && $sleepCalls === 1 && filesize($delayedDestination) === 4096,
     '/i sends prepared visual media to the prompt model' => str_contains(
         $imageModuleSource,
         '$ai->uploadMedia('
@@ -159,3 +178,5 @@ foreach ($assertions as $description => $passed) {
 @unlink($streamSource);
 @unlink($streamDestination);
 @unlink($oversizedDestination);
+@unlink($delayedSource);
+@unlink($delayedDestination);
