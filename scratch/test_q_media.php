@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../Helpers/QuestionMedia.php';
+require_once __DIR__ . '/../Bot.php';
 
+use kirde\KobametalBot\Bot;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 
 $video = QuestionMedia::detect([
@@ -11,6 +13,22 @@ $video = QuestionMedia::detect([
         'file_id' => 'video-id',
         'file_size' => 1024,
         'duration' => 25,
+        'mime_type' => 'video/mp4',
+    ],
+]);
+$observedProductionVideo = QuestionMedia::detect([
+    'video' => [
+        'file_id' => 'production-video-id',
+        'file_size' => 43547909,
+        'duration' => 117,
+        'mime_type' => 'video/mp4',
+    ],
+]);
+$oversizedVideo = QuestionMedia::detect([
+    'video' => [
+        'file_id' => 'oversized-video-id',
+        'file_size' => QuestionMedia::VIDEO_MAX_BYTES + 1,
+        'duration' => 117,
         'mime_type' => 'video/mp4',
     ],
 ]);
@@ -42,9 +60,23 @@ $videoSticker = QuestionMedia::detect([
 ]);
 $questionModuleSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
 $imageModuleSource = file_get_contents(__DIR__ . '/../Modules/ImageModule.php');
+$botSource = file_get_contents(__DIR__ . '/../Bot.php');
+$streamSource = tempnam(sys_get_temp_dir(), 'koba_stream_source_');
+$streamDestination = tempnam(sys_get_temp_dir(), 'koba_stream_destination_');
+$oversizedDestination = tempnam(sys_get_temp_dir(), 'koba_stream_oversized_');
+file_put_contents($streamSource, str_repeat('a', 4096));
+$copyFileStream = new ReflectionMethod(Bot::class, 'copyFileStream');
+$botWithoutConstructor = (new ReflectionClass(Bot::class))->newInstanceWithoutConstructor();
+$streamCopySucceeded = $copyFileStream->invoke($botWithoutConstructor, $streamSource, $streamDestination, 4096);
+$oversizedStreamRejected = !$copyFileStream->invoke($botWithoutConstructor, $streamSource, $oversizedDestination, 4095);
 
 $assertions = [
     'video replies are detected' => $video['kind'] === 'video' && $video['file_id'] === 'video-id',
+    'video processing limit is 200 MiB' => QuestionMedia::VIDEO_MAX_BYTES === 200 * 1024 * 1024,
+    'observed 41.5 MiB production video is accepted' =>
+        QuestionMedia::unavailableReason($observedProductionVideo) === null,
+    'videos above 200 MiB are rejected before download' =>
+        QuestionMedia::unavailableReason($oversizedVideo) === 'size limit exceeded',
     'oversized audio is not downloaded for processing' =>
         QuestionMedia::unavailableReason($largeAudio) === 'size limit exceeded',
     'large-media note tells the model not to invent contents' => str_contains(
@@ -77,6 +109,9 @@ $assertions = [
         $questionModuleSource,
         'QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)'
     ),
+    '/q streams video to disk before media preparation' =>
+        str_contains($questionModuleSource, 'downloadFileToPath(') &&
+        str_contains($questionModuleSource, 'QuestionMedia::prepareFile('),
     '/i detects media on the current message' => str_contains(
         $imageModuleSource,
         "QuestionMedia::detect(\$message->data['message'])"
@@ -93,6 +128,16 @@ $assertions = [
         $imageModuleSource,
         'QuestionMedia::prepare('
     ),
+    '/i streams video to disk before media preparation' =>
+        str_contains($imageModuleSource, 'downloadFileToPath(') &&
+        str_contains($imageModuleSource, 'QuestionMedia::prepareFile('),
+    'Telegram streaming download avoids CURLOPT_RETURNTRANSFER' =>
+        str_contains($botSource, 'function downloadFileToPath') &&
+        str_contains($botSource, 'CURLOPT_FILE'),
+    'streamed download accepts an exact byte limit' =>
+        $streamCopySucceeded && filesize($streamDestination) === 4096,
+    'streamed download removes files exceeding the byte limit' =>
+        $oversizedStreamRejected && !file_exists($oversizedDestination),
     '/i sends prepared visual media to the prompt model' => str_contains(
         $imageModuleSource,
         '$ai->uploadMedia('
@@ -110,3 +155,7 @@ foreach ($assertions as $description => $passed) {
     }
     echo "PASS: {$description}\n";
 }
+
+@unlink($streamSource);
+@unlink($streamDestination);
+@unlink($oversizedDestination);

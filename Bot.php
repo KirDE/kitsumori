@@ -768,6 +768,137 @@ class Bot
         return false;
     }
 
+    /**
+     * Stream a Telegram file to disk instead of retaining the whole payload in
+     * PHP memory. This is used for large video context in /q and /i.
+     */
+    public function downloadFileToPath($fileId, string $destination, int $maxBytes = 0): bool
+    {
+        $localFilePath = $this->requestTelegramFilePath(
+            $this->urlBase . '/getFile?file_id=' . rawurlencode((string)$fileId)
+        );
+        if ($localFilePath !== null) {
+            if (is_file($localFilePath) && $this->copyFileStream($localFilePath, $destination, $maxBytes)) {
+                $this->log('Successfully streamed local Telegram file to temporary storage.');
+                return true;
+            }
+
+            $localFileUrl = str_replace(
+                '/bot' . $this->botApiToken,
+                '/file/bot' . $this->botApiToken,
+                $this->urlBase
+            ) . '/' . ltrim($localFilePath, '/');
+            if ($this->downloadUrlToPath($localFileUrl, $destination, true, $maxBytes)) {
+                $this->log('Successfully streamed Telegram file via local HTTP.');
+                return true;
+            }
+        }
+
+        $officialBase = 'https://api.telegram.org/bot' . $this->botApiToken;
+        $officialFilePath = $this->requestTelegramFilePath(
+            $officialBase . '/getFile?file_id=' . rawurlencode((string)$fileId),
+            false
+        );
+        if ($officialFilePath !== null) {
+            $officialFileUrl = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' .
+                ltrim($officialFilePath, '/');
+            if ($this->downloadUrlToPath($officialFileUrl, $destination, false, $maxBytes)) {
+                $this->log('Successfully streamed Telegram file via official HTTP.');
+                return true;
+            }
+        }
+
+        @unlink($destination);
+        $this->log('All streamed download methods failed for Telegram file.');
+        return false;
+    }
+
+    private function requestTelegramFilePath(string $url, bool $verifySsl = true): ?string
+    {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+        if (!$verifySsl) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        }
+        $response = curl_exec($ch);
+        curl_close($ch);
+        if (!is_string($response) || $response === '') {
+            return null;
+        }
+        $json = json_decode($response, true);
+        $path = $json['result']['file_path'] ?? null;
+        return !empty($json['ok']) && is_string($path) && $path !== '' ? $path : null;
+    }
+
+    private function copyFileStream(string $source, string $destination, int $maxBytes): bool
+    {
+        $input = @fopen($source, 'rb');
+        $output = @fopen($destination, 'wb');
+        if ($input === false || $output === false) {
+            if (is_resource($input)) fclose($input);
+            if (is_resource($output)) fclose($output);
+            return false;
+        }
+        $copied = stream_copy_to_stream($input, $output, $maxBytes > 0 ? $maxBytes + 1 : -1);
+        fclose($input);
+        fclose($output);
+        if ($copied === false || $copied <= 0 || ($maxBytes > 0 && $copied > $maxBytes)) {
+            @unlink($destination);
+            return false;
+        }
+        return true;
+    }
+
+    private function downloadUrlToPath(string $url, string $destination, bool $verifySsl, int $maxBytes): bool
+    {
+        $output = @fopen($destination, 'wb');
+        if ($output === false) {
+            return false;
+        }
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_FILE, $output);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 20);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 180);
+        if ($maxBytes > 0) {
+            curl_setopt($ch, CURLOPT_NOPROGRESS, false);
+            curl_setopt(
+                $ch,
+                CURLOPT_XFERINFOFUNCTION,
+                static fn(
+                    $curl,
+                    float $downloadSize,
+                    float $downloaded,
+                    float $uploadSize,
+                    float $uploaded
+                ): int =>
+                    ($downloadSize > $maxBytes || $downloaded > $maxBytes) ? 1 : 0
+            );
+        }
+        if (!$verifySsl) {
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        }
+        $success = curl_exec($ch);
+        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        fclose($output);
+        $downloadedBytes = is_file($destination) ? filesize($destination) : false;
+        if (
+            $success &&
+            $httpCode === 200 &&
+            $downloadedBytes !== false &&
+            $downloadedBytes > 0 &&
+            ($maxBytes <= 0 || $downloadedBytes <= $maxBytes)
+        ) {
+            return true;
+        }
+        @unlink($destination);
+        return false;
+    }
+
 
     /**
      * Read permissions from the database

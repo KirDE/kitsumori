@@ -1027,17 +1027,46 @@ class QuestionModule extends Module
             if ($reason !== null) {
                 $query .= "\n\n" . QuestionMedia::unavailableNote($questionMedia, $reason, $isCurrentMessageMedia);
             } elseif ($questionMedia['file_id'] !== '') {
-                $downloadedBytes = $this->bot->downloadImage($questionMedia['file_id']);
-                if ($downloadedBytes) {
-                    $preparedMedia = QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia);
-                    if (!empty($preparedMedia['note'])) {
-                        $query .= "\n\n" . $preparedMedia['note'];
+                if (in_array($questionMedia['kind'], ['gif', 'video'], true)) {
+                    $temporaryMediaPath = tempnam(sys_get_temp_dir(), 'koba_q_media_');
+                    $downloadLimit = $questionMedia['kind'] === 'gif'
+                        ? QuestionMedia::GIF_MAX_BYTES
+                        : QuestionMedia::VIDEO_MAX_BYTES;
+                    try {
+                        $preparedMedia = $temporaryMediaPath !== false &&
+                            $this->bot->downloadFileToPath(
+                                $questionMedia['file_id'],
+                                $temporaryMediaPath,
+                                $downloadLimit
+                            )
+                            ? QuestionMedia::prepareFile($questionMedia, $temporaryMediaPath, $isCurrentMessageMedia)
+                            : ['note' => QuestionMedia::unavailableNote(
+                                $questionMedia,
+                                'it could not be downloaded',
+                                $isCurrentMessageMedia
+                            )];
+                    } finally {
+                        if (is_string($temporaryMediaPath)) {
+                            @unlink($temporaryMediaPath);
+                        }
                     }
-                    $mediaBytes = $preparedMedia['bytes'] ?? null;
+                } else {
+                    $downloadedBytes = $this->bot->downloadImage($questionMedia['file_id']);
+                    $preparedMedia = $downloadedBytes
+                        ? QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)
+                        : ['note' => QuestionMedia::unavailableNote(
+                            $questionMedia,
+                            'it could not be downloaded',
+                            $isCurrentMessageMedia
+                        )];
+                }
+                if (!empty($preparedMedia['note'])) {
+                    $query .= "\n\n" . $preparedMedia['note'];
+                }
+                if (!empty($preparedMedia['bytes'])) {
+                    $mediaBytes = $preparedMedia['bytes'];
                     $mediaMimeType = (string)($preparedMedia['mime_type'] ?? '');
                     $mediaFileName = (string)($preparedMedia['file_name'] ?? 'telegram-attachment');
-                } else {
-                    $query .= "\n\n" . QuestionMedia::unavailableNote($questionMedia, 'it could not be downloaded', $isCurrentMessageMedia);
                 }
             }
         }
