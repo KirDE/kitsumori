@@ -19,6 +19,7 @@ feed_tests:
   script:
     - php scratch/test_babymetal_feed.php
     - php scratch/test_message_reaction.php
+    - php scratch/test_stats_social_highlights.php
     - php scratch/test_chat_member_user_sync.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php

@@ -86,11 +86,50 @@ class Stats
             "type",
             "message_id",
             "message",
-            "chat_id"
+            "chat_id",
+            "reply_to_message_id"
         ], $where);
 
+        $periodMessageLookup = [];
+        $replyParentIds = [];
+        $periodChatIds = [];
+        foreach ($messages as $message) {
+            $messageChatId = (int)($message['chat_id'] ?? 0);
+            $key = self::messageKey($messageChatId, (int)($message['message_id'] ?? 0));
+            $periodMessageLookup[$key] = $message;
+            $periodChatIds[$messageChatId] = true;
+            $replyToMessageId = (int)($message['reply_to_message_id'] ?? 0);
+            if ($replyToMessageId > 0) {
+                $replyParentIds[$replyToMessageId] = true;
+            }
+        }
+
+        $messageLookup = $periodMessageLookup;
+        if (!empty($replyParentIds)) {
+            $parentWhere = [
+                'AND' => [
+                    'bot_name' => $this->botName(),
+                    'message_id' => array_keys($replyParentIds),
+                ],
+            ];
+            $parentWhere['AND']['chat_id'] = $chatId !== null
+                ? $chatId
+                : array_keys($periodChatIds);
+            $parentMessages = $this->db()->select('bot_messages', [
+                'user_id', 'type', 'message_id', 'chat_id', 'reply_to_message_id',
+            ], $parentWhere);
+            foreach ($parentMessages as $parentMessage) {
+                $key = self::messageKey(
+                    (int)($parentMessage['chat_id'] ?? 0),
+                    (int)($parentMessage['message_id'] ?? 0)
+                );
+                $messageLookup[$key] = $parentMessage;
+            }
+        }
+
         // Group by type and user
-        $stats = [];
+        $replySummary = self::summarizeReplies($messages, $messageLookup, $periodMessageLookup);
+        $stats = $replySummary['stats'];
         $urlPattern = '/\b(?:https?:\/\/|www\.|t\.me\/)[^\s]+/i';
 
         // Keep track of streaks per chat to count consecutive messages from the same user as one mention
@@ -245,6 +284,9 @@ class Stats
         if ($longestCombo !== null) {
             $stats['longest_combo'] = $longestCombo;
         }
+        if ($replySummary['longest_chain'] !== null) {
+            $stats['longest_reply_chain'] = $replySummary['longest_chain'];
+        }
 
         return $stats;
     }
@@ -260,12 +302,23 @@ class Stats
     {
         $stats = $this->countMessagesByTypeAndUser($hours, $chatId, $dateFrom, $dateTo);
 
+        $topReactedMessage = null;
         try {
-            foreach ($this->countReactionStats($hours, $chatId, $dateFrom, $dateTo) as $type => $users) {
+            $reactionSummary = $this->countReactionStats($hours, $chatId, $dateFrom, $dateTo);
+            foreach ($reactionSummary['stats'] as $type => $users) {
+                $stats[$type] = $users;
+            }
+            $topReactedMessage = $reactionSummary['top_message'];
+        } catch (\Throwable $e) {
+            // Keep legacy statistics available while a migration is pending.
+        }
+
+        try {
+            foreach ($this->countEditStats($hours, $chatId, $dateFrom, $dateTo) as $type => $users) {
                 $stats[$type] = $users;
             }
         } catch (\Throwable $e) {
-            // Keep legacy statistics available while a migration is pending.
+            // Keep the rest of the statistics available on older schemas.
         }
         
         try {
@@ -291,13 +344,16 @@ class Stats
         // Get user information for all users in stats
         $allUserIds = [];
         foreach ($stats as $type => $users) {
-            if ($type === 'longest_combo') {
+            if (in_array($type, ['longest_combo', 'longest_reply_chain'], true)) {
                 continue;
             }
             $allUserIds = array_merge($allUserIds, array_keys($users));
         }
         if (!empty($stats['longest_combo'])) {
             $allUserIds[] = $stats['longest_combo']['starter_id'];
+        }
+        if (!empty($stats['longest_reply_chain'])) {
+            $allUserIds[] = $stats['longest_reply_chain']['starter_id'];
         }
         $allUserIds = array_unique($allUserIds);
 
@@ -363,6 +419,9 @@ class Stats
             'community_chat_joined' => '🌐',
             'reactions_received' => '❤️',
             'reactions_given' => '💞',
+            'edited_messages' => '✏️',
+            'replies_sent' => '↩️',
+            'replies_received' => '📨',
         ];
 
         // Type name mapping (Russian)
@@ -398,12 +457,15 @@ class Stats
             'community_chat_joined' => 'Вступления в сообщество',
             'reactions_received' => 'Реакций получено',
             'reactions_given' => 'Реакций поставлено',
+            'edited_messages' => 'Отредактировано сообщений',
+            'replies_sent' => 'Ответов отправлено',
+            'replies_received' => 'Ответов получено',
         ];
 
         // Sort types by total message count (descending)
         $typeTotals = [];
         foreach ($stats as $type => $users) {
-            if ($type === 'longest_combo') {
+            if (in_array($type, ['longest_combo', 'longest_reply_chain'], true)) {
                 continue;
             }
             $typeTotals[$type] = array_sum($users);
@@ -431,7 +493,18 @@ class Stats
                 $normalizedType === 'unknown' ? 'Неизвестные события' : ucfirst($normalizedType)
             );
             
-            $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.\n";
+            $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.";
+            if ($type === 'reactions_received' && is_array($topReactedMessage)) {
+                $topMessageLink = self::buildMessageLink(
+                    (int)$topReactedMessage['chat_id'],
+                    (int)$topReactedMessage['message_id']
+                );
+                if ($topMessageLink !== null) {
+                    $message .= ", <a href='{$topMessageLink}'>топ-сообщение</a> — " .
+                        (int)$topReactedMessage['count'] . " шт.";
+                }
+            }
+            $message .= "\n";
         }
 
         // FoxCoin statistics
@@ -500,6 +573,23 @@ class Stats
             $message .= "📈 Длина: <b>{$combo['count']}</b> сообщений (участников: {$combo['participants_count']})\n";
         }
 
+        if (!empty($stats['longest_reply_chain'])) {
+            $chain = $stats['longest_reply_chain'];
+            $starterMention = StringsHelper::formatTelegramMention(
+                (int)$chain['starter_id'],
+                $userData[$chain['starter_id']] ?? null
+            );
+            $chainText = 'цепочка ответов';
+            $chainLink = self::buildMessageLink((int)$chain['chat_id'], (int)$chain['first_message_id']);
+            if ($chainLink !== null) {
+                $chainText = "<a href='{$chainLink}'>{$chainText}</a>";
+            }
+
+            $message .= "\n<b>🧵 Самая длинная {$chainText}:</b>\n";
+            $message .= "👑 Начал: {$starterMention}\n";
+            $message .= "📈 Длина: <b>{$chain['count']}</b> сообщений\n";
+        }
+
         if (!empty($newMembers)) {
             // Filter out members who have already left the group
             if ($chatId) {
@@ -525,6 +615,175 @@ class Stats
         return $message;
     }
 
+    private static function messageKey(int $chatId, int $messageId): string
+    {
+        return $chatId . ':' . $messageId;
+    }
+
+    private static function buildMessageLink(int $chatId, int $messageId): ?string
+    {
+        $chatIdString = (string)$chatId;
+        if (!str_starts_with($chatIdString, '-100') || $messageId <= 0) {
+            return null;
+        }
+        return 'https://t.me/c/' . substr($chatIdString, 4) . '/' . $messageId;
+    }
+
+    /**
+     * Summarize replies created inside the selected period. Direct recipients
+     * may come from older parent messages, but the longest chain itself is
+     * deliberately restricted to messages inside the period.
+     */
+    private static function summarizeReplies(
+        array $periodMessages,
+        array $messageLookup,
+        array $periodMessageLookup
+    ): array {
+        $stats = ['replies_sent' => [], 'replies_received' => []];
+        $longestChain = null;
+
+        foreach ($periodMessages as $message) {
+            $senderId = (int)($message['user_id'] ?? 0);
+            $chatId = (int)($message['chat_id'] ?? 0);
+            $messageId = (int)($message['message_id'] ?? 0);
+            $replyToMessageId = (int)($message['reply_to_message_id'] ?? 0);
+            $type = (string)($message['type'] ?? '');
+            if (
+                $replyToMessageId <= 0 ||
+                self::isSystemUserId($senderId) ||
+                in_array($type, Bot::SERVICE_EVENT_TYPES, true)
+            ) {
+                continue;
+            }
+
+            $stats['replies_sent'][$senderId] = ($stats['replies_sent'][$senderId] ?? 0) + 1;
+            $parentKey = self::messageKey($chatId, $replyToMessageId);
+            $recipientId = (int)($messageLookup[$parentKey]['user_id'] ?? 0);
+            if ($recipientId > 0 && $recipientId !== $senderId && !self::isSystemUserId($recipientId)) {
+                $stats['replies_received'][$recipientId] =
+                    ($stats['replies_received'][$recipientId] ?? 0) + 1;
+            }
+
+            $chain = [$message];
+            $seen = [self::messageKey($chatId, $messageId) => true];
+            $cursorReplyId = $replyToMessageId;
+            while ($cursorReplyId > 0) {
+                $cursorKey = self::messageKey($chatId, $cursorReplyId);
+                if (isset($seen[$cursorKey]) || !isset($periodMessageLookup[$cursorKey])) {
+                    break;
+                }
+                $seen[$cursorKey] = true;
+                $parent = $periodMessageLookup[$cursorKey];
+                array_unshift($chain, $parent);
+                $cursorReplyId = (int)($parent['reply_to_message_id'] ?? 0);
+            }
+
+            if (count($chain) >= 2 && ($longestChain === null || count($chain) > $longestChain['count'])) {
+                $starter = $chain[0];
+                $longestChain = [
+                    'count' => count($chain),
+                    'starter_id' => (int)$starter['user_id'],
+                    'first_message_id' => (int)$starter['message_id'],
+                    'chat_id' => (int)$starter['chat_id'],
+                ];
+            }
+        }
+
+        return [
+            'stats' => array_filter($stats),
+            'longest_chain' => $longestChain,
+        ];
+    }
+
+    private static function summarizeEdits(array $edits): array
+    {
+        $uniqueMessages = [];
+        foreach ($edits as $edit) {
+            $userId = (int)($edit['user_id'] ?? 0);
+            if ($userId <= 0 || self::isSystemUserId($userId)) {
+                continue;
+            }
+            $key = self::messageKey(
+                (int)($edit['chat_id'] ?? 0),
+                (int)($edit['message_id'] ?? 0)
+            );
+            $uniqueMessages[$userId][$key] = true;
+        }
+
+        $stats = [];
+        foreach ($uniqueMessages as $userId => $messages) {
+            $stats[$userId] = count($messages);
+        }
+        return $stats;
+    }
+
+    private static function summarizeReactions(array $events): array
+    {
+        $stats = ['reactions_received' => [], 'reactions_given' => []];
+        $messageCounts = [];
+        foreach ($events as $event) {
+            $recipient = (int)($event['recipient_user_id'] ?? 0);
+            if ($recipient > 0 && !self::isSystemUserId($recipient)) {
+                $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
+            }
+            if (($event['actor_type'] ?? '') === 'user') {
+                $actor = (int)($event['actor_id'] ?? 0);
+                if ($actor > 0 && !self::isSystemUserId($actor)) {
+                    $stats['reactions_given'][$actor] = ($stats['reactions_given'][$actor] ?? 0) + 1;
+                }
+            }
+
+            $chatId = (int)($event['chat_id'] ?? 0);
+            $messageId = (int)($event['message_id'] ?? 0);
+            if ($chatId !== 0 && $messageId > 0) {
+                $key = self::messageKey($chatId, $messageId);
+                if (!isset($messageCounts[$key])) {
+                    $messageCounts[$key] = [
+                        'chat_id' => $chatId,
+                        'message_id' => $messageId,
+                        'count' => 0,
+                    ];
+                }
+                $messageCounts[$key]['count']++;
+            }
+        }
+
+        $topMessage = null;
+        foreach ($messageCounts as $messageCount) {
+            if ($topMessage === null || $messageCount['count'] > $topMessage['count']) {
+                $topMessage = $messageCount;
+            }
+        }
+
+        return [
+            'stats' => array_filter($stats),
+            'top_message' => $topMessage,
+        ];
+    }
+
+    private function countEditStats(
+        int $hours,
+        ?int $chatId,
+        ?string $dateFrom = null,
+        ?string $dateTo = null
+    ): array {
+        $where = ['AND' => ['bot_name' => $this->botName()]];
+        if ($dateFrom && $dateTo) {
+            $where['AND']['edit_date[<>]'] = [$dateFrom, $dateTo];
+        } else {
+            $where['AND']['edit_date[>=]'] = date('Y-m-d H:i:s', time() - ($hours * 3600));
+        }
+        if ($chatId !== null) {
+            $where['AND']['chat_id'] = $chatId;
+        }
+
+        $edits = $this->db()->select('bot_message_edits', [
+            'user_id', 'chat_id', 'message_id',
+        ], $where);
+        $editStats = self::summarizeEdits($edits);
+        return $editStats === [] ? [] : ['edited_messages' => $editStats];
+    }
+
     /**
      * Count reaction additions during the requested period. Removals remain
      * in the audit trail but are not themselves "given" reactions.
@@ -545,22 +804,9 @@ class Stats
         }
 
         $events = $this->db()->select('bot_reaction_events', [
-            'recipient_user_id', 'actor_type', 'actor_id',
+            'recipient_user_id', 'actor_type', 'actor_id', 'chat_id', 'message_id',
         ], $where);
-        $stats = ['reactions_received' => [], 'reactions_given' => []];
-        foreach ($events as $event) {
-            $recipient = (int)$event['recipient_user_id'];
-            if (!self::isSystemUserId($recipient)) {
-                $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
-            }
-            if ($event['actor_type'] === 'user') {
-                $actor = (int)$event['actor_id'];
-                if (!self::isSystemUserId($actor)) {
-                    $stats['reactions_given'][$actor] = ($stats['reactions_given'][$actor] ?? 0) + 1;
-                }
-            }
-        }
-        return array_filter($stats);
+        return self::summarizeReactions($events);
     }
 
     /**
