@@ -355,6 +355,9 @@ class Stats
         if (!empty($stats['longest_reply_chain'])) {
             $allUserIds[] = $stats['longest_reply_chain']['starter_id'];
         }
+        if (is_array($topReactedMessage) && !empty($topReactedMessage['recipient_user_id'])) {
+            $allUserIds[] = (int)$topReactedMessage['recipient_user_id'];
+        }
         $allUserIds = array_unique($allUserIds);
 
         // Fetch user data
@@ -500,7 +503,12 @@ class Stats
                     (int)$topReactedMessage['message_id']
                 );
                 if ($topMessageLink !== null) {
-                    $message .= ", <a href='{$topMessageLink}'>топ-сообщение</a> — " .
+                    $topMessageAuthorId = (int)($topReactedMessage['recipient_user_id'] ?? 0);
+                    $topMessageAuthor = StringsHelper::formatTelegramMention(
+                        $topMessageAuthorId,
+                        $userData[$topMessageAuthorId] ?? null
+                    );
+                    $message .= ", <a href='{$topMessageLink}'>топ-сообщение</a> от {$topMessageAuthor} — " .
                         (int)$topReactedMessage['count'] . " шт.";
                 }
             }
@@ -648,17 +656,25 @@ class Stats
             $messageId = (int)($message['message_id'] ?? 0);
             $replyToMessageId = (int)($message['reply_to_message_id'] ?? 0);
             $type = (string)($message['type'] ?? '');
+            $parentKey = self::messageKey($chatId, $replyToMessageId);
+            $parent = $messageLookup[$parentKey] ?? null;
+            $recipientId = (int)($parent['user_id'] ?? 0);
             if (
                 $replyToMessageId <= 0 ||
                 self::isSystemUserId($senderId) ||
-                in_array($type, Bot::SERVICE_EVENT_TYPES, true)
+                in_array($type, Bot::SERVICE_EVENT_TYPES, true) ||
+                (
+                    is_array($parent) &&
+                    (
+                        self::isSystemUserId($recipientId) ||
+                        in_array((string)($parent['type'] ?? ''), Bot::SERVICE_EVENT_TYPES, true)
+                    )
+                )
             ) {
                 continue;
             }
 
             $stats['replies_sent'][$senderId] = ($stats['replies_sent'][$senderId] ?? 0) + 1;
-            $parentKey = self::messageKey($chatId, $replyToMessageId);
-            $recipientId = (int)($messageLookup[$parentKey]['user_id'] ?? 0);
             if ($recipientId > 0 && $recipientId !== $senderId && !self::isSystemUserId($recipientId)) {
                 $stats['replies_received'][$recipientId] =
                     ($stats['replies_received'][$recipientId] ?? 0) + 1;
@@ -674,6 +690,12 @@ class Stats
                 }
                 $seen[$cursorKey] = true;
                 $parent = $periodMessageLookup[$cursorKey];
+                if (
+                    self::isSystemUserId((int)($parent['user_id'] ?? 0)) ||
+                    in_array((string)($parent['type'] ?? ''), Bot::SERVICE_EVENT_TYPES, true)
+                ) {
+                    break;
+                }
                 array_unshift($chain, $parent);
                 $cursorReplyId = (int)($parent['reply_to_message_id'] ?? 0);
             }
@@ -723,9 +745,13 @@ class Stats
         $messageCounts = [];
         foreach ($events as $event) {
             $recipient = (int)($event['recipient_user_id'] ?? 0);
-            if ($recipient > 0 && !self::isSystemUserId($recipient)) {
-                $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
+            if ($recipient <= 0) {
+                $recipient = (int)($event['message_user_id'] ?? 0);
             }
+            if ($recipient <= 0 || self::isSystemUserId($recipient)) {
+                continue;
+            }
+            $stats['reactions_received'][$recipient] = ($stats['reactions_received'][$recipient] ?? 0) + 1;
             if (($event['actor_type'] ?? '') === 'user') {
                 $actor = (int)($event['actor_id'] ?? 0);
                 if ($actor > 0 && !self::isSystemUserId($actor)) {
@@ -735,12 +761,18 @@ class Stats
 
             $chatId = (int)($event['chat_id'] ?? 0);
             $messageId = (int)($event['message_id'] ?? 0);
-            if ($chatId !== 0 && $messageId > 0) {
+            if (
+                $chatId !== 0 &&
+                $messageId > 0 &&
+                $recipient > 0 &&
+                !self::isSystemUserId($recipient)
+            ) {
                 $key = self::messageKey($chatId, $messageId);
                 if (!isset($messageCounts[$key])) {
                     $messageCounts[$key] = [
                         'chat_id' => $chatId,
                         'message_id' => $messageId,
+                        'recipient_user_id' => $recipient,
                         'count' => 0,
                     ];
                 }
@@ -785,14 +817,14 @@ class Stats
     }
 
     /**
-     * Count reaction additions during the requested period. Removals remain
-     * in the audit trail but are not themselves "given" reactions.
+     * Count reactions that are still active and were added during the
+     * requested period. The state table removes withdrawn reactions, unlike
+     * the append-only audit event table.
      */
     private function countReactionStats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
     {
         $where = ['AND' => [
             'bot_name' => $this->botName(),
-            'action' => 'add',
         ]];
         if ($dateFrom && $dateTo) {
             $where['AND']['created_at[<>]'] = [$dateFrom, $dateTo];
@@ -803,8 +835,8 @@ class Stats
             $where['AND']['chat_id'] = $chatId;
         }
 
-        $events = $this->db()->select('bot_reaction_events', [
-            'recipient_user_id', 'actor_type', 'actor_id', 'chat_id', 'message_id',
+        $events = $this->db()->select('bot_message_reactions', [
+            'message_user_id', 'actor_type', 'actor_id', 'chat_id', 'message_id', 'reaction_key',
         ], $where);
         return self::summarizeReactions($events);
     }

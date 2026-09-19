@@ -32,9 +32,23 @@ $editSummary = $invoke('summarizeEdits', [[
 ]]);
 
 $reactionSummary = $invoke('summarizeReactions', [[
-    ['recipient_user_id' => 10, 'actor_type' => 'user', 'actor_id' => 20, 'chat_id' => -100123, 'message_id' => 1],
-    ['recipient_user_id' => 10, 'actor_type' => 'user', 'actor_id' => 30, 'chat_id' => -100123, 'message_id' => 1],
-    ['recipient_user_id' => 20, 'actor_type' => 'user', 'actor_id' => 10, 'chat_id' => -100123, 'message_id' => 2],
+    ['message_user_id' => 10, 'actor_type' => 'user', 'actor_id' => 20, 'reaction_key' => 'emoji:❤', 'chat_id' => -100123, 'message_id' => 1],
+    ['message_user_id' => 10, 'actor_type' => 'user', 'actor_id' => 20, 'reaction_key' => 'emoji:🔥', 'chat_id' => -100123, 'message_id' => 1],
+    ['message_user_id' => 10, 'actor_type' => 'user', 'actor_id' => 30, 'reaction_key' => 'emoji:👍', 'chat_id' => -100123, 'message_id' => 1],
+    ['message_user_id' => 20, 'actor_type' => 'user', 'actor_id' => 10, 'reaction_key' => 'emoji:❤', 'chat_id' => -100123, 'message_id' => 2],
+]]);
+
+$channelMessages = [
+    ['user_id' => 777000, 'chat_id' => -100123, 'message_id' => 5, 'reply_to_message_id' => null, 'type' => 'text'],
+    ['user_id' => 40, 'chat_id' => -100123, 'message_id' => 6, 'reply_to_message_id' => 5, 'type' => 'text'],
+];
+$channelLookup = [];
+foreach ($channelMessages as $message) {
+    $channelLookup[$message['chat_id'] . ':' . $message['message_id']] = $message;
+}
+$channelReplySummary = $invoke('summarizeReplies', [$channelMessages, $channelLookup, $channelLookup]);
+$channelReactionSummary = $invoke('summarizeReactions', [[
+    ['message_user_id' => 777000, 'actor_type' => 'user', 'actor_id' => 20, 'reaction_key' => 'emoji:❤', 'chat_id' => -100123, 'message_id' => 5],
 ]]);
 
 $messageLink = $invoke('buildMessageLink', [-100123, 42]);
@@ -55,14 +69,26 @@ $checks = [
         ($editSummary[10] ?? 0) === 1 && ($editSummary[20] ?? 0) === 1,
     'reaction summary preserves the most reacted message' =>
         ($reactionSummary['top_message']['message_id'] ?? 0) === 1 &&
-        ($reactionSummary['top_message']['count'] ?? 0) === 2,
+        ($reactionSummary['top_message']['recipient_user_id'] ?? 0) === 10 &&
+        ($reactionSummary['top_message']['count'] ?? 0) === 3,
     'reaction totals remain attributed to recipients and actors' =>
-        ($reactionSummary['stats']['reactions_received'][10] ?? 0) === 2 &&
-        ($reactionSummary['stats']['reactions_given'][20] ?? 0) === 1,
+        ($reactionSummary['stats']['reactions_received'][10] ?? 0) === 3 &&
+        ($reactionSummary['stats']['reactions_given'][20] ?? 0) === 2,
+    'multiple active reactions from one actor are summed' =>
+        ($reactionSummary['stats']['reactions_given'][20] ?? 0) === 2,
+    'replies to the Telegram channel are excluded completely' =>
+        ($channelReplySummary['stats'] ?? []) === [] &&
+        ($channelReplySummary['longest_chain'] ?? null) === null,
+    'reactions on Telegram channel posts are excluded completely' =>
+        ($channelReactionSummary['stats'] ?? []) === [] &&
+        ($channelReactionSummary['top_message'] ?? null) === null,
     'private supergroup message link is generated' =>
         $messageLink === 'https://t.me/c/123/42',
     'top message is rendered inline with received reactions' =>
-        str_contains($statsSource, 'топ-сообщение</a>'),
+        str_contains($statsSource, 'топ-сообщение</a> от {$topMessageAuthor}'),
+    'reaction statistics use current state instead of add-only audit events' =>
+        str_contains($statsSource, "select('bot_message_reactions'") &&
+        !str_contains($statsSource, "'action' => 'add'"),
     'reply chain is rendered after the combo streak' =>
         strpos($statsSource, 'Самый длинный {$streakText}') <
         strpos($statsSource, 'Самая длинная {$chainText}'),
