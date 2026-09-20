@@ -117,9 +117,9 @@ class ChatActions
     }
 
     /**
-     * Treat a distinct "коба" mention (including Russian case forms) or
-     * "koba" as an invitation to join the current discussion. QuestionModule
-     * decides whether there is anything worth saying.
+     * Treat a distinct "коба" mention (including Russian case forms),
+     * "koba", or "otfgk" as an invitation to join the current discussion.
+     * QuestionModule decides whether there is anything worth saying.
      */
     public function kobaCheck(string $textMessage): bool
     {
@@ -142,7 +142,7 @@ class ChatActions
     public static function containsKobaMention(string $textMessage): bool
     {
         return preg_match(
-            '/(?<![\p{L}\p{N}_])(?:коб(?:а|ы|е|у|ой|ою)|koba)(?![\p{L}\p{N}_])/iu',
+            '/(?<![\p{L}\p{N}_])(?:коб(?:а|ы|е|у|ой|ою)|koba|otfgk)(?![\p{L}\p{N}_])/iu',
             $textMessage
         ) === 1;
     }
