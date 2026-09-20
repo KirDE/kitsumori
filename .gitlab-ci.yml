@@ -17,6 +17,7 @@ feed_tests:
     - apk add --no-cache $PHPIZE_DEPS oniguruma-dev ffmpeg
     - docker-php-ext-install mbstring
   script:
+    - php scratch/test_koba_mention.php
     - php scratch/test_babymetal_feed.php
     - php scratch/test_message_reaction.php
     - php scratch/test_stats_social_highlights.php
