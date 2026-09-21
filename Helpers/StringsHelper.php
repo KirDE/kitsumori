@@ -655,6 +655,11 @@ class StringsHelper
 
     private static function collectRichMessageText(mixed $node, array &$texts): void
     {
+        if (is_string($node)) {
+            $texts[] = $node;
+            return;
+        }
+
         if (!is_array($node)) {
             return;
         }
@@ -668,6 +673,8 @@ class StringsHelper
             }
 
             if (is_array($value)) {
+                self::collectRichMessageText($value, $texts);
+            } elseif (is_int($key) && is_string($value)) {
                 self::collectRichMessageText($value, $texts);
             }
         }
