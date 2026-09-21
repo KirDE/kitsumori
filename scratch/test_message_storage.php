@@ -58,6 +58,51 @@ assertSameValue('{"other":"json"}', StringsHelper::extractStoredText('{"other":"
 
 $rich = json_encode(['blocks' => [['text' => 'Rich text'], ['markdown' => 'https://example.org']]], JSON_UNESCAPED_SLASHES);
 assertSameValue("Rich text\nhttps://example.org", StringsHelper::getPlainMessageText($rich, 'rich_message'), 'legacy rich message');
+$mixedRich = [
+    'blocks' => [
+        [
+            'content' => [
+                'Жемчужно-белая броня, ',
+                ['bold' => ['text' => 'EVA-00 «Хитрая»']],
+                ', чёрные сочленения и алые линии.',
+            ],
+        ],
+        'Стройный боевой мех, а не девушка в механической броне.',
+        [
+            'content' => [
+                'Длинные ноги, наплечники и ',
+                ['strong' => ['text' => 'лисий силуэт шлема']],
+                '.',
+            ],
+        ],
+    ],
+];
+assertSameValue(
+    "Жемчужно-белая броня,\nEVA-00 «Хитрая»\n, чёрные сочленения и алые линии.\nСтройный боевой мех, а не девушка в механической броне.\nДлинные ноги, наплечники и\nлисий силуэт шлема\n.",
+    StringsHelper::flattenRichMessage($mixedRich),
+    'mixed rich message keeps plain string nodes around formatted text'
+);
+$richReplyInput = json_encode([
+    'update_id' => 3,
+    'message' => [
+        'message_id' => 849506,
+        'from' => ['id' => 810000036],
+        'chat' => ['id' => -1009000000004],
+        'date' => 1790030000,
+        'text' => '/i',
+        'entities' => [['type' => 'bot_command', 'offset' => 0, 'length' => 2]],
+        'reply_to_message' => [
+            'message_id' => 849505,
+            'rich_message' => $mixedRich,
+        ],
+    ],
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+$richReply = new IncomingMessage('test_bot', $richReplyInput);
+assertSameValue(
+    StringsHelper::flattenRichMessage($mixedRich),
+    $richReply->data['message']['reply_to_message']['text'] ?? null,
+    'reply rich message is normalized for downstream commands'
+);
 assertSameValue('same words', StringsHelper::getComboMessageKey('same words', 'text'), 'text combo key uses text');
 assertSameValue(['word_jojo'], Stats::detectSpecialWords('Джо Джо'), 'JoJo special-word detection');
 assertSameValue(['word_jojo'], Stats::detectSpecialWords('jojo'), 'compact JoJo special-word detection');
