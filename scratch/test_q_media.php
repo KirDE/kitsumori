@@ -24,6 +24,22 @@ $observedProductionVideo = QuestionMedia::detect([
         'mime_type' => 'video/mp4',
     ],
 ]);
+$slightlyOverThreeMinuteVideo = QuestionMedia::detect([
+    'video' => [
+        'file_id' => 'message-454217-video-id',
+        'file_size' => 59362716,
+        'duration' => 186,
+        'mime_type' => 'video/mp4',
+    ],
+]);
+$overDurationVideo = QuestionMedia::detect([
+    'video' => [
+        'file_id' => 'over-duration-video-id',
+        'file_size' => 1024,
+        'duration' => QuestionMedia::VIDEO_MAX_DURATION + 1,
+        'mime_type' => 'video/mp4',
+    ],
+]);
 $oversizedVideo = QuestionMedia::detect([
     'video' => [
         'file_id' => 'oversized-video-id',
@@ -90,8 +106,13 @@ $delayedCopySucceeded = $copyLocalFileWhenReady->invoke(
 $assertions = [
     'video replies are detected' => $video['kind'] === 'video' && $video['file_id'] === 'video-id',
     'video processing limit is 200 MiB' => QuestionMedia::VIDEO_MAX_BYTES === 200 * 1024 * 1024,
+    'video processing duration limit is 10 minutes' => QuestionMedia::VIDEO_MAX_DURATION === 600,
     'observed 41.5 MiB production video is accepted' =>
         QuestionMedia::unavailableReason($observedProductionVideo) === null,
+    'message 454217 video lasting 186 seconds is accepted' =>
+        QuestionMedia::unavailableReason($slightlyOverThreeMinuteVideo) === null,
+    'videos above 10 minutes are rejected before download' =>
+        QuestionMedia::unavailableReason($overDurationVideo) === 'duration limit exceeded',
     'videos above 200 MiB are rejected before download' =>
         QuestionMedia::unavailableReason($oversizedVideo) === 'size limit exceeded',
     'oversized audio is not downloaded for processing' =>

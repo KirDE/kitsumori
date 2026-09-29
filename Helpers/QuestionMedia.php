@@ -9,7 +9,7 @@ class QuestionMedia
     public const GIF_MAX_BYTES = 10 * 1024 * 1024;
     public const GIF_MAX_DURATION = 60;
     public const VIDEO_MAX_BYTES = 200 * 1024 * 1024;
-    public const VIDEO_MAX_DURATION = 180;
+    public const VIDEO_MAX_DURATION = 600;
     public const AUDIO_MAX_BYTES = 20 * 1024 * 1024;
     public const AUDIO_MAX_DURATION = 600;
     public const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
