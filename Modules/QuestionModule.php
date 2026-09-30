@@ -1022,6 +1022,7 @@ class QuestionModule extends Module
         $mediaFileName = '';
         $questionMedia = $currentMedia ?? $replyMedia;
         $isCurrentMessageMedia = $currentMedia !== null;
+        $identifySong = QuestionMedia::wantsSongIdentification($rawQuery);
         if ($questionMedia) {
             $reason = QuestionMedia::unavailableReason($questionMedia);
             if ($reason !== null) {
@@ -1039,7 +1040,7 @@ class QuestionModule extends Module
                                 $temporaryMediaPath,
                                 $downloadLimit
                             )
-                            ? QuestionMedia::prepareFile($questionMedia, $temporaryMediaPath, $isCurrentMessageMedia)
+                            ? QuestionMedia::prepareFile($questionMedia, $temporaryMediaPath, $isCurrentMessageMedia, $identifySong)
                             : ['note' => QuestionMedia::unavailableNote(
                                 $questionMedia,
                                 'it could not be downloaded',
@@ -1053,7 +1054,7 @@ class QuestionModule extends Module
                 } else {
                     $downloadedBytes = $this->bot->downloadImage($questionMedia['file_id']);
                     $preparedMedia = $downloadedBytes
-                        ? QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)
+                        ? QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia, $identifySong)
                         : ['note' => QuestionMedia::unavailableNote(
                             $questionMedia,
                             'it could not be downloaded',
