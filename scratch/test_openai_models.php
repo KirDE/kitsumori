@@ -5,9 +5,9 @@ declare(strict_types=1);
 $chatGptSource = file_get_contents(__DIR__ . '/../ChatGPT.php');
 
 $assertions = [
-    'GPT-6 Astra is the current text model' => str_contains(
+    'GPT-6.1 Sol is the current text model' => str_contains(
         $chatGptSource,
-        "const CURRENT_MODEL = 'gpt-6-astra';"
+        "const CURRENT_MODEL = 'gpt-6.1-sol';"
     ),
     'GPT Image 2.5 Sunburst is the current generation model' => str_contains(
         $chatGptSource,
