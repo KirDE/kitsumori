@@ -59,3 +59,22 @@ if ($status !== 200 || !is_array($decoded) || ($decoded['id'] ?? '') !== ChatGPT
     exit(1);
 }
 echo 'image_model=' . ChatGPT::CURRENT_IMAGE_MODEL . " status=available\n";
+
+// Check access without generating audio on every deployment.
+$audioModel = rawurlencode(ChatGPT::AUDIO_ANALYSIS_MODEL);
+$ch = curl_init('https://api.openai.com/v1/models/' . $audioModel);
+curl_setopt_array($ch, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey],
+    CURLOPT_TIMEOUT => 30,
+]);
+$response = curl_exec($ch);
+$status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+$error = $response === false ? curl_error($ch) : '';
+curl_close($ch);
+$decoded = is_string($response) ? json_decode($response, true) : null;
+if ($status !== 200 || !is_array($decoded) || ($decoded['id'] ?? '') !== ChatGPT::AUDIO_ANALYSIS_MODEL) {
+    fwrite(STDERR, 'audio_model=failed http_status=' . $status . ($error !== '' ? ' transport_error=1' : '') . "\n");
+    exit(1);
+}
+echo 'audio_model=' . ChatGPT::AUDIO_ANALYSIS_MODEL . " status=available\n";

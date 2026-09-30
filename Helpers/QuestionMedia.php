@@ -16,6 +16,12 @@ class QuestionMedia
     public const DOCUMENT_MAX_CHARACTERS = 100000;
     public const PDF_MAX_PAGES = 50;
     public const VIDEO_FRAME_COUNT = 12;
+    public const SONG_AUDIO_SECONDS = 30;
+
+    public static function wantsSongIdentification(string $question): bool
+    {
+        return preg_match('/(?:песн\p{L}*|трек\p{L}*|мелоди\p{L}*|композици\p{L}*|музык\p{L}*|\bsong\b|\btrack\b|\btune\b)/iu', $question) === 1;
+    }
 
     public static function detect(array $reply): ?array
     {
@@ -124,7 +130,7 @@ class QuestionMedia
      * Normalize a Telegram attachment for the provider-independent /q path.
      * Returns optional prompt text and optional media bytes/MIME for a model.
      */
-    public static function prepare(array $media, string $bytes, bool $isCurrentMessage = false): array
+    public static function prepare(array $media, string $bytes, bool $isCurrentMessage = false, bool $identifySong = false): array
     {
         if (($reason = self::unavailableReason($media, strlen($bytes))) !== null) {
             return ['note' => self::unavailableNote($media, $reason, $isCurrentMessage)];
@@ -139,8 +145,8 @@ class QuestionMedia
                 'mime_type' => self::safeImageMime($media['mime_type'], $bytes),
                 'file_name' => $media['file_name'],
             ],
-            'gif', 'video' => self::prepareVideo($media, $bytes, $isCurrentMessage),
-            'audio' => self::prepareAudio($media, $bytes, $isCurrentMessage),
+            'gif', 'video' => self::prepareVideo($media, $bytes, $isCurrentMessage, $identifySong),
+            'audio' => self::prepareAudio($media, $bytes, $isCurrentMessage, $identifySong),
             'document' => self::prepareDocument($media, $bytes, $isCurrentMessage),
             default => ['note' => self::unavailableNote($media, 'its format is unsupported', $isCurrentMessage)],
         };
@@ -150,7 +156,7 @@ class QuestionMedia
      * Prepare media already downloaded to disk. Large videos stay out of PHP
      * memory while ffmpeg extracts the compact contact sheet and audio track.
      */
-    public static function prepareFile(array $media, string $path, bool $isCurrentMessage = false): array
+    public static function prepareFile(array $media, string $path, bool $isCurrentMessage = false, bool $identifySong = false): array
     {
         $actualBytes = is_file($path) ? filesize($path) : false;
         if ($actualBytes === false) {
@@ -161,14 +167,14 @@ class QuestionMedia
         }
 
         if (in_array($media['kind'], ['gif', 'video'], true)) {
-            return self::prepareVideoFile($media, $path, $isCurrentMessage);
+            return self::prepareVideoFile($media, $path, $isCurrentMessage, $identifySong);
         }
 
         $bytes = file_get_contents($path);
         if ($bytes === false) {
             return ['note' => self::unavailableNote($media, 'it could not be read', $isCurrentMessage)];
         }
-        return self::prepare($media, $bytes, $isCurrentMessage);
+        return self::prepare($media, $bytes, $isCurrentMessage, $identifySong);
     }
 
     private static function safeImageMime(string $mime, string $bytes): string
@@ -179,17 +185,17 @@ class QuestionMedia
         return str_starts_with($bytes, "\x89PNG") ? 'image/png' : 'image/jpeg';
     }
 
-    private static function prepareVideo(array $media, string $bytes, bool $isCurrentMessage): array
+    private static function prepareVideo(array $media, string $bytes, bool $isCurrentMessage, bool $identifySong): array
     {
         $input = self::temporaryFile($bytes, pathinfo($media['file_name'], PATHINFO_EXTENSION) ?: 'mp4');
         try {
-            return self::prepareVideoFile($media, $input, $isCurrentMessage);
+            return self::prepareVideoFile($media, $input, $isCurrentMessage, $identifySong);
         } finally {
             @unlink($input);
         }
     }
 
-    private static function prepareVideoFile(array $media, string $input, bool $isCurrentMessage): array
+    private static function prepareVideoFile(array $media, string $input, bool $isCurrentMessage, bool $identifySong): array
     {
         $sheet = $input . '.jpg';
         $audio = $input . '.mp3';
@@ -208,9 +214,11 @@ class QuestionMedia
         ]);
 
         try {
-            $transcript = is_file($audio) && filesize($audio) > 0
+            $hasAudio = is_file($audio) && filesize($audio) > 0;
+            $transcript = $hasAudio
                 ? ChatGPT::transcribeAudio((string)file_get_contents($audio), 'audio/mpeg', 'telegram-video.mp3')
                 : '';
+            $songAnalysis = $identifySong && $hasAudio ? self::analyzeSongFromFile($audio) : '';
             $sheetBytes = is_file($sheet) ? (string)file_get_contents($sheet) : '';
         } finally {
             @unlink($sheet);
@@ -226,6 +234,15 @@ class QuestionMedia
         if ($transcript !== '') {
             $note .= "\nAudio transcript:\n" . mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS);
         }
+        if ($identifySong) {
+            $note .= $songAnalysis !== ''
+                ? "\nTentative audio-based song analysis (not a verified fingerprint match):\n" . mb_substr($songAnalysis, 0, 1500)
+                : ($hasAudio
+                    ? "\nAn audio track exists, but song analysis was unavailable. Do not infer a song from the frames alone."
+                    : "\nNo audio track could be extracted. Do not claim to have heard the song.");
+        } elseif ($hasAudio && $transcript === '') {
+            $note .= "\nAn audio track exists, but speech transcription returned no text; the audio itself was not passed to the text model.";
+        }
         if ($sheetBytes === '') {
             $note .= '\nThe visual frames could not be extracted; do not pretend to have seen them.';
             return ['note' => $note];
@@ -238,18 +255,52 @@ class QuestionMedia
         ];
     }
 
-    private static function prepareAudio(array $media, string $bytes, bool $isCurrentMessage): array
+    private static function prepareAudio(array $media, string $bytes, bool $isCurrentMessage, bool $identifySong): array
     {
         $transcript = ChatGPT::transcribeAudio($bytes, $media['mime_type'], $media['file_name']);
-        if ($transcript === '') {
-            return ['note' => self::unavailableNote($media, 'its speech could not be transcribed', $isCurrentMessage)];
+        $songAnalysis = '';
+        if ($identifySong) {
+            $input = self::temporaryFile($bytes, pathinfo($media['file_name'], PATHINFO_EXTENSION) ?: 'bin');
+            try {
+                $songAnalysis = self::analyzeSongFromFile($input);
+            } finally {
+                @unlink($input);
+            }
+        }
+        if ($transcript === '' && $songAnalysis === '') {
+            $reason = $identifySong
+                ? 'speech transcription yielded no text and song analysis was unavailable'
+                : 'its speech could not be transcribed';
+            return ['note' => self::unavailableNote($media, $reason, $isCurrentMessage)];
+        }
+        $note = $isCurrentMessage
+            ? 'The current user message contains an audio attachment.'
+            : 'The current question replies to an audio attachment.';
+        if ($transcript !== '') {
+            $note .= "\nAudio transcript:\n" . mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS);
+        }
+        if ($songAnalysis !== '') {
+            $note .= "\nTentative audio-based song analysis (not a verified fingerprint match):\n" . mb_substr($songAnalysis, 0, 1500);
         }
         return [
-            'note' => ($isCurrentMessage
-                ? 'The current user message contains an audio attachment.'
-                : 'The current question replies to an audio attachment.') . " Audio transcript:\n" .
-                mb_substr($transcript, 0, self::DOCUMENT_MAX_CHARACTERS),
+            'note' => $note,
         ];
+    }
+
+    private static function analyzeSongFromFile(string $source): string
+    {
+        $sample = $source . '.song.mp3';
+        try {
+            if (!self::runCommand([
+                'ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', $source,
+                '-vn', '-ac', '1', '-ar', '16000', '-b:a', '48k', '-t', (string)self::SONG_AUDIO_SECONDS, $sample,
+            ]) || !is_file($sample) || filesize($sample) === 0) {
+                return '';
+            }
+            return ChatGPT::analyzeMusic((string)file_get_contents($sample));
+        } finally {
+            @unlink($sample);
+        }
     }
 
     private static function prepareDocument(array $media, string $bytes, bool $isCurrentMessage): array

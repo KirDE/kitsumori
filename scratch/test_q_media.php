@@ -145,7 +145,7 @@ $assertions = [
     ),
     'provider receives current media bytes' => str_contains(
         $questionModuleSource,
-        'QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia)'
+        'QuestionMedia::prepare($questionMedia, $downloadedBytes, $isCurrentMessageMedia, $identifySong)'
     ),
     '/q streams video to disk before media preparation' =>
         str_contains($questionModuleSource, 'downloadFileToPath(') &&

@@ -9,6 +9,7 @@ class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1';
     const CURRENT_MODEL = 'gpt-6.1-sol';
+    const AUDIO_ANALYSIS_MODEL = 'gpt-audio-1.5';
     const MINI_MODEL = 'gpt-5-mini';
     const CURRENT_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.5-sunburst';
@@ -273,6 +274,60 @@ class ChatGPT
             return '';
         }
         return trim((string)$decoded['text']);
+    }
+
+    /**
+     * Ask an audio-capable model about a short music clip. Speech transcription
+     * cannot identify an instrumental performance, and the main text model
+     * cannot hear audio. An empty result means the analysis was unavailable.
+     */
+    public static function analyzeMusic(string $mp3): string
+    {
+        if ($mp3 === '') {
+            return '';
+        }
+
+        $data = [
+            'model' => self::AUDIO_ANALYSIS_MODEL,
+            'modalities' => ['text'],
+            'messages' => [[
+                'role' => 'user',
+                'content' => [
+                    ['type' => 'text', 'text' =>
+                        'Listen to this recording and try to identify the song from its audible music. ' .
+                        'If the clip does not reliably identify a song, say so rather than guessing. ' .
+                        'Briefly describe the audible clues and label any candidate as uncertain. ' .
+                        'Reply in plain text.'],
+                    ['type' => 'input_audio', 'input_audio' => [
+                        'data' => base64_encode($mp3),
+                        'format' => 'mp3',
+                    ]],
+                ],
+            ]],
+            'max_completion_tokens' => 800,
+        ];
+        $ch = curl_init('https://api.openai.com/v1/chat/completions');
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => json_encode($data),
+            CURLOPT_HTTPHEADER => [
+                'Authorization: Bearer ' . self::$apiKey,
+                'Content-Type: application/json',
+            ],
+            CURLOPT_TIMEOUT => 90,
+        ]);
+        $response = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        $decoded = is_string($response) ? json_decode($response, true) : null;
+        $text = is_array($decoded) ? ($decoded['choices'][0]['message']['content'] ?? '') : '';
+        if ($status !== 200 || !is_string($text) || trim($text) === '') {
+            self::log(['music_analysis' => 'unavailable', 'http_status' => $status]);
+            return '';
+        }
+        // Never log the audio bytes or the model's description of private media.
+        return trim($text);
     }
 
     public static function imageEdit($images, $prompt = '')
