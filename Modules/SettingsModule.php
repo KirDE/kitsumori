@@ -43,8 +43,7 @@ class SettingsModule extends Module
 
         switch ($param[0]) {
             case 'allow':
-                $function = $param[1] ?? '';
-                $target = $param[2] ?? '';
+                [$function, $target] = $this->permissionTarget($param);
                 if ($target === '') {
                     $targetId = $this->bot->chatId ?? false;
                     $chat = $this->bot->incomingMessage->data['message']['chat'] ?? [];
@@ -91,8 +90,7 @@ class SettingsModule extends Module
                 break;
 
             case 'deny':
-                $function = $param[1] ?? '';
-                $target = $param[2] ?? '';
+                [$function, $target] = $this->permissionTarget($param);
                 if ($target === '') {
                     $targetId = $this->bot->chatId ?? false;
                     $chat = $this->bot->incomingMessage->data['message']['chat'] ?? [];
@@ -204,9 +202,26 @@ class SettingsModule extends Module
         }
     }
 
+    /** The underscore command parser splits image_edit into two parts. */
+    private function permissionTarget(array $param): array
+    {
+        $function = $param[1] ?? '';
+        $target = $param[2] ?? '';
+        if ($function === 'image' && ($target === 'edit' || str_starts_with($target, 'edit_'))) {
+            $function = 'image_edit';
+            $target = $target === 'edit' ? '' : substr($target, 5);
+        }
+        return [$function, $target];
+    }
+
     private function sendHelp()
     {
-        $message = "/settings_query_user\nОбзор всех пользователей бота.\n\n";
+        $message = "Настройки текущего чата:\n";
+        $message .= "/settings_allow_c — включить /c и /chat\n";
+        $message .= "/settings_deny_c — выключить /c и /chat\n";
+        $message .= "/settings_allow_image_edit — включить /ie, /iec, /ieg и /ieq\n";
+        $message .= "/settings_deny_image_edit — выключить редактирование изображений вне исходных BABYMETAL-чатов\n\n";
+        $message .= "/settings_query_user\nОбзор всех пользователей бота.\n\n";
         $message .= "/settings_query_permissions\nЗапрос назначенных прав пользователей.";
         $this->bot->sendMessage($message);
     }

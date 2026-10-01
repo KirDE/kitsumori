@@ -26,7 +26,19 @@ class ImageEditModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        if ($this->bot->chatRestriction()) return;
+        // Preserve access in the original BABYMETAL chats; /settings can enable
+        // image editing in another chat using its image_edit permission.
+        $chatSettings = $this->bot->getSettings($this->bot->chatId);
+        $enabledForChat = ($chatSettings['image_edit'] ?? 0) == 1;
+        $isAdmin = in_array($this->bot->userId, $this->bot->adminIds)
+            || $this->bot->checkPermissions('admin', $this->bot->userId);
+        if (!$enabledForChat && !$isAdmin && $this->bot->chatRestriction(false)) {
+            $this->bot->sendMessage(
+                'Редактирование изображений выключено в этом чате. Администратор бота может включить его командой /settings_allow_image_edit.',
+                ['reply' => true]
+            );
+            return;
+        }
 
         $costMilli = 15000;
         $walletModule = $this->bot->getModule('wallet');
