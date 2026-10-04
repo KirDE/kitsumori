@@ -144,7 +144,7 @@ final class SocialContextRetriever
      * short word «бот» is not reliably indexed. Replies can say only «ты бот».
      * A candidate is not itself proof that it describes the named participant.
      *
-     * @return ?array{handle:string,user_id:int|string,candidates:list<array<string,mixed>>,complete:bool}
+     * @return ?array{handle:string,user_id:int|string,aliases:list<string>,candidates:list<array<string,mixed>>,complete:bool,list_capped:bool}
      */
     private function findEarliestBotMentions(int|string $chatId, int $beforeMessageId, string $text): ?array
     {
@@ -160,6 +160,22 @@ final class SocialContextRetriever
         if ($user === null) {
             return null;
         }
+
+        // A participant can be named without an @mention or Telegram reply.
+        // Only the resolved participant's profile supplies possible aliases.
+        $profileStatement = $this->db->query(
+            "SELECT user_first_name, user_last_name FROM {$this->usersTable}
+             WHERE bot_name = :bot_name AND user_id = :target_user_id LIMIT 1",
+            [':bot_name' => $this->botName, ':target_user_id' => (string)$user['user_id']]
+        );
+        $profileRows = is_object($profileStatement) && method_exists($profileStatement, 'fetchAll')
+            ? $profileStatement->fetchAll(\PDO::FETCH_ASSOC)
+            : [];
+        $profile = $profileRows[0] ?? [];
+        $aliases = self::profileNameVariants(
+            (string)($profile['user_first_name'] ?? ''),
+            (string)($profile['user_last_name'] ?? '')
+        );
 
         $base = "SELECT m.message_id, m.user_id, m.reply_to_message_id, m.type, m.message, m.date,
                     p.message_id AS parent_message_id, p.user_id AS parent_user_id,
@@ -185,6 +201,13 @@ final class SocialContextRetriever
                 . ' ORDER BY m.message_id ASC LIMIT ' . (self::MAX_EARLIEST_SCAN + 1),
                 $params + [':target_user_id' => (string)$user['user_id']]],
         ];
+        foreach ($aliases as $alias) {
+            $queries[] = [
+                $base . ' AND MATCH(m.message) AGAINST (:profile_alias IN BOOLEAN MODE)'
+                    . ' ORDER BY m.message_id ASC LIMIT ' . (self::MAX_EARLIEST_SCAN + 1),
+                $params + [':profile_alias' => self::buildBooleanSearch([$alias])],
+            ];
+        }
 
         $candidates = [];
         $complete = true;
@@ -203,19 +226,87 @@ final class SocialContextRetriever
                 }
                 $isDirectMention = preg_match('/@' . preg_quote($handle, '/') . '(?![A-Za-z0-9_])/iu', $message) === 1;
                 $isReply = (string)($row['parent_user_id'] ?? '') === (string)$user['user_id'];
-                if ($isDirectMention || $isReply) {
-                    $candidates[(string)$row['message_id']] = $row;
+                $matchedAlias = null;
+                foreach ($aliases as $alias) {
+                    if (preg_match('/(?<![\p{L}\p{N}])' . preg_quote($alias, '/') . '(?![\p{L}\p{N}])/iu', $message) === 1) {
+                        $matchedAlias = $alias;
+                        break;
+                    }
+                }
+                if ($isDirectMention || $isReply || $matchedAlias !== null) {
+                    $row['matched_profile_alias'] = $matchedAlias;
+                    $key = (string)$row['message_id'];
+                    if (!isset($candidates[$key]) || $matchedAlias !== null) {
+                        $candidates[$key] = $row;
+                    }
                 }
             }
         }
         uasort($candidates, static fn(array $a, array $b): int => (int)$a['message_id'] <=> (int)$b['message_id']);
 
+        // Proximity is source context, never proof of identity or intent.
+        foreach (array_slice($candidates, 0, self::MAX_EARLIEST_EVIDENCE, true) as $key => $candidate) {
+            if (empty($candidate['matched_profile_alias'])) {
+                continue;
+            }
+            $statement = $this->db->query(
+                "SELECT message_id, user_id, date FROM {$this->table}
+                 WHERE bot_name = :bot_name AND chat_id = :chat_id
+                   AND message_id < :candidate_id ORDER BY message_id DESC LIMIT 3",
+                [':bot_name' => $this->botName, ':chat_id' => (string)$chatId,
+                    ':candidate_id' => (int)$candidate['message_id']]
+            );
+            $neighbors = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            foreach ($neighbors as $neighbor) {
+                if ((string)($neighbor['user_id'] ?? '') !== (string)$user['user_id'] ||
+                    abs(strtotime((string)($candidate['date'] ?? '')) - strtotime((string)($neighbor['date'] ?? ''))) > 300) {
+                    continue;
+                }
+                $candidates[$key]['nearby_target_message_id'] = $neighbor['message_id'];
+                break;
+            }
+        }
+
         return [
             'handle' => $handle,
             'user_id' => $user['user_id'],
+            'aliases' => $aliases,
             'candidates' => array_slice(array_values($candidates), 0, self::MAX_EARLIEST_EVIDENCE),
-            'complete' => $complete && count($candidates) <= self::MAX_EARLIEST_EVIDENCE,
+            'complete' => $complete,
+            'list_capped' => count($candidates) > self::MAX_EARLIEST_EVIDENCE,
         ];
+    }
+
+    /** @return list<string> */
+    private static function profileNameVariants(string $firstName, string $lastName): array
+    {
+        preg_match_all('/[\p{L}]{4,}/u', mb_strtolower($firstName . ' ' . $lastName), $matches);
+        $aliases = [];
+        foreach (array_slice($matches[0] ?? [], 0, 4) as $name) {
+            $aliases[$name] = true;
+            if (preg_match('/^[a-z]+$/', $name) !== 1) {
+                continue;
+            }
+            $cyrillic = strtr($name, [
+                'shch' => 'щ', 'sch' => 'щ', 'zh' => 'ж', 'kh' => 'х', 'ch' => 'ч',
+                'sh' => 'ш', 'ts' => 'ц', 'yu' => 'ю', 'ya' => 'я', 'yo' => 'ё',
+                'a' => 'а', 'b' => 'б', 'c' => 'к', 'd' => 'д', 'e' => 'е', 'f' => 'ф',
+                'g' => 'г', 'h' => 'х', 'i' => 'и', 'j' => 'дж', 'k' => 'к', 'l' => 'л',
+                'm' => 'м', 'n' => 'н', 'o' => 'о', 'p' => 'п', 'q' => 'к', 'r' => 'р',
+                's' => 'с', 't' => 'т', 'u' => 'у', 'v' => 'в', 'w' => 'в', 'x' => 'кс',
+                'y' => 'ы', 'z' => 'з',
+            ]);
+            if (mb_strlen($cyrillic) >= 4) {
+                $aliases[$cyrillic] = true;
+                if (preg_match('/(?:ya|yu)$/', $name) === 1 &&
+                    preg_match('/[бвгджзклмнпрстфхцчшщ][яю]$/u', $cyrillic) === 1) {
+                    $aliases[mb_substr($cyrillic, 0, -1) . 'ь' . mb_substr($cyrillic, -1)] = true;
+                }
+            }
+        }
+        return array_slice(array_keys($aliases), 0, 8);
     }
 
     /**
