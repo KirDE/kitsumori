@@ -381,6 +381,13 @@ class QuestionModule extends Module
                 $body = trim(\kirde\KobametalBot\Helpers\StringsHelper::getPlainMessageText(
                     (string)($row['message'] ?? ''), $row['type'] ?? null
                 ));
+                $alias = trim((string)($row['matched_profile_alias'] ?? ''));
+                $aliasNote = $alias !== ''
+                    ? ' (profile-name variant «' . $alias . '»' .
+                        (!empty($row['nearby_target_message_id'])
+                            ? '; nearby target message ' . $row['nearby_target_message_id']
+                            : '; no nearby target message') . ')'
+                    : '';
                 $parentId = $row['parent_message_id'] ?? null;
                 $parent = $parentId
                     ? ' (reply to Message ' . $parentId . ' by User [' .
@@ -391,15 +398,21 @@ class QuestionModule extends Module
                     : '';
                 $lines[] = substr((string)($row['date'] ?? ''), 0, 16) . ' — Message ' . $messageId .
                     ' by User [' . $this->getUserLabelById($row['user_id'] ?? null) . ']: ' .
-                    mb_substr($body, 0, 100) . $parent;
+                    mb_substr($body, 0, 100) . $parent . $aliasNote;
             }
             $parts[] = 'Chronological bot-related candidates about @' . $earliest['handle'] .
                 ' (resolved User [' . $this->getUserLabelById($earliest['user_id']) .
                 ']); these are NOT verified claims. Check whether each message actually calls the target a bot,' .
-                ' including the reply target; reject references to another bot. ' .
+                ' including the reply target; reject references to another bot. A question or hypothesis about the target being a bot counts as a mention, not as a proven fact. Profile-name variants [' .
+                implode(', ', $earliest['aliases'] ?? []) .
+                '] are search hypotheses, not historical identity proof. Nearby messages are context, not proof. ' .
+                ' If the earliest cited candidate explicitly names a profile variant and the resolved participant posted immediately before it, explain that evidence and cite the earlier message instead of preferring a newer direct reply. ' .
                 (!empty($earliest['complete'])
-                    ? 'Both direct-handle and direct-reply streams were scanned before the question without truncation; nicknames and implicit non-reply references may be missing.'
-                    : 'The candidate list was capped; do not assert the first occurrence.') .
+                    ? 'Direct-handle, direct-reply and profile-name streams were scanned before the question without truncation; other nicknames and implicit references may be missing.'
+                    : 'A search stream was truncated; do not assert the first occurrence.') .
+                (!empty($earliest['list_capped'])
+                    ? ' Only the earliest candidates are shown; later omitted candidates cannot precede a verified earliest shown mention.'
+                    : '') .
                 "\n" . ($lines === [] ? 'No matching candidates.' : implode("\n", $lines));
         }
         if ($entityLines !== []) {
