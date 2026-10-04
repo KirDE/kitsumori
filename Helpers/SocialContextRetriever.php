@@ -11,6 +11,8 @@ final class SocialContextRetriever
     private const MAX_TERMS = 4;
     private const MAX_TOPIC_EPISODES = 4;
     private const MAX_TOPIC_CANDIDATES = 32;
+    private const MAX_EARLIEST_SCAN = 200;
+    private const MAX_EARLIEST_EVIDENCE = 12;
     private const MAX_PER_TERM_CANDIDATES = 32;
     private const MAX_ENTITY_LINKS = 4;
     private const MAX_ENTITY_ACTIVITY_DAYS = 7;
@@ -100,6 +102,7 @@ final class SocialContextRetriever
         int|string|null $replyUserId
     ): array {
         $terms = self::extractTerms($text);
+        $earliestBotMentions = $this->findEarliestBotMentions($chatId, $beforeMessageId, $text);
         $emphasizedTerms = $this->extractEmphasizedTerms($text, $terms);
         $namedParticipants = $this->resolveNamedParticipants($emphasizedTerms, $chatId, $beforeMessageId);
         $topicEvidence = $terms === [] ? ['episodes' => [], 'entity_links' => []] : $this->findTopicEvidence(
@@ -124,6 +127,7 @@ final class SocialContextRetriever
 
         return [
             'terms' => $terms,
+            'earliest_bot_mentions' => $earliestBotMentions,
             'topic_episodes' => $topicEvidence['episodes'],
             'entity_links' => $topicEvidence['entity_links'],
             'named_participants' => $namedParticipants,
@@ -131,6 +135,86 @@ final class SocialContextRetriever
             'entity_activity_summary' => $this->summarizeConsecutiveActivity($entityActivity),
             'pair_exchanges' => $pairExchanges,
             'reply_author_examples' => $replyAuthorExamples,
+        ];
+    }
+
+    /**
+     * Chronological candidates for explicit "first time @user was called a bot" questions.
+     * FULLTEXT relevance/recency windows cannot establish an earliest occurrence; the
+     * short word «бот» is not reliably indexed. Replies can say only «ты бот».
+     * A candidate is not itself proof that it describes the named participant.
+     *
+     * @return ?array{handle:string,user_id:int|string,candidates:list<array<string,mixed>>,complete:bool}
+     */
+    private function findEarliestBotMentions(int|string $chatId, int $beforeMessageId, string $text): ?array
+    {
+        if (preg_match('/(?<!\p{L})(?:перв(?:ое|ый|ая|ую|ым)|впервые|сам(?:ое|ый|ая)\s+ранн)(?!\p{L})/iu', $text) !== 1 ||
+            preg_match('/(?<!\p{L})бот(?:а|ом|ы|у|е)?(?!\p{L})/iu', $text) !== 1 ||
+            preg_match('/@([A-Za-z0-9_]{5,32})/', $text, $match) !== 1) {
+            return null;
+        }
+
+        $handle = $match[1];
+        $users = $this->resolveMentionedUsers([['message' => '@' . $handle]]);
+        $user = $users[mb_strtolower($handle)] ?? null;
+        if ($user === null) {
+            return null;
+        }
+
+        $base = "SELECT m.message_id, m.user_id, m.reply_to_message_id, m.type, m.message, m.date,
+                    p.message_id AS parent_message_id, p.user_id AS parent_user_id,
+                    p.type AS parent_type, p.message AS parent_message
+                 FROM {$this->table} m
+                 LEFT JOIN {$this->table} p ON p.bot_name = m.bot_name
+                    AND p.chat_id = m.chat_id AND p.message_id = m.reply_to_message_id
+                 WHERE m.bot_name = :bot_name AND m.chat_id = :chat_id
+                    AND m.message_id < :before_message_id
+                    AND m.type IN ('text', 'bot_command', 'rich_message')
+                    AND m.message LIKE :bot_word";
+        $params = [
+            ':bot_name' => $this->botName,
+            ':chat_id' => (string)$chatId,
+            ':before_message_id' => $beforeMessageId,
+            ':bot_word' => '%бот%',
+        ];
+        $queries = [
+            [$base . ' AND MATCH(m.message) AGAINST (:handle IN BOOLEAN MODE)'
+                . ' ORDER BY m.message_id ASC LIMIT ' . (self::MAX_EARLIEST_SCAN + 1),
+                $params + [':handle' => mb_strtolower($handle) . '*']],
+            [$base . ' AND p.user_id = :target_user_id'
+                . ' ORDER BY m.message_id ASC LIMIT ' . (self::MAX_EARLIEST_SCAN + 1),
+                $params + [':target_user_id' => (string)$user['user_id']]],
+        ];
+
+        $candidates = [];
+        $complete = true;
+        foreach ($queries as [$sql, $bindings]) {
+            $statement = $this->db->query($sql, $bindings);
+            $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+                ? $statement->fetchAll(\PDO::FETCH_ASSOC)
+                : [];
+            if (count($rows) > self::MAX_EARLIEST_SCAN) {
+                $complete = false;
+            }
+            foreach (array_slice($rows, 0, self::MAX_EARLIEST_SCAN) as $row) {
+                $message = (string)($row['message'] ?? '');
+                if (preg_match('/(?<!\p{L})бот(?:а|ом|ы|у|е)?(?!\p{L})/iu', $message) !== 1) {
+                    continue; // «саботирует» and JSON is_bot:false are not bot claims.
+                }
+                $isDirectMention = preg_match('/@' . preg_quote($handle, '/') . '(?![A-Za-z0-9_])/iu', $message) === 1;
+                $isReply = (string)($row['parent_user_id'] ?? '') === (string)$user['user_id'];
+                if ($isDirectMention || $isReply) {
+                    $candidates[(string)$row['message_id']] = $row;
+                }
+            }
+        }
+        uasort($candidates, static fn(array $a, array $b): int => (int)$a['message_id'] <=> (int)$b['message_id']);
+
+        return [
+            'handle' => $handle,
+            'user_id' => $user['user_id'],
+            'candidates' => array_slice(array_values($candidates), 0, self::MAX_EARLIEST_EVIDENCE),
+            'complete' => $complete && count($candidates) <= self::MAX_EARLIEST_EVIDENCE,
         ];
     }
 

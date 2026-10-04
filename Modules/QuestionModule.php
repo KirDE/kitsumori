@@ -370,6 +370,38 @@ class QuestionModule extends Module
         }
 
         $parts = [];
+        $earliest = $retrieved['earliest_bot_mentions'] ?? null;
+        if (is_array($earliest)) {
+            $lines = [];
+            foreach ($earliest['candidates'] as $row) {
+                $messageId = $row['message_id'] ?? null;
+                if (!$messageId || isset($excluded[(string)$messageId])) {
+                    continue;
+                }
+                $body = trim(\kirde\KobametalBot\Helpers\StringsHelper::getPlainMessageText(
+                    (string)($row['message'] ?? ''), $row['type'] ?? null
+                ));
+                $parentId = $row['parent_message_id'] ?? null;
+                $parent = $parentId
+                    ? ' (reply to Message ' . $parentId . ' by User [' .
+                        $this->getUserLabelById($row['parent_user_id'] ?? null) . ']: ' .
+                        mb_substr(trim(\kirde\KobametalBot\Helpers\StringsHelper::getPlainMessageText(
+                            (string)($row['parent_message'] ?? ''), $row['parent_type'] ?? null
+                        )), 0, 60) . ')'
+                    : '';
+                $lines[] = substr((string)($row['date'] ?? ''), 0, 16) . ' — Message ' . $messageId .
+                    ' by User [' . $this->getUserLabelById($row['user_id'] ?? null) . ']: ' .
+                    mb_substr($body, 0, 100) . $parent;
+            }
+            $parts[] = 'Chronological bot-related candidates about @' . $earliest['handle'] .
+                ' (resolved User [' . $this->getUserLabelById($earliest['user_id']) .
+                ']); these are NOT verified claims. Check whether each message actually calls the target a bot,' .
+                ' including the reply target; reject references to another bot. ' .
+                (!empty($earliest['complete'])
+                    ? 'Both direct-handle and direct-reply streams were scanned before the question without truncation; nicknames and implicit non-reply references may be missing.'
+                    : 'The candidate list was capped; do not assert the first occurrence.') .
+                "\n" . ($lines === [] ? 'No matching candidates.' : implode("\n", $lines));
+        }
         if ($entityLines !== []) {
             $parts[] = "Resolved participant identity evidence:\n" . implode("\n", $entityLines);
         }

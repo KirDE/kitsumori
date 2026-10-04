@@ -28,6 +28,7 @@ feed_tests:
     - php scratch/test_q_user_metadata.php
     - php scratch/test_q_reply_chain_context.php
     - php scratch/test_social_context_retriever.php
+    - php scratch/test_earliest_social_context.php
     - php scratch/test_social_claim_extractor.php
     - php scratch/test_q_memory_structured.php
     - php scratch/test_image_provider_fallback.php
