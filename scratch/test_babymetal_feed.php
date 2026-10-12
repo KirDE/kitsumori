@@ -95,6 +95,7 @@ $priorityItems = BabymetalFeed::parseYouTubeApiItems([
             // The channel handle is @metalverseworld, but YouTube returns the
             // display title METALVERSE in search results and feeds.
             'channelTitle' => 'METALVERSE',
+            'channelId' => 'UCi_IEY4QfpmMktFk3IJVF1A',
         ],
     ]],
 ]);
@@ -102,6 +103,65 @@ $assert(
     ($priorityItems[0]['priority'] ?? '') === 'priority',
     '@metalverseworld (channelTitle METALVERSE) must be a priority mention'
 );
+$officialId = 'UCi_IEY4QfpmMktFk3IJVF1A';
+$unofficialId = 'UCISZ8KIEmy-uZ9iFRcUM2_w';
+$assert($priorityItems[0]['channel_id'] === $officialId, 'API must preserve channel identity');
+foreach (['METALVERSE', 'BABYMETAL', 'BABYMETAL Official', 'BABYKLOK', 'Electric Callboy', 'summer sonic', 'Loudwire', 'Kerrang!', 'Rock Sound'] as $copiedName) {
+    foreach ([$unofficialId, ''] as $channelId) {
+        $parsed = BabymetalFeed::parseYouTubeApiItems(['items' => [[
+            'id' => ['videoId' => 'aGkqS6t1G7Y'],
+            'snippet' => [
+                'title' => 'METALVERSE - ELEMENTO 1 (MEIMETAL)',
+                'channelTitle' => $copiedName,
+                'channelId' => $channelId,
+            ],
+        ]]]);
+        $assert(count($parsed) === 1, 'Relevant unofficial videos must remain in the feed');
+        $assert($parsed[0]['priority'] === '', 'Copied names or missing IDs must not grant API priority');
+        $assert(!str_contains(BabymetalFeed::formatItem($parsed[0]), 'Priority mention'), 'False priority must not reach Telegram formatting');
+    }
+}
+$officialIds = [
+    'UC33_tIj4m1_XaqfFcomShvw', $officialId, 'UCAR30oDTNbJE-Zd2NDg1mTQ',
+    'UCCNtZnq27w0vu9S81SZylFg', 'UC8mnXeOlR9hC2w8aYqY9WNQ',
+    'UCfWfdemygVrKmvlK50dvI1w', 'UC0iEmhRCBESfvumW-LTzfpQ',
+];
+foreach ($officialIds as $channelId) {
+    $parsed = BabymetalFeed::parseYouTubeApiItems(['items' => [[
+        'id' => ['videoId' => 'official123'],
+        'snippet' => ['title' => 'BABYMETAL live 2026', 'channelTitle' => 'Renamed official channel', 'channelId' => $channelId],
+    ]]]);
+    $assert($parsed[0]['priority'] === 'priority', 'Official API channel must retain priority after renaming');
+    $assert(str_contains(BabymetalFeed::formatItem($parsed[0]), 'Priority mention'), 'Official priority must be rendered');
+}
+$renderer = [
+    'videoId' => 'aGkqS6t1G7Y',
+    'title' => ['runs' => [['text' => 'METALVERSE - ELEMENTO 1 (MEIMETAL)']]],
+    'ownerText' => ['runs' => [[
+        'text' => 'METALVERSE',
+        'navigationEndpoint' => ['browseEndpoint' => ['browseId' => $unofficialId]],
+    ]]],
+];
+$parsed = BabymetalFeed::parseYouTubeSearchVideo($renderer, 'last_24h', 'metalverse');
+$assert($parsed['priority'] === '' && $parsed['channel_id'] === $unofficialId, 'Copied search author must not grant priority');
+foreach (['ownerText', 'longBylineText', 'shortBylineText'] as $field) {
+    foreach ($officialIds as $channelId) {
+        $officialRenderer = $renderer;
+        unset($officialRenderer['ownerText']['runs'][0]['navigationEndpoint']);
+        $officialRenderer[$field]['runs'][0]['navigationEndpoint']['browseEndpoint']['browseId'] = $channelId;
+        $parsed = BabymetalFeed::parseYouTubeSearchVideo($officialRenderer, 'last_24h', 'metalverse');
+        $assert($parsed['priority'] === 'priority' && $parsed['channel_id'] === $channelId, 'Search must read identity from all author bylines');
+    }
+}
+unset($renderer['ownerText']['runs'][0]['navigationEndpoint']);
+$renderer['navigationEndpoint']['browseEndpoint']['browseId'] = $officialId;
+$renderer['ownerText']['runs'][0]['navigationEndpoint']['browseEndpoint']['canonicalBaseUrl'] = '/@metalverseworld';
+$parsed = BabymetalFeed::parseYouTubeSearchVideo($renderer, 'last_24h', 'metalverse');
+$assert($parsed['priority'] === '', 'Video endpoints and handles must not replace missing author IDs');
+$renderer['ownerText']['runs'][0]['navigationEndpoint']['browseEndpoint']['browseId'] = strtolower($officialId);
+$parsed = BabymetalFeed::parseYouTubeSearchVideo($renderer, 'last_24h', 'metalverse');
+$assert($parsed['priority'] === '', 'Channel IDs are case-sensitive');
+
 $legacyPendingItems = BabymetalFeed::normalizeYouTubeApiItemUrls([[
     'id' => 'youtube:legacy123',
     'url' => 'https://www.youtube.com/watch?v=legacy123',

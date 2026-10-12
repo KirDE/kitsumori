@@ -25,11 +25,15 @@ final class BabymetalFeed
         'last_24h' => 'CAISBAgCEAE%3D',
         'last_week' => 'CAISBAgDEAE%3D',
     ];
-    private const PRIORITY_CHANNELS = [
-        'babymetal', 'babymetal official', 'babyklok', 'electric callboy',
-        'summer sonic', 'loudwire', 'kerrang!', 'kerrang', 'rock sound',
-        // @metalverseworld is exposed by YouTube APIs/feeds as METALVERSE.
-        'metalverse', 'metalverseworld',
+    // Verified channel identities, not copyable display names or handles.
+    private const PRIORITY_YOUTUBE_CHANNEL_IDS = [
+        'UC33_tIj4m1_XaqfFcomShvw', // @BABYMETAL
+        'UCi_IEY4QfpmMktFk3IJVF1A', // @metalverseworld
+        'UCAR30oDTNbJE-Zd2NDg1mTQ', // @ElectricCallboy
+        'UCCNtZnq27w0vu9S81SZylFg', // @summersonic
+        'UC8mnXeOlR9hC2w8aYqY9WNQ', // @LoudwireMusic
+        'UCfWfdemygVrKmvlK50dvI1w', // @KERRANGofficial
+        'UC0iEmhRCBESfvumW-LTzfpQ', // @rocksound
     ];
     private const RELEVANT_CHANNELS = ['babymetal', 'babymetal official', 'metalverse'];
     private const EXCLUDED_CHANNELS = ['viktormusic'];
@@ -236,28 +240,11 @@ final class BabymetalFeed
                         continue;
                     }
                     $seen[$id] = true;
-                    $title = self::runsText($video['title']['runs'] ?? []);
-                    $author = self::runsText($video['ownerText']['runs'] ?? []) ?: 'YouTube';
-                    if (!self::isRelevantVideo($title, $author)) {
+                    $item = self::parseYouTubeSearchVideo($video, $window, $query);
+                    if ($item === null) {
                         continue;
                     }
-                    $thumbs = $video['thumbnail']['thumbnails'] ?? [];
-                    $lastThumb = $thumbs ? end($thumbs) : [];
-                    $channel = mb_strtolower(trim($author));
-                    $youtubePath = (string)($video['navigationEndpoint']['commandMetadata']
-                        ['webCommandMetadata']['url'] ?? '');
-                    $videoUrl = str_starts_with($youtubePath, '/shorts/')
-                        ? 'https://youtu.be/' . rawurlencode($id)
-                        : 'https://www.youtube.com/watch?v=' . rawurlencode($id);
-                    $items[] = [
-                        'id' => 'youtube:' . $id,
-                        'url' => $videoUrl,
-                        'text' => $title, 'title' => $title, 'source' => 'YouTube',
-                        'author' => $author, 'image' => $lastThumb['url'] ?? null,
-                        'published' => $video['publishedTimeText']['simpleText'] ?? '',
-                        'priority' => in_array($channel, self::PRIORITY_CHANNELS, true) ? 'priority' : '',
-                        'window' => $window, 'query' => $query,
-                    ];
+                    $items[] = $item;
                     if (count($items) >= $limit) {
                         return $items;
                     }
@@ -265,6 +252,53 @@ final class BabymetalFeed
             }
         }
         return $items;
+    }
+
+    public static function isPriorityYouTubeChannel(string $channelId): bool
+    {
+        return in_array(trim($channelId), self::PRIORITY_YOUTUBE_CHANNEL_IDS, true);
+    }
+
+    public static function parseYouTubeSearchVideo(
+        array $video,
+        string $window,
+        string $query
+    ): ?array
+    {
+        $id = trim((string)($video['videoId'] ?? ''));
+        $title = self::runsText($video['title']['runs'] ?? []);
+        $author = self::runsText($video['ownerText']['runs'] ?? []) ?: 'YouTube';
+        if ($id === '' || !self::isRelevantVideo($title, $author)) {
+            return null;
+        }
+        $channelId = '';
+        // Only the author navigation endpoint identifies the uploading channel.
+        // Video endpoints, badges and other nested browse IDs are not evidence.
+        foreach (['ownerText', 'longBylineText', 'shortBylineText'] as $field) {
+            foreach ($video[$field]['runs'] ?? [] as $run) {
+                $candidate = trim((string)($run['navigationEndpoint']['browseEndpoint']['browseId'] ?? ''));
+                if (preg_match('/^UC[A-Za-z0-9_-]{22}$/D', $candidate)) {
+                    $channelId = $candidate;
+                    break 2;
+                }
+            }
+        }
+        $thumbs = $video['thumbnail']['thumbnails'] ?? [];
+        $lastThumb = $thumbs ? end($thumbs) : [];
+        $youtubePath = (string)($video['navigationEndpoint']['commandMetadata']
+            ['webCommandMetadata']['url'] ?? '');
+        return [
+            'id' => 'youtube:' . $id,
+            'url' => str_starts_with($youtubePath, '/shorts/')
+                ? 'https://youtu.be/' . rawurlencode($id)
+                : 'https://www.youtube.com/watch?v=' . rawurlencode($id),
+            'text' => $title, 'title' => $title, 'source' => 'YouTube',
+            'author' => $author, 'channel_id' => $channelId,
+            'image' => $lastThumb['url'] ?? null,
+            'published' => $video['publishedTimeText']['simpleText'] ?? '',
+            'priority' => self::isPriorityYouTubeChannel($channelId) ? 'priority' : '',
+            'window' => $window, 'query' => $query,
+        ];
     }
 
     /**
@@ -451,7 +485,7 @@ final class BabymetalFeed
                     break;
                 }
             }
-            $channel = mb_strtolower(trim($author));
+            $channelId = trim((string)($snippet['channelId'] ?? ''));
             $items[] = [
                 'id' => 'youtube:' . $id,
                 // youtu.be is a verified Android app-link domain and avoids the
@@ -462,9 +496,10 @@ final class BabymetalFeed
                 'title' => $title,
                 'source' => 'YouTube',
                 'author' => $author !== '' ? $author : 'YouTube',
+                'channel_id' => $channelId,
                 'image' => $image,
                 'published' => (string)($snippet['publishedAt'] ?? ''),
-                'priority' => in_array($channel, self::PRIORITY_CHANNELS, true) ? 'priority' : '',
+                'priority' => self::isPriorityYouTubeChannel($channelId) ? 'priority' : '',
                 'window' => $window,
                 'query' => self::YOUTUBE_API_QUERY,
             ];
