@@ -29,6 +29,16 @@ Historical backfill is disabled; legacy pending pages and cursors are discarded.
 The web search remains enabled as a fallback and for longer videos; incremental
 API searches overlap the previous successful poll by five minutes.
 
+YouTube `Priority mention` is granted only by the uploader's immutable channel
+ID in `PRIORITY_YOUTUBE_CHANNEL_IDS`, for both API and web-search results.
+The verified channels are `@BABYMETAL`, `@metalverseworld`, `@ElectricCallboy`,
+`@summersonic`, `@LoudwireMusic`, `@KERRANGofficial`, and `@rocksound`.
+IDs were resolved through YouTube `channels.list` on 2026-10-13. In particular,
+`@METALVERSEOFFICIAL` is not `@metalverseworld`. Display names, handles alone,
+and missing IDs never grant priority. Relevant fan videos remain eligible as
+ordinary feed items. The former `BABYKLOK` display-name alias has no verified
+dedicated channel and therefore is not an identity allowlist entry.
+
 
 
 ## Getting started
