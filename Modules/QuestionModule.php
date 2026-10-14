@@ -334,7 +334,9 @@ class QuestionModule extends Module
             }
             $userId = $row[$userKey] ?? null;
             $label = $userId !== null ? $this->getUserLabelById($userId) : 'Unknown Telegram user';
-            $lines[] = 'Message ' . $messageId . ' — User [' . $label . ']: ' . mb_substr($text, 0, 700);
+            $dateKey = $idKey === 'parent_message_id' ? 'parent_date' : 'date';
+            $date = trim((string)($row[$dateKey] ?? ''));
+            $lines[] = ($date !== '' ? $date . ' — ' : '') . 'Message ' . $messageId . ' — User [' . $label . ']: ' . mb_substr($text, 0, 700);
             $included[(string)$messageId] = true;
         };
 
@@ -370,6 +372,18 @@ class QuestionModule extends Module
         }
 
         $parts = [];
+        $counterLines = [];
+        foreach ($retrieved['duration_counters'] ?? [] as $row) {
+            // Keep dated source evidence even when its text also appears in the dialog.
+            $counterLines[] = (string)$row['date'] . ' — Message ' . $row['message_id'] .
+                ' — User [' . $this->getUserLabelById($row['user_id']) . ']: ' .
+                mb_substr((string)$row['plain_text'], 0, 500) . ' (explicit day counter: ' . $row['counter_days'] . ')';
+        }
+        if ($counterLines !== []) {
+            $parts[] = "Latest author-scoped day-counter candidates, newest first (source self-reports, not verified continuous states):\n" .
+                "Check that the subject/state matches the question; reject quotes, questions, negation and future plans. Prefer the newest relevant explicit counter over an old generic mention or the count of retrieved messages. Calculate calendar days from its date to Current question time; label the result as continuation of the author's counter, not proof of an emotion.\n" .
+                implode("\n", $counterLines);
+        }
         $earliest = $retrieved['earliest_bot_mentions'] ?? null;
         if (is_array($earliest)) {
             $lines = [];
@@ -1007,6 +1021,7 @@ class QuestionModule extends Module
         $fixed .= "\nБлок Historical social evidence содержит только найденные исходные сообщения. Используй его для локальных прозвищ, повторяющихся шуток и манеры общения, но не превращай единичную реплику в установленный факт и не выдумывай связи, которых нет в приведённых источниках. Если данных недостаточно или они неоднозначны — прямо сохрани неопределённость.";
         $fixed .= "\nБлок Verified historical claims уже отделяет подтверждённые утверждения от отрицаний, планов, условностей и простого обсуждения. Для фактического ответа сначала используй Supported claims eligible for the answer. Не называй человека участником события только потому, что он писал о месте или событии. Не включай в утвердительный список строки из раздела contradictory/planned/hypothetical/uncertain/discussion-only. Сохраняй ссылки на источники мысленно, но не обязан выводить message_id пользователю.";
         $fixed .= "\nЕсли спрашивают о количестве или длительности, сначала посчитай максимально конкретный подтверждаемый результат по датированным свидетельствам. Если точная величина неизвестна, дай подтверждаемую нижнюю границу и её период вместо общей отговорки «не знаю». Не считай дату сообщения датой описанного события, если сам текст указывает другую дату.";
+        $fixed .= "\nДля вопроса «сколько дней» блок Latest author-scoped day-counter candidates содержит отдельные датированные исходные счётчики автора. Если самый свежий релевантный источник говорит «день N», используй N, а не число найденных реплик или утверждений. Рассчитай продолжение счётчика на Current question time и коротко укажи источник/дату. Не предполагай, что старое сообщение было вчера; не превращай продолжение авторского счётчика в доказательство непрерывного состояния. Короткой оговорки «по её/его счётчику» достаточно, без отдельного дисклеймера. Отбрасывай нерелевантные счётчики, цитаты, вопросы, отрицания и планы.";
 
         if ($isChatCommentRequest) {
             $fixed .= "\nТекущее сообщение содержит отдельное слово «Коба» в одной из русских падежных форм или латиницей «koba». Это упоминание приглашает тебя посмотреть на само сообщение и недавнее обсуждение и при желании присоединиться к нему.
@@ -1029,7 +1044,13 @@ class QuestionModule extends Module
             ? $this->getUserMemory($chatId, $replyUserId)
             : '';
 
-        $promptContext = '';
+        $storedQuestionDate = $this->bot->db->get('bot_messages', 'date', [
+            'AND' => ['bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'message_id' => $myMessageId]
+        ]);
+        $promptContext = self::questionTimeContext(
+            (int)($message->data['message']['date'] ?? time()),
+            is_string($storedQuestionDate) ? $storedQuestionDate : null
+        );
         if ($recentChatContext !== '') {
             $contextLabel = $isChatCommentRequest
                 ? 'Recent group chat before koba trigger'
@@ -1237,6 +1258,19 @@ class QuestionModule extends Module
         }
 
         return preg_match('/^(?:API Error:|No response\.?$)/iu', trim($response)) === 1;
+    }
+
+    private static function questionTimeContext(int $timestamp, ?string $storedDate = null): string
+    {
+        $zone = new \DateTimeZone(date_default_timezone_get());
+        $date = (new \DateTimeImmutable('@' . $timestamp))->setTimezone($zone);
+        $clock = $date->format('Y-m-d H:i:s P') . ' (' . $zone->getName() .
+            '; fallback Telegram timestamp; historical storage timezone is unknown)';
+        if ($storedDate !== null && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $storedDate)) {
+            $clock = $storedDate . ' (same stored-chat clock as historical timestamps; timezone not encoded)';
+        }
+        return 'Current question time: ' . $clock . ".\n" .
+            "Use this date for today/yesterday and calendar-day calculations, not the model's clock or a date guessed from chat text. A source saying «день N» reports N, not one observed day; extrapolation to this question is N + calendar-day difference, explicitly qualified as the author's counter. If clocks differ near midnight, qualify the date uncertainty.\n\n";
     }
 
     private static function enforceConsecutiveActivityAnswer(
