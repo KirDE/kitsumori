@@ -1,5 +1,20 @@
 # Bounded social context retrieval
 
+## Dated day counters
+
+For a current question such as «сколько дней @handle ...», a separate bounded
+author-scoped search retrieves the latest explicit «день N» source messages
+before the question, including media captions. These candidates precede general
+topic evidence so older high-ranked replies cannot hide the newest counter.
+They remain self-reports: the model checks the subject, negation, quotations and
+plans, and qualifies any continuation as the author's counter.
+
+The prompt carries the current question's stored timestamp on the same clock as
+historical messages, with an explicit timezone-labelled Telegram timestamp
+fallback. Historical source and reply-parent timestamps are retained. Day-count
+answers use the latest relevant counter plus calendar-day difference, not the
+number of retrieved messages. Regression: `scratch/test_q_duration_counters.php`.
+
 Koba answers `/q` and optional Koba mentions with a bounded evidence bundle
 instead of sending the complete group history to the model.
 

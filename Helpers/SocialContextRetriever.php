@@ -127,6 +127,7 @@ final class SocialContextRetriever
 
         return [
             'terms' => $terms,
+            'duration_counters' => $this->findDurationCounters($chatId, $beforeMessageId, $text),
             'earliest_bot_mentions' => $earliestBotMentions,
             'topic_episodes' => $topicEvidence['episodes'],
             'entity_links' => $topicEvidence['entity_links'],
@@ -136,6 +137,64 @@ final class SocialContextRetriever
             'pair_exchanges' => $pairExchanges,
             'reply_author_examples' => $replyAuthorExamples,
         ];
+    }
+
+    /**
+     * Author-scoped day counters must not compete with global FULLTEXT ranking.
+     * Return source evidence, not a claim that the reported state continued.
+     * @return list<array<string,mixed>>
+     */
+    private function findDurationCounters(int|string $chatId, int $beforeMessageId, string $text): array
+    {
+        // Use only the current question, not unrelated appended reply/dialog text.
+        $question = explode("\n", $text, 2)[0];
+        if (preg_match('/(?<!\p{L})(?:сколько\s+дн(?:ей|я)|какой\s+день)(?!\p{L})/iu', $question) !== 1) {
+            return [];
+        }
+        $handles = $this->extractMentionHandles($question);
+        if (count($handles) !== 1) {
+            return [];
+        }
+        $users = $this->resolveMentionedUsers([['message' => '@' . $handles[0]]]);
+        $user = $users[mb_strtolower($handles[0])] ?? null;
+        if ($user === null) {
+            return [];
+        }
+        $terms = array_values(array_filter(self::extractTerms($question), static fn(string $term): bool =>
+            !preg_match('/^(?:день|дней|дня|дни|какой|груст|грущ|скуч|жд[её]|ждать)/u', $term)
+        ));
+        if ($terms === []) {
+            return [];
+        }
+        $search = self::buildBooleanSearch($terms);
+        $statement = $this->db->query(
+            "SELECT message_id, user_id, type, message, date FROM {$this->table}
+             WHERE bot_name = :bot_name AND chat_id = :chat_id
+               AND message_id < :before_message_id AND user_id = :duration_user_id
+               AND MATCH(message) AGAINST (:duration_search IN BOOLEAN MODE)
+             ORDER BY message_id DESC LIMIT 160",
+            [':bot_name' => $this->botName, ':chat_id' => (string)$chatId,
+                ':before_message_id' => $beforeMessageId, ':duration_user_id' => (string)$user['user_id'],
+                ':duration_search' => $search]
+        );
+        $rows = is_object($statement) && method_exists($statement, 'fetchAll')
+            ? $statement->fetchAll(\PDO::FETCH_ASSOC) : [];
+        $counters = [];
+        foreach (is_array($rows) ? $rows : [] as $row) {
+            $body = StringsHelper::getPlainMessageText((string)($row['message'] ?? ''), $row['type'] ?? null);
+            if (preg_match('/(?<!\p{L})день\s*[:№#-]?\s*(\d{1,5})(?![\p{L}\p{N}])/iu', $body, $match) !== 1) {
+                continue;
+            }
+            $days = (int)$match[1];
+            if ($days < 1) {
+                continue;
+            }
+            $counters[] = array_merge($row, ['counter_days' => $days, 'handle' => $handles[0], 'plain_text' => $body]);
+            if (count($counters) >= 4) {
+                break;
+            }
+        }
+        return $counters;
     }
 
     /**
@@ -179,7 +238,7 @@ final class SocialContextRetriever
 
         $base = "SELECT m.message_id, m.user_id, m.reply_to_message_id, m.type, m.message, m.date,
                     p.message_id AS parent_message_id, p.user_id AS parent_user_id,
-                    p.type AS parent_type, p.message AS parent_message
+                    p.type AS parent_type, p.message AS parent_message, p.date AS parent_date
                  FROM {$this->table} m
                  LEFT JOIN {$this->table} p ON p.bot_name = m.bot_name
                     AND p.chat_id = m.chat_id AND p.message_id = m.reply_to_message_id
@@ -495,7 +554,7 @@ final class SocialContextRetriever
         $baseSql = "SELECT
                     m.message_id, m.user_id, m.reply_to_message_id, m.type, m.message, m.date,
                     p.message_id AS parent_message_id, p.user_id AS parent_user_id,
-                    p.type AS parent_type, p.message AS parent_message,
+                    p.type AS parent_type, p.message AS parent_message, p.date AS parent_date,
                     MATCH(m.message) AGAINST (:search IN BOOLEAN MODE) AS relevance
                 FROM {$this->table} m
                 LEFT JOIN {$this->table} p
@@ -995,7 +1054,7 @@ final class SocialContextRetriever
         $sql = "SELECT
                     m.message_id, m.user_id, m.type, m.message, m.date,
                     p.message_id AS parent_message_id, p.user_id AS parent_user_id,
-                    p.type AS parent_type, p.message AS parent_message
+                    p.type AS parent_type, p.message AS parent_message, p.date AS parent_date
                 FROM {$this->table} m
                 INNER JOIN {$this->table} p
                   ON p.bot_name = m.bot_name AND p.chat_id = m.chat_id
@@ -1031,7 +1090,7 @@ final class SocialContextRetriever
         $sql = "SELECT
                     m.message_id, m.user_id, m.type, m.message, m.date,
                     p.message_id AS parent_message_id, p.user_id AS parent_user_id,
-                    p.type AS parent_type, p.message AS parent_message
+                    p.type AS parent_type, p.message AS parent_message, p.date AS parent_date
                 FROM {$this->table} m
                 INNER JOIN {$this->table} p
                   ON p.bot_name = m.bot_name AND p.chat_id = m.chat_id
