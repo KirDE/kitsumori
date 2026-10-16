@@ -200,10 +200,11 @@ $assertions = [
         return str_contains($answer, '**4 дня подряд — 09.09–12.09**') &&
             !str_contains($answer, 'Два дня') && str_ends_with($answer, '— Коба-метал');
     })(),
-    'model context labels resolved names and dated participant activity' =>
+    'legacy evidence labels retained, q uses demand-driven tools instead of eager dialogue search' =>
         str_contains($questionSource, 'matches registered Telegram profile User [') &&
         str_contains($questionSource, 'Recent dated activity from the resolved participant') &&
-        str_contains($questionSource, '$dialogSearchContext'),
+        str_contains($questionSource, 'HistoryTools::instructions()') &&
+        !str_contains($questionSource, '$dialogSearchContext'),
     'retrieval includes direct exchanges for the active pair' =>
         ($result['pair_exchanges'][0]['message_id'] ?? null) === 40,
     'retrieval includes reply-author style evidence' =>

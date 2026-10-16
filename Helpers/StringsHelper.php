@@ -717,10 +717,19 @@ class StringsHelper
             return '';
         }
 
+        $storedMedia = [];
+        foreach (['photo', 'sticker', 'animation', 'video', 'video_note', 'audio', 'voice', 'document'] as $field) {
+            if (!is_array($message[$field] ?? null)) { continue; }
+            $part = $field === 'photo' ? end($message[$field]) : $message[$field];
+            if (!is_array($part)) { continue; }
+            $part = array_intersect_key($part, array_flip(['file_id', 'file_size', 'file_name', 'mime_type', 'duration', 'is_video', 'is_animated']));
+            $storedMedia[$field] = $field === 'photo' ? [$part] : $part;
+        }
         return (string)json_encode([
             '_format' => self::TELEGRAM_MESSAGE_FORMAT,
             'file_id' => $fileId,
             'text' => self::extractTextWithLinks($message),
+            'media' => $storedMedia,
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 

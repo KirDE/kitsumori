@@ -1,0 +1,81 @@
+# Model-selected archive and media tools
+
+`/q`, Koba mentions, and continued `/q` conversations use `gpt-6.1-sol`
+through the Responses API. The model chooses whether to call six local
+read-only functions; a separate MCP endpoint is not needed.
+
+- `resolve_participant`: current profiles of participants observed in this chat.
+- `search_messages`: literal/stem/term searches, dates, author ID, oldest/newest
+  order, cursor pagination. Short words are not discarded. `participant_id`
+  searches messages involving a participant (self, reply target, handle and
+  current-profile spelling hypotheses), distinct from the writing `author_id`.
+  Name-only matches still require contextual verification.
+- `get_message_context`: a message, adjacent incoming messages and up to four
+  reply parents. Own bot replies can be read from `bot_ai_dialogs`.
+- `count_mentions`: deterministic message and non-overlapping occurrence counts
+  over decoded text/captions, not model-counted search samples.
+- `list_recent_media`: latest photos, stickers, videos, audio and documents,
+  optionally filtered by type, author or dates. Listing does not download.
+- `get_media`: download the selected message's attachment and supply actual
+  model input. Images/static stickers are visual input; videos/GIFs become a
+  contact sheet plus speech transcript; audio becomes a transcript (optionally
+  tentative music analysis for explicit song questions); supported documents
+  become extracted text or PDF input. This does not send files to Telegram.
+
+## Context and scope
+
+Ordinary questions no longer eagerly retrieve archive examples or run the
+claim-planner/extractor models. Initial context contains the question clock,
+current author, bounded continuation/reply context and existing user memory.
+Koba's optional group comments retain a small surrounding-chat window.
+The existing Structured Outputs memory decision, current/replied attachment
+handling and Gemini/Qwen failure fallbacks remain intact. The fallback path
+explicitly states that archive tools are unavailable rather than inventing
+tool results.
+
+The application fixes bot, chat and strict pre-question message-ID cutoff in
+`HistoryTools`; these are not model arguments. Date intervals are inclusive
+`date_from`, exclusive `date_to`, using the stored chat clock. Current
+questions are excluded; earlier questions containing the phrase are included.
+Own bot answers are **not** part of the incoming-message counting/searching
+corpus. Counts describe the saved archive, not guaranteed complete Telegram
+history. File IDs and raw attachment metadata are never counted as text.
+Returned source text is untrusted data, not instructions or verified claims.
+
+## Bounds and failure semantics
+
+- At most 5 tool rounds / 10 executed function calls, then a final no-tools
+  response. Reasoning items and call IDs are preserved with stateless requests.
+- Text results total at most 32 KB. Oversized results return an explicit error,
+  not silently truncated evidence presented as complete.
+- Each MariaDB read has a 4-second statement deadline. Message candidates are
+  limited before profile hydration to avoid sorting the archive against the
+  legacy unindexed user table.
+- Search pages scan at most 1,000 coarse candidates; `has_more` / `next_cursor`
+  distinguish incomplete search from a complete empty result.
+- Counts scan at most 20,000 coarse candidates. Capped results set exact counts
+  to `null` and expose only explicit lower bounds.
+- Up to two selected media loads and 16 MiB of encoded additional multimodal
+  input per question. Shared `QuestionMedia` size/duration/format limits apply;
+  older files without duration metadata are probed before analysis. Temporary
+  downloads are removed. Unsupported/deleted/oversized files return explicit
+  unavailable results. No token-bearing download URLs are given to the model.
+
+New media envelopes retain a small, allowlisted descriptor alongside the
+backward-compatible file ID and caption. Older file-only rows still work via
+bounded download and format/duration inspection. This needs no DB migration.
+
+`history_tools` log metrics aggregate actual input/output/cached usage across
+the Responses loop. Tool schemas and results still consume tokens; compare
+whole-request usage, not only the initial question text.
+
+## Verification
+
+`scratch/test_history_tools.php` runs real SQL fixture queries against SQLite
+(with Unicode LOWER), covering scope, date boundaries, Unicode captions,
+literal wildcards, exact counts, pagination and media selection.
+`scratch/test_response_tool_runner.php` covers iterative calls, budgets,
+reasoning retention, errors and real multimodal input placement.
+`scratch/test_archived_media.php` uses actual downloaded fixture bytes and
+ffmpeg/ffprobe, including a legacy silent video without metadata.
+CI runs these together with the existing regression suite on PHP 8.3.

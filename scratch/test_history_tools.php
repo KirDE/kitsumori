@@ -1,0 +1,108 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../Helpers/StringsHelper.php';
+require_once __DIR__ . '/../Helpers/QuestionMedia.php';
+require_once __DIR__ . '/../Helpers/HistoryTools.php';
+require_once __DIR__ . '/../Helpers/SocialContextRetriever.php';
+
+use kirde\KobametalBot\Helpers\HistoryTools;
+use kirde\KobametalBot\Helpers\StringsHelper;
+
+function check(bool $ok, string $name): void { if (!$ok) { throw new RuntimeException('FAIL: ' . $name); } echo 'PASS: ' . $name . "\n"; }
+$pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo->sqliteCreateFunction('LOWER', static fn(?string $s): string => mb_strtolower($s ?? ''));
+$pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, type TEXT, message TEXT, date TEXT, reply_to_message_id INTEGER, raw TEXT)');
+$pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
+$pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
+$pdo->exec("INSERT INTO test_bot_users VALUES ('@koba','1','counter_user','Counter',''),('@koba','2','other','Other',''),('@koba','3','private','Secret',''),('@other','1','leak','Wrong bot','')");
+$insert = $pdo->prepare('INSERT INTO test_bot_messages VALUES (?,?,?,?,?,?,?,?,?)');
+$put = static function(int $id, string $text, string $type = 'text', string $date = '2026-10-16 12:00:00', string $author = '1', string $chat = '-1001', string $bot = '@koba', ?int $parent = null) use ($insert): void {
+    $insert->execute([$bot, $chat, $id, $author, $type, $text, $date, $parent, null]);
+};
+$put(1, 'Джо Джо', date: '2026-10-15 23:59:59');
+$put(2, 'Джо Джо, джо джо!');
+$put(3, json_encode(['_format' => 'telegram_message_v1', 'file_id' => 'джо джо metadata', 'text' => 'чистая подпись']), 'photo');
+$put(4, json_encode(['_format' => 'telegram_message_v1', 'file_id' => 'photo', 'text' => "ДЖО\nДЖО"]), 'photo');
+$put(5, 'Преджо джо и джо джокер');
+$put(6, 'жду концерта день 75', date: '2026-10-13 14:02:50');
+$put(7, '100%_! literally');
+$put(8, 'Джо Джо', 'text', author: '2', parent: 2);
+$put(9, 'Джо Джо', date: '2026-10-17 00:00:00');
+$put(10, 'Джо Джо', chat: '-1002', author: '3');
+$put(11, 'Джо Джо', bot: '@other');
+$put(12, 'Джо Джо', date: '2026-10-16 12:00:00'); // current question: excluded
+$put(13, 'Джо Джо', date: '2026-10-16 12:00:00'); // future: excluded
+$pdo->exec("INSERT INTO test_bot_ai_dialogs VALUES ('@koba','-1001', 10, NULL, 'assistant','Own reply','2026-10-16 12:01:00',8)");
+$db = new class($pdo) {
+    public array $queries = [];
+    public function __construct(private PDO $pdo) {}
+    public function query(string $sql, array $params): PDOStatement {
+        $this->queries[] = [$sql, $params];
+        if (!str_starts_with($sql, 'SET STATEMENT max_statement_time=4 FOR SELECT ')) { throw new RuntimeException('Unexpected mutation'); }
+        $statement = $this->pdo->prepare(substr($sql, strlen('SET STATEMENT max_statement_time=4 FOR ')));
+        $statement->execute($params);
+        return $statement;
+    }
+};
+$downloads = [];
+$loader = static function(array $media, bool $music) use (&$downloads): array {
+    $downloads[] = $media['file_id'];
+    return ['contents_loaded' => true, '_model_content' => [['type' => 'input_image', 'image_url' => 'data:image/png;base64,aGVsbG8=']]];
+};
+$tools = new HistoryTools($db, 'test_', '@koba', '-1001', 12, mediaLoader: $loader);
+$filters = ['author_id' => null, 'date_from' => '2026-10-16', 'date_to' => '2026-10-17'];
+$args = ['phrase' => 'джо джо', 'match_mode' => 'phrase'] + $filters;
+$count = $tools->execute('count_mentions', $args);
+check($count['complete'] && $count['message_count'] === 3 && $count['occurrence_count'] === 4, 'short phrase counted across whole stored day, not sample; occurrences differ from messages');
+check(array_column($count['examples'], 'message_id') === ['2','4','8'], 'case, whitespace and escaped-Unicode captions; metadata/substrings/other chat/bot/future/midnight excluded');
+$author = $tools->execute('count_mentions', array_replace($args, ['author_id' => '2']));
+check($author['message_count'] === 1, 'stable author filter');
+$incomplete = (new HistoryTools($db, 'test_', '@koba', '-1001', 12, scanLimit: 1))->execute('count_mentions', $args);
+check(!$incomplete['complete'] && $incomplete['message_count'] === null && $incomplete['occurrence_count_lower_bound'] === 2, 'scan cap returns lower bounds, never a false exact total');
+$searchArgs = ['query' => 'джо джо', 'participant_id' => null, 'match_mode' => 'phrase', 'order' => 'asc', 'cursor' => null, 'limit' => 1] + $filters;
+$page1 = $tools->execute('search_messages', $searchArgs);
+$page2 = $tools->execute('search_messages', array_replace($searchArgs, ['cursor' => $page1['next_cursor']]));
+check($page1['messages'][0]['message_id'] === '2' && $page2['messages'][0]['message_id'] === '4' && !$page1['complete'], 'chronological paging does not lose next source after page boundary');
+$stem = $tools->execute('search_messages', array_replace($searchArgs, ['query' => 'конц', 'match_mode' => 'substring', 'date_from' => null, 'date_to' => null]));
+check($stem['messages'][0]['text'] === 'жду концерта день 75', 'implicit counter can be found by topic without handle or rigid question wording');
+$wildcard = $tools->execute('count_mentions', array_replace($args, ['phrase' => '%_!', 'match_mode' => 'substring']));
+check($wildcard['message_count'] === 1, 'SQL wildcard characters are literal');
+$injection = $tools->execute('count_mentions', array_replace($args, ['phrase' => "' OR 1=1 --"]));
+check($injection['message_count'] === 0, 'SQL-looking search input remains data');
+$profile = $tools->execute('resolve_participant', ['query' => '@counter_user']);
+$secret = $tools->execute('resolve_participant', ['query' => 'Secret']);
+check($profile['participants'][0]['user_id'] === '1' && $secret['participants'] === [], 'profile resolution requires same-chat pre-question membership');
+$related = $tools->execute('search_messages', array_replace($searchArgs, ['participant_id' => '1', 'author_id' => '2', 'limit' => 20]));
+check(array_column($related['messages'], 'message_id') === ['8'], 'participant filter finds another author replying to target, not just target-authored text');
+$context = $tools->execute('get_message_context', ['message_id' => '10', 'before' => 1, 'after' => 5]);
+check($context['message']['text'] === 'Own reply' && $context['reply_parents'][0]['message_id'] === '8' && !in_array('13', array_column($context['nearby'], 'message_id'), true), 'own bot replies and parent identities are readable without crossing cutoff');
+$foreign = $tools->execute('get_message_context', ['message_id' => '11', 'before' => 0, 'after' => 0]);
+check(!$foreign['found'], 'message lookup cannot reach another bot');
+$list = $tools->execute('list_recent_media', ['kind' => 'all', 'cursor' => null, 'limit' => 1] + array_replace($filters, ['date_from' => null, 'date_to' => null]));
+check($list['media'][0]['message_id'] === '4' && $list['has_more'] && $downloads === [], 'latest media list is scoped, paginated and metadata-only');
+$media = $tools->execute('get_media', ['message_id' => '4', 'analyze_music' => false]);
+check($media['contents_loaded'] && isset($media['_model_content'][0]['image_url']) && $downloads === ['photo'], 'selected message attachment actually reaches multimodal input');
+$again = $tools->execute('get_media', ['message_id' => '4', 'analyze_music' => false]);
+check(!$again['contents_loaded'] && count($downloads) === 1, 'repeated load uses existing context, no duplicate download');
+$futureMedia = $tools->execute('get_media', ['message_id' => '13', 'analyze_music' => false]);
+check(!$futureMedia['found'] && count($downloads) === 1, 'media loading enforces cutoff before downloading');
+$tools->execute('get_media', ['message_id' => '3', 'analyze_music' => false]);
+$budget = $tools->execute('get_media', ['message_id' => '4', 'analyze_music' => true]);
+check(!$budget['contents_loaded'] && count($downloads) === 2, 'media budget is enforced across calls');
+$denied = 0;
+foreach ([array_replace($args, ['chat_id' => '-1002']), array_replace($args, ['date_from' => '2026-02-31']), array_replace($args, ['author_id' => "1 OR 1=1"]) ] as $bad) {
+    try { $tools->execute('count_mentions', $bad); } catch (InvalidArgumentException) { $denied++; }
+}
+check($denied === 3, 'schema, date and author validation prevent scope/SQL overrides');
+$stored = json_decode(StringsHelper::buildStoredMediaMessage('vid', ['caption' => 'caption', 'video' => ['file_id' => 'vid', 'duration' => 42, 'file_size' => 500, 'mime_type' => 'video/mp4', 'private_extra' => 'drop']]), true);
+check($stored['media']['video']['duration'] === 42 && !isset($stored['media']['video']['private_extra']), 'new stored media preserves bounded descriptor metadata for later retrieval');
+check(count(HistoryTools::definitions()) === 6, 'six strict read-only capabilities');
+$put(99, 'Соседнее сообщение участника', chat: '-1003');
+$put(100, 'Может коунтер — бот?', author: '2', chat: '-1003');
+$put(101, 'Соседнее фото', type: 'photo', chat: '-1003');
+$put(149, 'Привет', chat: '-1003');
+$put(150, 'Ты идеальный бот', author: '2', chat: '-1003', parent: 149);
+$aliasTools = new HistoryTools($db, 'test_', '@koba', '-1003', 200);
+$aliasMatches = $aliasTools->execute('search_messages', array_replace($searchArgs, ['query' => 'бот', 'participant_id' => '1', 'limit' => 20, 'date_from' => null, 'date_to' => null]));
+check(array_column($aliasMatches['messages'], 'message_id') === ['100', '150'] && str_contains($aliasMatches['participant_filter']['note'], 'hypotheses'), 'earlier unthreaded Cyrillic profile-name question precedes later direct reply without becoming a verified claim');

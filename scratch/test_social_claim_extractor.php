@@ -171,11 +171,10 @@ $assertions = [
         str_contains((string)$migration, 'bot_social_claim_queries') &&
         str_contains((string)$migration, 'bot_social_claims') &&
         str_contains((string)$migration, 'source_message_ids'),
-    'question pipeline consumes verified claims' =>
-        str_contains((string)$questionSource, 'retrieveClaimCandidates') &&
-        str_contains((string)$questionSource, '$claimExtractor->plan') &&
-        str_contains((string)$questionSource, 'ChatGPT::MINI_MODEL') &&
-        str_contains((string)$questionSource, 'Verified historical claims') &&
+    'question pipeline delegates history on demand, without eager claim calls' =>
+        str_contains((string)$questionSource, 'new HistoryTools(') &&
+        !str_contains((string)$questionSource, '$claimExtractor->plan') &&
+        !str_contains((string)$questionSource, 'ChatGPT::MINI_MODEL') &&
         str_contains((string)$questionSource, 'Не называй человека участником события'),
 ];
 
