@@ -250,7 +250,7 @@ class ChatGPT
         $data['parallel_tool_calls'] = false;
         $response = ResponseToolRunner::run(
             $data,
-            static fn(array $request): mixed => static::call(self::$apiURL, $request),
+            static fn(array $request): mixed => static::call(self::$apiURL, $request, 150),
             $historyTools->execute(...),
             static fn(array $metrics) => self::log(['history_tools' => $metrics])
         );
@@ -448,7 +448,7 @@ class ChatGPT
         }
     }
 
-    private static function call($url, $data)
+    private static function call($url, $data, int $timeoutSeconds = 0)
     {
 
 		$headers = array(
@@ -458,8 +458,10 @@ class ChatGPT
 
 		$ch = curl_init($url);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 150);
+        if ($timeoutSeconds > 0) {
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
+            curl_setopt($ch, CURLOPT_TIMEOUT, $timeoutSeconds);
+        }
 		curl_setopt($ch, CURLOPT_POST, true);
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
