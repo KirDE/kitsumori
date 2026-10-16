@@ -39,7 +39,7 @@ $db = new class($pdo) {
 
 $botName = '@' . ltrim((string)$config['botName'], '@');
 $chatId = '-1009000000004';
-$question = 'Коба, кто был в Турции?';
+$question = 'По сохранённой истории этого группового Telegram-чата найди участников, которые уже лично побывали в Турции. Нужны совершённые поездки, не планы и не обсуждение чужих поездок.';
 $planQuery = static fn(string $prompt, string $fixedPrompt, array $schema, string $schemaName): array =>
     ChatGPT::queryStructured($prompt, $fixedPrompt, $schema, $schemaName, ChatGPT::MINI_MODEL);
 $extractionQuery = static fn(string $prompt, string $fixedPrompt, array $schema, string $schemaName): array =>
