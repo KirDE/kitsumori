@@ -8,14 +8,15 @@ php_lint:
   script:
     - find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 feed_tests:
   stage: validate
   image: php:8.3-cli-alpine
   before_script:
-    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev ffmpeg
-    - docker-php-ext-install mbstring
+    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev sqlite-dev ffmpeg
+    - docker-php-ext-install mbstring pdo_sqlite
   script:
     - php scratch/test_koba_mention.php
     - php scratch/test_babymetal_feed.php
@@ -30,6 +31,9 @@ feed_tests:
     - php scratch/test_social_context_retriever.php
     - php scratch/test_earliest_social_context.php
     - php scratch/test_q_duration_counters.php
+    - php scratch/test_history_tools.php
+    - php scratch/test_archived_media.php
+    - php scratch/test_response_tool_runner.php
     - php scratch/test_social_claim_extractor.php
     - php scratch/test_q_memory_structured.php
     - php scratch/test_image_provider_fallback.php
@@ -43,6 +47,7 @@ feed_tests:
     - php scratch/test_original_media.php
     - php scratch/test_original_media_log_backfill.php
   rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 deploy_production:

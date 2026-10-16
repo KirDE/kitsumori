@@ -85,12 +85,16 @@ class AiModule extends Module
         array $schema,
         string $schemaName,
         ?string $forcedProvider = null,
-        ?string $model = null
+        ?string $model = null,
+        ?\kirde\KobametalBot\Helpers\HistoryTools $historyTools = null
     ): array {
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'queryStructured')) {
             return ['error' => 'Provider does not support structured output'];
+        }
+        if ($provider === 'kirde\\KobametalBot\\ChatGPT' && $historyTools !== null) {
+            return $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName, $model ?? \kirde\KobametalBot\ChatGPT::CURRENT_MODEL, $historyTools);
         }
         return $model !== null
             ? $provider::queryStructured($prompt, $fixedPrompt, $schema, $schemaName, $model)
@@ -117,12 +121,16 @@ class AiModule extends Module
         $fixedPrompt,
         array $schema,
         string $schemaName,
-        ?string $forcedProvider = null
+        ?string $forcedProvider = null,
+        ?\kirde\KobametalBot\Helpers\HistoryTools $historyTools = null
     ): array {
         $this->bot->sendChatAction('typing');
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'uploadMediaStructured')) {
             return ['error' => 'Provider does not support structured output'];
+        }
+        if ($provider === 'kirde\\KobametalBot\\ChatGPT' && $historyTools !== null) {
+            return $provider::uploadMediaStructured($bytes, $mimeType, $fileName, $prompt, $fixedPrompt, $schema, $schemaName, \kirde\KobametalBot\ChatGPT::CURRENT_MODEL, $historyTools);
         }
         return $provider::uploadMediaStructured(
             $bytes,

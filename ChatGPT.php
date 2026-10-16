@@ -3,6 +3,8 @@
 namespace kirde\KobametalBot;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
+use kirde\KobametalBot\Helpers\HistoryTools;
+use kirde\KobametalBot\Helpers\ResponseToolRunner;
 
 
 class ChatGPT
@@ -75,7 +77,8 @@ class ChatGPT
         $fixedPrompt,
         array $schema,
         string $schemaName,
-        $model = self::CURRENT_MODEL
+        $model = self::CURRENT_MODEL,
+        ?HistoryTools $historyTools = null
     ): array {
         $data = [
             'model' => $model,
@@ -111,7 +114,7 @@ class ChatGPT
         }
 
         self::log($data);
-        return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+        return self::structuredRequest($data, $historyTools);
     }
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
@@ -186,7 +189,8 @@ class ChatGPT
         $fixedPrompt,
         array $schema,
         string $schemaName,
-        $model = self::CURRENT_MODEL
+        $model = self::CURRENT_MODEL,
+        ?HistoryTools $historyTools = null
     ): array {
         $mediaContent = str_starts_with($mimeType, 'image/')
             ? [
@@ -234,7 +238,23 @@ class ChatGPT
             'file_name' => basename($fileName),
         ];
         self::log($logData);
-        return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+        return self::structuredRequest($data, $historyTools);
+    }
+
+    private static function structuredRequest(array $data, ?HistoryTools $historyTools): array
+    {
+        if ($historyTools === null) {
+            return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+        }
+        $data['tools'] = array_merge($data['tools'] ?? [], HistoryTools::definitions());
+        $data['parallel_tool_calls'] = false;
+        $response = ResponseToolRunner::run(
+            $data,
+            static fn(array $request): mixed => static::call(self::$apiURL, $request),
+            $historyTools->execute(...),
+            static fn(array $metrics) => self::log(['history_tools' => $metrics])
+        );
+        return self::extractStructuredOutput($response);
     }
 
     public static function transcribeAudio(string $audio, string $mimeType, string $fileName): string
@@ -438,6 +458,8 @@ class ChatGPT
 
 		$ch = curl_init($url);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
+		curl_setopt($ch, CURLOPT_TIMEOUT, 150);
 		curl_setopt($ch, CURLOPT_POST, true);
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);

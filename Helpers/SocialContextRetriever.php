@@ -339,7 +339,7 @@ final class SocialContextRetriever
     }
 
     /** @return list<string> */
-    private static function profileNameVariants(string $firstName, string $lastName): array
+    public static function profileNameVariants(string $firstName, string $lastName): array
     {
         preg_match_all('/[\p{L}]{4,}/u', mb_strtolower($firstName . ' ' . $lastName), $matches);
         $aliases = [];
