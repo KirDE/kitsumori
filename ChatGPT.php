@@ -33,7 +33,7 @@ class ChatGPT
         self::$apiKey = $apiKey;
     }
 
-    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL): string {
+    public static function query($prompt, $fixedPrompt = '', $model = self::CURRENT_MODEL, ?HistoryTools $historyTools = null): string {
         $data = [
             'model' => $model,
             'input' => [
@@ -67,7 +67,9 @@ class ChatGPT
 
         $data['max_output_tokens'] = self::MAX_OUTPUT_TOKENS;
 		self::log($data);
-		$response = static::call(self::$apiURL, $data);
+		$response = $historyTools === null
+            ? static::call(self::$apiURL, $data)
+            : self::requestWithHistory($data, $historyTools);
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
         return self::extractOutputText($response, $keepMarkdown);
 	}
@@ -246,15 +248,19 @@ class ChatGPT
         if ($historyTools === null) {
             return self::extractStructuredOutput(static::call(self::$apiURL, $data));
         }
+        return self::extractStructuredOutput(self::requestWithHistory($data, $historyTools));
+    }
+
+    private static function requestWithHistory(array $data, HistoryTools $historyTools): array
+    {
         $data['tools'] = array_merge($data['tools'] ?? [], HistoryTools::definitions());
         $data['parallel_tool_calls'] = false;
-        $response = ResponseToolRunner::run(
+        return ResponseToolRunner::run(
             $data,
             static fn(array $request): mixed => static::call(self::$apiURL, $request, 150),
             $historyTools->execute(...),
             static fn(array $metrics) => self::log(['history_tools' => $metrics])
         );
-        return self::extractStructuredOutput($response);
     }
 
     public static function transcribeAudio(string $audio, string $mimeType, string $fileName): string

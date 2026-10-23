@@ -79,6 +79,13 @@ class AiModule extends Module
         return $provider::query($prompt, $fixedPrompt);
     }
 
+    public function queryWithHistory($prompt, $fixedPrompt, \kirde\KobametalBot\Helpers\HistoryTools $historyTools): string
+    {
+        $this->bot->sendChatAction('typing');
+        $provider = $this->getProviderClass(self::CHATGPT);
+        return $provider::query($prompt, $fixedPrompt, ChatGPT::CURRENT_MODEL, $historyTools);
+    }
+
     public function queryStructured(
         $prompt,
         $fixedPrompt,
