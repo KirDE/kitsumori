@@ -1,0 +1,158 @@
+<?php
+declare(strict_types=1);
+
+foreach (['Helpers/StringsHelper.php', 'Helpers/QuestionMedia.php', 'Helpers/SocialContextRetriever.php',
+    'Helpers/HistoryTools.php', 'Helpers/ResponseToolRunner.php', 'Bot.php', 'IncomingMessage.php',
+    'ChatGPT.php', 'Modules/Module.php', 'Modules/AiModule.php', 'Modules/ChatModule.php'] as $file) {
+    require_once __DIR__ . '/../' . $file;
+}
+
+use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\ChatGPT;
+use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Modules\AiModule;
+use kirde\KobametalBot\Modules\ChatModule;
+use kirde\KobametalBot\Modules\Module;
+
+function check(bool $ok, string $name): void {
+    if (!$ok) { throw new RuntimeException('FAIL: ' . $name); }
+    echo 'PASS: ' . $name . "\n";
+}
+
+// Intercept the actual provider boundary; no network or Telegram calls.
+class ChatHistoryTransport extends ChatGPT {
+    public static array $requests = [];
+    public static bool $count = false;
+    public static bool $fail = false;
+    public static function call($url, $data, int $timeoutSeconds = 0) {
+        self::$requests[] = $data;
+        if (self::$fail) { return ['error' => 'transport unavailable']; }
+        if (self::$count && count(self::$requests) === 1) {
+            return ['output' => [
+                ['type' => 'reasoning', 'encrypted_content' => 'opaque'],
+                ['type' => 'function_call', 'call_id' => 'count1', 'name' => 'count_mentions', 'arguments' => json_encode([
+                    'phrase' => 'джо джо', 'match_mode' => 'phrase', 'author_id' => '7',
+                    'date_from' => '2026-10-23', 'date_to' => '2026-10-24'
+                ])]
+            ]];
+        }
+        if (self::$count) {
+            $outputs = array_values(array_filter($data['input'], static fn(array $item): bool => ($item['type'] ?? '') === 'function_call_output'));
+            $result = json_decode($outputs[0]['output'] ?? '{}', true);
+            check(($outputs[0]['call_id'] ?? null) === 'count1' && ($result['message_count'] ?? null) === 2 &&
+                ($result['occurrence_count'] ?? null) === 3 && $result['complete'], 'actual /c loop returns scoped exact archive count with matching call ID');
+        }
+        return ['output' => [['type' => 'message', 'role' => 'assistant', 'content' => [
+            ['type' => 'output_text', 'text' => '**Verified** [source](https://t.me/c/1/2)']
+        ]]]];
+    }
+}
+
+class ChatHistoryAi extends AiModule {
+    public function __construct(Bot $bot) { Module::__construct($bot); }
+    public function getProviderClass(?string $forcedProvider = null): string {
+        check($forcedProvider === self::CHATGPT, '/c selects the OpenAI history-capable provider');
+        return ChatHistoryTransport::class;
+    }
+}
+
+class ChatHistoryBot extends Bot {
+    public array $sent = [];
+    public array $deleted = [];
+    public bool $allowed = true;
+    public ChatHistoryAi $ai;
+    public function __construct(object $db) {
+        $this->db = $db; $this->botName = '@koba'; $this->chatId = -1001; $this->messageId = 20;
+        $this->ai = new ChatHistoryAi($this);
+    }
+    public function getDbPrefix(): string { return 'test_'; }
+    public function getModule(string $name): ?Module { return $name === 'ai' ? $this->ai : null; }
+    public function getSettings($id) { return ['c' => (int)$this->allowed]; }
+    public function checkPermissions($function, $userId = null) { return false; }
+    public function sendChatAction($action = 'typing', $param = []) { return true; }
+    public function sendMessage($text, $param = []) { $this->sent[] = [$text, $param]; return []; }
+    public function deleteMessage($chatId, $messageId) { $this->deleted[] = [$chatId, $messageId]; }
+    public function log($text) {}
+}
+
+$pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo->sqliteCreateFunction('LOWER', static fn(?string $text): string => mb_strtolower($text ?? ''));
+$pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, type TEXT, message TEXT, date TEXT, reply_to_message_id INTEGER, raw TEXT)');
+$pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
+$pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
+$insert = $pdo->prepare('INSERT INTO test_bot_messages VALUES (?,?,?,?,?,?,?,?,?)');
+foreach ([
+    ['@koba', '-1001', 1, '7', 'джо джо'],
+    ['@koba', '-1001', 2, '7', 'Джо Джо, джо джо!'],
+    ['@koba', '-1001', 3, '8', 'джо джо'],
+    ['@koba', '-1002', 4, '7', 'джо джо'],
+    ['@other', '-1001', 5, '7', 'джо джо'],
+    ['@koba', '-1001', 20, '7', 'джо джо'],
+    ['@koba', '-1001', 21, '7', 'джо джо'],
+] as [$botName, $chat, $id, $author, $text]) {
+    $insert->execute([$botName, $chat, $id, $author, 'text', $text, '2026-10-23 22:00:00', null, null]);
+}
+$db = new class($pdo) {
+    public int $archiveReads = 0;
+    public int $clockReads = 0;
+    public function __construct(private PDO $pdo) {}
+    public function get($table, $columns, $where) {
+        check($where['AND'] === ['bot_name' => '@koba', 'chat_id' => -1001, 'message_id' => 20], 'question clock lookup is server-scoped');
+        $this->clockReads++;
+        return '2026-10-23 22:00:00';
+    }
+    public function query(string $sql, array $params): PDOStatement {
+        check(str_starts_with($sql, 'SET STATEMENT max_statement_time=4 FOR SELECT '), 'archive executor is read-only');
+        $this->archiveReads++;
+        $statement = $this->pdo->prepare(substr($sql, strlen('SET STATEMENT max_statement_time=4 FOR ')));
+        $statement->execute($params);
+        return $statement;
+    }
+};
+
+$bot = new ChatHistoryBot($db);
+$module = new ChatModule($bot);
+$message = new IncomingMessage('koba', json_encode(['message' => [
+    'message_id' => 20, 'date' => 1792785600, 'chat' => ['id' => -1001],
+    'from' => ['id' => 7, 'username' => 'tester', 'first_name' => 'Test'], 'text' => '/c Count history'
+]]));
+$oldDir = getcwd();
+$runDir = sys_get_temp_dir() . '/koba-c-test-' . bin2hex(random_bytes(5));
+mkdir($runDir); mkdir($runDir . '/logs'); chdir($runDir);
+try {
+    ChatHistoryTransport::$count = true;
+    $module->handle($message, ['Сколько раз я написал джо джо сегодня?']);
+    $first = ChatHistoryTransport::$requests[0];
+    check(count(ChatHistoryTransport::$requests) === 2 && $db->archiveReads > 0, '/c can request evidence and receive a final plain-text answer');
+    check($first['model'] === 'gpt-6.1-sol' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
+    check(count($first['tools']) === 7 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all six archive/media tools and web search share the bounded loop');
+    $prompt = $first['input'][0]['content'][0]['text'];
+    check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-23 22:00:00 (same stored-chat clock'), 'first-person identity and stored-chat question clock reach the model');
+    check(!str_contains($first['instructions'], 'Ты одна из участниц') && str_contains($bot->sent[0][0], '**Verified**'), '/c keeps its non-Koba persona and Markdown output');
+
+    ChatHistoryTransport::$requests = []; ChatHistoryTransport::$count = false;
+    $reads = $db->archiveReads;
+    $module->handle($message, ['2 + 2?']);
+    check(count(ChatHistoryTransport::$requests) === 1 && $db->archiveReads === $reads, 'ordinary /c uses one model call and no eager archive retrieval');
+
+    $message->data['message']['reply_to_message'] = ['message_id' => 9, 'text' => 'Quoted prompt'];
+    ChatHistoryTransport::$requests = [];
+    $module->handle($message, []);
+    check(str_contains(ChatHistoryTransport::$requests[0]['input'][0]['content'][0]['text'], 'Quoted prompt') &&
+        end($bot->sent)[1]['reply_to_message_id'] === 9 && $bot->deleted === [[-1001, 20]], 'reply-only /c preserves original reply target and command deletion');
+    ChatHistoryTransport::$requests = [];
+    $module->handle($message, ['Explain']);
+    check(str_contains(ChatHistoryTransport::$requests[0]['input'][0]['content'][0]['text'], "Context:\nQuoted prompt\n\nQuery:\nExplain"), 'explicit /c prompt retains direct reply context');
+
+    ChatHistoryTransport::$requests = []; $bot->allowed = false;
+    $module->handle($message, ['Blocked']);
+    check(ChatHistoryTransport::$requests === [], '/c access controls remain enforced');
+    $bot->allowed = true; ChatHistoryTransport::$fail = true;
+    $module->handle($message, ['Search history']);
+    check(str_starts_with(end($bot->sent)[0], 'API Error:'), 'provider failure is explicit, not an archive-free invented answer');
+    check($module->getCommands() === ['/chat', '/c'], '/chat alias uses the same handler');
+} finally {
+    chdir($oldDir);
+    foreach (glob($runDir . '/logs/*') as $file) { unlink($file); }
+    rmdir($runDir . '/logs'); rmdir($runDir);
+}
