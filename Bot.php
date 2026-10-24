@@ -24,7 +24,7 @@ class Bot
     // The deployed rich transport can acknowledge a large payload while
     // silently returning only its prefix. Keep individual HTML/Markdown
     // payloads small; sendRichTextParts delivers every resulting chunk.
-    private const RICH_MESSAGE_CHARACTER_LIMIT = 8000;
+    private const RICH_MESSAGE_CHARACTER_LIMIT = 13000;
     private const LONG_RESPONSE_LINES_PER_PAGE = 200;
     private const LOCAL_FILE_READY_TIMEOUT_MS = 180000;
     private const LOCAL_FILE_READY_POLL_MICROSECONDS = 250000;
