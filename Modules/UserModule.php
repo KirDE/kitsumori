@@ -26,19 +26,11 @@ class UserModule extends Module
     public function handle(IncomingMessage $message, array $params): void
     {
         // Admin restriction check
-        if (!in_array($this->bot->userId, $this->bot->adminIds) || !$this->bot->chatId == -1009000000002) {
-             // -1009000000002 seems to be a hardcoded admin chat id?
-             // Original: !$this->chatId == -1009000000002.
-             // This logic seems to imply it returns if NOT admin OR NOT in that chat.
-             // Wait, `!A || !B` means if either is false.
-             // Logic in original: `if(!in_array(...) || !$this->chatId == ...)`
-             // If I am admin but in wrong chat, I return.
-             // If I am in right chat but not admin, I return.
-             // So I must be admin AND in that chat.
-             return;
+        if (!in_array($this->bot->userId, $this->bot->adminIds)) {
+            return;
         }
 
-        $paramStr = implode(' ', $params);
+        $paramStr = trim(implode(' ', $params));
         $user = $this->bot->db->get("bot_users", "*", [
             "AND" => [
                 "bot_name" => $this->bot->botName,
@@ -47,20 +39,24 @@ class UserModule extends Module
         ]);
 
         if ($user) {
-            $messages = $this->bot->db->select("bot_messages", "*", [
+            // This admin-only report spans all chats stored by this bot. Do not
+            // cap the oldest records: that can hide every newer chat entirely.
+            $messages = $this->bot->db->select("bot_messages", ["message", "type"], [
                 "AND" => [
                     "bot_name"   => $this->bot->botName,
-                    "chat_id"    => -1009000000001, // Hardcoded in original
-                    "user_id"    => $user['user_id'],
-                    "type"       => ["text", "rich_message"]
+                    "user_id"    => $user['user_id']
                 ],
-                "ORDER" => ["message_id" => "ASC"],
-                "LIMIT" => 10000
+                "ORDER" => ["date" => "ASC", "chat_id" => "ASC", "message_id" => "ASC"]
             ]);
 
             if ($messages) {
                 $formattedMessages = [];
                 foreach ($messages as $msg) {
+                    // Imported legacy text has no type. Never pass media file
+                    // IDs or service-event payloads to the profile analysis.
+                    if (!in_array($msg['type'] ?? null, [null, '', 'text', 'rich_message'], true)) {
+                        continue;
+                    }
                     $messageText = StringsHelper::getPlainMessageText(
                         (string)($msg['message'] ?? ''),
                         $msg['type'] ?? null
@@ -69,6 +65,10 @@ class UserModule extends Module
                         continue;
                     }
                     $formattedMessages[] = $messageText;
+                }
+                if (!$formattedMessages) {
+                    $this->bot->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
+                    return;
                 }
                  $fixed = 'Это все сообщения от одного пользователя. Проанализируй их и составь наиболее подробное его описание. Личные данные (имя, возраст, расположение), увлечения, желания итд.
                     Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
