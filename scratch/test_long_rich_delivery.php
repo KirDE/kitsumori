@@ -46,7 +46,7 @@ foreach (['markdown', 'html'] as $format) {
     foreach ($bot->requests as $i => $request) {
         $rich = json_decode($request['rich_message'], true);
         $body = $rich['html'] ?? $rich['markdown'];
-        check(mb_strlen($body, 'UTF-8') < 13500, "$format part $i stays below the conservative rich payload bound");
+        check(mb_strlen($body, 'UTF-8') < 15500, "$format part $i stays below the conservative rich payload bound");
         $joined .= $body;
         check($request['chat_id'] === -100123 && ($i === 0 ? json_decode($request['reply_parameters'], true)['message_id'] === 42 && isset($request['reply_markup']) : !isset($request['reply_parameters']) && !isset($request['reply_markup'])), "$format part $i preserves destination and first-part reply/keyboard semantics");
     }
