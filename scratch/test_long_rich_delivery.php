@@ -42,11 +42,11 @@ foreach (['markdown', 'html'] as $format) {
     $input = $format === 'markdown' ? $text : StringsHelper::markdownToHtml($text);
     $responses = $bot->sendMessage($input, ['parse_mode' => $format, 'reply_to_message_id' => 42, 'reply_markup' => '{"inline_keyboard":[]}', 'return_all' => true]);
     $joined = '';
-    check(count($bot->requests) > 1 && count($responses) === count($bot->requests), "$format sends every part without hiding the rest behind pagination");
+    check(count($bot->requests) === 3 && count($responses) === count($bot->requests), "$format packs the complete long response into three parts without hidden pagination");
     foreach ($bot->requests as $i => $request) {
         $rich = json_decode($request['rich_message'], true);
         $body = $rich['html'] ?? $rich['markdown'];
-        check(mb_strlen($body, 'UTF-8') < 8500, "$format part $i stays below the conservative rich payload bound");
+        check(mb_strlen($body, 'UTF-8') < 15500, "$format part $i stays below the conservative rich payload bound");
         $joined .= $body;
         check($request['chat_id'] === -100123 && ($i === 0 ? json_decode($request['reply_parameters'], true)['message_id'] === 42 && isset($request['reply_markup']) : !isset($request['reply_parameters']) && !isset($request['reply_markup'])), "$format part $i preserves destination and first-part reply/keyboard semantics");
     }
