@@ -21,7 +21,10 @@ class Bot
     const OFFLINE = false;
     const IMAGE_LIMIT = 30;
     private const LONG_RESPONSE_CACHE_TTL = 86400;
-    private const RICH_MESSAGE_CHARACTER_LIMIT = 60000;
+    // The deployed rich transport can acknowledge a large payload while
+    // silently returning only its prefix. Keep individual HTML/Markdown
+    // payloads small; sendRichTextParts delivers every resulting chunk.
+    private const RICH_MESSAGE_CHARACTER_LIMIT = 8000;
     private const LONG_RESPONSE_LINES_PER_PAGE = 200;
     private const LOCAL_FILE_READY_TIMEOUT_MS = 180000;
     private const LOCAL_FILE_READY_POLL_MICROSECONDS = 250000;

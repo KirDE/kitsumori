@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../Helpers/StringsHelper.php';
+require_once __DIR__ . '/../Bot.php';
+
+use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\Helpers\StringsHelper;
+
+function check(bool $ok, string $label): void {
+    if (!$ok) { throw new RuntimeException('FAIL: ' . $label); }
+    echo "PASS: $label\n";
+}
+final class LongRichBot extends Bot {
+    public array $requests = [];
+    public bool $failRich = false;
+    public function __construct() {
+        $this->chatId = -100123; $this->messageId = 42; $this->urlBase = 'http://transport.invalid';
+        $this->db = new class {
+            public object $pdo;
+            public function __construct() { $this->pdo = new class { public function errorInfo() { return [null, null, null]; } }; }
+            public function log() { return ''; }
+        };
+    }
+    public function log($text) {}
+    protected function send($url, $postString, $retries = 0) {
+        $this->requests[] = $postString;
+        if ($this->failRich && str_ends_with($url, '/sendRichMessage')) { return ['ok' => false]; }
+        return ['ok' => true, 'result' => ['message_id' => 100 + count($this->requests)]];
+    }
+}
+
+// Match the real failure shape: a completed ~30k-character Cyrillic profile
+// with headings and many paragraphs, formerly sent as one oversized payload.
+$paragraphs = [];
+for ($i = 0; $i < 90; $i++) {
+    $paragraphs[] = 'Раздел-' . $i . ' ' . str_repeat('Жизнь и увлечения пользователя. ', 10) . ' Конец-' . $i;
+}
+$text = "# Подробный портрет\n\n" . implode("\n\n", $paragraphs) . "\n\nПоследняя мысль без обрезки.";
+$normalize = static fn(string $value): string => preg_replace('/\s+/u', '', html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+foreach (['markdown', 'html'] as $format) {
+    $bot = new LongRichBot();
+    $input = $format === 'markdown' ? $text : StringsHelper::markdownToHtml($text);
+    $responses = $bot->sendMessage($input, ['parse_mode' => $format, 'reply_to_message_id' => 42, 'reply_markup' => '{"inline_keyboard":[]}', 'return_all' => true]);
+    $joined = '';
+    check(count($bot->requests) > 1 && count($responses) === count($bot->requests), "$format sends every part without hiding the rest behind pagination");
+    foreach ($bot->requests as $i => $request) {
+        $rich = json_decode($request['rich_message'], true);
+        $body = $rich['html'] ?? $rich['markdown'];
+        check(mb_strlen($body, 'UTF-8') < 8500, "$format part $i stays below the conservative rich payload bound");
+        $joined .= $body;
+        check($request['chat_id'] === -100123 && ($i === 0 ? json_decode($request['reply_parameters'], true)['message_id'] === 42 && isset($request['reply_markup']) : !isset($request['reply_parameters']) && !isset($request['reply_markup'])), "$format part $i preserves destination and first-part reply/keyboard semantics");
+    }
+    $actual = $normalize(str_replace('Читать далее', '', $joined));
+    $expected = $normalize(StringsHelper::markdownToHtml($text));
+    check($actual === $expected, "$format preserves every paragraph in order, exactly once, including the final sentence");
+}
+$bot = new LongRichBot();
+$bot->sendMessage('Короткий ответ.', ['parse_mode' => 'markdown', 'reply' => true]);
+check(count($bot->requests) === 1 && isset($bot->requests[0]['reply_parameters']), 'short answer remains a single replied-to rich message');
+$bot = new LongRichBot(); $bot->failRich = true;
+$bot->sendMessage('Ответ при недоступном rich transport.', ['parse_mode' => 'markdown', 'reply' => true]);
+check(count($bot->requests) === 2 && $bot->requests[1]['text'] === 'Ответ при недоступном rich transport.' && $bot->requests[1]['reply_to_message_id'] === 42, 'existing plain-text fallback and reply are preserved');
