@@ -36,7 +36,7 @@ final class BabymetalFeed
         'UC0iEmhRCBESfvumW-LTzfpQ', // @rocksound
     ];
     private const RELEVANT_CHANNELS = ['babymetal', 'babymetal official', 'metalverse'];
-    private const EXCLUDED_CHANNELS = ['viktormusic'];
+    private const EXCLUDED_CHANNELS = ['viktormusic', 'jesse cochran aka el jesso'];
     private const BLOCKED_NEWS_AUTHORS = ['dork | down with boring', 'dork'];
     private const BLOCKED_WEB_DOMAINS = ['tiktok.com', 'www.tiktok.com', 'soundcloud.com'];
 

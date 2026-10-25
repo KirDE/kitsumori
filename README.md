@@ -16,8 +16,8 @@ Optional `config.php` keys are `babymetalFeedChatId` (defaults to
 `@babymetalfeed`), `babymetalFeedState`, and `botApiHost` (defaults to the
 existing local Telegram Bot API at `http://127.0.0.1:8081`). Deduplication is
 stored in the prefixed MySQL table `bot_babymetal_feed_seen`. A legacy JSON
-state file is imported automatically when present. `ViktorMusic` is explicitly
-blocked by the YouTube filter.
+state file is imported automatically when present. `ViktorMusic` and
+`Jesse Cochran AKA El Jesso` are explicitly blocked by the YouTube filter.
 
 The collector supplements the web search with YouTube Data API `search.list`
 every 30 minutes, requesting newly published short-duration videos so Shorts are not missed.
