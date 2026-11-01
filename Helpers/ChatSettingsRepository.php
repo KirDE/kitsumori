@@ -46,7 +46,9 @@ final class ChatSettingsRepository
             }
         }
         if (isset($config['active_since']) && !is_array($config['active_since'])) { throw new RuntimeException('Invalid feature timestamp'); }
-        return ['revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
+        $welcome = $config['welcome_template'] ?? '';
+        if (!is_string($welcome) || mb_strlen($welcome)>1000) { throw new RuntimeException('Invalid welcome template'); }
+        return ['welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
             'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
     }
 
@@ -62,7 +64,8 @@ final class ChatSettingsRepository
     public function change(int $chatId, string $feature, bool|string $value, int $actorId, int $revision, ?int $now = null): bool
     {
         if (($feature === 'locale' ? (!is_string($value) || !isset(Localization::LANGUAGES[$value]))
-            : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value))) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
+            : ($feature === 'welcome_template' ? (!is_string($value) || mb_strlen($value)>1000 || (trim($value)==='' && $value!==''))
+                : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value)))) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
             throw new InvalidArgumentException('Invalid settings change');
         }
         $now ??= time();
@@ -80,7 +83,7 @@ final class ChatSettingsRepository
                     return false;
                 }
                 $config = $current['config'];
-                if ($feature === 'locale') { $config['locale'] = $value; }
+                if (in_array($feature,['locale','welcome_template'],true)) { $config[$feature] = $value; }
                 else {
                     $config['features'][$feature] = $value;
                     $config['active_since'][$feature] = $now;
@@ -91,7 +94,7 @@ final class ChatSettingsRepository
                 if ($changed->rowCount() !== 1) { throw new RuntimeException('Concurrent settings change'); }
                 $this->query('INSERT INTO ' . $this->table('bot_chat_settings_audit')
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
-                    [$this->botName, $chatId, $revision + 1, $feature, ($feature === 'locale' ? $current['locale'] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
+                    [$this->botName, $chatId, $revision + 1, $feature, (in_array($feature,['locale','welcome_template'],true) ? $current[$feature] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
                 if (in_array($feature, ['antispam','spam_fuzzy'], true) && !$value) {
                     require_once __DIR__ . '/SpamRepository.php';

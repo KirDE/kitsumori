@@ -35,6 +35,7 @@ function database(?string $file=null): PDO {
         else {$sql=preg_replace('/^\s*KEY `[^\n]+\n/m','',$sql);$sql=preg_replace('/,\s*\)/',')',$sql);$sql=preg_replace('/ ENGINE=InnoDB[^;]*;/',';',$sql);}
         $db->exec($sql);
     }
+    if($mysql){$db->exec(str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/019_welcome_template_audit.sql')));}
     return $db;
 }
 final class SettingsBot extends Bot {
@@ -105,7 +106,7 @@ $bot->sent=[];$bot->rights=false;$module->handle(incoming(),['-999999']);
 check(count($bot->sent)===1,'one settings panel message');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
-check(count($keyboard)===count(ChatSettings::FEATURES)+3,'feature switches, language, spam rules and refresh');
+check(count($keyboard)===count(ChatSettings::FEATURES)+4,'feature switches, language, spam rules and refresh');
 foreach($keyboard as $buttons){check(strlen($buttons[0]['callback_data'])<=64,'callback fits Telegram limit');check(str_contains($buttons[0]['callback_data'],'|'.CS_CHAT.'|'),'panel stays bound to current chat, ignores arbitrary target argument');}
 $data='cs|'.CS_CHAT.'|0|media_youtube|0';
 $cb=callback($data);$module->handleCallback($data,$cb);

@@ -3,6 +3,15 @@
 declare(strict_types=1);
 
 return [
+    'delete_join_messages' => '🧹 Borrar mensajes de entrada',
+    'join_missing_rights' => '⚠️ Para borrar mensajes de entrada, Koba necesita ser administrador con permiso para borrar mensajes.',
+    'welcome_enabled' => '👋 Dar la bienvenida',
+    'welcome_editor' => '✏️ Texto de bienvenida',
+    'welcome_usage' => 'Usa /setwelcome TEXTO (hasta 1000 caracteres). Inserta <code>{placeholder}</code> para el nombre. /setwelcome default restaura el texto original. Activa o desactiva la bienvenida en /chatsettings.',
+    'welcome_default' => 'Bienvenida predeterminada',
+    'welcome_current' => 'Texto actual:
+<pre>{text}</pre>',
+    'welcome_too_long' => 'La bienvenida no debe superar los 1000 caracteres.',
     'title' => '<b>Ajustes de este chat</b>',
     'intro' => 'Pulsa una función para activarla o desactivarla.
 Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los permisos ni los límites personales.',

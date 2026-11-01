@@ -50,7 +50,7 @@ class ChatSettingsModule extends Module
             return true;
         }
         $feature = $parts[3];
-        if ((!in_array($feature, ['refresh', 'language', 'locale'], true)
+        if ((!in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset'], true)
             && !array_key_exists($feature, ChatSettings::FEATURES))
             || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
                 : !in_array($parts[4], ['0', '1'], true))) {
@@ -61,11 +61,11 @@ class ChatSettingsModule extends Module
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $noticeKey = 'settings.updated';
         try {
-            if (!in_array($feature, ['refresh', 'language'], true)
-                && !$repository->change($chatId, $feature, $feature === 'locale' ? $parts[4] : $parts[4] === '1', $actorId, (int)$parts[2])) {
+            if (!in_array($feature, ['refresh', 'language', 'welcome'], true)
+                && !$repository->change($chatId, $feature === 'welcome_reset' ? 'welcome_template' : $feature, $feature === 'welcome_reset' ? '' : ($feature === 'locale' ? $parts[4] : $parts[4] === '1'), $actorId, (int)$parts[2])) {
                 $noticeKey = 'settings.stale';
             }
-            $panel = $this->panel($chatId, $feature === 'language');
+            $panel = $this->panel($chatId, $feature === 'language', in_array($feature,['welcome','welcome_reset'],true));
         } catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.save_failed'), true);
@@ -76,12 +76,19 @@ class ChatSettingsModule extends Module
         return true;
     }
 
-    private function panel(int $chatId, bool $languages = false): array
+    private function panel(int $chatId, bool $languages = false, bool $welcome = false): array
     {
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $settings = $repository->get($chatId);
         $rows = [];
+        if ($welcome) {
+            $text=$this->bot->t('settings.welcome_usage',['placeholder'=>'{name}']);
+            $text .= "\n\n" . ($settings['welcome_template']==='' ? $this->bot->t('settings.welcome_default') : $this->bot->t('settings.welcome_current',['text'=>htmlspecialchars($settings['welcome_template'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')]));
+            $rows[]=[['text'=>$this->bot->t('settings.welcome_default'),'callback_data'=>"cs|{$chatId}|{$settings['revision']}|welcome_reset|0"]];
+            $rows[]=[['text'=>$this->bot->t('common.back'),'callback_data'=>"cs|{$chatId}|{$settings['revision']}|refresh|0"]];
+            return ['text'=>$text,'keyboard'=>json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
+        }
         if ($languages) {
             foreach (\kirde\KobametalBot\Helpers\Localization::LANGUAGES as $locale => $name) {
                 $rows[] = [['text' => ($settings['locale'] === $locale ? '✅ ' : '') . $name,
@@ -98,6 +105,7 @@ class ChatSettingsModule extends Module
         }
         $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
+        $rows[] = [['text' => $this->bot->t('settings.welcome_editor'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|welcome|0"]];
         $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
         $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
         $text = $this->bot->t('settings.title') . "\n\n" . $this->bot->t('settings.intro');
@@ -107,6 +115,9 @@ class ChatSettingsModule extends Module
         if ($settings['features']['antispam']) {
             $cap=$this->bot->chatSettingsCapabilities($chatId);
             if(empty($cap['can_restrict']) || empty($cap['can_delete'])){$text .= "\n\n" . $this->bot->t('spam.missing_rights');}
+        }
+        if ($settings['features']['delete_join_messages'] && empty($this->bot->chatSettingsCapabilities($chatId)['can_delete'])) {
+            $text .= "\n\n" . $this->bot->t('settings.join_missing_rights');
         }
         return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
     }

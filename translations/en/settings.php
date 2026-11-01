@@ -3,6 +3,15 @@
 declare(strict_types=1);
 
 return [
+    'delete_join_messages' => '🧹 Delete join messages',
+    'join_missing_rights' => '⚠️ Deleting join messages requires Koba to be an administrator with permission to delete messages.',
+    'welcome_enabled' => '👋 Welcome new members',
+    'welcome_editor' => '✏️ Welcome message text',
+    'welcome_usage' => 'Use /setwelcome TEXT (up to 1000 characters). Insert <code>{placeholder}</code> for the member’s name. /setwelcome default restores the default text. Enable or disable it in /chatsettings.',
+    'welcome_default' => 'Default welcome message',
+    'welcome_current' => 'Current text:
+<pre>{text}</pre>',
+    'welcome_too_long' => 'The welcome message must not exceed 1000 characters.',
     'title' => '<b>Current chat settings</b>',
     'intro' => 'Tap a feature to turn it on or off.
 Disabled downloaders ignore links. Settings do not change personal permissions or limits.',
