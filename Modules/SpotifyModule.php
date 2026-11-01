@@ -20,7 +20,7 @@ class SpotifyModule extends Module
 
     public function getDescription(): string
     {
-        return 'Загрузка треков из Spotify.';
+        return $this->bot->t('help.spotify');
     }
 
     public function shouldHandle(IncomingMessage $message): bool
@@ -53,12 +53,12 @@ class SpotifyModule extends Module
             $meta = $spotify->getMeta();
             if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
             if ($meta['success'] != 1) {
-                $msg = !empty($meta['message']) ? $meta['message'] : 'Failed to fetch Spotify data';
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
+                $msg = $this->bot->t('downloads.spotify_failed');
+                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
                 $this->bot->sendMessage($msg, ['reply' => true, 'reply_markup' => $keyboard]);
             } else if (empty($meta['data']['downloadLink'])) {
-                $msg = !empty($meta['message']) ? $meta['message'] : 'Песня скачивается в фоновом режиме. Пожалуйста, попробуйте еще раз через 1-2 минуты.';
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
+                $msg = $this->bot->t('downloads.pending');
+                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
                 $this->bot->sendMessage($msg, ['reply' => true, 'reply_markup' => $keyboard]);
             } else {
                 try {
@@ -72,13 +72,13 @@ class SpotifyModule extends Module
                             'duration' => $meta['data']['duration'],
                         ]);
                     } else {
-                        $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
-                        $this->bot->sendMessage('Download Error: Failed to retrieve track link.', ['reply' => true, 'reply_markup' => $keyboard]);
+                        $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
+                        $this->bot->sendMessage($this->bot->t('downloads.failed'), ['reply' => true, 'reply_markup' => $keyboard]);
                     }
                 } catch (\Exception $e) {
                     if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
-                    $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
-                    $this->bot->sendMessage('Download Error: ' . $e->getMessage(), ['reply' => true, 'reply_markup' => $keyboard]);
+                    $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
+                    $this->bot->sendMessage($this->bot->t('downloads.failed'), ['reply' => true, 'reply_markup' => $keyboard]);
                 }
             }
         }
@@ -104,12 +104,12 @@ class SpotifyModule extends Module
         }
 
         if ($retryCount > 5) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
             return true;
         }
 
         if (empty($message['reply_to_message'])) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Оригинальное сообщение не найдено.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.original_missing', [], $errorChatId));
             return true;
         }
 
@@ -132,12 +132,12 @@ class SpotifyModule extends Module
         }
 
         if (empty(trim($originalText))) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось найти ссылку.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.link_missing', [], $errorChatId));
             return true;
         }
 
         // Remove button immediately and show progress
-        $this->bot->editMessageText($errorChatId, $errorMsgId, "⏳ Пробую ещё раз ($retryCount/5)...");
+        $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.retrying', ['count' => $retryCount], $errorChatId));
 
         // Try to download
         $success = $this->retryDownload($originalText);
@@ -148,10 +148,10 @@ class SpotifyModule extends Module
         } else {
             $nextRetry = $retryCount + 1;
             if ($nextRetry > 5) {
-                $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
+                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
             } else {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => "Retry ($retryCount/5)", 'callback_data' => "retry_spotify_$nextRetry"]]]]);
-                $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Попытка $retryCount/5 не удалась.", ['reply_markup' => $keyboard]);
+                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry_count', ['count' => $retryCount], $errorChatId), 'callback_data' => "retry_spotify_$nextRetry"]]]]);
+                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), ['reply_markup' => $keyboard]);
             }
         }
 

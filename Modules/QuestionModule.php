@@ -628,7 +628,7 @@ class QuestionModule extends Module
 
     public function getDescription(): string
     {
-        return 'Задать вопрос BABYMETAL.';
+        return $this->bot->t('help.question');
     }
 
     /**
@@ -748,7 +748,7 @@ class QuestionModule extends Module
 
         if (!$hasPermission && !$isAdmin) {
             if ($isExplicitQuestionCommand) {
-                $this->bot->sendMessage('Команда /q отключена в этом чате.', [
+                $this->bot->sendMessage($this->bot->t('common.q_disabled'), [
                     'reply_to_message_id' => $message->data['message']['message_id']
                 ]);
             }
@@ -1123,7 +1123,7 @@ class QuestionModule extends Module
 
         if ($this->isAiFailureResponse($response)) {
             if ($isExplicitQuestionCommand) {
-                $this->bot->sendMessage('Не удалось получить ответ от модели. Попробуйте повторить /q через минуту.', [
+                $this->bot->sendMessage($this->bot->t('common.model_failed'), [
                     'reply_to_message_id' => $myMessageId
                 ]);
             }

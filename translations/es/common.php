@@ -1,0 +1,32 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'refresh' => '🔄 Actualizar',
+    'back' => '← Atrás',
+    'next' => 'Siguiente →',
+    'retry' => 'Reintentar',
+    'retry_count' => 'Reintentar ({count}/5)',
+    'page' => 'Página {page}/{total}',
+    'continue' => 'Continuar → ({page}/{total})',
+    'unknown_error' => 'Error desconocido',
+    'welcome' => '¡Hola y bienvenido, kitsune {name}! ¿Cuál es tu canción favorita de BABYMETAL? ',
+    'maintenance' => 'El bot no está disponible por mantenimiento de la base de datos. Inténtalo más tarde.',
+    'restricted' => 'Esta función solo está disponible en @babymetalchat.',
+    'invalid_page' => 'Página no válida.',
+    'expired' => 'La continuación ya no está disponible.',
+    'page_failed' => 'No se pudo abrir la continuación.',
+    'render_failed' => 'No se pudo mostrar la respuesta. Inténtalo de nuevo.',
+    'prompt_required' => 'Escribe una solicitud.',
+    'user_missing' => 'Usuario no encontrado',
+    'user_messages_missing' => 'No se encontraron mensajes de este usuario',
+    'summary_empty' => 'No se encontraron mensajes para el resumen',
+    'q_disabled' => 'El comando /q está desactivado en este chat.',
+    'model_failed' => 'No se pudo obtener una respuesta del modelo. Vuelve a intentar /q en un minuto.',
+    'ai_unavailable' => 'Error: el módulo de IA no está disponible.',
+    'or' => ' o ',
+    'new_user' => 'Nuevo usuario: {name} ({full_name})
+Chat: {chat}
+ID del chat: <code>{id}</code>',
+];

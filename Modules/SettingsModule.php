@@ -19,7 +19,7 @@ class SettingsModule extends Module
 
     public function getDescription(): string
     {
-        return 'Управление настройками и правами бота.';
+        return $this->bot->t('help.settings');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -68,7 +68,7 @@ class SettingsModule extends Module
                     $settings[$function] = 1;
                     $this->bot->updateSettings($targetId, $settings);
                     $this->bot->log('modify permissions: ' . $targetName . ' - ' . $function . ' - ' . 'allow');
-                    $sentMessage = $this->bot->sendMessage('Права для ' . $targetName . ' на функцию ' . $function . ' были предоставлены.', ['nohtml' => 1]);
+                    $sentMessage = $this->bot->sendMessage($this->bot->t('settings.permission_granted', ['name' => $targetName, 'feature' => $function]), ['nohtml' => 1]);
                     
                     $botMessageId = $sentMessage['result']['message_id'] ?? null;
                     $myMessageId = $this->bot->incomingMessage->data['message']['message_id'] ?? null;
@@ -115,7 +115,7 @@ class SettingsModule extends Module
                     $settings[$function] = 0;
                     $this->bot->updateSettings($targetId, $settings);
                     $this->bot->log('modify permissions: ' . $targetName . ' - ' . $function . ' - ' . 'deny');
-                    $sentMessage = $this->bot->sendMessage('Права для ' . $targetName . ' на функцию ' . $function . ' были отозваны.', ['nohtml' => 1]);
+                    $sentMessage = $this->bot->sendMessage($this->bot->t('settings.permission_revoked', ['name' => $targetName, 'feature' => $function]), ['nohtml' => 1]);
                     
                     $botMessageId = $sentMessage['result']['message_id'] ?? null;
                     $myMessageId = $this->bot->incomingMessage->data['message']['message_id'] ?? null;
@@ -146,7 +146,7 @@ class SettingsModule extends Module
                             if ($userId !== false) {
                                 $settings = $this->bot->getSettings($userId);
                                 // $settings = $this->bot->updateSettings($userId, $settings); // Ensure fields exist? Original code did this.
-                                $message = 'Права для ' . $userName . ':' . "\n" . "\n";
+                                $message = $this->bot->t('settings.user_permissions', ['name' => $userName]);
                                 foreach (array_keys($settings) as $key) {
                                     $message .= ($settings[$key] ? "\xE2\x9C\x85" : "\xE2\x9D\x8C");
                                     $message .= ' ' . $key . ' - ';
@@ -184,7 +184,7 @@ class SettingsModule extends Module
                         // ... impl details ...
                         // For brevity, using simplified version or copying fully if needed.
                         // Copying simplified logic for now.
-                         $message = "Права по функциям\n\n";
+                         $message = $this->bot->t('settings.permissions');
                          // accessing functions list? Bot has public $functions.
                          foreach ($this->bot->functions as $function) {
                              $message .= "/settings_query_permissions_" . $function . "\n";
@@ -216,13 +216,7 @@ class SettingsModule extends Module
 
     private function sendHelp()
     {
-        $message = "Настройки текущего чата:\n";
-        $message .= "/settings_allow_c — включить /c и /chat\n";
-        $message .= "/settings_deny_c — выключить /c и /chat\n";
-        $message .= "/settings_allow_image_edit — включить /ie, /iec, /ieg и /ieq\n";
-        $message .= "/settings_deny_image_edit — выключить редактирование изображений вне исходных BABYMETAL-чатов\n\n";
-        $message .= "/settings_query_user\nОбзор всех пользователей бота.\n\n";
-        $message .= "/settings_query_permissions\nЗапрос назначенных прав пользователей.";
+        $message = $this->bot->t('settings.legacy_help');
         $this->bot->sendMessage($message);
     }
 }

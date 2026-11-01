@@ -21,7 +21,7 @@ class ImageEditModule extends Module
 
     public function getDescription(): string
     {
-        return 'Редактирование изображений с помощью ИИ.';
+        return $this->bot->t('help.imageedit');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -34,7 +34,7 @@ class ImageEditModule extends Module
             || $this->bot->checkPermissions('admin', $this->bot->userId);
         if (!$enabledForChat && !$isAdmin && $this->bot->chatRestriction(false)) {
             $this->bot->sendMessage(
-                'Редактирование изображений выключено в этом чате. Администратор бота может включить его командой /settings_allow_image_edit.',
+                $this->bot->t('images.edit_disabled'),
                 ['reply' => true]
             );
             return;
@@ -55,9 +55,9 @@ class ImageEditModule extends Module
             if ($currentBalanceMilli < $costMilli) {
                 $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
                 if ($currentBalanceMilli === 0 && !$this->bot->db->has("bot_wallets", ["AND" => ["bot_name" => $this->bot->botName, "user_id" => $this->bot->userId]])) {
-                    $error = "У вас ещё нет кошелька. Напишите что-нибудь в чат, чтобы заработать первые FoxCoins!";
+                    $error = $this->bot->t('images.wallet_missing');
                 } else {
-                    $error = "Недостаточно FoxCoins. " . $spendEmoji . " Редактирование стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalanceMilli / 1000, 2, '.', ' ') . "</b>";
+                    $error = $this->bot->t('images.insufficient', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000, 'balance' => number_format($currentBalanceMilli / 1000, 2, '.', ' ')]);
                 }
                 $this->bot->sendMessage($error, ['reply' => true]);
                 return;
@@ -65,13 +65,13 @@ class ImageEditModule extends Module
         }
 
         if (!isset($message->data['message']['reply_to_message'])) {
-            $this->bot->sendMessage('Пожалуйста, ответьте на сообщение с картинкой для редактирования.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.reply_required'), ['reply' => true]);
             return;
         }
 
         $reply = $message->data['message']['reply_to_message'];
         if (!isset($reply['photo']) && !isset($reply['document'])) {
-            $this->bot->sendMessage('В отвеченном сообщении нет картинки.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
             return;
         }
 
@@ -86,7 +86,7 @@ class ImageEditModule extends Module
         }
 
         if (!$photoId) {
-            $this->bot->sendMessage('В отвеченном сообщении нет картинки.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
             return;
         }
 
@@ -115,7 +115,7 @@ class ImageEditModule extends Module
 
         $primaryImage = $this->bot->downloadImage($photoIds[0]);
         if ($primaryImage === false || $primaryImage === null || $primaryImage === '') {
-            $this->bot->sendMessage("Не удалось получить картинку. Попробуйте еще раз.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.fetch_failed'), ['reply' => true]);
             return;
         }
 
@@ -217,7 +217,7 @@ class ImageEditModule extends Module
                 $this->bot->log("ImageEditModule: image editing succeeded with {$provider}");
                 break;
             }
-            $error = mb_strimwidth((string)($imageResponse['error'] ?? 'Unknown error'), 0, 500, '...');
+            $error = mb_strimwidth((string)($imageResponse['error'] ?? $this->bot->t('common.unknown_error')), 0, 500, '...');
             $this->bot->log("ImageEditModule: {$provider} failed, trying next provider if available: {$error}");
         }
 
@@ -243,9 +243,9 @@ class ImageEditModule extends Module
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_edited']);
         } else if (!empty($imageResponse['error'])) {
-            $this->bot->sendMessage($imageResponse['error'], ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
         } else {
-            $this->bot->sendMessage('Unknown error', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
         }
     }
 }

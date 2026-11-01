@@ -20,7 +20,7 @@ class SummaryModule extends Module
 
     public function getDescription(): string
     {
-        return 'Создать краткий пересказ чата.';
+        return $this->bot->t('help.summary');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -128,7 +128,7 @@ class SummaryModule extends Module
                 $this->bot->scheduleMessageDeletion($chatId, $sentIds, 600);
             }
         } else {
-            $this->bot->sendMessage('No messages for summary found', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.summary_empty'), ['reply' => true]);
         }
     }
 }

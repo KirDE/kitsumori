@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'title' => '<b>Current chat settings</b>',
+    'intro' => 'Tap a feature to turn it on or off.
+Disabled downloaders ignore links. Settings do not change personal permissions or limits.',
+    'access_denied' => 'Settings are available only to this chat’s administrators and the bot’s superadmins.',
+    'load_failed' => 'Could not load settings. Please try again.',
+    'invalid_panel' => 'Invalid settings panel.',
+    'need_admin' => 'You must be an administrator of this chat or a bot superadmin.',
+    'unknown' => 'Unknown setting.',
+    'updated' => 'Settings updated.',
+    'stale' => 'This panel is outdated. Current settings are shown — please tap again.',
+    'save_failed' => 'Could not update settings. Refresh the panel and check the current state.',
+    'missing_rights' => '⚠️ Protection is enabled, but Koba’s permission to ban members could not be confirmed.',
+    'language' => '🌐 Language: {language}',
+    'choose_language' => 'Choose the language of bot messages in this chat.',
+    'bot_guard' => '🛡 Block bots added by non-admins',
+    'media_spotify' => '🎵 Spotify',
+    'media_instagram' => '📷 Instagram',
+    'media_youtube' => '📺 YouTube',
+    'media_tiktok' => '🎬 TikTok',
+    'media_facebook' => '📘 Facebook',
+    'permission_granted' => 'Permission for {name} to use {feature} was granted.',
+    'permission_revoked' => 'Permission for {name} to use {feature} was revoked.',
+    'user_permissions' => 'Permissions for {name}:
+
+',
+    'permissions' => 'Permissions by feature
+
+',
+    'legacy_help' => 'Current chat settings:
+/settings_allow_c — enable /c and /chat
+/settings_deny_c — disable /c and /chat
+/settings_allow_image_edit — enable /ie, /iec, /ieg and /ieq
+/settings_deny_image_edit — disable image editing outside the original BABYMETAL chats
+
+/settings_query_user
+List all bot users.
+
+/settings_query_permissions
+List assigned user permissions.',
+];

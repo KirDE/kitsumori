@@ -19,15 +19,15 @@ class HelpModule extends Module
 
     public function getDescription(): string
     {
-        return 'Показать справку по командам.';
+        return $this->bot->t('help.help');
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
         $this->bot->log('Request help');
 
-        $text = "<b>Я Коба — великий и усатый!</b> 🦊🤘\n\n";
-        $text .= "Вот что я умею:\n\n";
+        $text = $this->bot->t('help.title');
+        $text .= $this->bot->t('help.intro');
 
         $modules = $this->bot->getModules();
         $commandEntries = [];
@@ -51,9 +51,9 @@ class HelpModule extends Module
 
         if (!empty($commandEntries)) {
             $text .= implode("\n\n", $commandEntries);
-            $text .= "\n\n" . "<i>Просто отправь мне ссылку на Instagram, YouTube или TikTok, и я попробую скачать видео!</i>";
+            $text .= "\n\n" . $this->bot->t('help.links');
         } else {
-            $text .= "У вас нет доступных команд.";
+            $text .= $this->bot->t('help.empty');
         }
 
         $responses = $this->bot->sendMessage($text, [

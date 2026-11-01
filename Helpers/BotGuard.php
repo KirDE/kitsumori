@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
 /** Reactive admission policy; never handles ordinary messages or existing bots. */
+require_once __DIR__ . '/Localization.php';
+
 final class BotGuard
 {
     private \Closure $api;
@@ -214,12 +216,13 @@ final class BotGuard
         if ($notice === null) {
             return;
         }
-        $text = '🛡 Защита от ботов: заблокировано ботов — ' . $notice['notice_bots']
-            . ', участников — ' . $notice['notice_users'] . '.';
+        $locale = $this->settings?->get($chatId)['locale'] ?? 'ru';
+        $text = Localization::text('moderation.summary', ['bots' => (int)$notice['notice_bots'],
+            'users' => (int)$notice['notice_users']], $locale);
         if ($missingRights) {
-            $text .= ' Не могу блокировать: у Кобы нет права блокировки участников.';
+            $text .= Localization::text('moderation.missing_rights', [], $locale);
         } elseif ((int)$notice['notice_errors'] > 0) {
-            $text .= ' Есть незавершённые блокировки или ошибки прав; см. журнал защиты.';
+            $text .= Localization::text('moderation.pending', [], $locale);
         }
         $result = $this->call('sendMessage', ['chat_id' => $chatId, 'text' => $text, 'disable_notification' => true]);
         if (!empty($result['ok'])) {

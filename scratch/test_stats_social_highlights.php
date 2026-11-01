@@ -85,15 +85,16 @@ $checks = [
     'private supergroup message link is generated' =>
         $messageLink === 'https://t.me/c/123/42',
     'top message is rendered inline with received reactions' =>
-        str_contains($statsSource, 'топ-сообщение</a> от {$topMessageAuthor}'),
+        str_contains($statsSource, "'stats.top_message'") &&
+        str_contains(file_get_contents(__DIR__ . '/../translations/ru/stats.php'), 'топ-сообщение</a> от {name}'),
     'reaction statistics use current state instead of add-only audit events' =>
         str_contains($statsSource, "select('bot_message_reactions'") &&
         !str_contains($statsSource, "'action' => 'add'"),
     'reply chain is rendered after the combo streak' =>
-        strpos($statsSource, 'Самый длинный {$streakText}') <
-        strpos($statsSource, 'Самая длинная {$chainText}'),
+        strpos($statsSource, "'stats.combo_title'") <
+        strpos($statsSource, "'stats.chain_title'"),
     'reply chain names its starter' =>
-        str_contains($statsSource, '👑 Начал: {$starterMention}'),
+        str_contains($statsSource, "'stats.started', ['name' => \$starterMention]"),
 ];
 
 foreach ($checks as $description => $passed) {

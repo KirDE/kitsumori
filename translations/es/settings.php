@@ -1,0 +1,45 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'title' => '<b>Ajustes de este chat</b>',
+    'intro' => 'Pulsa una función para activarla o desactivarla.
+Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los permisos ni los límites personales.',
+    'access_denied' => 'Solo los administradores de este chat y los superadministradores del bot pueden acceder a los ajustes.',
+    'load_failed' => 'No se pudieron cargar los ajustes. Inténtalo de nuevo.',
+    'invalid_panel' => 'Panel de ajustes no válido.',
+    'need_admin' => 'Debes ser administrador de este chat o superadministrador del bot.',
+    'unknown' => 'Ajuste desconocido.',
+    'updated' => 'Ajustes actualizados.',
+    'stale' => 'Este panel está desactualizado. Se muestran los ajustes actuales; pulsa de nuevo.',
+    'save_failed' => 'No se pudieron actualizar los ajustes. Actualiza el panel y comprueba el estado actual.',
+    'missing_rights' => '⚠️ La protección está activada, pero no se ha podido confirmar que Koba tenga permiso para expulsar miembros.',
+    'language' => '🌐 Idioma: {language}',
+    'choose_language' => 'Elige el idioma de los mensajes del bot en este chat.',
+    'bot_guard' => '🛡 Bloquear bots añadidos por no administradores',
+    'media_spotify' => '🎵 Spotify',
+    'media_instagram' => '📷 Instagram',
+    'media_youtube' => '📺 YouTube',
+    'media_tiktok' => '🎬 TikTok',
+    'media_facebook' => '📘 Facebook',
+    'permission_granted' => 'Se ha concedido a {name} permiso para usar {feature}.',
+    'permission_revoked' => 'Se ha revocado a {name} el permiso para usar {feature}.',
+    'user_permissions' => 'Permisos de {name}:
+
+',
+    'permissions' => 'Permisos por función
+
+',
+    'legacy_help' => 'Ajustes de este chat:
+/settings_allow_c — activar /c y /chat
+/settings_deny_c — desactivar /c y /chat
+/settings_allow_image_edit — activar /ie, /iec, /ieg e /ieq
+/settings_deny_image_edit — desactivar la edición de imágenes fuera de los chats originales de BABYMETAL
+
+/settings_query_user
+Mostrar todos los usuarios del bot.
+
+/settings_query_permissions
+Mostrar los permisos asignados a los usuarios.',
+];

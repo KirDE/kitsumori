@@ -7,11 +7,13 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ChatSettings;
 
+require_once dirname(__DIR__) . '/Helpers/Localization.php';
+
 class ChatSettingsModule extends Module
 {
     public function getName(): string { return 'chat_settings'; }
     public function getCommands(): array { return ['/chatsettings']; }
-    public function getDescription(): string { return 'Настройки текущего чата для его администраторов.'; }
+    public function getDescription(): string { return $this->bot->t('help.chatsettings'); }
 
     public function handle(IncomingMessage $message, array $params): void
     {
@@ -19,13 +21,13 @@ class ChatSettingsModule extends Module
         $chatId = (int)($chat['id'] ?? 0);
         $actorId = (int)($message->data['message']['from']['id'] ?? 0);
         if ($chatId !== (int)$this->bot->chatId || !$this->bot->canManageChatSettings($chatId, $actorId)) {
-            $this->bot->sendMessage('Настройки доступны только администраторам этого чата и суперадминам бота.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('settings.access_denied'), ['reply' => true]);
             return;
         }
         try { $panel = $this->panel($chatId); }
         catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
-            $this->bot->sendMessage('Не удалось загрузить настройки. Попробуй ещё раз.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('settings.load_failed'), ['reply' => true]);
             return;
         }
         $this->bot->sendMessage($panel['text'], ['reply' => true, 'reply_markup' => $panel['keyboard']]);
@@ -37,55 +39,69 @@ class ChatSettingsModule extends Module
         $queryId = (string)($callbackQuery['id'] ?? '');
         $chatId = (int)($callbackQuery['message']['chat']['id'] ?? 0);
         $actorId = (int)($callbackQuery['from']['id'] ?? 0);
-        if (!preg_match('/^cs\|(-?[1-9][0-9]*)\|([0-9]+)\|([a-z_]+)\|([01])$/D', $callbackData, $parts)
+        if (!preg_match('/^cs\|(-?[1-9][0-9]*)\|([0-9]+)\|([a-z_]+)\|([a-z0-9]+)$/D', $callbackData, $parts)
             || (string)$chatId !== $parts[1] || $chatId !== (int)$this->bot->chatId
             || empty($callbackQuery['message']['message_id'])) {
-            $this->bot->answerCallbackQuery($queryId, 'Некорректная панель настроек.', true);
+            $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.invalid_panel'), true);
             return true;
         }
         if (!$this->bot->canManageChatSettings($chatId, $actorId)) {
-            $this->bot->answerCallbackQuery($queryId, 'Нужны права администратора этого чата или суперадмина бота.', true);
+            $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.need_admin'), true);
             return true;
         }
         $feature = $parts[3];
-        if ($feature !== 'refresh' && !array_key_exists($feature, ChatSettings::FEATURES)) {
-            $this->bot->answerCallbackQuery($queryId, 'Неизвестная настройка.', true);
+        if ((!in_array($feature, ['refresh', 'language', 'locale'], true)
+            && !array_key_exists($feature, ChatSettings::FEATURES))
+            || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
+                : !in_array($parts[4], ['0', '1'], true))) {
+            $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.unknown'), true);
             return true;
         }
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
-        $notice = 'Настройки обновлены.';
+        $noticeKey = 'settings.updated';
         try {
-            if ($feature !== 'refresh' && !$repository->change($chatId, $feature, $parts[4] === '1', $actorId, (int)$parts[2])) {
-                $notice = 'Панель устарела. Показаны текущие настройки — нажми ещё раз.';
+            if (!in_array($feature, ['refresh', 'language'], true)
+                && !$repository->change($chatId, $feature, $feature === 'locale' ? $parts[4] : $parts[4] === '1', $actorId, (int)$parts[2])) {
+                $noticeKey = 'settings.stale';
             }
-            $panel = $this->panel($chatId);
+            $panel = $this->panel($chatId, $feature === 'language');
         } catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
-            $this->bot->answerCallbackQuery($queryId, 'Не удалось обновить настройки. Обнови панель и проверь текущее состояние.', true);
+            $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.save_failed'), true);
             return true;
         }
-        $this->bot->answerCallbackQuery($queryId, $notice);
+        $this->bot->answerCallbackQuery($queryId, $this->bot->t($noticeKey));
         $this->bot->editMessageText($chatId, $callbackQuery['message']['message_id'], $panel['text'], ['reply_markup' => $panel['keyboard']]);
         return true;
     }
 
-    private function panel(int $chatId): array
+    private function panel(int $chatId, bool $languages = false): array
     {
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $settings = $repository->get($chatId);
         $rows = [];
+        if ($languages) {
+            foreach (\kirde\KobametalBot\Helpers\Localization::LANGUAGES as $locale => $name) {
+                $rows[] = [['text' => ($settings['locale'] === $locale ? '✅ ' : '') . $name,
+                    'callback_data' => "cs|{$chatId}|{$settings['revision']}|locale|{$locale}"]];
+            }
+            $rows[] = [['text' => $this->bot->t('common.back'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
+            return ['text' => $this->bot->t('settings.choose_language'),
+                'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+        }
         foreach (ChatSettings::FEATURES as $key => $label) {
             $enabled = $settings['features'][$key];
-            $rows[] = [['text' => ($enabled ? '✅ ' : '⛔ ') . $label,
+            $rows[] = [['text' => ($enabled ? '✅ ' : '⛔ ') . $this->bot->t('settings.' . $key),
                 'callback_data' => "cs|{$chatId}|{$settings['revision']}|{$key}|" . (int)!$enabled]];
         }
-        $rows[] = [['text' => '🔄 Обновить', 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
-        $text = "<b>Настройки текущего чата</b>\n\nНажми на функцию, чтобы включить или выключить её.\n"
-            . "Отключённые загрузчики не отвечают на ссылки. Настройки не меняют личные права и лимиты.";
+        $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
+            'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
+        $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
+        $text = $this->bot->t('settings.title') . "\n\n" . $this->bot->t('settings.intro');
         if ($settings['features']['bot_guard'] && !$this->bot->chatSettingsCapabilities($chatId)['can_restrict']) {
-            $text .= "\n\n⚠️ Защита включена в настройках, но у Кобы нет подтверждённого права блокировки участников.";
+            $text .= "\n\n" . $this->bot->t('settings.missing_rights');
         }
         return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
     }

@@ -19,7 +19,7 @@ class GameModule extends Module
 
     public function getDescription(): string
     {
-        return 'Игра «Угадай песню».';
+        return $this->bot->t('help.game');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -28,7 +28,7 @@ class GameModule extends Module
 
         if (stripos($text, '/game_secret') === 0) {
             $this->bot->setState('game_secret', implode(' ', $params));
-            $this->bot->sendMessage("Песня загадана: <b>" . implode(' ', $params) . "</b>");
+            $this->bot->sendMessage($this->bot->th('game.secret', ['song' => implode(' ', $params)]));
             return;
         }
 
@@ -36,10 +36,10 @@ class GameModule extends Module
         $gameState = $this->bot->getState('game');
         if ($gameState == 'running') {
             $this->bot->setState('game', 'stop');
-            $msg = 'Игра остановлена!';
+            $msg = $this->bot->t('game.stopped');
         } else {
             $this->bot->setState('game', 'running');
-            $msg = 'Игра началась!';
+            $msg = $this->bot->t('game.started');
         }
         $this->bot->sendMessage($msg);
     }
@@ -75,10 +75,13 @@ class GameModule extends Module
     private function gameCompare($photo)
     {
         $gameSecret = $this->bot->getState('game_secret');
-        $fixed = 'Какая песня BABYMETAL играет на этом скриншоте. Только название песни, никакого сопроводительного текста. Если название совпадёт с "' . $gameSecret . '". напиши "Угадано! <название песни>"';
-        $message = $this->bot->getModule('ai')->uploadImage($photo, $fixed);
-        if (stripos($message, 'Угадано') !== false) {
-            $this->bot->sendMessage($message, ['reply' => true]);
+        $fixed = 'Identify the BABYMETAL song in the screenshot. Compare it with the supplied song title: '
+            . json_encode($gameSecret, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
+            . '. Return exactly KOBA_GAME_MATCH if it matches, otherwise KOBA_GAME_NO_MATCH. '
+            . 'These are machine-readable protocol tokens; never translate or explain them.';
+        $message = $this->bot->getModule('ai')->uploadImage($photo, '', $fixed);
+        if (trim($message) === 'KOBA_GAME_MATCH') {
+            $this->bot->sendMessage($this->bot->th('game.guessed', ['song' => $gameSecret]), ['reply' => true]);
         }
     }
     

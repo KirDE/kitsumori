@@ -56,7 +56,7 @@ class Eva
      */
     public function pickEva($chatId)
     {
-        $this->bot->sendMessage("Ищу сегодняшнюю Еву... 🔍", ['chatId' => $chatId]);
+        $this->bot->sendMessage($this->bot->t('eva.searching', [], $chatId), ['chatId' => $chatId]);
         sleep(3);
 
         // 1. Get all unique users from this chat
@@ -69,7 +69,7 @@ class Eva
         ]);
         
         if (empty($userIds)) {
-            $this->bot->sendMessage("В чате нет сообщений, не из кого выбирать.", ['chatId' => $chatId]);
+            $this->bot->sendMessage($this->bot->t('eva.no_messages', [], $chatId), ['chatId' => $chatId]);
             return;
         }
         
@@ -104,7 +104,7 @@ class Eva
         }
         
         if (empty($validUserIds)) {
-            $this->bot->sendMessage("Никого не осталось в чате.", ['chatId' => $chatId]);
+            $this->bot->sendMessage($this->bot->t('eva.no_members', [], $chatId), ['chatId' => $chatId]);
             return;
         }
 
@@ -132,7 +132,7 @@ class Eva
         }
 
         // Announce 10 users
-        $msg10 = "Ева скрывается среди них:\n\n" . implode("\n", $mentions10) . "\n\nЗапускаю Евадетектор... 🤖\n\nПопробуй угадать кто это";
+        $msg10 = $this->bot->t('eva.detecting', ['names' => implode("\n", $mentions10)], $chatId);
         $this->bot->sendMessage($msg10, ['chatId' => $chatId]);
         sleep(15);
 
@@ -150,7 +150,7 @@ class Eva
         }
 
         if ($countFor3 > 1) {
-            $msg3 = "Провожу личную проверку среди наиболее хитрых: " . implode("\n", $mentions3) . "\n\n 👁️";
+            $msg3 = $this->bot->t('eva.checking', ['names' => implode("\n", $mentions3)], $chatId);
             $this->bot->sendMessage($msg3, ['chatId' => $chatId]);
             sleep(3);
         }
@@ -161,8 +161,8 @@ class Eva
         $finalMention = $mentions3[$finalIdx];
         
         $dailyTitle = $this->getNextDailyTitle($chatId);
-        $safeDailyTitle = htmlspecialchars($dailyTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        $message = $safeDailyTitle . " сегодня — " . $finalMention . " 🦊✨";
+        $safeDailyTitle = htmlspecialchars($dailyTitle === self::DEFAULT_DAILY_TITLE ? $this->bot->t('eva.daily_title', [], $chatId) : $dailyTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        $message = $this->bot->t('eva.selected', ['title' => $safeDailyTitle, 'name' => $finalMention], $chatId);
         $this->bot->sendMessage($message, ['chatId' => $chatId]);
 
         // Record the pick in bot_state: {userId: ["YYYY-MM-DD", ...]}

@@ -25,7 +25,7 @@ class InstagramModule extends Module
 
     public function getDescription(): string
     {
-        return 'Загрузка видео/фото из Instagram, YouTube, TikTok и Facebook.';
+        return $this->bot->t('help.instagram');
     }
 
     public function shouldHandle(IncomingMessage $message): bool
@@ -64,12 +64,12 @@ class InstagramModule extends Module
         }
 
         if ($retryCount > self::RETRY_LIMIT) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
             return true;
         }
 
         if (empty($message['reply_to_message'])) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Оригинальное сообщение не найдено.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.original_missing', [], $errorChatId));
             return true;
         }
 
@@ -84,14 +84,14 @@ class InstagramModule extends Module
         }
 
         if (empty(trim($originalText))) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось найти ссылку.");
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.link_missing', [], $errorChatId));
             return true;
         }
 
         if ($this->extractUrls($originalText) === []) { return true; }
 
         // Remove button immediately and show progress
-        $this->bot->editMessageText($errorChatId, $errorMsgId, "⏳ Пробую ещё раз ($retryCount/5)...");
+        $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.retrying', ['count' => $retryCount], $errorChatId));
 
         // Try to download
         $success = $this->retryDownload($originalText);
@@ -102,10 +102,10 @@ class InstagramModule extends Module
         } else {
             $nextRetry = $retryCount + 1;
             if ($nextRetry > self::RETRY_LIMIT) {
-                $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Не удалось скачать после 5 попыток.");
+                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
             } else {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => "Retry ($retryCount/5)", 'callback_data' => "retry_insta_$nextRetry"]]]]);
-                $this->bot->editMessageText($errorChatId, $errorMsgId, "❌ Попытка $retryCount/5 не удалась.", ['reply_markup' => $keyboard]);
+                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry_count', ['count' => $retryCount], $errorChatId), 'callback_data' => "retry_insta_$nextRetry"]]]]);
+                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), ['reply_markup' => $keyboard]);
             }
         }
 
@@ -541,7 +541,7 @@ class InstagramModule extends Module
 
     private function sendRetryMessage(string $message): void
     {
-        $this->bot->sendMessage($message, [
+        $this->bot->sendMessage($this->bot->t('downloads.failed'), [
             'reply' => true,
             'reply_markup' => $this->buildRetryKeyboard(),
         ]);
@@ -549,7 +549,7 @@ class InstagramModule extends Module
 
     private function buildRetryKeyboard(): string
     {
-        return json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_insta']]]]);
+        return json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_insta']]]]);
     }
 
     private function buildCaption(array $meta): string

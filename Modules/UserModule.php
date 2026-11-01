@@ -20,7 +20,7 @@ class UserModule extends Module
 
     public function getDescription(): string
     {
-        return 'Анализ сообщений пользователя (только для админов).';
+        return $this->bot->t('help.user');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -67,7 +67,7 @@ class UserModule extends Module
                     $formattedMessages[] = $messageText;
                 }
                 if (!$formattedMessages) {
-                    $this->bot->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
+                    $this->bot->sendMessage($this->bot->t('common.user_messages_missing'), ['reply' => true]);
                     return;
                 }
                  $fixed = 'Это все сообщения от одного пользователя. Проанализируй их и составь наиболее подробное его описание. Личные данные (имя, возраст, расположение), увлечения, желания итд.
@@ -77,10 +77,10 @@ class UserModule extends Module
                 $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
                 $this->bot->sendMessage($summary, ['reply' => true, 'parse_mode' => 'markdown']);
             } else {
-                $this->bot->sendMessage('Сообщений от этого пользователя не найдено', ['reply' => true]);
+                $this->bot->sendMessage($this->bot->t('common.user_messages_missing'), ['reply' => true]);
             }
         } else {
-            $this->bot->sendMessage('Пользователь не найден', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.user_missing'), ['reply' => true]);
         }
     }
 }

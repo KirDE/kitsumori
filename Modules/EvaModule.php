@@ -23,7 +23,7 @@ class EvaModule extends Module
 
     public function getDescription(): string
     {
-        return 'Узнать, кто сегодня Ева. /topeva — статистика.';
+        return $this->bot->t('help.eva');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -67,7 +67,8 @@ class EvaModule extends Module
                 ENT_QUOTES | ENT_SUBSTITUTE,
                 'UTF-8'
             );
-            $reply = $dailyTitle . " сегодня <code>" . $mention . "</code>";
+            if ($dailyTitle === Eva::DEFAULT_DAILY_TITLE) { $dailyTitle = $this->bot->t('eva.daily_title', [], $chatId); }
+            $reply = $this->bot->t('eva.today', ['title' => $dailyTitle, 'name' => $mention], $chatId);
             $this->bot->sendMessage($reply, ['chatId' => $chatId, 'reply' => true]);
         } else {
             $eva = new Eva($this->bot);
@@ -82,7 +83,7 @@ class EvaModule extends Module
     {
         $page = $this->buildTopEvaPage($chatId, 0);
         if ($page === null) {
-            $this->bot->sendMessage("Пока нет данных о выборах Евы.", ['chatId' => $chatId, 'reply' => true]);
+            $this->bot->sendMessage($this->bot->t('eva.empty', [], $chatId), ['chatId' => $chatId, 'reply' => true]);
             return;
         }
 
@@ -138,8 +139,8 @@ class EvaModule extends Module
             $userMap[$ud['user_id']] = $ud;
         }
 
-        $pageLabel = $pageCount > 1 ? ' — страница ' . ($pageIndex + 1) . "/$pageCount" : '';
-        $lines = ["🦊 <b>Топ Ев</b> (выборов: $totalPicks, участниц: " . count($entries) . "){$pageLabel}\n"];
+        $pageLabel = $pageCount > 1 ? ' — ' . $this->bot->t('common.page', ['page' => $pageIndex + 1, 'total' => $pageCount], $chatId) : '';
+        $lines = [$this->bot->t('eva.top', ['picks' => $totalPicks, 'members' => count($entries), 'page' => $pageLabel], $chatId)];
         $medals = ['🥇', '🥈', '🥉'];
         foreach ($top as $i => $entry) {
             $position = $offset + $i;
@@ -150,22 +151,23 @@ class EvaModule extends Module
 
         return [
             'text' => implode("\n", $lines),
-            'reply_markup' => self::buildTopEvaKeyboard($pageIndex, $pageCount),
+            'reply_markup' => self::buildTopEvaKeyboard($pageIndex, $pageCount, $this->bot->chatLocale($chatId)),
             'page_index' => $pageIndex,
             'page_count' => $pageCount,
         ];
     }
 
-    public static function buildTopEvaKeyboard(int $pageIndex, int $pageCount): string
+    public static function buildTopEvaKeyboard(int $pageIndex, int $pageCount, string $locale = 'ru'): string
     {
         if ($pageCount <= 1) {
             return json_encode(['inline_keyboard' => []]);
         }
 
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $buttons = [];
         if ($pageIndex > 0) {
             $buttons[] = [
-                'text' => '← Назад',
+                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.back', [], $locale),
                 'callback_data' => 'eva_top|' . ($pageIndex - 1),
             ];
         }
@@ -175,7 +177,7 @@ class EvaModule extends Module
         ];
         if ($pageIndex < $pageCount - 1) {
             $buttons[] = [
-                'text' => 'Вперёд →',
+                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.next', [], $locale),
                 'callback_data' => 'eva_top|' . ($pageIndex + 1),
             ];
         }
@@ -197,13 +199,13 @@ class EvaModule extends Module
         $chatId = $message['chat']['id'] ?? null;
         $messageId = $message['message_id'] ?? null;
         if (!$chatId || !$messageId) {
-            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', 'Не удалось открыть страницу.', true);
+            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', $this->bot->t('eva.page_failed'), true);
             return true;
         }
 
         $page = $this->buildTopEvaPage($chatId, (int)$matches[1]);
         if ($page === null) {
-            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', 'Данные рейтинга недоступны.', true);
+            $this->bot->answerCallbackQuery($callbackQuery['id'] ?? '', $this->bot->t('eva.unavailable', [], $chatId), true);
             return true;
         }
 
@@ -213,7 +215,7 @@ class EvaModule extends Module
         ]);
         $this->bot->answerCallbackQuery(
             $callbackQuery['id'] ?? '',
-            'Страница ' . ($page['page_index'] + 1) . '/' . $page['page_count']
+            $this->bot->t('common.page', ['page' => $page['page_index'] + 1, 'total' => $page['page_count']], $chatId)
         );
         return true;
     }
@@ -227,7 +229,7 @@ class EvaModule extends Module
         $data = $raw ? json_decode($raw, true) : [];
 
         if (empty($data)) {
-            $this->bot->sendMessage("Пока нет данных о выборах Евы.", ['chatId' => $chatId, 'reply' => true]);
+            $this->bot->sendMessage($this->bot->t('eva.empty', [], $chatId), ['chatId' => $chatId, 'reply' => true]);
             return;
         }
 
@@ -260,7 +262,7 @@ class EvaModule extends Module
             $userMap[$ud['user_id']] = $ud;
         }
 
-        $lines = ["🦊 <b>Все Евы</b> (" . count($allPicks) . ")\n"];
+        $lines = [$this->bot->t('eva.all', ['count' => count($allPicks)], $chatId)];
         foreach ($allPicks as $pick) {
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$pick['user_id'], $userMap[$pick['user_id']] ?? []) . "</code>";
             $lines[] = "<code>{$pick['date']}</code> — $name";

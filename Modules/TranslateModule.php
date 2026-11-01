@@ -19,7 +19,7 @@ class TranslateModule extends Module
 
     public function getDescription(): string
     {
-        return 'Перевод сообщения, на которое вы ответили.';
+        return $this->bot->t('help.translate');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -27,7 +27,7 @@ class TranslateModule extends Module
         // Must be a reply to a message
         $reply = $message->data['message']['reply_to_message'] ?? null;
         if (!$reply) {
-            $this->bot->sendMessage('Use this command as a reply to the message you want to translate', ['reply' => true, 'nohtml' => 1]);
+            $this->bot->sendMessage($this->bot->t('translate.reply_required'), ['reply' => true, 'nohtml' => 1]);
             return;
         }
 
@@ -39,12 +39,12 @@ class TranslateModule extends Module
             $source = $reply['caption'];
         }
         if (empty($source)) {
-            $this->bot->sendMessage('There is no text to translate in the replied message', ['reply' => true, 'nohtml' => 1]);
+            $this->bot->sendMessage($this->bot->t('translate.empty'), ['reply' => true, 'nohtml' => 1]);
             return;
         }
 
-        // Target language (default: Russian)
-        $targetLang = 'Russian';
+        // Explicit translation targets override the chat language.
+        $targetLang = \kirde\KobametalBot\Helpers\Localization::LANGUAGE_NAMES[$this->bot->chatLocale()];
         if (!empty($params)) {
              // params is array
             $targetLang = trim(implode(' ', $params));

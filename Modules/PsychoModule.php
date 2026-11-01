@@ -20,7 +20,7 @@ class PsychoModule extends Module
 
     public function getDescription(): string
     {
-        return 'Психологический анализ по песне BABYMETAL.';
+        return $this->bot->t('help.psycho');
     }
 
     public function handle(IncomingMessage $message, array $params): void
