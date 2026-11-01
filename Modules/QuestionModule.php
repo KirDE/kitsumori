@@ -735,6 +735,11 @@ class QuestionModule extends Module
         $firstToken = strtolower((string)(preg_split('/\s+/', $incomingText, 2)[0] ?? ''));
         $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true);
 
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) {
+            if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
+            return;
+        }
+
         $chatSettings = $this->bot->getSettings($chatId);
         $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['q']) && $chatSettings['q'] == 1);
         $isAdmin = $this->isAdminUser($userId);

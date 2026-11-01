@@ -198,6 +198,23 @@ try{
  check($r->get(CS_CHAT)['revision']===2,'settings survive connection/process restart');
 }finally{@unlink($file);}
 
+$db=database();$r=repo($db);$bot=new SettingsBot($db);
+$bot->roles[CS_CHAT.':10']='administrator';$module=new ChatSettingsModule($bot);
+check($r->enabled(CS_CHAT,'ai_chat')&&!$r->enabled(CS_CHAT,'profanity_filter'),'new chat starts with AI on and profanity filter off');
+check($r->enabled(-1009000000004,'profanity_filter')&&$r->enabled(800,'profanity_filter'),'legacy profanity filter scope preserved');
+$module->handle(incoming(),[]);$keyboard=json_decode(end($bot->sent)[1]['reply_markup'],true)['inline_keyboard'];
+$keys=implode(' ',array_map(fn($row)=>$row[0]['callback_data'],$keyboard));
+check(str_contains($keys,'|ai_chat|')&&str_contains($keys,'|profanity_filter|'),'both independent switches visible');
+$off='cs|'.CS_CHAT.'|0|ai_chat|0';$module->handleCallback($off,callback($off));
+check(!$r->enabled(CS_CHAT,'ai_chat')&&$r->enabled(CS_CHAT-1,'ai_chat'),'real chat admin can disable AI only in current chat');
+$on='cs|'.CS_CHAT.'|1|profanity_filter|1';$module->handleCallback($on,callback($on));
+check($r->enabled(CS_CHAT,'profanity_filter')&&!$r->enabled(CS_CHAT,'ai_chat'),'profanity switch independent from AI chat');
+$fresh=repo($db);check(!$fresh->enabled(CS_CHAT,'ai_chat')&&$fresh->enabled(CS_CHAT,'profanity_filter'),'new connection/repository sees saved settings');
+$module->handleCallback($off,callback($off));check($r->get(CS_CHAT)['revision']===2,'stale AI button cannot undo a newer change');
+$bot->roles[CS_CHAT.':10']='member';$on='cs|'.CS_CHAT.'|2|ai_chat|1';$module->handleCallback($on,callback($on));
+check(!$r->enabled(CS_CHAT,'ai_chat'),'former admin cannot re-enable AI after role loss');
+check((int)$db->query('SELECT COUNT(*) FROM bot_chat_settings_audit')->fetchColumn()===2,'both toggles audited without stale/unauthorized mutations');
+
 $dir=sys_get_temp_dir().'/settings-config-'.bin2hex(random_bytes(6));mkdir($dir,0700);
 try{
  $file=$dir.'/config.php';file_put_contents($file,"<?php\nreturn [\n 'fixtureValue'=>'unchanged',\n];\n");

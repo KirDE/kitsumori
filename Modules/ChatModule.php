@@ -29,6 +29,11 @@ class ChatModule extends Module
         $chatId = $message->data['message']['chat']['id'] ?? null;
         $userId = $message->data['message']['from']['id'] ?? null;
 
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) {
+            $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]);
+            return;
+        }
+
         $chatSettings = $this->bot->getSettings($chatId);
         $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['c']) && $chatSettings['c'] == 1);
         $isAdmin = in_array($userId, $this->bot->adminIds) || $this->bot->checkPermissions('admin', $userId);

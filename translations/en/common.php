@@ -3,7 +3,8 @@
 declare(strict_types=1);
 
 return [
-    'ai_images_disabled' => 'Image generation, editing and visual attachment analysis are disabled in this chat. I can still work with text.',
+    'ai_chat_disabled' => 'AI chat is disabled in this chat. A chat administrator can enable it in /chatsettings.',
+    'ai_images_disabled' => 'Image generation and editing are disabled in this chat. Image analysis is available.',
     'refresh' => '🔄 Refresh',
     'back' => '← Back',
     'next' => 'Next →',
