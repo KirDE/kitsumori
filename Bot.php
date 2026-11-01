@@ -246,7 +246,7 @@ class Bot
             $this->userName = '';
         }
 		if($this::OFFLINE) {
-			$this->sendMessage('Bot is offline due to Database maintenance. Please check again soon.');
+			$this->sendMessage($this->t('common.maintenance'));
 			exit;
 		}
 
@@ -306,6 +306,29 @@ class Bot
         if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
         require_once __DIR__ . '/Helpers/ChatSettingsRepository.php';
         return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds);
+    }
+
+    public function chatLocale(int|string|null $chatId = null): string
+    {
+        require_once __DIR__ . '/Helpers/Localization.php';
+        try {
+            return Helpers\Localization::locale($this->chatSettingsRepository()?->get((int)($chatId ?? $this->chatId))['locale'] ?? 'ru');
+        } catch (\Throwable $error) {
+            $this->log('chat_locale_error=' . $error::class);
+            return 'ru';
+        }
+    }
+
+    public function t(string $key, array $parameters = [], int|string|null $chatId = null): string
+    {
+        require_once __DIR__ . '/Helpers/Localization.php';
+        return Helpers\Localization::text($key, $parameters, $this->chatLocale($chatId));
+    }
+
+    public function th(string $key, array $parameters = [], int|string|null $chatId = null): string
+    {
+        require_once __DIR__ . '/Helpers/Localization.php';
+        return Helpers\Localization::html($key, $parameters, $this->chatLocale($chatId));
     }
 
     public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool
@@ -415,17 +438,14 @@ class Bot
                     (int)$this->incomingMessage->data['message']['from']['id'],
                     $this->incomingMessage->data['message']['from']
                 );
-                $this->sendMessage('Новый пользователь: ' .
-                    $mention .
-                    ' (' . ($this->incomingMessage->data['message']['from']['first_name'] ?: '') . ' ' .
-                    (!empty($this->incomingMessage->data['message']['from']['last_name']) ? $this->incomingMessage->data['message']['from']['last_name'] : '') . ")\n" .
-                    'Чат: ' . StringsHelper::formatTelegramChatLink(
-                        $this->incomingMessage->data['message']['chat'],
-                        (string)($this->incomingMessage->data['message']['message_id'] ?? '')
-                    ) . "\n" .
-                    'ID чата: <code>' . (int)$this->incomingMessage->data['message']['chat']['id'] . '</code>',
-                    ['chatId' => 810000036]
-                );
+                $from = $this->incomingMessage->data['message']['from'];
+                $this->sendMessage($this->t('common.new_user', [
+                    'name' => $mention,
+                    'full_name' => htmlspecialchars(trim(($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? '')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                    'chat' => StringsHelper::formatTelegramChatLink($this->incomingMessage->data['message']['chat'],
+                        (string)($this->incomingMessage->data['message']['message_id'] ?? '')),
+                    'id' => (int)$this->incomingMessage->data['message']['chat']['id'],
+                ], 810000036), ['chatId' => 810000036]);
 
             } else {
                 // Update record only if data changed
@@ -535,7 +555,7 @@ class Bot
 					continue;
 				}
 				$mention = StringsHelper::formatTelegramMention((int)$new_member['id'], $new_member);
-				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
+				$this->sendMessage($this->t('common.welcome', ['name' => $mention]));
 			}
 		} else {
             // Passive logic for other message types (voice, video, audio, etc. without captions)
@@ -637,7 +657,7 @@ class Bot
     private function handleLongResponseCallback(string $callbackData, array $callbackQuery): void
     {
         if (!preg_match('/^long_response\|([a-f0-9]{16})\|(\d+)$/', $callbackData, $matches)) {
-            $this->answerCallbackQuery($callbackQuery['id'], 'Некорректная страница.', true);
+            $this->answerCallbackQuery($callbackQuery['id'], $this->t('common.invalid_page'), true);
             return;
         }
 
@@ -648,7 +668,7 @@ class Bot
         $pages = is_array($cached['pages'] ?? null) ? $cached['pages'] : [];
 
         if (!isset($pages[$pageIndex])) {
-            $this->answerCallbackQuery($callbackQuery['id'], 'Продолжение уже недоступно.', true);
+            $this->answerCallbackQuery($callbackQuery['id'], $this->t('common.expired'), true);
             return;
         }
 
@@ -656,7 +676,7 @@ class Bot
         $chatId = $message['chat']['id'] ?? null;
         $messageId = $message['message_id'] ?? null;
         if (!$chatId || !$messageId) {
-            $this->answerCallbackQuery($callbackQuery['id'], 'Не удалось открыть продолжение.', true);
+            $this->answerCallbackQuery($callbackQuery['id'], $this->t('common.page_failed'), true);
             return;
         }
 
@@ -669,7 +689,9 @@ class Bot
             $params['reply_markup'] = $this->buildLongResponseKeyboard(
                 $token,
                 $nextPage,
-                count($pages)
+                count($pages),
+                null,
+                $chatId
             );
         }
 
@@ -681,7 +703,7 @@ class Bot
         $this->sendRichMessage([$format => $page], $params);
         $this->answerCallbackQuery(
             $callbackQuery['id'],
-            'Страница ' . ($pageIndex + 1) . '/' . count($pages)
+            $this->t('common.page', ['page' => $pageIndex + 1, 'total' => count($pages)], $chatId)
         );
 
         if (!isset($pages[$nextPage])) {
@@ -1256,7 +1278,7 @@ class Bot
     private function sendPlainTextFallback(string $text, array $param = [])
     {
         if ($text === '') {
-            $text = 'Не удалось отобразить ответ. Попробуйте повторить запрос.';
+            $text = $this->t('common.render_failed', [], $param['chatId'] ?? null);
         }
 
         $chatId = $param['chatId'] ?? $this->chatId;
@@ -1327,7 +1349,8 @@ class Bot
             $token,
             1,
             count($pages),
-            $param['reply_markup'] ?? null
+            $param['reply_markup'] ?? null,
+            $param['chatId'] ?? null
         );
 
         return $this->sendRichTextParts([$pages[0]], $format, $param);
@@ -1337,14 +1360,15 @@ class Bot
         string $token,
         int $nextPage,
         int $pageCount,
-        ?string $existingMarkup = null
+        ?string $existingMarkup = null,
+        int|string|null $chatId = null
     ): string {
         $keyboard = json_decode((string)$existingMarkup, true);
         $rows = is_array($keyboard['inline_keyboard'] ?? null)
             ? $keyboard['inline_keyboard']
             : [];
         $rows[] = [[
-            'text' => 'Далее → (' . ($nextPage + 1) . '/' . $pageCount . ')',
+            'text' => $this->t('common.continue', ['page' => $nextPage + 1, 'total' => $pageCount], $chatId),
             'callback_data' => 'long_response|' . $token . '|' . $nextPage
         ]];
 
@@ -2090,7 +2114,7 @@ class Bot
     public function chatRestriction($reply = true): bool
     {
         if(!in_array($this->chatId, [-1009000000004, -1009000000003]) && !in_array($this->chatId, $this->adminIds)) {
-            if ($reply) $this->sendMessage('This function is available only in the @babymetalchat', ['reply' => true]);
+            if ($reply) $this->sendMessage($this->t('common.restricted'), ['reply' => true]);
             return true;
         }
         return false;

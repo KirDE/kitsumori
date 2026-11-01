@@ -20,20 +20,20 @@ final class ImageFileModule extends Module
 
     public function getDescription(): string
     {
-        return 'Получить оригинальный файл картинки Кобы ответом на неё.';
+        return $this->bot->t('help.imagefile');
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
         $reply = $message->data['message']['reply_to_message'] ?? null;
         if (!is_array($reply) || empty($reply['message_id'])) {
-            $this->bot->sendMessage('Ответьте командой /if на картинку, отправленную Кобой.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.file_reply'), ['reply' => true]);
             return;
         }
 
         $original = $this->bot->findOriginalImage((int)$reply['message_id']);
         if ($original === null) {
-            $this->bot->sendMessage('Оригинальный файл для этой картинки не найден или больше недоступен.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.original_missing'), ['reply' => true]);
             return;
         }
 
@@ -43,7 +43,7 @@ final class ImageFileModule extends Module
             'mime_type' => $original['mime_type'],
         ]);
         if (empty($response['ok'])) {
-            $this->bot->sendMessage('Не удалось отправить оригинальный файл. Попробуйте ещё раз.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('images.send_failed'), ['reply' => true]);
         }
     }
 }

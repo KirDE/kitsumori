@@ -30,7 +30,7 @@ if ((int)round(100 * (1.0 - 9 * 0.1)) !== 10) {
     throw new RuntimeException('Reaction milli-token rounding is not stable.');
 }
 $walletSource = file_get_contents(__DIR__ . '/../Modules/WalletModule.php');
-if (!str_contains($walletSource, "'REACTION_ROUNDING_ADJUSTMENT' => 'Полученные реакции'")) {
+if (!str_contains($walletSource, "'REACTION_ROUNDING_ADJUSTMENT' => 'wallet.type_reaction'")) {
     throw new RuntimeException('Reaction rounding adjustments are not grouped in /bd.');
 }
 

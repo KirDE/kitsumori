@@ -30,7 +30,7 @@ class TreatModule extends Module
 
     public function description(): string
     {
-        return 'Угостить всех активных участников чата за монеты. Команда /toptreat показывает топ щедрых.';
+        return $this->bot->t('help.treat');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -47,7 +47,7 @@ class TreatModule extends Module
     
     public function getDescription(): string
     {
-        return 'Угостить всех активных участников чата за монеты. Команда /toptreat показывает топ щедрых.';
+        return $this->bot->t('help.treat');
     }
 
     public function preProcess(IncomingMessage $message): void
@@ -65,7 +65,7 @@ class TreatModule extends Module
         $text = trim(substr($message->data['message']['text'], 6)); // Remove /treat
         
         if (empty($text)) {
-            $text = "угощает всех, кто сейчас активен! 🍬";
+            $text = $this->bot->t('treat.default');
         }
 
         $activeUsers = $this->getActiveUsers($chatId);
@@ -78,7 +78,7 @@ class TreatModule extends Module
         $isAlone = (count($activeUsers) === 1 && $activeUsers[0] == $userId);
 
         if (empty($activeUsers)) {
-            $this->bot->sendMessage("Сейчас нет активных пользователей, чтобы угостить их. 😔", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('treat.empty'), ['reply' => true]);
             return;
         }
 
@@ -98,11 +98,11 @@ class TreatModule extends Module
         $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
 
         if ($balance < $totalCost) {
-            $msg = "Ну что ж, давай посмотрим, хватит ли у тебя монеток на угощение...\n...\n...\n";
-            $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
-            $msg .= "Одно угощение стоит ".self::TREAT_COST.".\n";
-            $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE) . "</code> FoxCoins.\n";
-            $msg .= "Не хватает! 🦊";
+            $msg = $this->bot->t('treat.intro');
+            $msg .= $this->bot->t('treat.balance', ['amount' => number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ')]);
+            $msg .= $this->bot->t('treat.cost', ['cost' => self::TREAT_COST]);
+            $msg .= $this->bot->t('treat.total', ['amount' => number_format($totalCost / WalletModule::FOX_SCALE)]);
+            $msg .= $this->bot->t('treat.insufficient');
             
             $this->bot->sendMessage($msg, ['reply' => true]);
             return;
@@ -126,7 +126,7 @@ class TreatModule extends Module
         // Accessing WalletModule instance
         $walletModule = $this->bot->getModule('wallet');
         if (!$walletModule) {
-            $this->bot->sendMessage("Ошибка: модуль кошелька недоступен.");
+            $this->bot->sendMessage($this->bot->t('wallet.unavailable'));
             return;
         }
 
@@ -141,7 +141,7 @@ class TreatModule extends Module
         );
 
         if (!$spendResult['spent']) {
-            $this->bot->sendMessage("Ошибка при списании коинов. Попробуйте позже.");
+            $this->bot->sendMessage($this->bot->t('wallet.debit_failed'));
             return;
         }
         
@@ -174,11 +174,11 @@ class TreatModule extends Module
         $newBalance = ($balance - $totalCost) / WalletModule::FOX_SCALE;
         
         // Deduction Message
-        $msg = "Ну что ж, давай посмотрим, хватит ли у тебя монеток на угощение...\n...\n...\n";
-        $msg .= "У тебя <code>" . number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ') . "</code> FoxCoins.\n";
-        $msg .= "Одно угощение стоит 1.\n";
-        $msg .= "Всего выходит <code>" . number_format($totalCost / WalletModule::FOX_SCALE, 0) . "</code> FoxCoins.\n";
-        $msg .= "Тогда я это аккуратно забираю 🦊\n\n";
+        $msg = $this->bot->t('treat.intro');
+        $msg .= $this->bot->t('treat.balance', ['amount' => number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ')]);
+        $msg .= $this->bot->t('treat.cost', ['cost' => 1]);
+        $msg .= $this->bot->t('treat.total', ['amount' => number_format($totalCost / WalletModule::FOX_SCALE, 0)]);
+        $msg .= $this->bot->t('treat.debit');
 
         // Prepare AI Prompt based on a situation
         if ($isAlone) {
@@ -205,14 +205,14 @@ class TreatModule extends Module
         } else {
             // Fallbacks
              if ($isAlone) {
-                $msg .= "$senderName $text\n\nНикого нет... Ну что ж, съем всё сам! 🦊🍕forever alone...\n\n";
+                $msg .= $this->bot->th('treat.alone', ['name' => $senderName, 'text' => $text]);
             } else {
-                $msg .= "Внимание всем!\n$senderName $text\nХватайте сладости!\n\n";
+                $msg .= $this->bot->th('treat.fallback', ['name' => $senderName, 'text' => $text]);
             }
         }
-        $msg .= "Уровень сладости:\n\n" . implode("\n", $beneficiaries) . "\n\n";
+        $msg .= $this->bot->t('treat.level') . implode("\n", $beneficiaries) . "\n\n";
         $msg .= "FoxCoins: <code>" . number_format($newBalance, 2, '.', ' ') . "</code>\n";
-        $msg .= "Угощений всего: $totalTreats";
+        $msg .= $this->bot->t('treat.count', ['count' => $totalTreats]);
 
         $this->bot->sendMessage($msg, ['reply' => true]);
     }
@@ -248,7 +248,7 @@ class TreatModule extends Module
         
         $walletModule = $this->bot->getModule('wallet');
         if (!$walletModule) {
-             $this->bot->sendMessage("Ошибка: модуль кошелька недоступен.");
+             $this->bot->sendMessage($this->bot->t('wallet.unavailable'));
              return;
         }
 
@@ -288,9 +288,9 @@ class TreatModule extends Module
         }
         
         if (empty($displayList)) {
-             $this->bot->sendMessage("В этом чате пока нет сладкоежек. 🍬", ['reply' => true]);
+             $this->bot->sendMessage($this->bot->t('treat.no_sweet'), ['reply' => true]);
         } else {
-             $msg = "🍬 <b>Уровень сладости участников:</b>\n\n" . implode("\n", $displayList);
+             $msg = $this->bot->t('treat.ranking') . implode("\n", $displayList);
              $this->bot->sendMessage($msg, ['reply' => true, 'parse_mode' => 'html']);
         }
     }
@@ -346,11 +346,11 @@ class TreatModule extends Module
         ]);
 
         if (empty($topTreats)) {
-            $this->bot->sendMessage("В этом чате пока никто не угощал участников. 🍬", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('treat.no_generous'), ['reply' => true]);
             return;
         }
 
-        $text = "🍬 <b>Топ щедрых участников (угощения):</b>\n\n";
+        $text = $this->bot->t('treat.generous');
         $index = 1;
         foreach ($topTreats as $user) {
             $spent = (int)$user['total_spent_milli'] / WalletModule::FOX_SCALE;

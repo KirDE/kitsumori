@@ -21,7 +21,7 @@ class ChatModule extends Module
 
     public function getDescription(): string
     {
-        return 'Общение с ChatGPT.';
+        return $this->bot->t('help.chat');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -57,7 +57,7 @@ class ChatModule extends Module
                 $replyToMessageId = $reply['message_id'];
                 $context = ''; // Clear context so it's not added again below
             } else {
-                $this->bot->sendMessage('Please provide a prompt.');
+                $this->bot->sendMessage($this->bot->t('common.prompt_required'));
                 return;
             }
         }

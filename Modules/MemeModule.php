@@ -18,7 +18,7 @@ class MemeModule extends Module
 
     public function getDescription(): string
     {
-        return 'Генератор мемов. Использование: /meme &lt;описание&gt; (ИИ) или /meme &lt;текст 1&gt; | &lt;текст 2&gt; | &lt;текст 3&gt;';
+        return $this->bot->t('help.meme');
     }
 
     public function shouldHandle(IncomingMessage $message): bool
@@ -83,7 +83,7 @@ class MemeModule extends Module
     {
         $aiModule = $this->bot->getModule('ai');
         if (!$aiModule) {
-            $this->bot->sendMessage("Ошибка: модуль ИИ недоступен.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.ai_unavailable'), ['reply' => true]);
             return;
         }
 
@@ -164,7 +164,7 @@ class MemeModule extends Module
         $data = json_decode($cleanResponse, true);
 
         if (!$data || empty($data['panel1'])) {
-            $this->bot->sendMessage("Не удалось сгенерировать текст мема с помощью ИИ. Попробуйте ввести текст вручную с разделителем |, например:\n<code>/meme Текст 1 | Текст 2 | Текст 3</code>", ['reply' => true, 'parse_mode' => 'html']);
+            $this->bot->sendMessage($this->bot->t('meme.failed'), ['reply' => true, 'parse_mode' => 'html']);
             return;
         }
 
@@ -186,21 +186,21 @@ class MemeModule extends Module
             'timestamp' => time()
         ]));
 
-        $previewTitle = $commandText === '' ? "🤖 <b>ИИ сгенерировал случайный мем:</b>" : "🤖 <b>ИИ предложил вариант мема:</b>";
+        $previewTitle = $commandText === '' ? $this->bot->t('meme.random') : $this->bot->t('meme.suggested');
         $previewText = $previewTitle . "\n\n" .
-                       "<b>Панель 1 (Anakin):</b> " . htmlspecialchars($p1) . "\n" .
-                       "<b>Панель 2 (Moa):</b> " . htmlspecialchars($p2) . "\n" .
-                       "<b>Панель 4 (Moa):</b> " . htmlspecialchars($p4) . "\n\n" .
-                       "<i>Вы можете изменить тему: <code>/meme тема</code> или задать реплики вручную: <code>/meme текст 1 | текст 2 | текст 3</code></i>";
+                       $this->bot->t('meme.panel1') . htmlspecialchars($p1) . "\n" .
+                       $this->bot->t('meme.panel2') . htmlspecialchars($p2) . "\n" .
+                       $this->bot->t('meme.panel4') . htmlspecialchars($p4) . "\n\n" .
+                       $this->bot->t('meme.hint');
 
         $keyboard = [
             'inline_keyboard' => [
                 [
-                    ['text' => '🖼️ Создать мем', 'callback_data' => 'meme_ai_gen|' . $userId],
-                    ['text' => '🔄 Другой вариант', 'callback_data' => 'meme_ai_regen|' . $userId]
+                    ['text' => $this->bot->t('meme.create'), 'callback_data' => 'meme_ai_gen|' . $userId],
+                    ['text' => $this->bot->t('meme.another'), 'callback_data' => 'meme_ai_regen|' . $userId]
                 ],
                 [
-                    ['text' => '❌ Отмена', 'callback_data' => 'meme_cancel|' . $userId]
+                    ['text' => $this->bot->t('meme.cancel'), 'callback_data' => 'meme_cancel|' . $userId]
                 ]
             ]
         ];
@@ -229,7 +229,7 @@ class MemeModule extends Module
         $clickUserId = (int)($callbackQuery['from']['id'] ?? 0);
 
         if ($clickUserId !== $requestUserId) {
-            $this->bot->answerCallbackQuery($callbackQuery['id'], "Только создатель запроса может нажимать эти кнопки!", true);
+            $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t('meme.owner_only'), true);
             return true;
         }
 
@@ -246,12 +246,12 @@ class MemeModule extends Module
                     "state" => "meme_pending_" . $requestUserId
                 ]
             ]);
-            $this->bot->editMessageText($chatId, $msgId, "❌ Запрос мема отменен.");
+            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.cancelled'));
             return true;
         }
 
         if (!$value) {
-            $this->bot->editMessageText($chatId, $msgId, "❌ Истекло время ожидания или сессия не найдена.");
+            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.expired'));
             return true;
         }
 
@@ -266,12 +266,12 @@ class MemeModule extends Module
                     "state" => "meme_pending_" . $requestUserId
                 ]
             ]);
-            $this->bot->editMessageText($chatId, $msgId, "❌ Истекло время ожидания (сессия старше 7 дней).");
+            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.too_old'));
             return true;
         }
 
         if ($action === 'meme_ai_regen') {
-            $this->bot->editMessageText($chatId, $msgId, "⏳ Генерирую новый вариант...");
+            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.generating'));
             $originalPrompt = $data['originalPrompt'] ?? '';
             
             // Re-call handleAiMode internally
@@ -284,7 +284,7 @@ class MemeModule extends Module
         }
 
         if ($action === 'meme_ai_gen') {
-            $this->bot->editMessageText($chatId, $msgId, "⏳ Рисую мем...");
+            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.drawing'));
             
             $p1 = $data['panel1'] ?? '';
             $p2 = $data['panel2'] ?? '';
@@ -316,7 +316,7 @@ class MemeModule extends Module
     private function renderAndSendMeme(string $p1, string $p2, string $p3, string $p4): void
     {
         if (!$this->ensureFontExists()) {
-            $this->bot->sendMessage("Ошибка: не удалось загрузить шрифт для рендеринга мема.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('meme.font_failed'), ['reply' => true]);
             return;
         }
 
@@ -324,13 +324,13 @@ class MemeModule extends Module
         $fontPath = __DIR__ . '/../assets/Roboto-Bold.ttf';
 
         if (!file_exists($templatePath)) {
-            $this->bot->sendMessage("Ошибка: файл шаблона мема отсутствует в assets.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('meme.template_missing'), ['reply' => true]);
             return;
         }
 
         $image = @imagecreatefrompng($templatePath);
         if (!$image) {
-            $this->bot->sendMessage("Ошибка: не удалось загрузить изображение шаблона.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('meme.template_failed'), ['reply' => true]);
             return;
         }
 
@@ -342,7 +342,7 @@ class MemeModule extends Module
 
         $tempPath = tempnam(sys_get_temp_dir(), 'koba-meme-');
         if ($tempPath === false) {
-            $this->bot->sendMessage('Ошибка: не удалось подготовить временный файл.', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('meme.temp_failed'), ['reply' => true]);
             imagedestroy($image);
             return;
         }

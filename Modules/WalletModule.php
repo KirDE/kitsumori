@@ -159,7 +159,7 @@ class WalletModule extends Module
 
     public function getDescription(): string
     {
-        return 'Управление и проверка баланса FoxCoins.';
+        return $this->bot->t('help.wallet');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -475,10 +475,10 @@ class WalletModule extends Module
         $walletEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_WALLET . "\">💰</tg-emoji>";
         $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
         $text = $walletEmoji;
-        $text .= " У вас на счету: " . $coinEmoji . " <code>" . number_format($balance, 2, '.', ' ') . "</code> <b>FoxCoins</b>\n";
+        $text .= $this->bot->t('wallet.balance', ['emoji' => $coinEmoji, 'balance' => number_format($balance, 2, '.', ' ')]);
         if ($reservedMilli > 0) {
-            $text .= "В резерве: <code>" . number_format($reservedMilli / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
-            $text .= "Доступно: <code>" . number_format($available, 2, '.', ' ') . "</code>\n";
+            $text .= $this->bot->t('wallet.reserved', ['amount' => number_format($reservedMilli / self::FOX_SCALE, 2, '.', ' ')]);
+            $text .= $this->bot->t('wallet.available', ['amount' => number_format($available, 2, '.', ' ')]);
         }
         
         $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
@@ -514,11 +514,11 @@ class WalletModule extends Module
         ]);
 
         if (empty($topHolders)) {
-            $this->bot->sendMessage("В этом чате пока никто не заработал FoxCoins.");
+            $this->bot->sendMessage($this->bot->t('wallet.no_earnings'));
             return;
         }
 
-        $text = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🏆</tg-emoji> <b>Лидеры FoxCoins в этом чате:</b>\n\n";
+        $text = $this->bot->t('wallet.top', ['emoji' => '<tg-emoji emoji-id="' . self::EMOJI_COIN . '">🏆</tg-emoji>']);
         $index = 1;
         foreach ($topHolders as $holder) {
             $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
@@ -568,11 +568,11 @@ class WalletModule extends Module
         ]);
 
         if (empty($bottomHolders)) {
-            $this->bot->sendMessage("В этом чате пока ни у кого нет отрицательного баланса. Все молодцы!");
+            $this->bot->sendMessage($this->bot->t('wallet.no_debt'));
             return;
         }
 
-        $text = "📉 <b>Злостные должники FoxCoins:</b>\n\n";
+        $text = $this->bot->t('wallet.debtors');
         $index = 1;
         foreach ($bottomHolders as $holder) {
             $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
@@ -617,11 +617,11 @@ class WalletModule extends Module
         ]);
 
         if (empty($topSpenders)) {
-            $this->bot->sendMessage("В этом чате пока никто не тратил FoxCoins.");
+            $this->bot->sendMessage($this->bot->t('wallet.no_spending'));
             return;
         }
 
-        $text = "<tg-emoji emoji-id=\"" . self::EMOJI_SPEND . "\">💸</tg-emoji> <b>Топ транжир FoxCoins в этом чате:</b>\n\n";
+        $text = $this->bot->t('wallet.spenders', ['emoji' => '<tg-emoji emoji-id="' . self::EMOJI_SPEND . '">💸</tg-emoji>']);
         $index = 1;
         foreach ($topSpenders as $spender) {
             $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
@@ -672,12 +672,12 @@ class WalletModule extends Module
         ]);
 
         if (empty($topPenalties)) {
-            $this->bot->sendMessage("В этом чате пока никого не штрафовали.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('wallet.no_fines'), ['reply' => true]);
             return;
         }
 
-        $text = "🚨 <b>Топ злостных нарушителей</b>\n\n";
-        $text .= "<i>в FoxCoins</i>\n\n";
+        $text = $this->bot->t('wallet.fines');
+        $text .= $this->bot->t('wallet.unit');
         $index = 1;
         foreach ($topPenalties as $penalty) {
             $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
@@ -728,11 +728,11 @@ class WalletModule extends Module
         ]);
 
         if (empty($topShit)) {
-            $this->bot->sendMessage("В этом чате пока никто не ругался.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('wallet.no_swearing'), ['reply' => true]);
             return;
         }
 
-        $text = "💩 <b>Топ матершинников</b>\n\n";
+        $text = $this->bot->t('wallet.profanity');
         $index = 1;
         foreach ($topShit as $shit) {
             $count = (int)$shit['violation_count'];
@@ -744,7 +744,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🤡 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " — <code>" . $count . "</code> раз(а) (на <code>" . number_format($amount, 2, '.', ' ') . "</code>)\n";
+            $text .= $this->bot->t('wallet.profanity_row', ['medal' => $medal, 'name' => $name, 'count' => $count, 'amount' => number_format($amount, 2, '.', ' ')]);
             $index++;
         }
 
@@ -774,7 +774,7 @@ class WalletModule extends Module
         ]);
 
         if (empty($activities)) {
-            $this->bot->sendMessage("У вас пока не было транзакций в этом чате.", ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('wallet.no_transactions'), ['reply' => true]);
             return;
         }
 
@@ -801,30 +801,30 @@ class WalletModule extends Module
         }
 
         $growthEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_GROWTH . "\">📊</tg-emoji>";
-        $text = $growthEmoji . " <b>Детализация FoxCoins</b>\n\n";
+        $text = $growthEmoji . $this->bot->t('wallet.details');
 
         $earningEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_EARN . "\">🪙</tg-emoji>";
         $spendingEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_SPEND . "\">🔥</tg-emoji>";
         $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
 
         if (!empty($earnings)) {
-            $text .= $earningEmoji . " <b>Заработано:</b>\n";
+            $text .= $earningEmoji . $this->bot->t('wallet.earned');
             foreach ($earnings as $label => $sum) {
                 $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
             }
-            $text .= "<b>Всего получено:</b> <code>" . number_format($totalEarned / self::FOX_SCALE, 2, '.', ' ') . "</code>\n\n";
+            $text .= $this->bot->t('wallet.total_earned', ['amount' => number_format($totalEarned / self::FOX_SCALE, 2, '.', ' ')]);
         }
 
         if (!empty($spendings)) {
-            $text .= $spendingEmoji . " <b>Потрачено:</b>\n";
+            $text .= $spendingEmoji . $this->bot->t('wallet.spent');
             foreach ($spendings as $label => $sum) {
                 $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
             }
-            $text .= "<b>Всего списано:</b> <code>" . number_format($totalSpent / self::FOX_SCALE, 2, '.', ' ') . "</code>\n\n";
+            $text .= $this->bot->t('wallet.total_spent', ['amount' => number_format($totalSpent / self::FOX_SCALE, 2, '.', ' ')]);
         }
 
         $balance = ($totalEarned - $totalSpent) / self::FOX_SCALE;
-        $text .= $coinEmoji . " <b>Чистый баланс:</b> <code>" . number_format($balance, 2, '.', ' ') . "</code>";
+        $text .= $this->bot->t('wallet.net', ['emoji' => $coinEmoji, 'amount' => number_format($balance, 2, '.', ' ')]);
 
         $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
@@ -832,33 +832,34 @@ class WalletModule extends Module
     private function getDisplayType(string $type, string $reason): string
     {
         $map = [
-            'text' => 'Сообщения',
-            'photo' => 'Фотографии',
-            'video' => 'Видео',
-            'animation' => 'GIF / Анимации',
-            'voice' => 'Голосовые',
-            'audio' => 'Аудио',
-            'sticker' => 'Стикеры',
-            'document' => 'Документы',
-            'emoji' => 'Эмодзи',
-            'dice' => 'Кубики / Игры',
-            'poll' => 'Опросы',
-            'video_note' => 'Видеосообщения',
-            'location' => 'Геолокация',
-            'contact' => 'Контакты',
-            'reaction' => 'Полученные реакции',
-            'IMAGE_GEN' => 'Генерация картинок',
-            'IMAGE_EDIT' => 'Редактирование картинок',
-            'CHAT_CHECK_VIOLATION' => 'Штраф за грубость',
-            'COMBO_BREAK_PENALTY' => 'Прерывание комбо (штраф)',
-            'COMBO_STREAK_REWARD' => 'Участие в комбо (награда)',
-            'CHAT_REWARD' => 'Прочее общение',
-            'TREAT_SPEND' => 'Угощения',
-            'REACTION_RECEIVED' => 'Полученные реакции',
-            'REACTION_ROUNDING_ADJUSTMENT' => 'Полученные реакции',
+            'text' => 'wallet.type_text',
+            'photo' => 'wallet.type_photo',
+            'video' => 'wallet.type_video',
+            'animation' => 'wallet.type_animation',
+            'voice' => 'wallet.type_voice',
+            'audio' => 'wallet.type_audio',
+            'sticker' => 'wallet.type_sticker',
+            'document' => 'wallet.type_document',
+            'emoji' => 'wallet.type_emoji',
+            'dice' => 'wallet.type_dice',
+            'poll' => 'wallet.type_poll',
+            'video_note' => 'wallet.type_video_note',
+            'location' => 'wallet.type_location',
+            'contact' => 'wallet.type_contact',
+            'reaction' => 'wallet.type_reaction',
+            'IMAGE_GEN' => 'wallet.type_IMAGE_GEN',
+            'IMAGE_EDIT' => 'wallet.type_IMAGE_EDIT',
+            'CHAT_CHECK_VIOLATION' => 'wallet.type_CHAT_CHECK_VIOLATION',
+            'COMBO_BREAK_PENALTY' => 'wallet.type_COMBO_BREAK_PENALTY',
+            'COMBO_STREAK_REWARD' => 'wallet.type_COMBO_STREAK_REWARD',
+            'CHAT_REWARD' => 'wallet.type_CHAT_REWARD',
+            'TREAT_SPEND' => 'wallet.type_TREAT_SPEND',
+            'REACTION_RECEIVED' => 'wallet.type_reaction',
+            'REACTION_ROUNDING_ADJUSTMENT' => 'wallet.type_reaction',
         ];
 
-        return $map[$type] ?? ($map[$reason] ?? $type);
+        $key = $map[$type] ?? ($map[$reason] ?? null);
+        return $key !== null ? $this->bot->t($key) : $type;
     }
 
     /**
@@ -1181,6 +1182,6 @@ class WalletModule extends Module
             }
         });
 
-        $this->bot->sendMessage("✅ Wallets rebuilt successfully from ledger.", ['reply' => true]);
+        $this->bot->sendMessage($this->bot->t('wallet.rebuilt'), ['reply' => true]);
     }
 }

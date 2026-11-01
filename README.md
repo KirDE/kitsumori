@@ -164,3 +164,15 @@ For open source projects, say how it is licensed.
 
 ## Project status
 If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+
+### Chat language and translation catalogues
+
+`/chatsettings` → Language selects Russian (`ru`), English (`en`) or Spanish (`es`) for the current chat. Access requires a live Telegram administrator/owner role in that chat or membership in configured `superAdminIds`. Existing/unconfigured chats retain Russian. Language changes use the same revision check and audit trail as feature switches; they do not alter feature states, quotas, permissions, or moderation counters.
+
+Translations live in `translations/<locale>/<domain>.php`, returning arrays of stable message IDs. Symfony Translation 7.4 and PHP `ext-intl` format ICU MessageFormat templates. Use complete sentences with named parameters, not translated sentence fragments. `Bot::t(key, parameters, destinationChatId)` formats text; `Bot::th(...)` also escapes string parameters for Telegram HTML. Already-safe markup parameters require `t()`, never double escaping. Pass the actual destination for cross-chat/background sends. Never translate arbitrary messages inside the transport layer.
+
+To add a language, extend `Localization::LANGUAGES` and `LANGUAGE_NAMES`, then add every domain/key with identical placeholders. CI checks catalogue parity, ICU validity, Russian plurals, authorization, stale/cross-chat buttons, persistent settings/audit, background notices, prompt propagation and unchanged source/protocol data. Missing translations use Russian and produce a key-only diagnostic without message contents.
+
+Conversational AI requests keep one canonical task prompt and append an allowlisted destination-language instruction through `AiModule`, including structured, history, media and fallback-provider paths. Explicit user language requests and translation targets override the default. User input/history, JSON keys/enums, paths, code and protocol markers remain unchanged. Image generation/editing prompts are not rewritten. `/t` without a target uses the chat language; an explicit target remains authoritative.
+
+Migration `016_chat_locale.sql` widens audit values to retain historical boolean `0`/`1` values and new locale strings. Deployment checks `intl` and stages locked Composer dependencies before publishing dependent helpers/catalogues or application code. No translation API is called for fixed bot messages.

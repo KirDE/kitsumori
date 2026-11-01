@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'file_reply' => 'Reply with /if to an image sent by Koba.',
+    'original_missing' => 'The original file for this image was not found or is no longer available.',
+    'send_failed' => 'Could not send the original file. Please try again.',
+    'edit_disabled' => 'Image editing is disabled in this chat. A bot administrator can enable it with /settings_allow_image_edit.',
+    'reply_required' => 'Please reply to the image you want to edit.',
+    'no_image' => 'The replied-to message contains no image.',
+    'fetch_failed' => 'Could not retrieve the image. Please try again.',
+    'wallet_missing' => 'You do not have a wallet yet. Write something in the chat to earn your first FoxCoins!',
+    'insufficient' => 'Not enough FoxCoins. {emoji} Cost: <b>{cost}</b> FoxCoins.
+Balance: <b>{balance}</b>',
+];

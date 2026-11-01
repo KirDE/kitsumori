@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use RuntimeException;
 
 require_once __DIR__ . '/ChatSettings.php';
+require_once __DIR__ . '/Localization.php';
 require_once __DIR__ . '/BotGuardRepository.php';
 
 final class ChatSettingsRepository
@@ -46,7 +47,7 @@ final class ChatSettingsRepository
         }
         if (isset($config['active_since']) && !is_array($config['active_since'])) { throw new RuntimeException('Invalid feature timestamp'); }
         return ['revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
-            'active_since' => $config['active_since'] ?? [], 'config' => $config];
+            'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
     }
 
     public function enabled(int $chatId, string $feature): bool
@@ -58,9 +59,10 @@ final class ChatSettingsRepository
     }
 
     /** CAS update + audit under the same per-chat lock used by admission enforcement. */
-    public function change(int $chatId, string $feature, bool $value, int $actorId, int $revision, ?int $now = null): bool
+    public function change(int $chatId, string $feature, bool|string $value, int $actorId, int $revision, ?int $now = null): bool
     {
-        if (!array_key_exists($feature, ChatSettings::FEATURES) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
+        if (($feature === 'locale' ? (!is_string($value) || !isset(Localization::LANGUAGES[$value]))
+            : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value))) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
             throw new InvalidArgumentException('Invalid settings change');
         }
         $now ??= time();
@@ -78,15 +80,18 @@ final class ChatSettingsRepository
                     return false;
                 }
                 $config = $current['config'];
-                $config['features'][$feature] = $value;
-                $config['active_since'][$feature] = $now;
+                if ($feature === 'locale') { $config['locale'] = $value; }
+                else {
+                    $config['features'][$feature] = $value;
+                    $config['active_since'][$feature] = $now;
+                }
                 $changed = $this->query('UPDATE ' . $this->table('bot_chat_settings')
                     . ' SET config_json=?,revision=revision+1,updated_by=?,updated_at=? WHERE bot_name=? AND chat_id=? AND revision=?',
                     [json_encode($config, JSON_THROW_ON_ERROR), $actorId, $now, $this->botName, $chatId, $revision]);
                 if ($changed->rowCount() !== 1) { throw new RuntimeException('Concurrent settings change'); }
                 $this->query('INSERT INTO ' . $this->table('bot_chat_settings_audit')
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
-                    [$this->botName, $chatId, $revision + 1, $feature, (int)$current['features'][$feature], (int)$value, $actorId, $now]);
+                    [$this->botName, $chatId, $revision + 1, $feature, ($feature === 'locale' ? $current['locale'] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
                 if ($mysql) { $this->pdo->commit(); }
                 return true;

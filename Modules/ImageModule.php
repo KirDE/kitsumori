@@ -24,7 +24,7 @@ class ImageModule extends Module
 
     public function getDescription(): string
     {
-        return 'Генерация изображений с помощью ИИ.';
+        return $this->bot->t('help.image');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -47,9 +47,9 @@ class ImageModule extends Module
             if ($currentBalanceMilli < $costMilli) {
                 $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
                 if ($currentBalanceMilli === 0 && !$this->bot->db->has("bot_wallets", ["AND" => ["bot_name" => $this->bot->botName, "user_id" => $this->bot->userId]])) {
-                    $error = "У вас ещё нет кошелька. Напишите что-нибудь в чат, чтобы заработать первые FoxCoins!";
+                    $error = $this->bot->t('images.wallet_missing');
                 } else {
-                    $error = "Недостаточно FoxCoins. " . $spendEmoji . " Генерация стоит <b>" . ($costMilli / 1000) . "</b> FoxCoins.\nВаш баланс: <b>" . number_format($currentBalanceMilli / 1000, 2, '.', ' ') . "</b>";
+                    $error = $this->bot->t('images.insufficient', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000, 'balance' => number_format($currentBalanceMilli / 1000, 2, '.', ' ')]);
                 }
                 $this->bot->sendMessage($error, ['reply' => true]);
                 return;
@@ -159,7 +159,7 @@ class ImageModule extends Module
                 $this->bot->log("ImageModule: image generation succeeded with {$provider}");
                 break;
             }
-            $error = mb_strimwidth((string)($image['error'] ?? 'Unknown error'), 0, 500, '...');
+            $error = mb_strimwidth((string)($image['error'] ?? $this->bot->t('common.unknown_error')), 0, 500, '...');
             $this->bot->log("ImageModule: {$provider} failed, trying next provider if available: {$error}");
         }
 
@@ -185,9 +185,9 @@ class ImageModule extends Module
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_generated']);
         } else if (!empty($image['error'])) {
-            $this->bot->sendMessage($image['error'], ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
         } else {
-            $this->bot->sendMessage('Unknown error', ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
         }
     }
 }

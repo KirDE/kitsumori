@@ -18,28 +18,28 @@ class ChatActions
         $pattern = '#(?<![а-яё])(?:(?:(?:у|[нз]а|na|(?:хитро|не)?вз?[ыьъ]|с[ьъ]|(?:и|ра)[зс]ъ?|(?:о[тб]|п[оа]д)[ьъ]?|(?:\S(?=[а-яё]))+?[оаеи-])-?)?(?:[её](?:б(?:(?=$|[^а-яё])|а|е|ё|и|й|л|н|о(?![рй])|р(?!ач)|т|у|х|ц|ч|ш|щ|ь|ы|ю|я)|п[уа](?:ц|тс))|и[пб][ае][тцд][ьъ]).*?|(?:(?:н[иеа]|(?:ра|и)[зс]|[зд]?[ао](?:т|дн[оа])?|с(?:м[еи])?|а[пб]ч|в[ъы]?|пр[еи])-?)?ху(?:[яйиеёю]|л+и(?!ган)).*?|бл(?:[эя]|еа?)(?:[дт][ьъ]?)?|сука|(?:(?:у|[нз]а|(?:хитро|не)?вз?[ыьъ]|с[ьъ]|(?:и|ра)[зс]ъ?|(?:о[тб]|п[оа]д)[ьъ]?|пр[еи])-?)?г[ао]ндон[а-яё]*|\S*?(?:п(?:[иеё]зд|ид[аое]?р|ед(?:р(?!о)|[аое]р|ик)|охую)|бля(?:[дбц]|тс)|[ое]ху[яйиеё]|хуйн).*?|(?:о[тб]?|про|на|na|вы)?м(?:анд(?:[ауеыи](?:л(?:и[сзщ])?[ауеиы])?|ой|[ао]в.*?|юк(?:ов|[ауи])?|е[нт]ь|ища)|уд(?:[яаиое].+?|е?н(?:[ьюия]|ей))|[ао]л[ао]ф[ьъ](?:[яиюе]|[еёо]й))|елд[ауые].*?|ля[тд]ь|(?:[нз]а|na|по|po)[хh])(?![а-яё])#ui';
         if (preg_match($pattern, self::prepareProfanityCheck($message))) {
             $phrases = [
-                "Обнаружено грубое выражение!",
-                "В тексте найдена нецензурная лексика!",
-                "Засекли мат!",
-                "Выявлено нецензурное слово!",
-                "Найдено грубое слово!",
-                "Матное выражение обнаружено!",
-                "Нецензурная лексика зафиксирована!",
-                "Грубое слово выявлено!",
-                "Найдено запрещённое выражение!",
-                "В тексте обнаружен мат!"
+                $this->bot->t('chat.profanity_0'),
+                $this->bot->t('chat.profanity_1'),
+                $this->bot->t('chat.profanity_2'),
+                $this->bot->t('chat.profanity_3'),
+                $this->bot->t('chat.profanity_4'),
+                $this->bot->t('chat.profanity_5'),
+                $this->bot->t('chat.profanity_6'),
+                $this->bot->t('chat.profanity_7'),
+                $this->bot->t('chat.profanity_8'),
+                $this->bot->t('chat.profanity_9')
             ];
             $phrases2 = [
-                "Пока я не сказал админам, исправь вот так:",
-                "Исправь это, пока я не сообщил админам:",
-                "Быстрее исправляй, пока админы не узнали:",
-                "До того, как админы узнают, исправь это:",
-                "Есть шанс исправить до того, как админы узнают:",
-                "Исправь немедленно, пока админы не в курсе:",
-                "Тебе лучше исправить это, пока я не сказал админам:",
-                "Давай, пока админы не в курсе, исправляй это:",
-                "Пока админы не узнали, сделай так, как нужно:",
-                "У тебя есть время исправить до того, как я скажу админам:"
+                $this->bot->t('chat.correction_0'),
+                $this->bot->t('chat.correction_1'),
+                $this->bot->t('chat.correction_2'),
+                $this->bot->t('chat.correction_3'),
+                $this->bot->t('chat.correction_4'),
+                $this->bot->t('chat.correction_5'),
+                $this->bot->t('chat.correction_6'),
+                $this->bot->t('chat.correction_7'),
+                $this->bot->t('chat.correction_8'),
+                $this->bot->t('chat.correction_9')
             ];
             $fixed = "Если сообщение явно оскорбительного характера, то перепиши его без мата. 
             Если невозможно переписать, то напиши короткое милое предложение от первого лица, описывающее тебя.
@@ -69,7 +69,7 @@ class ChatActions
                     
                     if ($spend['spent']) {
                         $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                        $deductionMessage = "\n\n" . $spendEmoji . " Списано: <b>" . ($costMilli / 1000) . "</b> FoxCoins за допущенную грубость.";
+                        $deductionMessage = "\n\n" . $this->bot->t('chat.deduction', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000]);
                     }
                 }
 
@@ -341,10 +341,10 @@ class ChatActions
                     $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
                     $alertEmoji = "<tg-emoji emoji-id=\"5474302746398083206\">🚨</tg-emoji>";
                     
-                    $transactionInfo .= "\n\n" . $alertEmoji . " <b>Штраф за прерывание:</b>\n";
+                    $transactionInfo .= "\n\n" . $alertEmoji . $this->bot->t('chat.penalty');
                     $transactionInfo .= $spendEmoji . " <code>{$breakerName}</code> — <code>" . number_format($actualSpent, 2, '.', ' ') . "</code> FoxCoins";
                     if ($actualSpentMilli < $penaltyMilli) {
-                        $transactionInfo .= " <i>(изъят весь остаток)</i>";
+                        $transactionInfo .= $this->bot->t('chat.all_balance');
                     }
 
                     // Check which streak participants edited their messages
@@ -374,7 +374,7 @@ class ChatActions
                         $starEmoji = "<tg-emoji emoji-id=\"5474165603797340555\">⭐</tg-emoji>";
                         $editEmoji = "✏️";
                         
-                        $transactionInfo .= "\n\n" . $earnEmoji . " <b>Награды участникам страйка:</b>\n";
+                        $transactionInfo .= "\n\n" . $earnEmoji . $this->bot->t('chat.rewards');
                         foreach ($uniqueParticipantsIds as $participantId) {
                             $pData = $participantsDataMap[$participantId] ?? ['username' => '', 'first_name' => 'Участник'];
                             $pName = !empty($pData['username']) ? "@" . $pData['username'] : $pData['first_name'];
@@ -382,7 +382,7 @@ class ChatActions
 
                             // Deny reward if user edited their streak message
                             if (in_array($participantId, $editedUserIds)) {
-                                $transactionInfo .= $editEmoji . " <code>{$pName}</code> — без награды (сообщение было отредактировано)\n";
+                                $transactionInfo .= $this->bot->t('chat.no_reward', ['emoji' => $editEmoji, 'name' => $pName]);
                                 continue;
                             }
 
@@ -404,7 +404,7 @@ class ChatActions
             }
 
             $this->bot->sendMessage(
-                "😈 <b>Кккомбо из {$comboCount} сообщений от {$usersCount} участников прервано!</b>" . $transactionInfo,
+                $this->bot->t('chat.combo', ['messages' => $comboCount, 'users' => $usersCount]) . $transactionInfo,
                 ['reply' => true, 'parse_mode' => 'html']
             );
         }
@@ -465,10 +465,10 @@ class ChatActions
             $topSuggestions = array_slice(array_keys($suggestions), 0, 5);
             
             // Format suggestion message
-            $formatted = implode(' или ', array_map(fn($cmd) => "<code>{$cmd}</code>", $topSuggestions));
+            $formatted = implode($this->bot->t('common.or'), array_map(fn($cmd) => "<code>{$cmd}</code>", $topSuggestions));
             
             $this->bot->sendMessage(
-                "❌ Неизвестная команда. Возможно, вы имели в виду: {$formatted}?",
+                $this->bot->t('chat.unknown_command', ['commands' => $formatted]),
                 ['reply' => true, 'parse_mode' => 'html']
             );
         }

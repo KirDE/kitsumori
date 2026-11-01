@@ -41,7 +41,7 @@ class AiModule extends Module
 
     public function getDescription(): string
     {
-        return 'Внутренний модуль ИИ-провайдеров.';
+        return $this->bot->t('help.ai');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -72,6 +72,8 @@ class AiModule extends Module
     public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
         $this->bot->sendChatAction('typing');
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
         $provider = $this->getProviderClass($forcedProvider);
         if ($model) {
             return $provider::query($prompt, $fixedPrompt, $model);
@@ -82,6 +84,8 @@ class AiModule extends Module
     public function queryWithHistory($prompt, $fixedPrompt, \kirde\KobametalBot\Helpers\HistoryTools $historyTools): string
     {
         $this->bot->sendChatAction('typing');
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
         $provider = $this->getProviderClass(self::CHATGPT);
         return $provider::query($prompt, $fixedPrompt, ChatGPT::CURRENT_MODEL, $historyTools);
     }
@@ -96,6 +100,8 @@ class AiModule extends Module
         ?\kirde\KobametalBot\Helpers\HistoryTools $historyTools = null
     ): array {
         $this->bot->sendChatAction('typing');
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'queryStructured')) {
             return ['error' => 'Provider does not support structured output'];
@@ -116,6 +122,8 @@ class AiModule extends Module
     public function uploadMedia($bytes, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
     {
         $this->bot->sendChatAction('typing');
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt);
     }
@@ -132,6 +140,8 @@ class AiModule extends Module
         ?\kirde\KobametalBot\Helpers\HistoryTools $historyTools = null
     ): array {
         $this->bot->sendChatAction('typing');
+        require_once dirname(__DIR__) . '/Helpers/Localization.php';
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'uploadMediaStructured')) {
             return ['error' => 'Provider does not support structured output'];

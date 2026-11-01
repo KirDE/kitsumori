@@ -336,9 +336,9 @@ class Stats
             if ($dateFrom && $dateTo) {
                 $dateFromShort = date('d.m.Y', strtotime($dateFrom));
                 $dateToShort = date('d.m.Y', strtotime($dateTo));
-                return "📊 <b>Статистика с {$dateFromShort} по {$dateToShort}</b>\n\nНет сообщений за указанный период.";
+                return $this->bot->t('stats.empty_range', ['from' => $dateFromShort, 'to' => $dateToShort], $chatId);
             }
-            return "📊 <b>Статистика за последние {$hours} ч.</b>\n\nНет сообщений за указанный период.";
+            return $this->bot->t('stats.empty_hours', ['hours' => $hours], $chatId);
         }
 
         // Get user information for all users in stats
@@ -384,9 +384,9 @@ class Stats
         if ($dateFrom && $dateTo) {
             $dateFromShort = date('d.m.Y', strtotime($dateFrom));
             $dateToShort = date('d.m.Y', strtotime($dateTo));
-            $message = "📊 <b>Статистика с {$dateFromShort} по {$dateToShort}:</b>\n\n";
+            $message = $this->bot->t('stats.range', ['from' => $dateFromShort, 'to' => $dateToShort], $chatId);
         } else {
-            $message = "📊 <b>За последние сутки в чате отличились:</b>\n\n";
+            $message = $this->bot->t('stats.daily', [], $chatId);
         }
         
         // Type emoji mapping
@@ -429,40 +429,40 @@ class Stats
 
         // Type name mapping (Russian)
         $typeNames = [
-            'rich_message' => 'Расширенные сообщения',
-            'text' => 'Текстовые сообщения',
-            'photo' => 'Фотографии',
-            'video' => 'Видео',
-            'audio' => 'Аудио',
-            'voice' => 'Голосовые сообщения',
-            'sticker' => 'Стикеры',
-            'animation' => 'GIF-анимации',
-            'document' => 'Документы',
-            'emoji' => 'Эмодзи',
-            'bot_command' => 'Команды бота',
-            'poll' => 'Опросы',
-            'dice' => 'Кубики',
-            'location' => 'Геолокации',
-            'contact' => 'Контакты',
-            'video_note' => 'Видеосообщения',
-            'url' => 'Ссылки',
-            'treat' => 'Угощения',
-            'word_jojo' => 'Упоминания ДжоДжо',
-            'word_frieren' => 'Упоминания Фрирен',
-            'word_babymetal' => 'Упоминания BABYMETAL',
-            'pinned_message' => 'Закрепления',
-            'video_chat_started' => 'Видеочаты (начало)',
-            'video_chat_ended' => 'Видеочаты (конец)',
-            'video_chat_participants_invited' => 'Приглашения в видеочат',
-            'game' => 'Игры',
-            'venue' => 'Места',
-            'boost_added' => 'Бусты',
-            'community_chat_joined' => 'Вступления в сообщество',
-            'reactions_received' => 'Реакций получено',
-            'reactions_given' => 'Реакций поставлено',
-            'edited_messages' => 'Отредактировано сообщений',
-            'replies_sent' => 'Ответов отправлено',
-            'replies_received' => 'Ответов получено',
+            'rich_message' => $this->bot->t('stats.rich_message', [], $chatId),
+            'text' => $this->bot->t('stats.text', [], $chatId),
+            'photo' => $this->bot->t('stats.photo', [], $chatId),
+            'video' => $this->bot->t('stats.video', [], $chatId),
+            'audio' => $this->bot->t('stats.audio', [], $chatId),
+            'voice' => $this->bot->t('stats.voice', [], $chatId),
+            'sticker' => $this->bot->t('stats.sticker', [], $chatId),
+            'animation' => $this->bot->t('stats.animation', [], $chatId),
+            'document' => $this->bot->t('stats.document', [], $chatId),
+            'emoji' => $this->bot->t('stats.emoji', [], $chatId),
+            'bot_command' => $this->bot->t('stats.bot_command', [], $chatId),
+            'poll' => $this->bot->t('stats.poll', [], $chatId),
+            'dice' => $this->bot->t('stats.dice', [], $chatId),
+            'location' => $this->bot->t('stats.location', [], $chatId),
+            'contact' => $this->bot->t('stats.contact', [], $chatId),
+            'video_note' => $this->bot->t('stats.video_note', [], $chatId),
+            'url' => $this->bot->t('stats.url', [], $chatId),
+            'treat' => $this->bot->t('stats.treat', [], $chatId),
+            'word_jojo' => $this->bot->t('stats.word_jojo', [], $chatId),
+            'word_frieren' => $this->bot->t('stats.word_frieren', [], $chatId),
+            'word_babymetal' => $this->bot->t('stats.word_babymetal', [], $chatId),
+            'pinned_message' => $this->bot->t('stats.pinned_message', [], $chatId),
+            'video_chat_started' => $this->bot->t('stats.video_chat_started', [], $chatId),
+            'video_chat_ended' => $this->bot->t('stats.video_chat_ended', [], $chatId),
+            'video_chat_participants_invited' => $this->bot->t('stats.video_chat_participants_invited', [], $chatId),
+            'game' => $this->bot->t('stats.game', [], $chatId),
+            'venue' => $this->bot->t('stats.venue', [], $chatId),
+            'boost_added' => $this->bot->t('stats.boost_added', [], $chatId),
+            'community_chat_joined' => $this->bot->t('stats.community_chat_joined', [], $chatId),
+            'reactions_received' => $this->bot->t('stats.reactions_received', [], $chatId),
+            'reactions_given' => $this->bot->t('stats.reactions_given', [], $chatId),
+            'edited_messages' => $this->bot->t('stats.edited_messages', [], $chatId),
+            'replies_sent' => $this->bot->t('stats.replies_sent', [], $chatId),
+            'replies_received' => $this->bot->t('stats.replies_received', [], $chatId),
         ];
 
         // Sort types by total message count (descending)
@@ -493,10 +493,10 @@ class Stats
             $normalizedType = is_string($type) && $type !== '' ? $type : 'unknown';
             $emoji = $typeEmojis[$normalizedType] ?? '❓';
             $typeName = $typeNames[$normalizedType] ?? (
-                $normalizedType === 'unknown' ? 'Неизвестные события' : ucfirst($normalizedType)
+                $normalizedType === 'unknown' ? $this->bot->t('stats.unknown', [], $chatId) : ucfirst($normalizedType)
             );
             
-            $message .= "{$emoji} <b>{$typeName}:</b> {$userMention} — {$topCount} шт.";
+            $message .= $this->bot->t('stats.row', ['emoji' => $emoji, 'type' => $typeName, 'name' => $userMention, 'count' => $topCount], $chatId);
             if ($type === 'reactions_received' && is_array($topReactedMessage)) {
                 $topMessageLink = self::buildMessageLink(
                     (int)$topReactedMessage['chat_id'],
@@ -508,8 +508,7 @@ class Stats
                         $topMessageAuthorId,
                         $userData[$topMessageAuthorId] ?? null
                     );
-                    $message .= ", <a href='{$topMessageLink}'>топ-сообщение</a> от {$topMessageAuthor} — " .
-                        (int)$topReactedMessage['count'] . " шт.";
+                    $message .= $this->bot->t('stats.top_message', ['url' => $topMessageLink, 'name' => $topMessageAuthor, 'count' => (int)$topReactedMessage['count']], $chatId);
                 }
             }
             $message .= "\n";
@@ -539,11 +538,11 @@ class Stats
                     }
                 }
 
-                $message .= "\n<b>🪙 FoxCoins за период:</b>\n";
+                $message .= $this->bot->t('stats.coins', [], $chatId);
                 $foxLabels = [
-                    'earned' => ['💰', 'Заработано'],
-                    'spent' => ['💸', 'Потрачено'],
-                    'penalties' => ['🚨', 'Штрафы'],
+                    'earned' => ['💰', $this->bot->t('stats.earned', [], $chatId)],
+                    'spent' => ['💸', $this->bot->t('stats.spent', [], $chatId)],
+                    'penalties' => ['🚨', $this->bot->t('stats.penalties', [], $chatId)],
                 ];
                 foreach ($foxLabels as $key => [$emoji, $label]) {
                     if (!empty($foxStats[$key])) {
@@ -571,14 +570,14 @@ class Stats
                 $chatLink = "https://t.me/c/" . substr($cId, 4) . "/" . $mId;
             }
             
-            $streakText = "стрик";
+            $streakText = $this->bot->t('stats.streak', [], $chatId);
             if ($chatLink) {
                 $streakText = "<a href='{$chatLink}'>{$streakText}</a>";
             }
             
-            $message .= "\n<b>🔥 Самый длинный {$streakText}:</b>\n";
-            $message .= "👑 Начал: {$starterMention}\n";
-            $message .= "📈 Длина: <b>{$combo['count']}</b> сообщений (участников: {$combo['participants_count']})\n";
+            $message .= $this->bot->t('stats.combo_title', ['text' => $streakText], $chatId);
+            $message .= $this->bot->t('stats.started', ['name' => $starterMention], $chatId);
+            $message .= $this->bot->t('stats.combo_length', ['count' => $combo['count'], 'members' => $combo['participants_count']], $chatId);
         }
 
         if (!empty($stats['longest_reply_chain'])) {
@@ -587,15 +586,15 @@ class Stats
                 (int)$chain['starter_id'],
                 $userData[$chain['starter_id']] ?? null
             );
-            $chainText = 'цепочка ответов';
+            $chainText = $this->bot->t('stats.chain', [], $chatId);
             $chainLink = self::buildMessageLink((int)$chain['chat_id'], (int)$chain['first_message_id']);
             if ($chainLink !== null) {
                 $chainText = "<a href='{$chainLink}'>{$chainText}</a>";
             }
 
-            $message .= "\n<b>🧵 Самая длинная {$chainText}:</b>\n";
-            $message .= "👑 Начал: {$starterMention}\n";
-            $message .= "📈 Длина: <b>{$chain['count']}</b> сообщений\n";
+            $message .= $this->bot->t('stats.chain_title', ['text' => $chainText], $chatId);
+            $message .= $this->bot->t('stats.started', ['name' => $starterMention], $chatId);
+            $message .= $this->bot->t('stats.chain_length', ['count' => $chain['count']], $chatId);
         }
 
         if (!empty($newMembers)) {
@@ -612,7 +611,7 @@ class Stats
             }
 
             if (!empty($newMembers)) {
-                $message .= "\n<b>🎉 Новые кицунята:</b>\n";
+                $message .= $this->bot->t('stats.new_members', [], $chatId);
                 foreach ($newMembers as $member) {
                     $mention = StringsHelper::formatTelegramMention((int)$member['id'], $member);
                     $message .= "👋 {$mention}\n";

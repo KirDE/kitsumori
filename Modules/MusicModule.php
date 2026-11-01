@@ -21,7 +21,7 @@ class MusicModule extends Module
 
     public function getDescription(): string
     {
-        return 'Получить аудиофайл песни.';
+        return $this->bot->t('help.music');
     }
 
     public function handle(IncomingMessage $message, array $params): void

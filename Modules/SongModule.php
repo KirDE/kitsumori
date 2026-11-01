@@ -19,7 +19,7 @@ class SongModule extends Module
 
     public function getDescription(): string
     {
-        return 'Получить случайное название песни BABYMETAL.';
+        return $this->bot->t('help.song');
     }
 
     public function handle(IncomingMessage $message, array $params): void

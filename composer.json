@@ -14,7 +14,9 @@
     "ext-dom": "*",
     "ext-gd": "*",
     "catfan/medoo": "dev-master",
-    "league/commonmark": "^2.7@stable"
+    "league/commonmark": "^2.7@stable",
+    "symfony/translation": "^7.4@stable",
+    "ext-intl": "*"
   },
   "license": "GPL",
   "autoload": {
@@ -28,5 +30,6 @@
       "email": "KirDE@users.noreply.github.com"
     }
   ],
-  "minimum-stability": "dev"
+  "minimum-stability": "dev",
+  "prefer-stable": true
 }

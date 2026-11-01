@@ -15,8 +15,10 @@ feed_tests:
   stage: validate
   image: php:8.3-cli-alpine
   before_script:
-    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev sqlite-dev ffmpeg
-    - docker-php-ext-install mbstring pdo_sqlite
+    - apk add --no-cache $PHPIZE_DEPS oniguruma-dev sqlite-dev icu-dev ffmpeg unzip curl
+    - docker-php-ext-install mbstring pdo_sqlite intl
+    - curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o /tmp/composer.phar
+    - php /tmp/composer.phar install --no-dev --no-interaction --prefer-dist --ignore-platform-req=ext-gd
   script:
     - php scratch/test_koba_mention.php
     - php scratch/test_babymetal_feed.php
@@ -26,6 +28,7 @@ feed_tests:
     - php scratch/test_bot_guard.php
     - php scratch/test_spotify_trigger.php
     - php scratch/test_chat_settings.php
+    - php scratch/test_localization.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
     - php scratch/test_pmc_reply.php
@@ -79,11 +82,24 @@ deploy_production:
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
         "$YOUTUBE_API_KEY_FILE" \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.youtube-api-key"
+    # Resolve dependencies and verify intl before publishing any dependent application code.
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") ? 0 : 1);' && mkdir -p data/deploy-dependencies"
+    - |
+      rsync -az --delay-updates \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        composer.json composer.lock "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/data/deploy-dependencies/"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH/data/deploy-dependencies' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --no-scripts && rsync -a vendor/ '$DEPLOY_PATH/vendor/'"
     # Publish and apply schema migrations before the application code that uses them.
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers \
+        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers translations \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
