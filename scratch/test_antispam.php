@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+use kirde\KobametalBot\Helpers\{SpamMatcher,SpamRepository,ChatSettingsRepository,AntiSpam};
+use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\Modules\SpamModule;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+const SP_CHAT=-100001;
+const SP_TIME=1793564300;
+const SP_TEXT='Срочно набираем сотрудников для удалённой работы на удобных условиях без опыта и вложений. Ежедневные выплаты от 5000 рублей, свободный график, обучение бесплатно. Подробности и запись только у нашего менеджера https://t.me/job_scam_contact';
+$checks=0;
+function spCheck(bool $ok,string $label):void{global $checks;if(!$ok){throw new RuntimeException('FAILED: '.$label);}$checks++;}
+function spDatabase(?string $file=null):PDO{
+ $path=getenv('KOBA_CHAT_SETTINGS_MYSQL_TEST_CONFIG');$mysql=$file===null && is_string($path) && $path!=='';
+ if($mysql){$c=require $path;$pdo=new PDO('mysql:host=localhost;port='.(int)($c['dbPort']??3306).';dbname=ingress_missions;charset=utf8mb4',$c['dbUser'],$c['dbPass']);}
+ else{$pdo=new PDO('sqlite:'.($file??':memory:'));$pdo->exec('PRAGMA busy_timeout=3000');}
+ $pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
+ foreach(['014_bot_guard.sql','015_chat_settings.sql','017_learned_antispam.sql'] as $fileName){
+  $sql=str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/'.$fileName));
+  if($mysql){$sql=str_replace('CREATE TABLE','CREATE TEMPORARY TABLE',$sql);}
+  else{$sql=preg_replace('/^\s*KEY `[^\n]+\n/m','',$sql);$sql=preg_replace('/UNIQUE KEY `[^`]+`/','UNIQUE',$sql);$sql=preg_replace('/,\s*\)/',')',$sql);$sql=preg_replace('/ ENGINE=InnoDB[^;]*;/',';',$sql);}
+  $pdo->exec($sql);
+ }
+ if($mysql){$pdo->exec(str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/016_chat_locale.sql')));}
+ return $pdo;
+}
+function msg(int $id,string $text=SP_TEXT,int $user=20,int $chat=SP_CHAT,int $date=SP_TIME):array{
+ return ['message_id'=>$id,'date'=>$date,'chat'=>['id'=>$chat,'type'=>'supergroup'],'from'=>['id'=>$user,'is_bot'=>false],'text'=>$text];
+}
+function command(int $id=100,int $actor=10,array $target=[]):array{
+ $m=msg($id,'/spam',$actor);$m['reply_to_message']=$target?:msg(50);return $m;
+}
+final class SpamApi{
+ public array $calls=[],$roles=[],$unknown=[],$fail=[];public ?Closure $onBan=null;public ?Closure $onDelete=null;
+ public function __invoke(string $method,array $args):array{
+  $this->calls[]=[$method,$args];$chat=$args['chat_id'];$user=$args['user_id']??0;
+  if($method==='getChatMember'){
+   if(in_array($user,$this->unknown,true)){return ['ok'=>false,'error_code'=>500];}
+   if(isset($this->roles[$chat.':'.$user])){return ['ok'=>true,'result'=>$this->roles[$chat.':'.$user]];}
+   return ['ok'=>true,'result'=>$user===99?['status'=>'administrator','can_restrict_members'=>true,'can_delete_messages'=>true]:['status'=>$user===10?'administrator':'member']];
+  }
+  if(isset($this->fail[$method])){return $this->fail[$method];}
+  if($method==='banChatMember'){
+   if($this->onBan){($this->onBan)($args);}
+   $this->roles[$chat.':'.$user]=['status'=>'kicked'];
+  }
+  if($method==='deleteMessage' && $this->onDelete){($this->onDelete)($args);}
+  return ['ok'=>true,'result'=>true];
+ }
+ public function calls(string $method):array{return array_values(array_filter($this->calls,fn($c)=>$c[0]===$method));}
+}
+function fixture(?PDO $pdo=null):array{
+ $pdo??=spDatabase();$r=new SpamRepository($pdo,'','@SpamTest');$s=new ChatSettingsRepository($pdo,'','@SpamTest',[800]);$api=new SpamApi();
+ return [$pdo,$r,$s,$api,new AntiSpam($r,$s,$api,99,[800],'@SpamTest')];
+}
+function flag(ChatSettingsRepository $s,string $feature,bool $value,int $at=SP_TIME+10):void{spCheck($s->change(SP_CHAT,$feature,$value,800,$s->get(SP_CHAT)['revision'],$at),'change '.$feature);}
+function trained():array{$f=fixture();$f[4]->handle(command(),1000,false,SP_TIME);return $f;}
+if(($argv[1]??'')==='--worker'){
+ $pdo=new PDO('sqlite:'.$argv[2]);$pdo->exec('PRAGMA busy_timeout=3000');$f=fixture($pdo);$api=$f[3];
+ $api->onBan=function()use($argv){file_put_contents($argv[3],"ban\n",FILE_APPEND|LOCK_EX);};
+ $api->onDelete=function()use($argv){file_put_contents($argv[3],"delete\n",FILE_APPEND|LOCK_EX);};
+ $f[4]->handle(msg(4000,SP_TEXT,90,SP_CHAT,SP_TIME+1),4000,false,SP_TIME+1);exit;
+}
+$sample=SpamMatcher::sample(msg(1));spCheck($sample['usable'] && $sample['fuzzy'],'specific long sample supports conservative fuzzy rules');
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2)))['kind']==='exact','exact fingerprint');
+$punct=str_replace('Срочно','СРОЧНО',str_replace('сотрудников','сотрудни'."\u{200B}".'ков',SP_TEXT)).'!!!';
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$punct)))['kind']==='exact','case punctuation zero-width normalized');
+$variant=str_replace('5000','6000',SP_TEXT);
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$variant)))['kind']==='similar','changed amount retains concrete spam-template similarity');
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$variant)),false)===null,'exact-only mode rejects fuzzy variation');
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,'Обсуждаем удалённую работу и выплаты. Кто был на концерте BABYMETAL?')))===null,'same subject is not same spam template');
+spCheck(!SpamMatcher::sample(msg(2,'https://t.me'))['usable'],'common host alone cannot become a rule');
+spCheck(!SpamMatcher::sample(msg(2,'Привет всем какая ваша любимая песня BABYMETAL'))['usable'],'short generic phrase cannot become autoban');
+foreach(['Осторожно! Это мошенничество: ','Warning: this is a scam. ','Cuidado: esto es una estafa. '] as $prefix){spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$prefix.SP_TEXT)))===null,'warning quotation is not punished');}
+$q=msg(2);$q['entities']=[['type'=>'blockquote','offset'=>0,'length'=>100]];
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample($q))===null,'Telegram blockquote protected');
+$hidden=msg(2,'Работа без вложений, подробности у менеджера');$hidden['entities']=[['type'=>'text_link','url'=>'https://t.me/job_scam_contact','offset'=>0,'length'=>6]];
+spCheck(in_array('t.me/job_scam_contact',SpamMatcher::sample($hidden)['anchors'],true),'hidden link fingerprint retained');
+$photo=msg(2,'');$photo['photo']=[['file_id'=>'one','file_unique_id'=>'image-a']];$other=$photo;$other['photo'][0]['file_id']='different-transient-id';
+spCheck(SpamMatcher::match(SpamMatcher::sample($photo),SpamMatcher::sample($other))['kind']==='exact','media uses stable unique fingerprint');
+$other['photo'][0]['file_unique_id']='image-b';spCheck(SpamMatcher::match(SpamMatcher::sample($photo),SpamMatcher::sample($other))===null,'different image is not same media');
+
+[$db,$r,$s,$api,$guard]=fixture();
+$guard->handle(command(100,20),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && !$r->rules(SP_CHAT,true),'ordinary member cannot train');
+$guard->handle(command(100,800),1000,false,SP_TIME);
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1,'configured superadmin can train and perform both effects');
+$rule=$r->rules(SP_CHAT,true)[0];
+spCheck($rule['created_by']==800 && $rule['source_message_id']==50,'rule provenance saved');
+spCheck(count($api->calls('sendMessage'))===2,'one denial plus one training confirmation');
+$guard->handle(command(100,800),1000,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1 && count($api->calls('sendMessage'))===2,'redelivered command does not repeat effects or confirmation');
+spCheck((int)$db->query('SELECT COUNT(*) FROM bot_spam_rule_audit')->fetchColumn()===1,'duplicate command does not repeat learning audit');
+spCheck(!$guard->handle(msg(201,SP_TEXT,30,SP_CHAT-1,SP_TIME+1),1001,false,SP_TIME+1),'rules scoped to current chat');
+spCheck($guard->handle(msg(202,SP_TEXT,30,SP_CHAT,SP_TIME+1),1002,false,SP_TIME+1),'matching new message consumed early');
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'new author banned and matching message deleted');
+$guard->handle(msg(202,SP_TEXT,30,SP_CHAT,SP_TIME+1),1002,false,SP_TIME+1);
+spCheck(count($api->calls('deleteMessage'))===2,'duplicate ordinary update idempotent');
+spCheck($guard->handle(msg(203,$variant,31,SP_CHAT,SP_TIME+2),1003,false,SP_TIME+2),'similar concrete template matched');
+spCheck(count($api->calls('banChatMember'))===3,'similar-message author banned');
+$guard->handle(msg(204,SP_TEXT,10,SP_CHAT,SP_TIME+3),1004,false,SP_TIME+3);
+$guard->handle(msg(205,SP_TEXT,800,SP_CHAT,SP_TIME+3),1005,false,SP_TIME+3);
+$guard->handle(msg(206,SP_TEXT,99,SP_CHAT,SP_TIME+3),1006,false,SP_TIME+3);
+spCheck(count($api->calls('banChatMember'))===3,'chat admins, superadmins and self exempt');
+foreach([10,800,99] as $protected){$guard->handle(command(300+$protected,10,msg(500,SP_TEXT,$protected)),3000+$protected,false,SP_TIME+4);}
+spCheck(count($api->calls('banChatMember'))===3,'manual spam cannot punish protected users');
+$anonymous=msg(207);$anonymous['sender_chat']=['id'=>-500];spCheck(!$guard->handle($anonymous,1100,false,SP_TIME+5),'channel sender not attributed to fake user');
+$forward=msg(208);$forward['is_automatic_forward']=true;spCheck(!$guard->handle($forward,1101,false,SP_TIME+5),'automatic channel forwards excluded');
+$guard->handle(command(600,10,msg(601,'Привет')),1600,false,SP_TIME+5);
+spCheck(count($api->calls('banChatMember'))===3,'already-banned original author is not banned twice');
+spCheck(count($r->rules(SP_CHAT,true))===1 && $r->countRules(SP_CHAT)===2,'generic sample saved inactive without autoban');
+$before=count($api->calls('banChatMember'));spCheck(!$guard->handle(msg(209,'Привет',40,SP_CHAT,SP_TIME+6),1200,false,SP_TIME+6),'generic future greeting remains unpunished');
+$edit=msg(210,SP_TEXT,41,SP_CHAT,SP_TIME-100);$edit['edit_date']=SP_TIME+7;
+spCheck($guard->handle($edit,1201,true,SP_TIME+7),'edited message checked');
+$old=msg(211,SP_TEXT,42,SP_CHAT,SP_TIME-1);spCheck(!$guard->handle($old,1202,false,SP_TIME+7),'pre-rule history not replayed');
+$editedCommand=command(700);spCheck($guard->handle($editedCommand,1700,true,SP_TIME+8),'editing moderation command consumed without execution');
+spCheck($r->countRules(SP_CHAT)===2,'edited command does not learn');
+
+[$db,$r,$s,$api,$guard]=trained();$rule=$r->rules(SP_CHAT,true)[0];
+$api->fail['banChatMember']=['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>123]];
+$guard->handle(msg(210,SP_TEXT,45,SP_CHAT,SP_TIME+1),1200,false,SP_TIME+1);
+$pending=$r->pending(SP_CHAT,SP_TIME+500);spCheck(count($pending)===1 && $pending[0]['retry_at']==SP_TIME+124,'retry_after respected and durable event stored');
+spCheck($pending[0]['ban_state']==='pending' && count($api->calls('deleteMessage'))===1,'delete waits for confirmed ban');
+unset($api->fail['banChatMember']);$restarted=new AntiSpam(new SpamRepository($db,'','@SpamTest'),new ChatSettingsRepository($db,'','@SpamTest',[800]),$api,99,[800],'@SpamTest');
+$restarted->tick(SP_CHAT,SP_TIME+123);spCheck(count($api->calls('banChatMember'))===2,'worker does not retry early');
+$restarted->tick(SP_CHAT,SP_TIME+124);spCheck(count($api->calls('banChatMember'))===3 && count($api->calls('deleteMessage'))===2,'restart recovers pending ban and delete');
+$api->fail['deleteMessage']=['ok'=>false,'error_code'=>500];$guard->handle(msg(211,SP_TEXT,46,SP_CHAT,SP_TIME+2),1201,false,SP_TIME+2);
+$before=count($api->calls('banChatMember'));unset($api->fail['deleteMessage']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===$before,'delete retry never repeats successful ban');
+
+[$db,$r,$s,$api,$guard]=trained();$api->unknown=[50];$guard->handle(msg(250,SP_TEXT,50,SP_CHAT,SP_TIME+1),1250,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1,'unknown author rights never justify ban');
+$api->unknown=[];$api->roles[SP_CHAT.':50']=['status'=>'administrator'];$guard->tick(SP_CHAT,SP_TIME+100);
+spCheck(count($api->calls('banChatMember'))===1 && !$r->pending(SP_CHAT,SP_TIME+500),'promotion before retry cancels punishment');
+$api->roles[SP_CHAT.':99']=['status'=>'administrator','can_restrict_members'=>false,'can_delete_messages'=>true];
+$guard->handle(msg(251,SP_TEXT,51,SP_CHAT,SP_TIME+2),1251,false,SP_TIME+2);
+spCheck(count($api->calls('banChatMember'))===1 && count($r->pending(SP_CHAT,SP_TIME+500))===1,'lost bot rights keep action pending without effects');
+flag($s,'antispam',false,SP_TIME+3);spCheck(!$r->pending(SP_CHAT,SP_TIME+500),'disable antispam cancels queued actions');
+flag($s,'antispam',true,SP_TIME+4);$api->roles=[];$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===1,'reenable never resurrects cancelled punishments');
+spCheck(!$guard->handle(msg(252,SP_TEXT,52,SP_CHAT,SP_TIME+2),1252,false,SP_TIME+5),'old events excluded after reenable');
+
+[$db,$r,$s,$api,$guard]=trained();$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];
+$guard->handle(msg(260,SP_TEXT,60,SP_CHAT,SP_TIME+1),1260,false,SP_TIME+1);
+$corrected=msg(260,'Я исправил сообщение и теперь обсуждаю концерт.',60,SP_CHAT,SP_TIME+2);$corrected['edit_date']=SP_TIME+2;
+$guard->handle($corrected,1261,true,SP_TIME+2);
+unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===2,'corrected message cancels delayed punishment');
+spCheck($guard->handle(msg(260,SP_TEXT,60,SP_CHAT,SP_TIME+1),1260,false,SP_TIME+1000),'out-of-order old event consumed');
+spCheck(count($api->calls('banChatMember'))===2,'old delivery cannot undo corrected content');
+$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];$guard->handle(msg(261,SP_TEXT,61,SP_CHAT,SP_TIME+3),1262,false,SP_TIME+3);
+$quoted=msg(261,SP_TEXT,61,SP_CHAT,SP_TIME+3);$quoted['edit_date']=SP_TIME+4;$quoted['entities']=[['type'=>'blockquote','offset'=>0,'length'=>100]];
+$guard->handle($quoted,1263,true,SP_TIME+4);unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===3,'changing only quotation metadata cancels old pending action');
+
+[$db,$r,$s,$api,$guard]=trained();$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];$guard->handle(msg(270,$variant,70,SP_CHAT,SP_TIME+1),1270,false,SP_TIME+1);
+flag($s,'spam_fuzzy',false,SP_TIME+2);unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===2,'disabling fuzzy cancels pending similar bans');
+spCheck(!$guard->handle(msg(271,$variant,71,SP_CHAT,SP_TIME+3),1271,false,SP_TIME+3),'exact-only switch blocks no similar-only candidate');
+spCheck($guard->handle(msg(272,SP_TEXT,72,SP_CHAT,SP_TIME+3),1272,false,SP_TIME+3),'exact matches still work with fuzzy disabled');
+
+[$db,$r,$s,$api,$guard]=trained();$rule=$r->rules(SP_CHAT,true)[0];$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];$guard->handle(msg(280,SP_TEXT,80,SP_CHAT,SP_TIME+1),1280,false,SP_TIME+1);
+$unspam=msg(290,'/UNSPAM '.$rule['rule_id'],10,SP_CHAT,SP_TIME+2);$guard->handle($unspam,1290,false,SP_TIME+2);
+spCheck(!$r->rules(SP_CHAT,true) && !$r->pending(SP_CHAT,SP_TIME+1000),'unspam disables same-chat rule and queued actions');
+unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===2 && !$api->calls('unbanChatMember'),'rule reversal never unbans people or replays pending effects');
+$after=$r->rule(SP_CHAT,$rule['rule_id']);spCheck(!$r->setRule(SP_CHAT,$rule['rule_id'],true,10,(int)$after['revision']-1,SP_TIME+3),'stale rule revisions rejected');
+spCheck(!$r->setRule(SP_CHAT-1,$rule['rule_id'],true,10,(int)$after['revision'],SP_TIME+3),'rule IDs never cross chat scope');
+
+// Confirmation is emitted only after the durable event is visible on the same DB connection.
+[$db,$r,$s,$api,$guard]=fixture();$api->onBan=function()use($db){spCheck((int)$db->query('SELECT COUNT(*) FROM bot_moderation_events')->fetchColumn()===1,'decision recorded before ban transport');spCheck(!$db->inTransaction(),'decision committed before external ban');};
+$guard->handle(command(),1000,false,SP_TIME);
+// No process-global locale: immediate commands use destination setting.
+$s->change(SP_CHAT,'locale','es',800,$s->get(SP_CHAT)['revision'],SP_TIME);
+$guard->handle(command(999,20),1999,false,SP_TIME+1);
+spCheck(str_contains(end($api->calls)[1]['text'],'administradores'),'Spanish command denial uses current chat locale');
+// Missing delete target is idempotent success, old undeletable messages are terminal partial failures.
+[$db,$r,$s,$api,$guard]=fixture();$api->fail['deleteMessage']=['ok'=>false,'error_code'=>400,'description'=>'Bad Request: message to delete not found'];$guard->handle(command(),1000,false,SP_TIME);
+spCheck((int)$db->query("SELECT COUNT(*) FROM bot_moderation_events WHERE state='done'")->fetchColumn()===1,'already deleted message treated as completed');
+[$db,$r,$s,$api,$guard]=fixture();$api->fail['deleteMessage']=['ok'=>false,'error_code'=>400,'description'=>"Bad Request: message can't be deleted"];$guard->handle(command(),1000,false,SP_TIME);
+spCheck((int)$db->query("SELECT COUNT(*) FROM bot_moderation_events WHERE state='failed' AND ban_state='done'")->fetchColumn()===1,'undeletable old message records partial terminal result');
+
+// Real settings-role checks and rule controls, with a fake Telegram surface.
+class SpamPanelBot extends Bot{
+ public array $roles=[],$answers=[],$edits=[];
+ public function __construct(PDO $pdo){$this->db=(object)['pdo'=>$pdo];$this->chatId=SP_CHAT;$this->botName='@SpamTest';$this->adminIds=[800];(new ReflectionProperty(Bot::class,'config'))->setValue($this,['superAdminIds'=>[800],'dbPrefix'=>'']);}
+ public function checkMemberStatus($chatId,$userId,?array &$user=null){return $this->roles[$chatId.':'.$userId]??'member';}
+ public function answerCallbackQuery($id,$text=null,$alert=false){$this->answers[]=[$id,$text,$alert];}
+ public function editMessageText($chatId,$id,string $text,array $params=[]){$this->edits[]=[$chatId,$id,$text,$params];}
+ public function log($text){}
+}
+function panelCallback(string $data,int $actor=10,int $chat=SP_CHAT):array{return ['id'=>'cb','from'=>['id'=>$actor],'message'=>['message_id'=>999,'chat'=>['id'=>$chat]]];}
+[$db,$r,$s,$api,$guard]=trained();$rule=$r->rules(SP_CHAT,true)[0];$panelBot=new SpamPanelBot($db);$module=new SpamModule($panelBot);
+$data='sp|'.SP_CHAT.'|list|0';$module->handleCallback($data,panelCallback($data));
+spCheck(!$panelBot->edits,'non-admin cannot open rule list');
+$panelBot->roles[SP_CHAT.':10']='administrator';$module->handleCallback($data,panelCallback($data));
+spCheck(str_contains(end($panelBot->edits)[2],'Правила антиспама'),'current admin can open rule list');
+$buttons=json_decode(end($panelBot->edits)[3]['reply_markup'],true)['inline_keyboard'];
+foreach($buttons as $row){foreach($row as $button){spCheck(strlen($button['callback_data'])<=64,'rule callback fits Telegram limit');}}
+$data='sp|'.SP_CHAT.'|view|'.$rule['rule_id'];$module->handleCallback($data,panelCallback($data));
+spCheck(str_contains(end($panelBot->edits)[2],htmlspecialchars(SP_TEXT,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')),'rule details display escaped original sample');
+$data='sp|'.SP_CHAT.'|off|'.$rule['rule_id'].'|1';$module->handleCallback($data,panelCallback($data));
+spCheck(!$r->rule(SP_CHAT,$rule['rule_id'])['enabled'],'disable button persists desired rule state');
+$module->handleCallback($data,panelCallback($data));spCheck($r->rule(SP_CHAT,$rule['rule_id'])['revision']==2,'stale rule button cannot toggle back');
+$data='sp|'.SP_CHAT.'|on|'.$rule['rule_id'].'|2';$panelBot->roles[SP_CHAT.':10']='member';$module->handleCallback($data,panelCallback($data));
+spCheck(!$r->rule(SP_CHAT,$rule['rule_id'])['enabled'],'role loss prevents rule edit');
+$module->handleCallback($data,panelCallback($data,800));spCheck((bool)$r->rule(SP_CHAT,$rule['rule_id'])['enabled'],'configured superadmin can enable rule');
+$data='sp|'.(SP_CHAT-1).'|off|'.$rule['rule_id'].'|3';$module->handleCallback($data,panelCallback($data,800));
+spCheck((bool)$r->rule(SP_CHAT,$rule['rule_id'])['enabled'],'cross-chat rule button rejected');
+$s->change(SP_CHAT,'locale','en',800,$s->get(SP_CHAT)['revision'],SP_TIME);
+$data='sp|'.SP_CHAT.'|view|'.$rule['rule_id'];$module->handleCallback($data,panelCallback($data,800));
+spCheck(str_contains(end($panelBot->edits)[2],'Completed:'),'rule panel follows English locale');
+$unspam=msg(1005,'/unspam '.$rule['rule_id'],10);$guard->handle($unspam,1005,false,SP_TIME+2);$revision=$r->rule(SP_CHAT,$rule['rule_id'])['revision'];$sent=count($api->calls('sendMessage'));
+$guard->handle($unspam,1005,false,SP_TIME+3);
+spCheck($r->rule(SP_CHAT,$rule['rule_id'])['revision']===$revision && count($api->calls('sendMessage'))===$sent,'unspam redelivery does not repeat audit or confirmation');
+// Changed emoji-only/punctuation decoration is normalized, but plain quoted warnings are not punished.
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(3000,'> '.SP_TEXT)))===null,'plain quote prefix protected');
+
+$rich=msg(3001);$rich['rich_message']=['blocks'=>[['type'=>'blockquote','text'=>SP_TEXT]]];
+spCheck(SpamMatcher::match($sample,SpamMatcher::sample($rich))===null,'rich-message quotation metadata protected');
+[$db,$r,$s,$api,$guard]=fixture();$api->roles[SP_CHAT.':99']=['status'=>'administrator','can_restrict_members'=>true,'can_delete_messages'=>false];
+$guard->handle(command(),1000,false,SP_TIME);spCheck(!$r->rules(SP_CHAT,true) && !$api->calls('banChatMember'),'missing delete permission prevents training and punishment');
+[$db,$r,$s,$api,$guard]=fixture();flag($s,'antispam',false,SP_TIME);$guard->handle(command(),1000,false,SP_TIME);
+spCheck(!$r->rules(SP_CHAT,true) && !$api->calls('banChatMember'),'disabled antispam rejects explicit training');
+[$db,$r,$s,$api,$guard]=trained();
+spCheck(!$guard->handle(msg(4100,SP_TEXT,91,SP_CHAT,SP_TIME-200000),4100,false,SP_TIME),'expired Telegram updates are not replayed');
+spCheck((new SpamRepository($db,'','@DifferentBot'))->countRules(SP_CHAT)===0,'bot identity isolates learned rules');
+// Compare two independent processes handling exactly the same incoming message.
+$file=tempnam(sys_get_temp_dir(),'koba_spam_db_');$log=tempnam(sys_get_temp_dir(),'koba_spam_effects_');
+try{
+ $pdo=spDatabase($file);$f=fixture($pdo);$f[4]->handle(command(),1000,false,SP_TIME);
+ $processes=[];
+ for($i=0;$i<2;$i++){
+  $pipes=[];$process=proc_open([PHP_BINARY,__FILE__,'--worker',$file,$log],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+  fclose($pipes[0]);$processes[]=[$process,$pipes];
+ }
+ foreach($processes as [$process,$pipes]){$output=stream_get_contents($pipes[1]);$errors=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);spCheck(proc_close($process)===0,'independent worker exits cleanly: '.$errors);}
+ $effects=file($log,FILE_IGNORE_NEW_LINES);
+ spCheck($effects===['ban','delete'],'concurrent duplicate causes one ban and one delete');
+ $count=(int)$pdo->query("SELECT COUNT(*) FROM bot_moderation_events WHERE kind='exact' AND state='done'")->fetchColumn();
+ spCheck($count===1,'concurrent duplicate creates one durable completed event');
+}finally{unset($pdo,$f);@unlink($file);@unlink($log);}
+[$db,$r,$s,$api,$guard]=trained();
+$guard->handle(msg(4200,'/spam '.SP_TEXT,92,SP_CHAT,SP_TIME+1),4200,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===2,'unauthorized command prefix cannot bypass spam matching');
+$editedSpam=msg(4201,'/spam '.SP_TEXT,93,SP_CHAT,SP_TIME+2);$editedSpam['edit_date']=SP_TIME+2;
+$guard->handle($editedSpam,4201,true,SP_TIME+2);
+spCheck(count($api->calls('banChatMember'))===3,'edited moderation-command text is still scanned for spam without executing training');
+[$db,$r,$s,$api,$guard]=trained();$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];
+$guard->handle(msg(4202,SP_TEXT,94,SP_CHAT,SP_TIME+1),4202,false,SP_TIME+1);
+$corrected=msg(4202,'/spam',94,SP_CHAT,SP_TIME+2);$corrected['edit_date']=SP_TIME+2;
+$guard->handle($corrected,4203,true,SP_TIME+2);unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
+spCheck(count($api->calls('banChatMember'))===2,'correction to a command cancels pending automatic punishment');
+$botSource=file_get_contents(dirname(__DIR__).'/Bot.php');
+$unchangedEdit=strpos($botSource,'isUnchangedEdit($original, $latestEdit)');
+$moderateEdit=strpos($botSource,"'antispam_edit_error='");
+$storeEdit=strpos($botSource,'$editDate = isset(');
+spCheck($unchangedEdit!==false && $moderateEdit>$unchangedEdit && $moderateEdit<$storeEdit,'unchanged reaction edits are excluded before moderation; real edits moderate before history insertion');
+$reverted=new \kirde\KobametalBot\IncomingMessage('SpamTest',json_encode(['edited_message'=>msg(4300,SP_TEXT)]));
+spCheck(!$reverted->isUnchangedEdit(SP_TEXT,'Исправленный безопасный текст'),'returning to the original spam after a safe edit is a real content change');
+spCheck($reverted->isUnchangedEdit('Предыдущий текст',SP_TEXT),'reaction on the newest stored version is ignored');
+spCheck($reverted->isUnchangedEdit(SP_TEXT,null),'reaction on an unedited original is ignored');
+echo 'antispam_checks='.$checks." status=passed\n";

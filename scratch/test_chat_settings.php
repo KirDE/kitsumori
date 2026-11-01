@@ -105,7 +105,7 @@ $bot->sent=[];$bot->rights=false;$module->handle(incoming(),['-999999']);
 check(count($bot->sent)===1,'one settings panel message');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
-check(count($keyboard)===8,'six working feature switches, functional language selection and refresh');
+check(count($keyboard)===count(ChatSettings::FEATURES)+3,'feature switches, language, spam rules and refresh');
 foreach($keyboard as $buttons){check(strlen($buttons[0]['callback_data'])<=64,'callback fits Telegram limit');check(str_contains($buttons[0]['callback_data'],'|'.CS_CHAT.'|'),'panel stays bound to current chat, ignores arbitrary target argument');}
 $data='cs|'.CS_CHAT.'|0|media_youtube|0';
 $cb=callback($data);$module->handleCallback($data,$cb);

@@ -33,18 +33,19 @@ final class BotGuardRepository
         return $stmt;
     }
 
-    public function locked(int $chatId, callable $fn): mixed
+    public function locked(int $chatId, callable $fn, bool $transactionalSqlite = true): mixed
     {
         if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
-            $this->pdo->exec('BEGIN IMMEDIATE');
+            $database = $this->pdo->query('PRAGMA database_list')->fetch(PDO::FETCH_ASSOC)['file'] ?? '';
+            $key = hash('sha256', $database . ':' . $this->botName . ':' . $chatId);
+            $lock = fopen(sys_get_temp_dir() . '/koba-chat-' . $key . '.lock', 'c');
+            if (!$lock || !flock($lock, LOCK_EX)) { throw new RuntimeException('Moderation lock unavailable'); }
             try {
-                $result = $fn();
-                $this->pdo->exec('COMMIT');
-                return $result;
-            } catch (\Throwable $e) {
-                $this->pdo->exec('ROLLBACK');
-                throw $e;
-            }
+                if (!$transactionalSqlite) { return $fn(); }
+                $this->pdo->exec('BEGIN IMMEDIATE');
+                try { $result=$fn();$this->pdo->exec('COMMIT');return $result; }
+                catch (\Throwable $e) { $this->pdo->exec('ROLLBACK');throw $e; }
+            } finally { flock($lock, LOCK_UN);fclose($lock); }
         }
         $key = 'koba-guard:' . substr(hash('sha256', $this->botName . ':' . $chatId), 0, 48);
         if ((int)$this->query('SELECT GET_LOCK(?, 2)', [$key])->fetchColumn() !== 1) {

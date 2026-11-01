@@ -29,6 +29,7 @@ feed_tests:
     - php scratch/test_spotify_trigger.php
     - php scratch/test_chat_settings.php
     - php scratch/test_localization.php
+    - php scratch/test_antispam.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
     - php scratch/test_pmc_reply.php
@@ -99,12 +100,17 @@ deploy_production:
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers translations \
+        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_migrate.php"
+    # Helpers can depend on the new schema; publish them only after migrations succeed.
+    - |
+      rsync -az --delay-updates \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        Helpers translations "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \

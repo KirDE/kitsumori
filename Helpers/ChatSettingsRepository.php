@@ -93,6 +93,10 @@ final class ChatSettingsRepository
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
                     [$this->botName, $chatId, $revision + 1, $feature, ($feature === 'locale' ? $current['locale'] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
+                if (in_array($feature, ['antispam','spam_fuzzy'], true) && !$value) {
+                    require_once __DIR__ . '/SpamRepository.php';
+                    (new SpamRepository($this->pdo,$this->prefix,$this->botName))->cancel($chatId,null,$feature==='spam_fuzzy');
+                }
                 if ($mysql) { $this->pdo->commit(); }
                 return true;
             } catch (\Throwable $error) {

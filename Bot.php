@@ -87,7 +87,7 @@ class Bot
         // message deduplication, greetings, module initialization, or AI work.
         if (Helpers\BotGuard::supports($this->incomingMessage->data)) {
             try {
-                $this->db = $this->initDatabase();
+                $this->db ??= $this->initDatabase();
                 $guard = new Helpers\BotGuard(
                     new Helpers\BotGuardRepository($this->db->pdo, (string)$this->config['dbPrefix'], $this->botName),
                     new Helpers\BotGuardApi($this->urlBase),
@@ -105,6 +105,21 @@ class Bot
             }
         }
 
+        // Learned moderation runs before storage deduplication, rewards, commands and AI.
+        // It has its own durable event ledger, including edits and webhook redeliveries.
+        if (!$this::OFFLINE && $this->incomingMessage->type !== 'edited_message' && !empty($this->incomingMessage->data['message'])) {
+            try {
+                $this->db ??= $this->initDatabase();
+                if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
+                    (int)($this->incomingMessage->data['update_id'] ?? 0),
+                    $this->incomingMessage->type === 'edited_message')) { return; }
+            } catch (\Throwable $error) {
+                $this->log('antispam_error=' . $error::class);
+                http_response_code(503);
+                return;
+            }
+        }
+
         if ($this->incomingMessage->type === 'edited_message') {
             if (empty($this->incomingMessage->data['message'])) {
                 return true;
@@ -114,7 +129,7 @@ class Bot
             $this->chatId = $this->incomingMessage->data['message']['chat']['id'];
             $this->messageId = $this->incomingMessage->data['message']['message_id'];
 
-            $this->db = $this->initDatabase();
+            $this->db ??= $this->initDatabase();
 
             // Get original message text from bot_messages
             $original = $this->db->get("bot_messages", "message", [
@@ -132,10 +147,6 @@ class Bot
             // content is byte-for-byte identical. Treat it as a synthetic edit:
             // otherwise a command (or an image-generation prompt) is executed
             // again when somebody reacts to it.
-            if ($this->incomingMessage->hasSameStoredContent($original)) {
-                return true;
-            }
-
             $latestEdit = $this->db->get("bot_message_edits", "edited_message", [
                 "AND" => [
                     "bot_name" => $this->botName,
@@ -147,7 +158,18 @@ class Bot
 
             // Telegram may redeliver the same edited_message update. Do not
             // re-run rules or create duplicate history rows for it.
-            if ($this->incomingMessage->hasSameStoredContent($latestEdit)) {
+            if ($this->incomingMessage->isUnchangedEdit($original, $latestEdit)) {
+                return true;
+            }
+
+            // Unchanged reaction-only edits were rejected above. Only real content
+            // changes may match learned rules; do this before recording/dispatching edits.
+            try {
+                if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
+                    (int)($this->incomingMessage->data['update_id'] ?? 0), true)) { return true; }
+            } catch (\Throwable $error) {
+                $this->log('antispam_edit_error=' . $error::class);
+                http_response_code(503);
                 return true;
             }
 
@@ -202,7 +224,7 @@ class Bot
                 return false;
             }
 
-            $this->db = $this->initDatabase();
+            $this->db ??= $this->initDatabase();
             $this->registerModules();
             $wallet = $this->getModule('wallet');
             if ($wallet instanceof \kirde\KobametalBot\Modules\WalletModule) {
@@ -220,7 +242,7 @@ class Bot
             $this->chatId = $cbMessage['chat']['id'] ?? 0;
             $this->messageId = $cbMessage['message_id'] ?? 0;
 
-            $this->db = $this->initDatabase();
+            $this->db ??= $this->initDatabase();
             $this->settings = $this->getSettings($this->userId);
             $this->chatActions = new ChatActions($this);
             $this->registerModules();
@@ -250,7 +272,7 @@ class Bot
 			exit;
 		}
 
-        $this->db = $this->initDatabase();
+        $this->db ??= $this->initDatabase();
         // check if a message exists
         if (!$this->db->has("bot_messages",
             ["AND" => [
@@ -306,6 +328,22 @@ class Bot
         if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
         require_once __DIR__ . '/Helpers/ChatSettingsRepository.php';
         return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds);
+    }
+
+    public function spamRepository(): ?Helpers\SpamRepository
+    {
+        if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
+        require_once __DIR__ . '/Helpers/SpamRepository.php';
+        return new Helpers\SpamRepository($this->db->pdo,$this->getDbPrefix(),(string)$this->botName);
+    }
+
+    public function antiSpamService(): ?Helpers\AntiSpam
+    {
+        $repository=$this->spamRepository();$settings=$this->chatSettingsRepository();
+        if (!$repository || !$settings) { return null; }
+        require_once __DIR__ . '/Helpers/AntiSpam.php';
+        return new Helpers\AntiSpam($repository,$settings,new Helpers\BotGuardApi($this->urlBase),
+            (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName);
     }
 
     public function chatLocale(int|string|null $chatId = null): string
@@ -365,7 +403,8 @@ class Bot
         $response = $api('getChatMember', ['chat_id' => $chatId,
             'user_id' => (int)explode(':', $this->botApiToken, 2)[0]]);
         $member = !empty($response['ok']) ? ($response['result'] ?? []) : [];
-        return ['can_restrict' => ($member['status'] ?? '') === 'administrator' && !empty($member['can_restrict_members'])];
+        return ['can_restrict' => ($member['status'] ?? '') === 'administrator' && !empty($member['can_restrict_members']),
+            'can_delete' => ($member['status'] ?? '') === 'administrator' && !empty($member['can_delete_messages'])];
     }
 
     public function registerModules()
@@ -631,6 +670,11 @@ class Bot
         $callbackQuery = $this->incomingMessage->data['callback_query'];
         $callbackData = $callbackQuery['data'] ?? '';
         $callbackQueryId = $callbackQuery['id'];
+
+        if (str_starts_with($callbackData, 'sp|')) {
+            $this->getModule('spam')?->handleCallback($callbackData, $callbackQuery);
+            return;
+        }
 
         if (str_starts_with($callbackData, 'cs|')) {
             $module = $this->getModule('chat_settings');
