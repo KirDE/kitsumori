@@ -184,8 +184,33 @@ final class BotGuardRepository
             . ' WHERE bot_name=?', [$this->botName])->fetchAll(PDO::FETCH_COLUMN));
     }
 
+    public function guest(int $chatId, int $messageId, int $botId, int $actorId, int $eventAt): void
+    {
+        $this->insert('messages', ['bot_name'=>$this->botName, 'chat_id'=>$chatId,
+            'message_id'=>$messageId, 'bot_id'=>$botId, 'actor_id'=>$actorId, 'event_at'=>$eventAt]);
+    }
+
+    public function guestMessage(int $chatId, int $messageId): ?array
+    {
+        return $this->query('SELECT * FROM '.$this->table('messages').' WHERE bot_name=? AND chat_id=? AND message_id=?',
+            [$this->botName,$chatId,$messageId])->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    public function guestMessages(int $chatId, int $now): array
+    {
+        return $this->query('SELECT * FROM '.$this->table('messages')." WHERE bot_name=? AND chat_id=? AND state='pending' AND retry_at<=? ORDER BY event_at,message_id LIMIT 100",
+            [$this->botName,$chatId,$now])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function guestFinish(array $message, string $state, string $code, int $retryAt=0): void
+    {
+        $this->query('UPDATE '.$this->table('messages').' SET state=?,result_code=?,retry_at=?,attempts=attempts+1 WHERE bot_name=? AND chat_id=? AND message_id=?',
+            [$state,$code,$retryAt,$this->botName,$message['chat_id'],$message['message_id']]);
+    }
+
     public function disable(int $chatId): void
     {
+        $this->query('UPDATE '.$this->table('messages')." SET state='cancelled',result_code='chat_disabled' WHERE bot_name=? AND chat_id=? AND state='pending'", [$this->botName,$chatId]);
         $this->query('UPDATE ' . $this->table('joins') . " SET decision='disabled' WHERE bot_name=? AND chat_id=? AND decision<>'approved'",
             [$this->botName, $chatId]);
         $this->query('UPDATE ' . $this->table('actions') . " SET state='cancelled',result_code='chat_disabled' WHERE bot_name=? AND chat_id=? AND state='pending'",

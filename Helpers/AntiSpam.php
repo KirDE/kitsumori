@@ -48,6 +48,7 @@ final class AntiSpam
     {
         $now??=time();$chat=(int)($message['chat']['id']??0);$mid=(int)($message['message_id']??0);
         if($chat>=0 || !in_array($message['chat']['type']??'', ['group','supergroup'],true) || $mid<=0){return false;}
+        $this->repo->observe((int)($message['from']['id']??0),$now);
         $text=(string)($message['text']??'');
         if(preg_match('/^\/(spam|unspam)(?:@([A-Za-z0-9_]+))?(?:\s+(.*))?\s*$/isuD',$text,$command)
             && (empty($command[2]) || strcasecmp($command[2],ltrim($this->botName,'@'))===0)){
@@ -98,7 +99,7 @@ final class AntiSpam
             if(!$result){$this->notice($chat,$mid,'disabled');return true;}
             if(!$result['fresh']){return true;}
             $rule=$this->repo->rule($chat,$result['rule_id']);
-            $this->notice($chat,$mid,$result['state']==='done'?'trained':'recorded',['id'=>$result['rule_id']]);
+            $this->notice($chat,$mid,$result['state']==='done'?($result['ban_state']==='skipped'?'trained_no_ban':'trained'):'recorded',['id'=>$result['rule_id']]);
             if(!$rule['enabled']){$this->notice($chat,$mid,'sample_inactive',['id'=>$rule['rule_id']]);}
             return true;
         }
@@ -147,10 +148,15 @@ final class AntiSpam
         $user=(int)$event['user_id'];$member=$this->member($chat,$user);
         if($this->protected($user,$member)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'protected']);return;}
         if($member===null || !$this->capable($chat)){$this->retry($event,['error_code'=>403],$now,'rights_unknown');return;}
-        if($event['ban_state']!=='done'){
-            $result=($member['status']==='kicked')?['ok'=>true]:$this->call('banChatMember',['chat_id'=>$chat,'user_id'=>$user,'revoke_messages'=>false]);
-            if(empty($result['ok'])){$this->retry($event,$result,$now,'ban');return;}
-            $this->repo->update($key,['ban_state'=>'done']);
+        if(!in_array($event['ban_state'],['done','skipped'],true)){
+            $known=$this->repo->knownSince($user);
+            if($known===null || $known>$now || $now-$known>=86400){
+                $this->repo->update($key,['ban_state'=>'skipped']);
+            } else {
+                $result=($member['status']==='kicked')?['ok'=>true]:$this->call('banChatMember',['chat_id'=>$chat,'user_id'=>$user,'revoke_messages'=>false]);
+                if(empty($result['ok'])){$this->retry($event,$result,$now,'ban');return;}
+                $this->repo->update($key,['ban_state'=>'done']);
+            }
         }
         if($event['delete_state']!=='done'){
             $result=$this->call('deleteMessage',['chat_id'=>$chat,'message_id'=>(int)$event['message_id']]);

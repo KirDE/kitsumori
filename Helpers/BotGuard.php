@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace kirde\KobametalBot\Helpers;
 
-/** Reactive admission policy; never handles ordinary messages or existing bots. */
+/** Reactive admission/guest-invocation policy; no historical bot scan. */
 require_once __DIR__ . '/Localization.php';
 
 final class BotGuard
@@ -20,7 +20,13 @@ final class BotGuard
     public static function supports(array $update): bool
     {
         return isset($update['my_chat_member']) || isset($update['chat_member'])
-            || isset($update['message']['new_chat_members']);
+            || isset($update['message']['new_chat_members']) || self::guest($update['message'] ?? []);
+    }
+
+    private static function guest(array $message): bool
+    {
+        return !empty($message['from']['is_bot']) && (int)($message['message_id'] ?? 0)>0
+            && (isset($message['guest_bot_caller_user']) || isset($message['guest_bot_caller_chat']));
     }
 
     private static function active(array $member): bool
@@ -67,6 +73,7 @@ final class BotGuard
         if ($chatId >= 0 || !in_array($event['chat']['type'] ?? '', ['group', 'supergroup'], true)) {
             return $terminal;
         }
+        $guest = self::guest($event) && (int)($event['from']['id'] ?? 0)!==$this->selfId;
         $joins = [];
         if (isset($event['new_chat_members'])) {
             $joins = $event['new_chat_members'];
@@ -74,7 +81,9 @@ final class BotGuard
             && self::active($event['new_chat_member'] ?? [])) {
             $joins = [$event['new_chat_member']['user'] ?? []];
         }
-        $actorId = empty($event['from']['is_bot']) ? (int)($event['from']['id'] ?? 0) : 0;
+        if ($guest) { $joins=[$event['from']]; }
+        $actor = $guest ? ($event['guest_bot_caller_user'] ?? []) : ($event['from'] ?? []);
+        $actorId = empty($actor['is_bot']) ? max(0,(int)($actor['id'] ?? 0)) : 0;
         $eventAt = (int)($event['date'] ?? 0);
         // Missing/implausible timestamps must not manufacture a one-minute offence.
         if ($eventAt <= 0 || $eventAt > $now + 30) {
@@ -86,13 +95,20 @@ final class BotGuard
         if (!$bots && !isset($update['my_chat_member'])) {
             return $terminal;
         }
-        $this->repo->locked($chatId, function () use ($chatId, $bots, $actorId, $eventAt, $now): void {
+        $this->repo->locked($chatId, function () use ($chatId, $bots, $actorId, $eventAt, $now, $guest, $event): void {
             $this->repo->ensureChat($chatId);
+            if ($guest) {
+                $this->repo->guest($chatId,(int)$event['message_id'],(int)$event['from']['id'],$actorId,$eventAt);
+            }
             foreach ($bots as $bot) {
                 $this->repo->join($chatId, (int)$bot['id'], $actorId, $eventAt);
             }
             $this->processLocked($chatId, $now);
         });
+        if ($guest) {
+            $message=$this->repo->guestMessage($chatId,(int)$event['message_id']);
+            return !in_array($message['state'] ?? '', ['approved','inactive','cancelled'],true);
+        }
         return $terminal;
     }
 
@@ -120,6 +136,11 @@ final class BotGuard
         $scopeChanged = $this->repo->scope($chatId, $status, $canRestrict, $now);
         $joins = $this->repo->pendingJoins($chatId, $now);
         if (!$canRestrict) {
+            if ($self !== null && !self::admin($self)) {
+                foreach ($this->repo->guestMessages($chatId,$now) as $message) {
+                    $this->repo->guestFinish($message,'inactive','not_admin');
+                }
+            }
             foreach ($joins as $join) {
                 // Unknown rights are retried; confirmed non-admin chats are outside policy scope.
                 $this->repo->decision($join, $self === null || self::admin($self) ? 'pending' : 'inactive', $now + 60);
@@ -196,8 +217,34 @@ final class BotGuard
                 $this->retry($action, $result, $now);
             }
         }
+        $this->deleteGuests($chatId,$now,$settings,$self);
         $this->notify($chatId, $now);
         return ['chat_id' => $chatId, 'status' => $status, 'can_restrict' => true];
+    }
+
+    private function deleteGuests(int $chatId,int $now,?array $settings,?array $self): void
+    {
+        foreach ($this->repo->guestMessages($chatId,$now) as $message) {
+            if ((int)$message['event_at'] < (int)($settings['active_since']['bot_guard'] ?? 0)) {
+                $this->repo->guestFinish($message,'cancelled','before_enabled');continue;
+            }
+            if (self::admin($this->member($chatId,(int)$message['actor_id']))
+                || self::admin($this->member($chatId,(int)$message['bot_id']))) {
+                $this->repo->guestFinish($message,'approved','admin');continue;
+            }
+            $result=!empty($self['can_delete_messages'])
+                ? $this->call('deleteMessage',['chat_id'=>$chatId,'message_id'=>(int)$message['message_id']])
+                : ['ok'=>false,'error_code'=>403];
+            $missing=(int)($result['error_code']??0)===400
+                && stripos($result['description']??'','message to delete not found')!==false;
+            if ((!empty($result['ok']) && ($result['result']??false)===true) || $missing) {
+                $this->repo->guestFinish($message,'done','deleted');continue;
+            }
+            $delay=max(60,min(900,60*2**min(4,(int)$message['attempts'])),min(86400,(int)($result['parameters']['retry_after']??0)));
+            $this->repo->guestFinish($message,(int)$message['attempts']>=11?'failed':'pending',
+                'telegram_'.(int)($result['error_code']??0),$now+$delay);
+            if ((int)$message['attempts']===0) { $this->repo->addNotice($chatId,'error'); }
+        }
     }
 
     private function retry(array $action, array $result, int $now): void
