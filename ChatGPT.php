@@ -130,7 +130,6 @@ class ChatGPT
 
     public static function uploadMedia($image, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
     {
-        if ($model === self::LUNA_MODEL) { return 'API Error: Visual attachments are disabled for this model tier'; }
         $textContent = "";
         if (!empty($fixedPrompt)) {
             $textContent .= "System: " . $fixedPrompt . "\n";
@@ -199,7 +198,6 @@ class ChatGPT
         $model = self::CURRENT_MODEL,
         ?HistoryTools $historyTools = null
     ): array {
-        if ($model === self::LUNA_MODEL) { return ['error'=>'Visual attachments are disabled for this model tier']; }
         $mediaContent = str_starts_with($mimeType, 'image/')
             ? [
                 'type' => 'input_image',
@@ -261,30 +259,12 @@ class ChatGPT
     private static function requestWithHistory(array $data, HistoryTools $historyTools): array
     {
         $data['tools'] = array_merge($data['tools'] ?? [], HistoryTools::definitions());
-        $luna = $data['model'] === self::LUNA_MODEL;
-        if ($luna) {
-            foreach ($data['tools'] as &$tool) {
-                if (($tool['name']??'') === 'get_media') {
-                    $tool['description'] = 'Read text/audio attachments only. Images, video frames and PDF visual analysis are disabled for this chat. Captions and listings are not visual evidence.';
-                }
-            }
-            unset($tool);
-        }
         $data = self::applyModelPolicy($data);
         $data['parallel_tool_calls'] = false;
         return ResponseToolRunner::run(
             $data,
             static fn(array $request): mixed => static::call(self::$apiURL, self::applyModelPolicy($request), 150),
-            static function(string $name, array $args) use ($historyTools, $luna): array {
-                $result = $historyTools->execute($name, $args);
-                if ($luna && !empty($result['_model_content'])) {
-                    // Defense at the provider boundary, even for an incorrectly wired media loader.
-                    unset($result['_model_content']);
-                    $result['contents_loaded'] = false;
-                    $result['reason'] = 'visual_attachments_disabled_for_chat';
-                }
-                return $result;
-            },
+            $historyTools->execute(...),
             static fn(array $metrics) => self::log(['history_tools' => $metrics])
         );
     }
@@ -294,14 +274,6 @@ class ChatGPT
         if (($data['model']??null) !== self::LUNA_MODEL) { return $data; }
         $data['tools'] = array_values(array_filter($data['tools']??[],
             static fn(array $tool): bool => ($tool['type']??'') === 'function'));
-        foreach ($data['input']??[] as $item) {
-            if (!is_array($item['content']??null)) { continue; }
-            foreach ($item['content'] as $part) {
-                if (in_array($part['type']??'', ['input_image','input_file','input_audio'], true)) {
-                    throw new \InvalidArgumentException('Binary attachments disabled for Luna chat requests');
-                }
-            }
-        }
         return $data;
     }
 

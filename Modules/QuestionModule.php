@@ -735,6 +735,11 @@ class QuestionModule extends Module
         $firstToken = strtolower((string)(preg_split('/\s+/', $incomingText, 2)[0] ?? ''));
         $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true);
 
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) {
+            if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
+            return;
+        }
+
         $chatSettings = $this->bot->getSettings($chatId);
         $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['q']) && $chatSettings['q'] == 1);
         $isAdmin = $this->isAdminUser($userId);
@@ -1105,6 +1110,9 @@ class QuestionModule extends Module
         } catch (\Throwable $e) {
             $this->bot->log('QuestionModule primary AI failure: ' . $e->getMessage());
         }
+
+        // A chat administrator may disable the feature while the model is running.
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) { return; }
 
         if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)
             && $this->bot->chatAiPolicy()['model'] !== \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) {

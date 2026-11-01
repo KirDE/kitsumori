@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    'ai_chat' => '🤖 AI chat (/q, /c, Koba)',
+    'profanity_filter' => '🤬 Profanity filter',
+
     'delete_join_messages' => '🧹 Delete join messages',
     'join_missing_rights' => '⚠️ Deleting join messages requires Koba to be an administrator with permission to delete messages.',
     'welcome_enabled' => '👋 Welcome new members',

@@ -12,7 +12,7 @@ final class ChatAiPolicy
     public static function resolve(array $config, int $chatId): array
     {
         if (!array_key_exists('chatAiPolicy', $config)) {
-            return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true];
+            return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true, 'image_analysis'=>true];
         }
         $policy = $config['chatAiPolicy'];
         if (!is_array($policy) || ($policy['version']??null)!==1 || ($policy['enabled']??null)!==true
@@ -24,13 +24,13 @@ final class ChatAiPolicy
         }
         $sol = $chatId!==0 && in_array($chatId, $policy['sol_chat_ids'], true);
         return ['active'=>true, 'enabled'=>$chatId!==0, 'model'=>$sol?self::SOL:self::LUNA,
-            'web_search'=>$sol, 'images'=>$sol];
+            'web_search'=>$sol, 'images'=>$sol, 'image_analysis'=>true];
     }
 
     /** Audio transcription / plain-text documents are not image processing. */
     public static function permitsMedia(array $policy, array $media): bool
     {
-        if ($policy['images']) { return true; }
+        if ($policy['image_analysis']) { return true; }
         if (($media['kind']??'')==='audio') { return true; }
         return ($media['kind']??'')==='document' && in_array(strtolower($media['mime_type']??''), [
             'text/plain','text/csv','text/markdown','application/vnd.openxmlformats-officedocument.wordprocessingml.document',

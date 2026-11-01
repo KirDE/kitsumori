@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 return [
+    'ai_chat' => '🤖 Chat con IA (/q, /c, Koba)',
+    'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
+
     'delete_join_messages' => '🧹 Borrar mensajes de entrada',
     'join_missing_rights' => '⚠️ Para borrar mensajes de entrada, Koba necesita ser administrador con permiso para borrar mensajes.',
     'welcome_enabled' => '👋 Dar la bienvenida',

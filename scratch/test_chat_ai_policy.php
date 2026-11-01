@@ -4,6 +4,7 @@ require __DIR__.'/../vendor/autoload.php';
 use kirde\KobametalBot\Bot;
 use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\ChatActions;
 use kirde\KobametalBot\Helpers\{ChatAiPolicy,ChatAiConfig,ArchivedMedia,QuestionMedia,HistoryTools};
 use kirde\KobametalBot\Modules\{Module,AiModule,QuestionModule,ChatModule,ImageModule,ImageEditModule,MemeModule,GameModule};
 
@@ -18,9 +19,10 @@ demand(!ChatAiPolicy::resolve($config,0)['enabled'],'missing destination never g
 try{ChatAiPolicy::resolve(['chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>['-1001']]],-1001);demand(false,'invalid IDs rejected');}catch(RuntimeException){demand(true,'invalid IDs rejected without expensive fallback');}
 
 class PolicyTransport extends ChatGPT{
-    public static array $requests=[];public static bool $fail=false;
+    public static array $requests=[];public static bool $fail=false;public static ?Closure $afterCall=null;
     public static function call($url,$data,int $timeoutSeconds=0){
         self::$requests[]=$data;
+        if(self::$afterCall!==null){$hook=self::$afterCall;self::$afterCall=null;$hook();}
         if(self::$fail){return ['error'=>'fixture unavailable'];}
         $text=isset($data['text']['format'])?json_encode(['reply'=>'Fixture answer','memory_action'=>'none','memory'=>'']):'Fixture answer';
         return ['output'=>[['type'=>'message','role'=>'assistant','content'=>[['type'=>'output_text','text'=>$text]]]]];
@@ -32,7 +34,7 @@ class PolicyAi extends AiModule{
     public function getProviderClass(?string $forcedProvider=null):string{$this->providers[]=parent::getProviderClass($forcedProvider);return PolicyTransport::class;}
 }
 class PolicyBot extends Bot{
-    public array $sent=[];public int $downloads=0;public PolicyAi $ai;
+    public array $sent=[];public array $flags=[];public int $downloads=0;public PolicyAi $ai;
     public function __construct(array $config){$this->botName='@fixture';$this->chatId=-999;$this->userId=7;$this->messageId=20;$this->adminIds=[7];
         (new ReflectionProperty(Bot::class,'config'))->setValue($this,$config);
         $this->db=new class{public function get(...$a){return null;}public function has(...$a){return false;}public function select(...$a){return [];}public function insert(...$a){}public function update(...$a){}};
@@ -46,8 +48,9 @@ class PolicyBot extends Bot{
     public function sendChatAction($action='typing',$param=[]){return true;}
     public function sendMessage($text,$param=[]){$this->sent[]=[$text,$param];return [];}
     public function log($text,$filename=null):void{}
-    public function downloadImage($fileId){$this->downloads++;throw new RuntimeException('Unexpected download');}
-    public function downloadFileToPath($id,string $path,int $maxBytes=0):bool{$this->downloads++;throw new RuntimeException('Unexpected download');}
+    public function downloadImage($fileId){$this->downloads++;return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK9sAAAAASUVORK5CYII=');}
+    public function downloadFileToPath($id,string $path,int $maxBytes=0):bool{return file_put_contents($path,$this->downloadImage($id))!==false;}
+    public function chatFeatureEnabled(string $feature,int|string|null $chatId=null):bool{return $this->flags[(string)($chatId??$this->chatId)][$feature]??parent::chatFeatureEnabled($feature,$chatId);}
 }
 $bot=new PolicyBot($config);$ai=$bot->ai;
 $dir=sys_get_temp_dir().'/koba-policy-'.bin2hex(random_bytes(6));mkdir($dir);mkdir($dir.'/logs');$cwd=getcwd();chdir($dir);
@@ -63,35 +66,67 @@ try{
     $ai->queryWithHistory('Hello','',$history);$r=end(PolicyTransport::$requests);
     demand($r['model']==='gpt-6-luna'&&count($r['tools'])===6&&array_unique(array_column($r['tools'],'type'))===['function'],'Luna history exposes only local functions, never web search');
     $before=count(PolicyTransport::$requests);
-    $ai->uploadImage('fake');$ai->uploadMedia('fake','application/pdf','fake.pdf');
-    demand(isset($ai->uploadMediaStructured('fake','image/png','fake.png','p','f',$schema,'fixture')['error']),'structured visual upload blocked at AI boundary');
     $ai->imageCreate('test','gemini');$ai->imageEdit(['fake'],'test','qwen');
-    demand(count(PolicyTransport::$requests)===$before,'all binary / generation / editing paths denied before provider transport');
+    demand(count(PolicyTransport::$requests)===$before,'generation and editing denied before provider transport');
+    $ai->uploadImage('fake');$r=end(PolicyTransport::$requests);
+    demand($r['model']==='gpt-6-luna'&&($r['input'][0]['content'][1]['type']??'')==='input_image'&&empty($r['tools']),'image analysis uses Luna without web tools');
+    $visual=$ai->uploadMediaStructured('fake','image/png','fake.png','p','f',$schema,'fixture');$r=end(PolicyTransport::$requests);
+    demand(($visual['reply']??'')==='Fixture answer'&&$r['model']==='gpt-6-luna'&&$r['tools']===[],'structured visual analysis uses Luna schema without search');
     $image=QuestionMedia::detect(['photo'=>[['file_id'=>'photo']]]);
     $loaded=ArchivedMedia::load($bot,$image,false);
-    demand(!$loaded['contents_loaded']&&$bot->downloads===0,'archived image denied before Telegram download');
-    foreach(['image','video','gif'] as $kind){demand(!ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>$kind]),'visual kind blocked: '.$kind);}
-    demand(!ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'document','mime_type'=>'application/pdf']),'visual PDF processing blocked');
+    demand($loaded['contents_loaded']&&isset($loaded['_model_content'][0]['image_url']),'archived image analysis remains available');
+    foreach(['image','video','gif'] as $kind){demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>$kind]),'visual analysis allowed: '.$kind);}
+    demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'document','mime_type'=>'application/pdf']),'PDF visual analysis remains available');
     demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'audio']),'audio transcription remains available');
     demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'document','mime_type'=>'text/plain']),'text documents remain available');
     $message=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>20,'date'=>1793570000,'chat'=>['id'=>-999],'from'=>['id'=>8,'first_name'=>'Fixture'],'text'=>'/q Describe','photo'=>[['file_id'=>'photo']]] ]));
-    $bot->userId=8;$before=count(PolicyTransport::$requests);
+    $bot->userId=8;$before=count(PolicyTransport::$requests);$downloads=$bot->downloads;
     (new QuestionModule($bot))->handle($message,['Describe']);
-    demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna'&&$bot->downloads===0,'ordinary member /q is enabled; current photo not downloaded');
+    demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna'&&$bot->downloads===$downloads+1,'ordinary member /q analyzes current photo on Luna');
     $message->data['message']['reply_to_message']=['message_id'=>5,'photo'=>[['file_id'=>'reply-photo']]];
     unset($message->data['message']['photo']);
     (new QuestionModule($bot))->handle($message,['Describe']);
-    demand($bot->downloads===0&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','reply-to-photo cannot bypass visual restriction');
+    demand($bot->downloads===$downloads+2&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','reply-to-photo analysis uses Luna');
     $before=count(PolicyTransport::$requests);PolicyTransport::$fail=true;
     (new QuestionModule($bot))->handle($message,['Describe']);
     demand(count(PolicyTransport::$requests)===$before+1,'Luna failure never attempts Gemini/Qwen escalation');PolicyTransport::$fail=false;
     $message->data['message']['text']='/c Hello';$before=count(PolicyTransport::$requests);
     (new ChatModule($bot))->handle($message,['Hello']);
     demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','ordinary member /c enabled with Luna history route');
-    foreach([ImageModule::class,ImageEditModule::class,MemeModule::class,GameModule::class] as $class){$before=count(PolicyTransport::$requests);(new $class($bot))->handle($message,[]);
-        demand(count(PolicyTransport::$requests)===$before&&$bot->downloads===0,'image command rejected before wallets/downloads: '.$class);
+    foreach([ImageModule::class,ImageEditModule::class,MemeModule::class] as $class){$before=count(PolicyTransport::$requests);$downloads=$bot->downloads;(new $class($bot))->handle($message,[]);
+        demand(count(PolicyTransport::$requests)===$before&&$bot->downloads===$downloads,'image command rejected before wallets/downloads: '.$class);
     }
-    (new GameModule($bot))->handlePassive($message);demand($bot->downloads===0,'passive screenshot game does not download');
+
+    $before=count(PolicyTransport::$requests);$downloads=$bot->downloads;
+    $bot->flags['-999']['ai_chat']=false;$bot->userId=7; // configured superadmin cannot bypass an off switch
+    $message->data['message']['text']='/q Describe';
+    (new QuestionModule($bot))->handle($message,['Describe']);
+    (new ChatModule($bot))->handle($message,['Describe']);
+    demand(count(PolicyTransport::$requests)===$before&&$bot->downloads===$downloads,'AI chat off blocks /q and /c before model/media work, including superadmin');
+    $message->data['message']['text']='Коба, что думаешь?';$sent=count($bot->sent);(new QuestionModule($bot))->handleChatComment($message);
+    demand(count($bot->sent)===$sent&&count(PolicyTransport::$requests)===$before,'disabled passive Koba comments stay silent');
+    $bot->flags['-999']['ai_chat']=true;(new QuestionModule($bot))->handle($message,['Describe']);
+    demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','re-enable resumes same Luna profile without privilege escalation');
+    $actions=new ChatActions($bot);$bot->flags['-999']['profanity_filter']=false;
+    $before=count(PolicyTransport::$requests);$actions->chatCheck('сука');
+    demand(count(PolicyTransport::$requests)===$before,'disabled profanity filter is silent before AI calls');
+    $bot->flags['-999']['profanity_filter']=true;$bot->flags['-999']['ai_chat']=false;
+    $actions->chatCheck('сука');
+    demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','profanity filter independent of AI chat, uses destination Luna');
+    $before=count(PolicyTransport::$requests);$actions->chatCheck('с*ка');
+    demand(count(PolicyTransport::$requests)===$before,'accepted masked words do not trigger profanity AI');
+    PolicyTransport::$fail=true;$sent=count($bot->sent);$actions->chatCheck('сука');
+    demand(count($bot->sent)===$sent,'API failure produces no profanity correction or coin penalty');PolicyTransport::$fail=false;
+    $sent=count($bot->sent);PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['profanity_filter']=false);
+    $actions->chatCheck('сука');demand(count($bot->sent)===$sent,'disabling profanity during AI request suppresses correction and penalties');
+    $bot->flags['-999']['ai_chat']=true;$sent=count($bot->sent);
+    PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['ai_chat']=false);
+    (new QuestionModule($bot))->handle($message,['Describe']);
+    demand(count($bot->sent)===$sent,'disabling /q during inference suppresses the completed reply');
+    $bot->flags['-999']['ai_chat']=true;$sent=count($bot->sent);
+    PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['ai_chat']=false);
+    (new ChatModule($bot))->handle($message,['Describe']);
+    demand(count($bot->sent)===$sent,'disabling /c during inference suppresses the completed reply');
     // Alternate destinations inside one process to detect leaked mutable routing state.
     $bot->chatId=-1001;$ai->query('Sol');$r=end(PolicyTransport::$requests);
     demand($r['model']==='gpt-6.1-sol'&&$r['tools'][0]['type']==='web_search','existing Sol destination retains web search');
