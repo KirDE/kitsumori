@@ -11,6 +11,10 @@ final class ArchivedMedia
 {
     public static function load(Bot $bot, array $media, bool $identifySong): array
     {
+        $policy = $bot->chatAiPolicy();
+        if (!ChatAiPolicy::permitsMedia($policy, $media)) {
+            return ['contents_loaded'=>false, 'reason'=>'image_processing_disabled_for_chat'];
+        }
         if (($reason = QuestionMedia::unavailableReason($media)) !== null) {
             return ['contents_loaded' => false, 'reason' => $reason];
         }

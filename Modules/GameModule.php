@@ -24,6 +24,10 @@ class GameModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        if (!$this->bot->chatAiPolicy()['images']) {
+            $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
+            return;
+        }
         $text = $message->data['message']['text'] ?? '';
 
         if (stripos($text, '/game_secret') === 0) {
@@ -48,6 +52,7 @@ class GameModule extends Module
     // We need to implement passive handling.
     public function shouldHandle(IncomingMessage $message): bool
     {
+        if (!$this->bot->chatAiPolicy()['images']) { return false; }
         // Logic from Bot::work -> checks for photo and if game is running
         if (isset($message->data['message']['photo']) && $this->bot->getState('game') == 'running') {
             return true;
@@ -66,6 +71,7 @@ class GameModule extends Module
     
     public function handlePassive(IncomingMessage $message): void
     {
+        if (!$this->bot->chatAiPolicy()['images']) { return; }
         $photo = $this->getPhoto($message->data['message']['photo']);
         if ($photo) {
             $this->gameCompare($photo);

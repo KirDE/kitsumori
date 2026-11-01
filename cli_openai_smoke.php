@@ -41,6 +41,17 @@ if (!empty($structured['error']) || trim((string)($structured['reply'] ?? '')) =
 }
 echo 'text_model=' . ChatGPT::CURRENT_MODEL . " status=available\n";
 
+$luna = ChatGPT::queryStructured(
+    'Return OK and no memory change.', 'Follow the supplied schema. No web search.',
+    ['type'=>'object','properties'=>['reply'=>['type'=>'string'],'memory_action'=>['type'=>'string','enum'=>['none']],
+        'memory'=>['type'=>'string']],'required'=>['reply','memory_action','memory'],'additionalProperties'=>false],
+    'koba_luna_deploy_smoke', ChatGPT::LUNA_MODEL
+);
+if (!empty($luna['error']) || trim((string)($luna['reply']??''))==='') {
+    fwrite(STDERR,"luna_model=failed\n");exit(1);
+}
+echo 'luna_model=' . ChatGPT::LUNA_MODEL . " status=available\n";
+
 $imageModel = rawurlencode(ChatGPT::CURRENT_IMAGE_MODEL);
 $ch = curl_init('https://api.openai.com/v1/models/' . $imageModel);
 curl_setopt_array($ch, [

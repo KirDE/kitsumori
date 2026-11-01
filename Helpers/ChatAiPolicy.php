@@ -1,0 +1,39 @@
+<?php
+declare(strict_types=1);
+
+namespace kirde\KobametalBot\Helpers;
+
+/** Destination-chat policy, never sender authority or mutable provider-global state. */
+final class ChatAiPolicy
+{
+    public const SOL = 'gpt-6.1-sol';
+    public const LUNA = 'gpt-6-luna';
+
+    public static function resolve(array $config, int $chatId): array
+    {
+        if (!array_key_exists('chatAiPolicy', $config)) {
+            return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true];
+        }
+        $policy = $config['chatAiPolicy'];
+        if (!is_array($policy) || ($policy['version']??null)!==1 || ($policy['enabled']??null)!==true
+            || !is_array($policy['sol_chat_ids']??null) || !array_is_list($policy['sol_chat_ids'])) {
+            throw new \RuntimeException('Invalid chat AI policy');
+        }
+        foreach ($policy['sol_chat_ids'] as $id) {
+            if (!is_int($id) || $id===0) { throw new \RuntimeException('Invalid Sol chat ID'); }
+        }
+        $sol = $chatId!==0 && in_array($chatId, $policy['sol_chat_ids'], true);
+        return ['active'=>true, 'enabled'=>$chatId!==0, 'model'=>$sol?self::SOL:self::LUNA,
+            'web_search'=>$sol, 'images'=>$sol];
+    }
+
+    /** Audio transcription / plain-text documents are not image processing. */
+    public static function permitsMedia(array $policy, array $media): bool
+    {
+        if ($policy['images']) { return true; }
+        if (($media['kind']??'')==='audio') { return true; }
+        return ($media['kind']??'')==='document' && in_array(strtolower($media['mime_type']??''), [
+            'text/plain','text/csv','text/markdown','application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ], true);
+    }
+}

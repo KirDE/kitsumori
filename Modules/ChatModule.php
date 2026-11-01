@@ -30,7 +30,7 @@ class ChatModule extends Module
         $userId = $message->data['message']['from']['id'] ?? null;
 
         $chatSettings = $this->bot->getSettings($chatId);
-        $hasPermission = isset($chatSettings['c']) && $chatSettings['c'] == 1;
+        $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['c']) && $chatSettings['c'] == 1);
         $isAdmin = in_array($userId, $this->bot->adminIds) || $this->bot->checkPermissions('admin', $userId);
 
         if (!$hasPermission && !$isAdmin) {

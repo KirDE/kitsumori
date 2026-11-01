@@ -373,6 +373,12 @@ class Bot
         }
     }
 
+    public function chatAiPolicy(int|string|null $chatId = null): array
+    {
+        require_once __DIR__ . '/Helpers/ChatAiPolicy.php';
+        return Helpers\ChatAiPolicy::resolve($this->config ?? [], (int)($chatId ?? $this->chatId));
+    }
+
     public function t(string $key, array $parameters = [], int|string|null $chatId = null): string
     {
         require_once __DIR__ . '/Helpers/Localization.php';

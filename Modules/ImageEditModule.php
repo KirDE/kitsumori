@@ -26,6 +26,10 @@ class ImageEditModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        if (!$this->bot->chatAiPolicy()['images']) {
+            $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
+            return;
+        }
         // Preserve access in the original BABYMETAL chats; /settings can enable
         // image editing in another chat using its image_edit permission.
         $chatSettings = $this->bot->getSettings($this->bot->chatId);
