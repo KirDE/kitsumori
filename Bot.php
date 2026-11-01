@@ -66,6 +66,7 @@ class Bot
     public function __construct($testMessage = null, $testChat = null, $testInput = null)
     {
         $this->config = include __DIR__ . '/config.php';
+        $this->adminIds = Helpers\ChatSettings::superAdmins($this->config);
 
         $this->function = 'init';
         $this->botName = '@' . ($this->config['botName'] ?? '');
@@ -90,7 +91,8 @@ class Bot
                 $guard = new Helpers\BotGuard(
                     new Helpers\BotGuardRepository($this->db->pdo, (string)$this->config['dbPrefix'], $this->botName),
                     new Helpers\BotGuardApi($this->urlBase),
-                    (int)explode(':', $this->botApiToken, 2)[0]
+                    (int)explode(':', $this->botApiToken, 2)[0],
+                    $this->chatSettingsRepository()
                 );
                 if ($guard->handle($this->incomingMessage->data)) {
                     return;
@@ -296,6 +298,51 @@ class Bot
     public function getDbPrefix(): string
     {
         return $this->config['dbPrefix'] ?? '';
+    }
+
+    public function chatSettingsRepository(): ?Helpers\ChatSettingsRepository
+    {
+        require_once __DIR__ . '/Helpers/ChatSettings.php';
+        if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
+        require_once __DIR__ . '/Helpers/ChatSettingsRepository.php';
+        return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds);
+    }
+
+    public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool
+    {
+        $chatId = (int)($chatId ?? $this->chatId);
+        $repository = $this->chatSettingsRepository();
+        return $repository ? $repository->enabled($chatId, $feature)
+            : (Helpers\ChatSettings::defaults($chatId, $this->adminIds)[$feature] ?? false);
+    }
+
+    public function chatMediaEnabled(string $url, int|string|null $chatId = null, int $createdAt = 0): bool
+    {
+        $repository = $this->chatSettingsRepository();
+        $feature = Helpers\ChatSettings::mediaFeature($url);
+        if ($feature === null) { return false; }
+        $chatId = (int)($chatId ?? $this->chatId);
+        if ($repository === null) { return $this->chatFeatureEnabled($feature, $chatId); }
+        $settings = $repository->get($chatId);
+        return $settings['features'][$feature]
+            && ($createdAt === 0 || $createdAt >= (int)($settings['active_since'][$feature] ?? 0));
+    }
+
+    public function canManageChatSettings(int $chatId, int $userId): bool
+    {
+        require_once __DIR__ . '/Helpers/ChatSettings.php';
+        if ($userId <= 0 || $chatId === 0) { return false; }
+        if (in_array($userId, Helpers\ChatSettings::superAdmins($this->config ?? []), true)) { return true; }
+        return $chatId < 0 && $this->isAdminInChat($chatId, $userId);
+    }
+
+    public function chatSettingsCapabilities(int $chatId): array
+    {
+        $api = new Helpers\BotGuardApi($this->urlBase);
+        $response = $api('getChatMember', ['chat_id' => $chatId,
+            'user_id' => (int)explode(':', $this->botApiToken, 2)[0]]);
+        $member = !empty($response['ok']) ? ($response['result'] ?? []) : [];
+        return ['can_restrict' => ($member['status'] ?? '') === 'administrator' && !empty($member['can_restrict_members'])];
     }
 
     public function registerModules()
@@ -564,6 +611,12 @@ class Bot
         $callbackQuery = $this->incomingMessage->data['callback_query'];
         $callbackData = $callbackQuery['data'] ?? '';
         $callbackQueryId = $callbackQuery['id'];
+
+        if (str_starts_with($callbackData, 'cs|')) {
+            $module = $this->getModule('chat_settings');
+            if ($module) { $module->handleCallback($callbackData, $callbackQuery); }
+            return;
+        }
 
         if (str_starts_with($callbackData, 'long_response|')) {
             $this->handleLongResponseCallback($callbackData, $callbackQuery);

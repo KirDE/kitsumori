@@ -182,4 +182,14 @@ final class BotGuardRepository
         return array_map('intval', $this->query('SELECT chat_id FROM ' . $this->table('chats')
             . ' WHERE bot_name=?', [$this->botName])->fetchAll(PDO::FETCH_COLUMN));
     }
+
+    public function disable(int $chatId): void
+    {
+        $this->query('UPDATE ' . $this->table('joins') . " SET decision='disabled' WHERE bot_name=? AND chat_id=? AND decision<>'approved'",
+            [$this->botName, $chatId]);
+        $this->query('UPDATE ' . $this->table('actions') . " SET state='cancelled',result_code='chat_disabled' WHERE bot_name=? AND chat_id=? AND state='pending'",
+            [$this->botName, $chatId]);
+        $this->query('UPDATE ' . $this->table('chats') . ' SET notice_bots=0,notice_users=0,notice_errors=0 WHERE bot_name=? AND chat_id=?',
+            [$this->botName, $chatId]);
+    }
 }

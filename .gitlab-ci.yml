@@ -25,6 +25,7 @@ feed_tests:
     - php scratch/test_chat_member_user_sync.php
     - php scratch/test_bot_guard.php
     - php scratch/test_spotify_trigger.php
+    - php scratch/test_chat_settings.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
     - php scratch/test_pmc_reply.php
@@ -82,12 +83,16 @@ deploy_production:
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers \
+        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations Helpers \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_migrate.php"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_chat_settings_config.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \

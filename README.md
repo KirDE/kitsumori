@@ -1,5 +1,39 @@
 # Kobametal Bot
 
+## Per-chat settings
+
+Use `/chatsettings` in the target chat. Current Telegram administrators/owners
+and bot super administrators listed in `config.php` under `superAdminIds` may
+manage that chat. Every button press rechecks authority and binds the panel to
+its actual chat. Existing `/settings` remains a separate bot-wide permission tool.
+
+```php
+'superAdminIds' => [123456789], // Telegram user IDs, not usernames or chat IDs
+```
+
+Deployment migrates the existing two code-defined administrators into this key
+only when it is absent. Existing explicit values, including an empty list, are
+never replaced. Config updates are atomic with private backups; no credentials
+are printed. Runtime super-administrator authority comes from this config key.
+
+The Russian-only panel currently controls bot admission protection and separate
+Spotify, Instagram, YouTube, TikTok, and Facebook download switches. Language
+selection/translations and learned `/spam` rules are not implemented in this release.
+New chats preserve previous behavior: admission protection and the general media
+downloader default on; Spotify defaults on in the two original BABYMETAL groups
+and super-administrator private chats, off elsewhere until explicitly enabled.
+
+Settings are ordinary validated JSON in `bot_chat_settings`, keyed by bot/chat.
+Changes use a revision check and append `bot_chat_settings_audit` records. These
+flags do not grant personal permissions, bypass quotas, or alter Telegram chat
+permissions. A missing bot moderation right is shown separately from the requested
+enabled state. Disabled downloaders are silent, including retry buttons and queued
+work. Disabling admission protection cancels pending bans and clears old offence
+counters under the same per-chat lock; re-enabling processes new admissions only.
+
+The panel edits one message. Stale buttons refresh instead of overwriting newer
+changes. Run `php scratch/test_chat_settings.php` for isolated regression checks.
+
 The BABYMETAL feed collector is part of this repository. It gathers fresh
 YouTube, Google News, Bing News, and web mentions and publishes them through
 the Kobametal Telegram bot.

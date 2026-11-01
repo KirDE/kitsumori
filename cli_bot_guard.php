@@ -28,7 +28,9 @@ try {
     $name = '@' . ltrim((string)$config['botName'], '@');
     $repo = new BotGuardRepository($pdo, $prefix, $name);
     $api = new BotGuardApi('http://127.0.0.1:8081/bot' . $config['botApiToken']);
-    $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0]);
+    $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0],
+        new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo, $prefix, $name,
+            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config)));
     $chats = $repo->chats();
     if (in_array('--discover', $argv, true)) {
         // Only recorded group IDs, never private conversations. No historical bot removal.
