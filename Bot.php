@@ -107,7 +107,7 @@ class Bot
 
         // Learned moderation runs before storage deduplication, rewards, commands and AI.
         // It has its own durable event ledger, including edits and webhook redeliveries.
-        if (!$this::OFFLINE && !empty($this->incomingMessage->data['message'])) {
+        if (!$this::OFFLINE && $this->incomingMessage->type !== 'edited_message' && !empty($this->incomingMessage->data['message'])) {
             try {
                 $this->db ??= $this->initDatabase();
                 if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
@@ -163,6 +163,17 @@ class Bot
             // Telegram may redeliver the same edited_message update. Do not
             // re-run rules or create duplicate history rows for it.
             if ($this->incomingMessage->hasSameStoredContent($latestEdit)) {
+                return true;
+            }
+
+            // Unchanged reaction-only edits were rejected above. Only real content
+            // changes may match learned rules; do this before recording/dispatching edits.
+            try {
+                if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
+                    (int)($this->incomingMessage->data['update_id'] ?? 0), true)) { return true; }
+            } catch (\Throwable $error) {
+                $this->log('antispam_edit_error=' . $error::class);
+                http_response_code(503);
                 return true;
             }
 
