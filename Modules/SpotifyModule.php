@@ -38,7 +38,7 @@ class SpotifyModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        if (!$this->shouldHandle($message) || $this->bot->chatRestriction(false)) return;
+        if (!$this->shouldHandle($message) || !$this->bot->chatFeatureEnabled('media_spotify')) return;
         
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         $this->spotifyDownload($text, $message);
@@ -51,6 +51,7 @@ class SpotifyModule extends Module
         foreach ($urls as $url) {
             $spotify = new Spotify($url);
             $meta = $spotify->getMeta();
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
             if ($meta['success'] != 1) {
                 $msg = !empty($meta['message']) ? $meta['message'] : 'Failed to fetch Spotify data';
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
@@ -62,7 +63,8 @@ class SpotifyModule extends Module
             } else {
                 try {
                     $track = $spotify->download();
-                    if ($track) {
+                    if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
+                    if ($track && $this->bot->chatFeatureEnabled('media_spotify')) {
                         $this->bot->sendAudio($track, [
                             'reply' => true,
                             'title' => $meta['data']['title'],
@@ -74,6 +76,7 @@ class SpotifyModule extends Module
                         $this->bot->sendMessage('Download Error: Failed to retrieve track link.', ['reply' => true, 'reply_markup' => $keyboard]);
                     }
                 } catch (\Exception $e) {
+                    if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
                     $keyboard = json_encode(['inline_keyboard' => [[['text' => 'Retry', 'callback_data' => 'retry_spotify']]]]);
                     $this->bot->sendMessage('Download Error: ' . $e->getMessage(), ['reply' => true, 'reply_markup' => $keyboard]);
                 }
@@ -89,6 +92,7 @@ class SpotifyModule extends Module
         if (strpos($callbackData, 'retry_spotify') !== 0) {
             return false;
         }
+        if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
 
         $message = $callbackQuery['message'] ?? [];
         $errorMsgId = $message['message_id'] ?? null;
@@ -137,6 +141,7 @@ class SpotifyModule extends Module
 
         // Try to download
         $success = $this->retryDownload($originalText);
+        if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
 
         if ($success) {
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
@@ -162,10 +167,11 @@ class SpotifyModule extends Module
         foreach ($urls as $url) {
             $spotify = new Spotify($url);
             $meta = $spotify->getMeta();
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return false; }
             if ($meta['success'] == 1 && !empty($meta['data']['downloadLink'])) {
                 try {
                     $track = $spotify->download();
-                    if ($track) {
+                    if ($track && $this->bot->chatFeatureEnabled('media_spotify')) {
                         $this->bot->sendAudio($track, [
                             'reply' => true,
                             'title' => $meta['data']['title'],
@@ -187,6 +193,7 @@ class SpotifyModule extends Module
      */
     private function extractUrls($text, ?IncomingMessage $incomingMessage = null)
     {
+        if (!$this->bot->chatFeatureEnabled('media_spotify')) { return []; }
         $normalizedUrls = [];
         foreach ($this->extractCandidateUrls($text, $incomingMessage) as $url) {
             $normalizedUrl = $this->normalizeDownloadableUrl($url);

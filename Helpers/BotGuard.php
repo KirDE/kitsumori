@@ -9,7 +9,8 @@ final class BotGuard
 {
     private \Closure $api;
 
-    public function __construct(private BotGuardRepository $repo, callable $api, private int $selfId)
+    public function __construct(private BotGuardRepository $repo, callable $api, private int $selfId,
+        private ?ChatSettingsRepository $settings = null)
     {
         $this->api = \Closure::fromCallable($api);
     }
@@ -105,6 +106,12 @@ final class BotGuard
 
     private function processLocked(int $chatId, int $now): array
     {
+        $settings = $this->settings?->get($chatId);
+        if ($settings !== null && !$settings['features']['bot_guard']) {
+            $this->repo->disable($chatId);
+            $this->repo->scope($chatId, 'disabled', false, $now);
+            return ['chat_id' => $chatId, 'status' => 'disabled', 'can_restrict' => false];
+        }
         $self = $this->member($chatId, $this->selfId);
         $canRestrict = self::admin($self) && !empty($self['can_restrict_members']);
         $status = $self['status'] ?? 'unknown';
@@ -124,6 +131,10 @@ final class BotGuard
 
         $actors = [];
         foreach ($joins as $join) {
+            if ((int)$join['event_at'] < (int)($settings['active_since']['bot_guard'] ?? 0)) {
+                $this->repo->decision($join, 'disabled');
+                continue;
+            }
             $actorId = (int)$join['actor_id'];
             if (!array_key_exists($actorId, $actors)) {
                 $actors[$actorId] = $this->member($chatId, $actorId);
@@ -139,6 +150,7 @@ final class BotGuard
         }
         // Evaluate after classifying the entire batch, including simultaneous joins.
         foreach ($joins as $join) {
+            if ((int)$join['event_at'] < (int)($settings['active_since']['bot_guard'] ?? 0)) { continue; }
             $actor = $actors[(int)$join['actor_id']] ?? null;
             if ($actor !== null && !self::admin($actor) && (int)$join['actor_id'] !== $this->selfId
                 && $this->repo->distinctBots($join) >= 2) {

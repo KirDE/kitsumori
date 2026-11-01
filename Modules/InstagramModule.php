@@ -48,6 +48,10 @@ class InstagramModule extends Module
         if (strpos($callbackData, 'retry_insta') !== 0) {
             return false;
         }
+        $original = $callbackQuery['message']['reply_to_message'] ?? [];
+        $candidateText = ($original['text'] ?? $original['caption'] ?? '') . ' '
+            . implode(' ', $this->extractTextLinkUrls($original));
+        if ($this->extractUrls($candidateText) === []) { return true; }
 
         $message = $callbackQuery['message'] ?? [];
         $errorMsgId = $message['message_id'] ?? null;
@@ -84,11 +88,14 @@ class InstagramModule extends Module
             return true;
         }
 
+        if ($this->extractUrls($originalText) === []) { return true; }
+
         // Remove button immediately and show progress
         $this->bot->editMessageText($errorChatId, $errorMsgId, "⏳ Пробую ещё раз ($retryCount/5)...");
 
         // Try to download
         $success = $this->retryDownload($originalText);
+        if ($this->extractUrls($originalText) === []) { return true; }
 
         if ($success) {
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
@@ -110,12 +117,17 @@ class InstagramModule extends Module
     {
         $urls = $this->extractUrls($message, $incomingMessage);
         foreach ($urls as $url) {
+            if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if (!$this->bot->claimSourceMessageAction('media_download', $url)) {
                 $this->bot->log('Duplicate media download suppressed for message ' . $this->bot->messageId . ': ' . $url);
                 continue;
             }
 
             $download = $this->downloadMediaForUrl($url);
+            if (!$this->bot->chatMediaEnabled($url)) {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+                continue;
+            }
 
             if ($download['status'] === 'quota') {
                 $this->bot->sendToDev($download['message'], $url);
@@ -129,7 +141,7 @@ class InstagramModule extends Module
                 continue;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption']);
+            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
         }
     }
 
@@ -142,11 +154,12 @@ class InstagramModule extends Module
         $urls = $this->extractUrls($text);
         foreach ($urls as $url) {
             $download = $this->downloadMediaForUrl($url);
+            if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if ($download['status'] !== 'success') {
                 continue;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption']);
+            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
             return true;
         }
         return false;
@@ -174,7 +187,7 @@ class InstagramModule extends Module
         $downloadableUrls = [];
         foreach (array_unique($urls) as $url) {
             $normalizedUrl = $this->normalizeDownloadableUrl($url);
-            if ($normalizedUrl !== null) {
+            if ($normalizedUrl !== null && $this->bot->chatMediaEnabled($normalizedUrl)) {
                 $downloadableUrls[] = $normalizedUrl;
             }
         }
@@ -437,19 +450,21 @@ class InstagramModule extends Module
     private function retryPendingItem(array $item): bool
     {
         $url = $item['url'];
+        if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
         $download = $this->downloadMediaForUrl($url);
+        if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
 
         if ($download['status'] === 'quota') {
             return false;
         }
 
-        $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download): void {
+        $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download, $url): void {
             if ($download['status'] !== 'success') {
                 $this->sendRetryMessage($download['message']);
                 return;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption']);
+            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
         });
 
         return true;
@@ -549,14 +564,16 @@ class InstagramModule extends Module
         return '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
     }
 
-    private function sendDownloadedMedia(array $media, string $caption): void
+    private function sendDownloadedMedia(array $media, string $caption, string $sourceUrl): void
     {
+        if (!$this->bot->chatMediaEnabled($sourceUrl)) { return; }
         if (count($media) === 1) {
             $this->sendSingleMedia($media[0], $caption);
             return;
         }
 
         foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
+            if (!$this->bot->chatMediaEnabled($sourceUrl)) { return; }
             $chunkParam = ['reply' => true];
             if ($chunkIdx === 0) {
                 $chunkParam['caption'] = $caption;
