@@ -82,6 +82,27 @@ class Bot
         $this->log($this->incomingMessage->dataString); // Logging JSON data transmitted by Telegram.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Logging JSON data transmitted by Telegram.
 
+        // Membership updates have no top-level message. Moderate admissions before
+        // message deduplication, greetings, module initialization, or AI work.
+        if (Helpers\BotGuard::supports($this->incomingMessage->data)) {
+            try {
+                $this->db = $this->initDatabase();
+                $guard = new Helpers\BotGuard(
+                    new Helpers\BotGuardRepository($this->db->pdo, (string)$this->config['dbPrefix'], $this->botName),
+                    new Helpers\BotGuardApi($this->urlBase),
+                    (int)explode(':', $this->botApiToken, 2)[0]
+                );
+                if ($guard->handle($this->incomingMessage->data)) {
+                    return;
+                }
+            } catch (\Throwable $error) {
+                // Retry the webhook instead of acknowledging an admission lost to DB/lock failure.
+                $this->log('bot_guard_error=' . $error::class);
+                http_response_code(503);
+                return;
+            }
+        }
+
         if ($this->incomingMessage->type === 'edited_message') {
             if (empty($this->incomingMessage->data['message'])) {
                 return true;
@@ -463,6 +484,9 @@ class Bot
 		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
 			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
 			foreach ($new_members as $new_member) {
+				if (!empty($new_member['is_bot'])) {
+					continue;
+				}
 				$mention = StringsHelper::formatTelegramMention((int)$new_member['id'], $new_member);
 				$this->sendMessage("Привет и добро пожаловать, кицуне " . $mention . ". Какая твоя любимая песня BABYMETAL? ");
 			}
