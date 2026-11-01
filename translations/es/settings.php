@@ -42,4 +42,6 @@ Mostrar todos los usuarios del bot.
 
 /settings_query_permissions
 Mostrar los permisos asignados a los usuarios.',
+    'antispam' => '🚫 Antispam por reglas',
+    'spam_fuzzy' => '🔎 Mensajes de spam similares',
 ];

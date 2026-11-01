@@ -48,6 +48,15 @@ try {
             $failed = true;
         }
     }
+    $spamRepo=new \kirde\KobametalBot\Helpers\SpamRepository($pdo,$prefix,$name);
+    $spam=new \kirde\KobametalBot\Helpers\AntiSpam($spamRepo,
+        new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo,$prefix,$name,
+            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config)),$api,
+        (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name);
+    foreach($spamRepo->chats() as $chatId){
+        try{$spam->tick($chatId);}
+        catch(Throwable $error){fwrite(STDERR,'antispam_worker_error='.$error::class.PHP_EOL);$failed=true;}
+    }
     echo 'worker_completed_at=' . gmdate('c') . PHP_EOL;
     exit($failed ? 1 : 0);
 } catch (Throwable $error) {

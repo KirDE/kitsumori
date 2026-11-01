@@ -1,0 +1,34 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'help' => 'Reply /spam to spam: ban its author, delete it and learn a rule. /unspam ID disables a rule.',
+    'admin_only' => 'Only this chat’s admins and bot superadmins may use this command.',
+    'unspam_usage' => 'Use /unspam ID — the rule ID is shown in the confirmation and antispam settings.',
+    'rule_disabled' => 'Rule {id} disabled; pending actions cancelled. Previously banned members are not automatically unbanned.',
+    'rule_missing' => 'Rule not found in this chat.',
+    'disabled' => 'Antispam is disabled. Enable it in /chatsettings before using /spam.',
+    'reply_required' => 'Reply /spam to a member’s message in this chat. Messages sent as channels or anonymous senders are not supported.',
+    'roles_unknown' => 'Could not verify the author’s role. Nobody was banned; please try again.',
+    'protected' => 'This command does not ban administrators, superadmins or Koba itself.',
+    'missing_rights' => '⚠️ Antispam requires confirmed permissions for Koba to ban members and delete messages.',
+    'trained' => 'Author banned and message deleted. Rule: <code>{id}</code>. Disable: /unspam {id}',
+    'recorded' => 'The action was recorded but is not fully completed. See status and retries for rule <code>{id}</code> in /chatsettings.',
+    'sample_inactive' => 'Rule {id} is inactive: the sample is too generic/short, contains a quotation, or the active-rule limit was reached. It will not block new messages.',
+    'rules_button' => '🚫 Antispam rules',
+    'rules_title' => '<b>Antispam rules in this chat: {count}</b>',
+    'no_rules' => 'No rules yet. An admin can reply /spam to a spam message.',
+    'back_settings' => '← Chat settings',
+    'enabled' => 'Enabled',
+    'inactive' => 'Disabled',
+    'enable_rule' => '✅ Enable rule',
+    'disable_rule' => '⛔ Disable rule',
+    'rule_details' => '<b>Rule {id}</b> — {status}
+
+<pre>{sample}</pre>
+
+Completed: {done}; pending: {pending}; failed: {failed}.
+Disabling a rule does not automatically unban members.',
+    'anonymous_admin' => 'I cannot verify an anonymous sender’s identity. Send the command as yourself.',
+];

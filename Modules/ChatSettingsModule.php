@@ -98,10 +98,15 @@ class ChatSettingsModule extends Module
         }
         $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
+        $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
         $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
         $text = $this->bot->t('settings.title') . "\n\n" . $this->bot->t('settings.intro');
         if ($settings['features']['bot_guard'] && !$this->bot->chatSettingsCapabilities($chatId)['can_restrict']) {
             $text .= "\n\n" . $this->bot->t('settings.missing_rights');
+        }
+        if ($settings['features']['antispam']) {
+            $cap=$this->bot->chatSettingsCapabilities($chatId);
+            if(empty($cap['can_restrict']) || empty($cap['can_delete'])){$text .= "\n\n" . $this->bot->t('spam.missing_rights');}
         }
         return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
     }

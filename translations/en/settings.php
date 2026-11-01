@@ -42,4 +42,6 @@ List all bot users.
 
 /settings_query_permissions
 List assigned user permissions.',
+    'antispam' => '🚫 Learned antispam',
+    'spam_fuzzy' => '🔎 Similar spam messages',
 ];

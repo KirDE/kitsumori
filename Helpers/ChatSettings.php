@@ -10,6 +10,8 @@ final class ChatSettings
 {
     public const FEATURES = [
         'bot_guard' => '🛡 Блокировка ботов от неадминов',
+        'antispam' => '🚫 Антиспам по правилам',
+        'spam_fuzzy' => '🔎 Похожие спам-сообщения',
         'media_spotify' => '🎵 Spotify',
         'media_instagram' => '📷 Instagram',
         'media_youtube' => '📺 YouTube',
