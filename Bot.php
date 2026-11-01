@@ -105,6 +105,22 @@ class Bot
             }
         }
 
+        // Cleanup follows admission moderation, but precedes archive deduplication.
+        // Do not consume the update: existing human welcomes must continue.
+        if (!$this::OFFLINE && !isset($this->incomingMessage->data['edited_message'])
+            && !empty($this->incomingMessage->data['message']['new_chat_members'])) {
+            try {
+                $this->db ??= $this->initDatabase();
+                $cleaner = new Helpers\JoinMessageCleaner($this->chatSettingsRepository(),
+                    new Helpers\BotGuardApi($this->urlBase),(int)explode(':',$this->botApiToken,2)[0]);
+                $cleaner->handle($this->incomingMessage->data);
+            } catch (\Throwable $error) {
+                $this->log('join_cleanup_error=' . $error::class);
+                http_response_code(503);
+                return;
+            }
+        }
+
         // Learned moderation runs before storage deduplication, rewards, commands and AI.
         // It has its own durable event ledger, including edits and webhook redeliveries.
         if (!$this::OFFLINE && $this->incomingMessage->type !== 'edited_message' && !empty($this->incomingMessage->data['message'])) {
@@ -589,12 +605,13 @@ class Bot
 
 		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
 			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
+            $welcomeSettings = $this->chatSettingsRepository()->get((int)$this->chatId);
 			foreach ($new_members as $new_member) {
 				if (!empty($new_member['is_bot'])) {
 					continue;
 				}
-				$mention = StringsHelper::formatTelegramMention((int)$new_member['id'], $new_member);
-				$this->sendMessage($this->t('common.welcome', ['name' => $mention]));
+                $welcome = Helpers\WelcomeMessage::render($welcomeSettings,$new_member);
+                if ($welcome !== null) { $this->sendMessage($welcome); }
 			}
 		} else {
             // Passive logic for other message types (voice, video, audio, etc. without captions)
