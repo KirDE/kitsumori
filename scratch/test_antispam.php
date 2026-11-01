@@ -288,4 +288,9 @@ spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMess
 [$db,$r,$s,$api,$guard]=trained();$r->observe(33,SP_TIME+100);
 $guard->handle(msg(7002,SP_TEXT,33,SP_CHAT,SP_TIME+1),7002,false,SP_TIME+1);
 spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'future acquaintance timestamp fails closed for bans');
+[$db,$r,$s,$api,$guard]=trained();$r->observe(34,SP_TIME-90000);
+$guard->handle(msg(7003,SP_TEXT,34,SP_CHAT,SP_TIME+1),7003,false,SP_TIME+1);
+$again=new SpamRepository($db,'','@SpamTest');
+spCheck($again->knownSince(34)===SP_TIME-90000,'global first observation persists across repository reconnection');
+spCheck((new SpamRepository($db,'','@OtherBot'))->knownSince(34)===null,'acquaintance is isolated by bot identity');
 echo 'antispam_checks='.$checks." status=passed\n";

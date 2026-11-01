@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    'help' => 'Reply /spam to spam: ban its author, delete it and learn a rule. /unspam ID disables a rule.',
+    'help' => 'Reply /spam to spam: delete it and learn a rule. Ban the author only if Koba has known them for less than 24 hours. /unspam ID disables a rule.',
     'admin_only' => 'Only this chat’s admins and bot superadmins may use this command.',
     'unspam_usage' => 'Use /unspam ID — the rule ID is shown in the confirmation and antispam settings.',
     'rule_disabled' => 'Rule {id} disabled; pending actions cancelled. Previously banned members are not automatically unbanned.',
