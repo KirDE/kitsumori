@@ -26,13 +26,19 @@ class SpotifyModule extends Module
     public function shouldHandle(IncomingMessage $message): bool
     {
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
-        $allText = $text . ' ' . $this->getEntityUrls($message);
-        return stripos($allText, 'spotify') !== false;
+        // Detection must be local: short-link resolution belongs to the download
+        // path, after the silent chat restriction has been checked.
+        foreach ($this->extractCandidateUrls($text, $message) as $url) {
+            if ($this->isSpotifyTrackUrl($url) || $this->isShortSpotifyUrl($url)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        if ($this->bot->chatRestriction()) return;
+        if (!$this->shouldHandle($message) || $this->bot->chatRestriction(false)) return;
         
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         $this->spotifyDownload($text, $message);
@@ -181,6 +187,20 @@ class SpotifyModule extends Module
      */
     private function extractUrls($text, ?IncomingMessage $incomingMessage = null)
     {
+        $normalizedUrls = [];
+        foreach ($this->extractCandidateUrls($text, $incomingMessage) as $url) {
+            $normalizedUrl = $this->normalizeDownloadableUrl($url);
+            if ($normalizedUrl !== null) {
+                $normalizedUrls[] = $normalizedUrl;
+            }
+        }
+
+        return array_values(array_unique($normalizedUrls));
+    }
+
+    /** Collect link candidates without performing any network requests. */
+    private function extractCandidateUrls($text, ?IncomingMessage $incomingMessage = null): array
+    {
         $urls = [];
         $pattern = '/\bhttps?:\/\/[^\s]+/i';
 
@@ -195,15 +215,7 @@ class SpotifyModule extends Module
             }
         }
 
-        $normalizedUrls = [];
-        foreach (array_unique($urls) as $url) {
-            $normalizedUrl = $this->normalizeDownloadableUrl($url);
-            if ($normalizedUrl !== null) {
-                $normalizedUrls[] = $normalizedUrl;
-            }
-        }
-
-        return array_values(array_unique($normalizedUrls));
+        return array_values(array_unique($urls));
     }
 
     /**
