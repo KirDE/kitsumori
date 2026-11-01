@@ -19,9 +19,10 @@ demand(!ChatAiPolicy::resolve($config,0)['enabled'],'missing destination never g
 try{ChatAiPolicy::resolve(['chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>['-1001']]],-1001);demand(false,'invalid IDs rejected');}catch(RuntimeException){demand(true,'invalid IDs rejected without expensive fallback');}
 
 class PolicyTransport extends ChatGPT{
-    public static array $requests=[];public static bool $fail=false;
+    public static array $requests=[];public static bool $fail=false;public static ?Closure $afterCall=null;
     public static function call($url,$data,int $timeoutSeconds=0){
         self::$requests[]=$data;
+        if(self::$afterCall!==null){$hook=self::$afterCall;self::$afterCall=null;$hook();}
         if(self::$fail){return ['error'=>'fixture unavailable'];}
         $text=isset($data['text']['format'])?json_encode(['reply'=>'Fixture answer','memory_action'=>'none','memory'=>'']):'Fixture answer';
         return ['output'=>[['type'=>'message','role'=>'assistant','content'=>[['type'=>'output_text','text'=>$text]]]]];
@@ -116,6 +117,16 @@ try{
     demand(count(PolicyTransport::$requests)===$before,'accepted masked words do not trigger profanity AI');
     PolicyTransport::$fail=true;$sent=count($bot->sent);$actions->chatCheck('сука');
     demand(count($bot->sent)===$sent,'API failure produces no profanity correction or coin penalty');PolicyTransport::$fail=false;
+    $sent=count($bot->sent);PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['profanity_filter']=false);
+    $actions->chatCheck('сука');demand(count($bot->sent)===$sent,'disabling profanity during AI request suppresses correction and penalties');
+    $bot->flags['-999']['ai_chat']=true;$sent=count($bot->sent);
+    PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['ai_chat']=false);
+    (new QuestionModule($bot))->handle($message,['Describe']);
+    demand(count($bot->sent)===$sent,'disabling /q during inference suppresses the completed reply');
+    $bot->flags['-999']['ai_chat']=true;$sent=count($bot->sent);
+    PolicyTransport::$afterCall=fn()=>($bot->flags['-999']['ai_chat']=false);
+    (new ChatModule($bot))->handle($message,['Describe']);
+    demand(count($bot->sent)===$sent,'disabling /c during inference suppresses the completed reply');
     // Alternate destinations inside one process to detect leaked mutable routing state.
     $bot->chatId=-1001;$ai->query('Sol');$r=end(PolicyTransport::$requests);
     demand($r['model']==='gpt-6.1-sol'&&$r['tools'][0]['type']==='web_search','existing Sol destination retains web search');

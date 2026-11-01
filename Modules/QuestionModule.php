@@ -1111,6 +1111,9 @@ class QuestionModule extends Module
             $this->bot->log('QuestionModule primary AI failure: ' . $e->getMessage());
         }
 
+        // A chat administrator may disable the feature while the model is running.
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) { return; }
+
         if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)
             && $this->bot->chatAiPolicy()['model'] !== \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) {
             $fixed .= "\nВ этом резервном ответе инструменты архива недоступны. Не изображай их вызовы и не выдумывай исторические результаты; прямо обозначь, если для ответа нужен недоступный поиск.";

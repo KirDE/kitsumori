@@ -101,6 +101,7 @@ class ChatModule extends Module
             "\n\n" . $query;
 
         $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) { return; }
         
         // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {

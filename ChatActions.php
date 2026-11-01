@@ -46,6 +46,7 @@ class ChatActions
             В сообщении может быть транслит, не являющийся оскорбительным, но пишущийся похоже.
             Если сообщение нормальное - напиши 'false'";
             $reply = $this->bot->getModule('ai')->query($message, $fixed);
+            if (!$this->bot->chatFeatureEnabled('profanity_filter')) { return; }
             // Transport failures must not become moderation replies or coin penalties.
             if (trim($reply) !== '' && trim($reply) !== 'false' && !str_starts_with($reply, 'API Error:')) {
                 $deductionMessage = "";
