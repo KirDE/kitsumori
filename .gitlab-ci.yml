@@ -28,6 +28,7 @@ feed_tests:
     - php scratch/test_bot_guard.php
     - php scratch/test_spotify_trigger.php
     - php scratch/test_chat_settings.php
+    - php scratch/test_chat_ai_policy.php
     - php scratch/test_join_settings.php
     - php scratch/test_localization.php
     - php scratch/test_antispam.php

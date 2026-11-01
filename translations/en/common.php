@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'ai_images_disabled' => 'Image generation, editing and visual attachment analysis are disabled in this chat. I can still work with text.',
     'refresh' => '🔄 Refresh',
     'back' => '← Back',
     'next' => 'Next →',

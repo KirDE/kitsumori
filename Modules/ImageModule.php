@@ -29,6 +29,10 @@ class ImageModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        if (!$this->bot->chatAiPolicy()['images']) {
+            $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
+            return;
+        }
         // Chat restriction check
         if ($this->bot->chatRestriction()) return;
 

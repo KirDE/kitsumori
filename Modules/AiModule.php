@@ -54,7 +54,8 @@ class AiModule extends Module
      */
     public function getProviderClass(?string $forcedProvider = null): string
     {
-        $providerKey = $forcedProvider ?? self::DEFAULT_AI;
+        $providerKey = $this->bot->chatAiPolicy()['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA
+            ? self::CHATGPT : ($forcedProvider ?? self::DEFAULT_AI);
         switch (strtolower((string)$providerKey)) {
             case 'gemini':
                 return 'kirde\\KobametalBot\\Gemini';
@@ -74,7 +75,12 @@ class AiModule extends Module
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['web_search']) {
+            $fixedPrompt .= "\nWeb search and visual/image processing are disabled in this chat. Do not claim to browse or see attachments. Captions are text only.";
+        }
         $provider = $this->getProviderClass($forcedProvider);
+        if ($policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) { $model = $policy['model']; }
         if ($model) {
             return $provider::query($prompt, $fixedPrompt, $model);
         }
@@ -86,8 +92,12 @@ class AiModule extends Module
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['web_search']) {
+            $fixedPrompt .= "\nWeb search and visual/image processing are disabled in this chat. Do not claim to browse or see attachments. Captions are text only.";
+        }
         $provider = $this->getProviderClass(self::CHATGPT);
-        return $provider::query($prompt, $fixedPrompt, ChatGPT::CURRENT_MODEL, $historyTools);
+        return $provider::query($prompt, $fixedPrompt, $policy['model'], $historyTools);
     }
 
     public function queryStructured(
@@ -102,7 +112,12 @@ class AiModule extends Module
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['web_search']) {
+            $fixedPrompt .= "\nWeb search and visual/image processing are disabled in this chat. Do not claim to browse or see attachments. Captions are text only.";
+        }
         $provider = $this->getProviderClass($forcedProvider);
+        if ($policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) { $model = $policy['model']; }
         if (!method_exists($provider, 'queryStructured')) {
             return ['error' => 'Provider does not support structured output'];
         }
@@ -121,9 +136,14 @@ class AiModule extends Module
 
     public function uploadMedia($bytes, string $mimeType, string $fileName, $prompt = '', $fixedPrompt = '', ?string $forcedProvider = null)
     {
+        if (!$this->bot->chatAiPolicy()['images']) { return $this->bot->t('common.ai_images_disabled'); }
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['web_search']) {
+            $fixedPrompt .= "\nWeb search and visual/image processing are disabled in this chat. Do not claim to browse or see attachments. Captions are text only.";
+        }
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt);
     }
@@ -139,9 +159,14 @@ class AiModule extends Module
         ?string $forcedProvider = null,
         ?\kirde\KobametalBot\Helpers\HistoryTools $historyTools = null
     ): array {
+        if (!$this->bot->chatAiPolicy()['images']) { return ['error' => $this->bot->t('common.ai_images_disabled')]; }
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['web_search']) {
+            $fixedPrompt .= "\nWeb search and visual/image processing are disabled in this chat. Do not claim to browse or see attachments. Captions are text only.";
+        }
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'uploadMediaStructured')) {
             return ['error' => 'Provider does not support structured output'];
@@ -162,6 +187,7 @@ class AiModule extends Module
 
     public function imageCreate($prompt = '', ?string $forcedProvider = null)
     {
+        if (!$this->bot->chatAiPolicy()['images']) { return $this->bot->t('common.ai_images_disabled'); }
         $this->bot->sendChatAction('upload_photo');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::imageCreate($prompt);
@@ -169,6 +195,7 @@ class AiModule extends Module
 
     public function imageEdit($images, $prompt = '', ?string $forcedProvider = null)
     {
+        if (!$this->bot->chatAiPolicy()['images']) { return $this->bot->t('common.ai_images_disabled'); }
         $this->bot->sendChatAction('upload_photo');
         $provider = $this->getProviderClass($forcedProvider);
         return $provider::imageEdit($images, $prompt);

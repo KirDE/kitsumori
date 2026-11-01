@@ -736,7 +736,7 @@ class QuestionModule extends Module
         $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true);
 
         $chatSettings = $this->bot->getSettings($chatId);
-        $hasPermission = isset($chatSettings['q']) && $chatSettings['q'] == 1;
+        $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['q']) && $chatSettings['q'] == 1);
         $isAdmin = $this->isAdminUser($userId);
         $currentUserLabel = $this->formatUserLabel(array_merge(
             $message->data['message']['from'] ?? [],
@@ -1020,6 +1020,10 @@ class QuestionModule extends Module
         $questionMedia = $currentMedia ?? $replyMedia;
         $isCurrentMessageMedia = $currentMedia !== null;
         $identifySong = QuestionMedia::wantsSongIdentification($rawQuery);
+        if ($questionMedia && !\kirde\KobametalBot\Helpers\ChatAiPolicy::permitsMedia($this->bot->chatAiPolicy(), $questionMedia)) {
+            $query .= "\n\n" . $this->bot->t('common.ai_images_disabled');
+            $questionMedia = null;
+        }
         if ($questionMedia) {
             $reason = QuestionMedia::unavailableReason($questionMedia);
             if ($reason !== null) {
@@ -1102,7 +1106,8 @@ class QuestionModule extends Module
             $this->bot->log('QuestionModule primary AI failure: ' . $e->getMessage());
         }
 
-        if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)) {
+        if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)
+            && $this->bot->chatAiPolicy()['model'] !== \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) {
             $fixed .= "\nВ этом резервном ответе инструменты архива недоступны. Не изображай их вызовы и не выдумывай исторические результаты; прямо обозначь, если для ответа нужен недоступный поиск.";
             foreach (['gemini', 'qwen'] as $fallbackProvider) {
                 $this->bot->log('QuestionModule: empty/error response for explicit /q; trying ' . $fallbackProvider . ' fallback.');
