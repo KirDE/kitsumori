@@ -53,10 +53,12 @@ try {
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo,$prefix,$name,
             \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config)),$api,
         (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name);
-    foreach($spamRepo->chats() as $chatId){
+    $spamChats=$spamRepo->chats();
+    foreach($spamChats as $chatId){
         try{$spam->tick($chatId);}
         catch(Throwable $error){fwrite(STDERR,'antispam_worker_error='.$error::class.PHP_EOL);$failed=true;}
     }
+    echo 'antispam_worker_version=1 chats='.count($spamChats).PHP_EOL;
     echo 'worker_completed_at=' . gmdate('c') . PHP_EOL;
     exit($failed ? 1 : 0);
 } catch (Throwable $error) {
