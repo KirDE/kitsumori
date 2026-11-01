@@ -26,6 +26,24 @@ final class SpamRepository
         try { $result=$fn();$this->pdo->commit();return $result; }
         catch (\Throwable $e) { if($this->pdo->inTransaction()){$this->pdo->rollBack();}throw $e; }
     }
+    public function observe(int $user,int $now): void
+    {
+        if ($user<=0) { return; }
+        $suffix=$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'?' ON CONFLICT DO NOTHING':' ON DUPLICATE KEY UPDATE seen_at=seen_at';
+        $this->query('INSERT INTO '.$this->table('bot_spam_first_seen').' (bot_name,user_id,seen_at) VALUES (?,?,?)'.$suffix,
+            [$this->botName,$user,$now]);
+    }
+    /** Global acquaintance with this bot, not group membership or Telegram account age. */
+    public function knownSince(int $user): ?int
+    {
+        $seen=$this->query('SELECT seen_at FROM '.$this->table('bot_spam_first_seen').' WHERE bot_name=? AND user_id=?',[$this->botName,$user])->fetchColumn();
+        $mysql=$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='sqlite';
+        $date=$mysql?'UNIX_TIMESTAMP(reg_date)':"CAST(strftime('%s',reg_date) AS INTEGER)";
+        $registered=$this->query('SELECT MIN('.$date.') FROM '.$this->table('bot_users').' WHERE bot_name=? AND user_id=?',[$this->botName,$user])->fetchColumn();
+        $times=array_filter([$seen,$registered],fn($v)=>$v!==false && $v!==null && (int)$v>0);
+        return $times ? min(array_map('intval',$times)) : null;
+    }
+
     public function rules(int $chatId,bool $activeOnly=false,int $offset=0): array
     {
         $sql='SELECT * FROM '.$this->table('bot_spam_rules').' WHERE bot_name=? AND chat_id=?'.($activeOnly?' AND enabled=1':'').' ORDER BY created_at DESC,rule_id';

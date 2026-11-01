@@ -29,7 +29,7 @@ function database(?string $file=null): PDO {
     if($mysql){$cfg=include $path;$db=new PDO('mysql:host=localhost;port='.(int)($cfg['dbPort']??3306).';dbname=ingress_missions;charset=utf8mb4',$cfg['dbUser'],$cfg['dbPass']);}
     else {$db=new PDO('sqlite:'.($file??':memory:'));$db->exec('PRAGMA busy_timeout=3000');}
     $db->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
-    foreach(['014_bot_guard.sql','015_chat_settings.sql'] as $fileName){
+    foreach(['018_guest_bot_guard.sql','014_bot_guard.sql','015_chat_settings.sql'] as $fileName){
         $sql=str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/'.$fileName));
         if($mysql){$sql=str_replace('CREATE TABLE','CREATE TEMPORARY TABLE',$sql);}
         else {$sql=preg_replace('/^\s*KEY `[^\n]+\n/m','',$sql);$sql=preg_replace('/,\s*\)/',')',$sql);$sql=preg_replace('/ ENGINE=InnoDB[^;]*;/',';',$sql);}

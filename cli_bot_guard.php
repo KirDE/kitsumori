@@ -58,6 +58,7 @@ try {
         try{$spam->tick($chatId);}
         catch(Throwable $error){fwrite(STDERR,'antispam_worker_error='.$error::class.PHP_EOL);$failed=true;}
     }
+    echo 'guest_guard_worker_version=1'.PHP_EOL;
     echo 'antispam_worker_version=1 chats='.count($spamChats).PHP_EOL;
     echo 'worker_completed_at=' . gmdate('c') . PHP_EOL;
     exit($failed ? 1 : 0);

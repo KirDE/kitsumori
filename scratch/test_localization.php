@@ -63,7 +63,7 @@ function localeDatabase(): PDO {
         $pdo = new PDO('mysql:host=localhost;port=' . (int)($config['dbPort'] ?? 3306) . ';dbname=ingress_missions;charset=utf8mb4', $config['dbUser'], $config['dbPass']);
     } else { $pdo = new PDO('sqlite::memory:'); }
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-    foreach (['014_bot_guard.sql', '015_chat_settings.sql', '016_chat_locale.sql'] as $file) {
+    foreach (['018_guest_bot_guard.sql','014_bot_guard.sql', '015_chat_settings.sql', '016_chat_locale.sql'] as $file) {
         $sql = str_replace('{{prefix}}', '', file_get_contents(dirname(__DIR__) . '/migrations/' . $file));
         if ($mysql) { $sql = str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $sql); }
         else {

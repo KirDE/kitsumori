@@ -16,13 +16,14 @@ function spDatabase(?string $file=null):PDO{
  if($mysql){$c=require $path;$pdo=new PDO('mysql:host=localhost;port='.(int)($c['dbPort']??3306).';dbname=ingress_missions;charset=utf8mb4',$c['dbUser'],$c['dbPass']);}
  else{$pdo=new PDO('sqlite:'.($file??':memory:'));$pdo->exec('PRAGMA busy_timeout=3000');}
  $pdo->setAttribute(PDO::ATTR_ERRMODE,PDO::ERRMODE_EXCEPTION);
- foreach(['014_bot_guard.sql','015_chat_settings.sql','017_learned_antispam.sql'] as $fileName){
+ foreach(['018_guest_bot_guard.sql','014_bot_guard.sql','015_chat_settings.sql','017_learned_antispam.sql'] as $fileName){
   $sql=str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/'.$fileName));
   if($mysql){$sql=str_replace('CREATE TABLE','CREATE TEMPORARY TABLE',$sql);}
   else{$sql=preg_replace('/^\s*KEY `[^\n]+\n/m','',$sql);$sql=preg_replace('/UNIQUE KEY `[^`]+`/','UNIQUE',$sql);$sql=preg_replace('/,\s*\)/',')',$sql);$sql=preg_replace('/ ENGINE=InnoDB[^;]*;/',';',$sql);}
   $pdo->exec($sql);
  }
  if($mysql){$pdo->exec(str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/016_chat_locale.sql')));}
+ $pdo->exec('CREATE '.($mysql?'TEMPORARY ':'').'TABLE IF NOT EXISTS bot_users (bot_name VARCHAR(64),user_id BIGINT,reg_date DATETIME)');
  return $pdo;
 }
 function msg(int $id,string $text=SP_TEXT,int $user=20,int $chat=SP_CHAT,int $date=SP_TIME):array{
@@ -52,6 +53,7 @@ final class SpamApi{
 }
 function fixture(?PDO $pdo=null):array{
  $pdo??=spDatabase();$r=new SpamRepository($pdo,'','@SpamTest');$s=new ChatSettingsRepository($pdo,'','@SpamTest',[800]);$api=new SpamApi();
+ foreach([20,90] as $knownUser){$r->observe($knownUser,SP_TIME);}
  return [$pdo,$r,$s,$api,new AntiSpam($r,$s,$api,99,[800],'@SpamTest')];
 }
 function flag(ChatSettingsRepository $s,string $feature,bool $value,int $at=SP_TIME+10):void{spCheck($s->change(SP_CHAT,$feature,$value,800,$s->get(SP_CHAT)['revision'],$at),'change '.$feature);}
@@ -261,4 +263,29 @@ $reverted=new \kirde\KobametalBot\IncomingMessage('SpamTest',json_encode(['edite
 spCheck(!$reverted->isUnchangedEdit(SP_TEXT,'Исправленный безопасный текст'),'returning to the original spam after a safe edit is a real content change');
 spCheck($reverted->isUnchangedEdit('Предыдущий текст',SP_TEXT),'reaction on the newest stored version is ignored');
 spCheck($reverted->isUnchangedEdit(SP_TEXT,null),'reaction on an unedited original is ignored');
+// The age condition applies equally to explicit /spam and automatic moderation.
+foreach([86399=>true,86400=>false,86401=>false] as $age=>$ban){
+ [$db,$r,$s,$api,$guard]=fixture();
+ $db->exec('UPDATE bot_spam_first_seen SET seen_at='.(SP_TIME-$age).' WHERE user_id=20');
+ $guard->handle(command(),1000,false,SP_TIME);
+ spCheck((count($api->calls('banChatMember'))===1)===$ban,'manual /spam strict 24-hour age boundary '.$age);
+ spCheck(count($api->calls('deleteMessage'))===1 && $r->countRules(SP_CHAT)===1,'old member still deleted and learned '.$age);
+ if(!$ban){spCheck(str_contains($api->calls('sendMessage')[0][1]['text'],'не заблокирован'),'manual outcome does not falsely claim a ban');}
+}
+[$db,$r,$s,$api,$guard]=trained();$r->observe(31,SP_TIME-86400);
+$guard->handle(msg(7000,SP_TEXT,31,SP_CHAT,SP_TIME+1),7000,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'automatic old-member spam deletes without ban');
+[$db,$r,$s,$api,$guard]=fixture();
+$db->prepare('INSERT INTO bot_users (bot_name,user_id,reg_date) VALUES (?,?,?)')->execute(['@SpamTest',20,gmdate('Y-m-d H:i:s',SP_TIME-90000)]);
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && count($api->calls('deleteMessage'))===1,'legacy registration in any chat protects known member despite newly observed row');
+[$db,$r,$s,$api,$guard]=fixture();$target=msg(50,SP_TEXT,70);$guard->handle(command(100,10,$target),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && count($api->calls('deleteMessage'))===1,'unknown acquaintance timestamp does not authorize manual ban');
+[$db,$r,$s,$api,$guard]=trained();$r->observe(32,SP_TIME-86390);$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];
+$guard->handle(msg(7001,SP_TEXT,32,SP_CHAT,SP_TIME+1),7001,false,SP_TIME+1);
+unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+100);
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'retry crossing 24 hours skips deferred ban but completes deletion');
+[$db,$r,$s,$api,$guard]=trained();$r->observe(33,SP_TIME+100);
+$guard->handle(msg(7002,SP_TEXT,33,SP_CHAT,SP_TIME+1),7002,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'future acquaintance timestamp fails closed for bans');
 echo 'antispam_checks='.$checks." status=passed\n";

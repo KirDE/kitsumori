@@ -22,7 +22,7 @@ final class GuardFakeApi {
     public array $calls = [];
     public array $failures = [];
     public function __construct() {
-        $this->roles[GUARD_SELF] = ['status'=>'administrator','can_restrict_members'=>true];
+        $this->roles[GUARD_SELF] = ['status'=>'administrator','can_restrict_members'=>true,'can_delete_messages'=>true];
         $this->roles[10] = ['status'=>'member'];
         $this->roles[20] = ['status'=>'administrator'];
     }
@@ -39,6 +39,7 @@ final class GuardFakeApi {
             $this->roles[$id] = ['status'=>'kicked'];
             return ['ok'=>true,'result'=>true];
         }
+        if ($method === 'deleteMessage') { return ['ok'=>true,'result'=>true]; }
         if ($method === 'sendMessage') { return ['ok'=>true,'result'=>['message_id'=>1]]; }
         throw new RuntimeException('Unexpected API method');
     }
@@ -60,7 +61,7 @@ function fixture(?string $file=null): array {
         $pdo = new PDO('sqlite:' . ($file ?? ':memory:'));
         $pdo->exec('PRAGMA busy_timeout=2000');
     }
-    $sql = file_get_contents(dirname(__DIR__) . '/migrations/014_bot_guard.sql');
+    $sql = file_get_contents(dirname(__DIR__) . '/migrations/014_bot_guard.sql').file_get_contents(dirname(__DIR__) . '/migrations/018_guest_bot_guard.sql');
     $sql = str_replace('{{prefix}}','',$sql);
     if($mysql){
         // Connection-local temporary tables ONLY; never writes live moderation tables.
@@ -292,4 +293,68 @@ $botSource=file_get_contents(dirname(__DIR__).'/Bot.php');
 check(strpos($botSource,'BotGuard::supports')<strpos($botSource,"// Reaction updates"),'guard runs before message-only initialization');
 check(str_contains($botSource,"if (!empty(\$new_member['is_bot']))"),'bots never receive a welcome');
 check(str_contains($botSource,'http_response_code(503)'),'DB/locking failure requests webhook redelivery');
+function guest(int $bot=201,int $actor=10,int $message=501,int $at=GUARD_TIME): array {
+    return ['update_id'=>$message,'message'=>['message_id'=>$message,'date'=>$at,
+        'chat'=>['id'=>GUARD_CHAT,'type'=>'supergroup'],'from'=>['id'=>$bot,'is_bot'=>true],
+        'guest_bot_caller_user'=>['id'=>$actor,'is_bot'=>false]]];
+}
+function deletions(GuardFakeApi $api): array { return array_values(array_filter($api->calls,fn($c)=>$c[0]==='deleteMessage')); }
+[$db,$repo,$api,$guard]=fixture();
+check(BotGuard::supports(guest()),'recorded guest message path is supported');
+check($guard->handle(guest(),GUARD_TIME),'unauthorized guest consumed before ordinary handlers');
+check($api->bans()===[201] && count(deletions($api))===1,'guest bot blocked and message deleted without join');
+$guard->handle(guest(),GUARD_TIME+1);
+check($api->bans()===[201] && count(deletions($api))===1,'guest redelivery is idempotent');
+$guard->handle(guest(201,10,502,GUARD_TIME+2),GUARD_TIME+2);
+check(!in_array(10,$api->bans(),true),'same guest bot repeated never counts as second distinct bot');
+$guard->handle(guest(202,10,503,GUARD_TIME+3),GUARD_TIME+3);
+check(in_array(10,$api->bans(),true),'second distinct guest bot in 60 seconds bans caller');
+[$db,$repo,$api,$guard]=fixture();$guard->handle(admission([301]),GUARD_TIME);
+$guard->handle(guest(302,10,504,GUARD_TIME+1),GUARD_TIME+1);
+check(in_array(10,$api->bans(),true),'guest and member admission share distinct-bot counter');
+[$db,$repo,$api,$guard]=fixture();
+check(!$guard->handle(guest(201,20),GUARD_TIME) && !$api->bans() && !deletions($api),'administrator guest invocation is allowed');
+[$db,$repo,$api,$guard]=fixture();$chatGuest=guest();unset($chatGuest['message']['guest_bot_caller_user']);$chatGuest['message']['guest_bot_caller_chat']=['id'=>-123];
+$guard->handle($chatGuest,GUARD_TIME);$chatGuest['message']['from']['id']=202;$chatGuest['message']['message_id']++;
+$guard->handle($chatGuest,GUARD_TIME);
+check($api->bans()===[201,202] && count(deletions($api))===2,'chat-only callers cannot manufacture human bans');
+[$db,$repo,$api,$guard]=fixture();$api->roles[10]=null;
+$guard->handle(guest(),GUARD_TIME);$guard->handle(guest(202,10,502),GUARD_TIME);
+check($api->bans()===[201,202],'unknown caller role blocks bots but never bans a human');
+[$db,$repo,$api,$guard]=fixture();$api->failures['deleteMessage:0']=[['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>120]]];
+$guard->handle(guest(),GUARD_TIME);
+check($repo->guestMessage(GUARD_CHAT,501)['state']==='pending','failed deletion is persisted');
+$restarted=new BotGuard(new BotGuardRepository($db,'','@Koba'),$api,GUARD_SELF);$restarted->tick(GUARD_CHAT,GUARD_TIME+60);
+check(count(deletions($api))===1,'guest deletion honors Telegram retry_after');
+$restarted->tick(GUARD_CHAT,GUARD_TIME+120);
+check($repo->guestMessage(GUARD_CHAT,501)['state']==='done' && count(deletions($api))===2,'guest deletion resumes after service restart');
+[$db,$repo,$api,$guard]=fixture();$api->roles[GUARD_SELF]['can_delete_messages']=false;
+$guard->handle(guest(),GUARD_TIME);check($api->bans()===[201] && !deletions($api),'missing deletion right does not stop bot ban');
+$api->roles[20]=['status'=>'administrator'];$api->roles[10]=['status'=>'administrator'];$api->roles[GUARD_SELF]['can_delete_messages']=true;
+$guard->tick(GUARD_CHAT,GUARD_TIME+60);
+check(!deletions($api) && $repo->guestMessage(GUARD_CHAT,501)['state']==='approved','retry rechecks newly promoted caller');
+[$db,$repo,$api,$guard]=fixture();$api->failures['deleteMessage:0']=[['ok'=>false,'error_code'=>500]];
+$guard->handle(guest(),GUARD_TIME);$repo->disable(GUARD_CHAT);$guard->tick(GUARD_CHAT,GUARD_TIME+1000);
+check(count(deletions($api))===1 && $repo->guestMessage(GUARD_CHAT,501)['state']==='cancelled','disabling guard cancels queued guest deletions');
+[$db,$repo,$api,$guard]=fixture();$api->failures['deleteMessage:0']=[['ok'=>false,'error_code'=>400,'description'=>'Bad Request: message to delete not found']];
+$guard->handle(guest(),GUARD_TIME);
+check($repo->guestMessage(GUARD_CHAT,501)['state']==='done','already deleted guest message is terminal success');
+[$db,$repo,$api,$guard]=fixture();$guard->handle(guest(201,10,501,GUARD_TIME),GUARD_TIME);$guard->handle(guest(202,10,502,GUARD_TIME+60),GUARD_TIME+60);
+check(!in_array(10,$api->bans(),true),'exact 60 second boundary does not ban caller');
+[$db,$repo,$api,$guard]=fixture();$guard->handle(guest(GUARD_SELF),GUARD_TIME);
+check(!$api->bans() && !deletions($api),'protecting bot is never guest moderated');
+$ordinary=guest();unset($ordinary['message']['guest_bot_caller_user']);
+check(!BotGuard::supports($ordinary),'ordinary bot messages without guest metadata are not retrospectively moderated');
+require_once dirname(__DIR__).'/Helpers/ChatSettingsRepository.php';
+[$db,$repo,$api,$guard]=fixture();
+$sql=str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/015_chat_settings.sql'));
+if ($db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') { $sql=str_replace('CREATE TABLE','CREATE TEMPORARY TABLE',$sql); }
+else { $sql=preg_replace('/^\s*KEY `[^\n]+\n/m','',$sql);$sql=preg_replace('/,\s*\)/',')',$sql);$sql=preg_replace('/ ENGINE=InnoDB[^;]*;/',';',$sql); }
+$db->exec($sql);$settings=new \kirde\KobametalBot\Helpers\ChatSettingsRepository($db,'','@Koba',[20]);
+$guard=new BotGuard($repo,$api,GUARD_SELF,$settings);
+$settings->change(GUARD_CHAT,'bot_guard',false,20,0,GUARD_TIME);
+check(!$guard->handle(guest(),GUARD_TIME) && !$api->bans() && !deletions($api),'guest guard switch off is enforced without effects');
+$settings->change(GUARD_CHAT,'bot_guard',true,20,1,GUARD_TIME+20);
+$guard->handle(guest(203,10,505,GUARD_TIME+10),GUARD_TIME+30);
+check(!$api->bans() && !deletions($api),'old guest event before reenable is not retrospectively moderated');
 echo 'bot_guard_checks='.$checks." passed\n";
