@@ -463,6 +463,12 @@ class IncomingMessage
         return hash_equals((string)$storedContent, $this->dbMessage);
     }
 
+    /** Compare an edit with the newest stored version, not always the original. */
+    public function isUnchangedEdit($original, $latestEdit): bool
+    {
+        return $this->hasSameStoredContent($latestEdit !== null && $latestEdit !== false ? $latestEdit : $original);
+    }
+
     public function containsBotCommand(): bool
     {
         $message = $this->data['message'] ?? [];

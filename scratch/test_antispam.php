@@ -253,8 +253,12 @@ $corrected=msg(4202,'/spam',94,SP_CHAT,SP_TIME+2);$corrected['edit_date']=SP_TIM
 $guard->handle($corrected,4203,true,SP_TIME+2);unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+1000);
 spCheck(count($api->calls('banChatMember'))===2,'correction to a command cancels pending automatic punishment');
 $botSource=file_get_contents(dirname(__DIR__).'/Bot.php');
-$unchangedEdit=strpos($botSource,'hasSameStoredContent($latestEdit)');
+$unchangedEdit=strpos($botSource,'isUnchangedEdit($original, $latestEdit)');
 $moderateEdit=strpos($botSource,"'antispam_edit_error='");
 $storeEdit=strpos($botSource,'$editDate = isset(');
 spCheck($unchangedEdit!==false && $moderateEdit>$unchangedEdit && $moderateEdit<$storeEdit,'unchanged reaction edits are excluded before moderation; real edits moderate before history insertion');
+$reverted=new \kirde\KobametalBot\IncomingMessage('SpamTest',json_encode(['edited_message'=>msg(4300,SP_TEXT)]));
+spCheck(!$reverted->isUnchangedEdit(SP_TEXT,'Исправленный безопасный текст'),'returning to the original spam after a safe edit is a real content change');
+spCheck($reverted->isUnchangedEdit('Предыдущий текст',SP_TEXT),'reaction on the newest stored version is ignored');
+spCheck($reverted->isUnchangedEdit(SP_TEXT,null),'reaction on an unedited original is ignored');
 echo 'antispam_checks='.$checks." status=passed\n";

@@ -147,10 +147,6 @@ class Bot
             // content is byte-for-byte identical. Treat it as a synthetic edit:
             // otherwise a command (or an image-generation prompt) is executed
             // again when somebody reacts to it.
-            if ($this->incomingMessage->hasSameStoredContent($original)) {
-                return true;
-            }
-
             $latestEdit = $this->db->get("bot_message_edits", "edited_message", [
                 "AND" => [
                     "bot_name" => $this->botName,
@@ -162,7 +158,7 @@ class Bot
 
             // Telegram may redeliver the same edited_message update. Do not
             // re-run rules or create duplicate history rows for it.
-            if ($this->incomingMessage->hasSameStoredContent($latestEdit)) {
+            if ($this->incomingMessage->isUnchangedEdit($original, $latestEdit)) {
                 return true;
             }
 
