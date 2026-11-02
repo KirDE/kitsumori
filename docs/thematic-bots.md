@@ -1,7 +1,8 @@
 # Thematic bot instances
 
 One codebase serves independently deployed Telegram bot instances. The first
-profiles are `koba` (the legacy default) and `ingress` (PMN-I2). Profiles are not
+profiles are `koba` (the legacy default), `ingress` (PMN-I2), and
+`prolosos` (Roman Ryabtsev community). Profiles are not
 model tiers and are not Telegram identities.
 
 ## Compatibility
@@ -128,3 +129,30 @@ copy, register the new secret-protected endpoint, then independently verify the
 webhook, application hashes, preserved activation inventory and model policy.
 Keep the old application and rollback configuration intact. Never print Bot API
 URLs containing credentials, and do not send synthetic live messages for testing.
+
+
+## ProLosos community instance
+
+The `prolosos` profile is the bot for Roman Ryabtsev's community, not a persona
+impersonating the artist. It installs ten reusable modules: AI, conversation,
+chat settings, help, question, privileged settings, learned spam controls,
+summary, translation and welcome configuration. It does not install Koba's
+songs/economy/games or Ingress device activation. Private chats and groups need
+no activation code. Ordinary group discussion does not automatically invoke AI;
+commands, bot mentions/aliases and replies use the shared routing.
+
+The initial instance explicitly uses Luna with visual analysis enabled, web
+search and image generation/editing disabled. AI chat defaults on; automatic
+moderation, profanity reactions, welcome and join cleanup default off until chat
+administrators opt in. The optional default welcome is profile-selected and
+localized; legacy Koba and PMN welcome behavior is unchanged. A future universal
+instance can allowlist this profile for revisioned per-group assignment.
+
+The token is obtained from the exact private vault item during provisioning,
+verified against Telegram `getMe`, and retained only in private runtime config.
+The installation starts with a fresh table namespace, never copied chat/user
+state from another bot. The group itself is not joined or guessed during setup;
+its owner adds the bot after webhook and independent worker verification.
+Telegram group privacy may limit ordinary message delivery. Explicit targeted
+commands and @mentions work with privacy enabled; moderation requires the
+appropriate Telegram administrator rights in the actual group.
