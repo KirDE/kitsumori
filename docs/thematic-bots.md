@@ -20,6 +20,13 @@ messages do not automatically call AI. Group replies use a general Ingress
 community assistant prompt, not compulsory device roleplay. The legacy `/bottle`
 and `/бутылка` commands are included.
 
+The Ingress package also installs the shared antispam module (`/spam`, `/unspam`,
+rules and switches in `/chatsettings`). Antispam defaults on; fuzzy matching
+remains a separate default-off option. Group moderation does not require device
+activation. Administrator protection, the 24-hour acquaintance rule and the
+shared successful-command/30-second-notice cleanup remain unchanged. Existing
+explicit group settings still override profile defaults.
+
 Device code verification uses SHA-256 hashes in private instance configuration,
 never an activation-code list in the source tree. `/code` is private-only; logs
 and stored incoming activation commands are redacted. New activation records
@@ -181,3 +188,10 @@ later than the normal deadline. Telegram throttling is respected and permanent
 failures are bounded/retained for diagnosis. Deployment must include the cleanup
 helper and CLI before publishing handlers that schedule it. No extra public
 endpoint or new permanent cron entry is needed.
+
+Every newly opened `/chatsettings` panel is scheduled for deletion 120 seconds
+after creation, across all profiles, including superadmin private chats. The
+user's command and access-denied/error notices are not deleted by this timer.
+Callback edits reuse the same panel and do not reset its creation deadline.
+The detached cleanup runner covers both the 30- and 120-second deadlines;
+minute-worker recovery remains available after interruption.

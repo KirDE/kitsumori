@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    'help' => 'Reply /spam to spam: delete it and learn a rule. Ban the author only if Koba has known them for less than 24 hours. /unspam ID disables a rule.',
+    'help' => 'Reply /spam to spam: delete it and learn a rule. Ban the author only if the bot has known them for less than 24 hours. /unspam ID disables a rule.',
     'admin_only' => 'Only this chat’s admins and bot superadmins may use this command.',
     'unspam_usage' => 'Use /unspam ID — the rule ID is shown in the confirmation and antispam settings.',
     'rule_disabled' => 'Rule {id} disabled; pending actions cancelled. Previously banned members are not automatically unbanned.',
@@ -11,8 +11,8 @@ return [
     'disabled' => 'Antispam is disabled. Enable it in /chatsettings before using /spam.',
     'reply_required' => 'Reply /spam to a member’s message in this chat. Messages sent as channels or anonymous senders are not supported.',
     'roles_unknown' => 'Could not verify the author’s role. Nobody was banned; please try again.',
-    'protected' => 'This command does not ban administrators, superadmins or Koba itself.',
-    'missing_rights' => '⚠️ Antispam requires confirmed permissions for Koba to ban members and delete messages.',
+    'protected' => 'This command does not ban administrators, superadmins or the bot itself.',
+    'missing_rights' => '⚠️ Antispam requires confirmed permissions for the bot to ban members and delete messages.',
     'trained' => 'Author banned and message deleted. Rule: <code>{id}</code>. Disable: /unspam {id}',
     'trained_no_ban' => 'Message deleted and rule saved. Author not banned: known for at least 24 hours, or first-seen time is unknown. Rule: <code>{id}</code>. Disable: /unspam {id}',
     'recorded' => 'The action was recorded but is not fully completed. See status and retries for rule <code>{id}</code> in /chatsettings.',

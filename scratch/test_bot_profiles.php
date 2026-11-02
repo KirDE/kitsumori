@@ -70,7 +70,7 @@ class ProfileAi extends AiModule {
  public function queryWithHistory($prompt,$fixedPrompt,\kirde\KobametalBot\Helpers\HistoryTools $historyTools):string {$this->calls[]=[$prompt,$fixedPrompt];return 'Fixture answer';}
 }
 class ProfileBot extends Bot {
- public array $sent=[],$stored=[];public ProfileAi $fixtureAi;
+ public array $sent=[],$stored=[],$cleanups=[];public ProfileAi $fixtureAi;
  public function __construct(PDO $pdo,string $type='supergroup') {
   $this->botName='@LegacyPMN';$this->chatId=-77;$this->userId=10;$this->messageId=20;$this->adminIds=[];
   $cfg=['botProfile'=>'ingress','dbPrefix'=>'mb_','botUsername'=>'PMN_I2_BOT','pmnAccessCodeHashes'=>[hash('sha256','fixture-access')=>'Fixture agent']];
@@ -86,6 +86,7 @@ class ProfileBot extends Bot {
  public function sendMessage($text,$params=[]){$this->sent[]=[$text,$params];return ['result'=>['message_id'=>21]];}
  public function sendChatAction($action='typing',$param=[]){}
  public function log($text){}
+ public function scheduleMessageCleanup(int $chat,int $message,int $due):void{$this->cleanups[]=[$chat,$message,$due];}
  public function canManageChatSettings(int $chatId,int $userId):bool{return true;}
  public function chatSettingsCapabilities(int $chatId):array{return ['can_restrict'=>true,'can_delete'=>true];}
 }
@@ -109,10 +110,12 @@ checkProfile(count($b->fixtureAi->calls)===1&&str_contains($b->fixtureAi->calls[
 checkProfile(!str_contains($b->fixtureAi->calls[0][1],'BABYMETAL'),'group prompt has no Koba persona');
 $b->input('/c Hello');$chat->handle($b->incomingMessage,['Hello']);
 checkProfile(count($b->fixtureAi->calls)===2,'group /c works without activation');
-checkProfile(!$b->featureAvailable('welcome_enabled')&&!$b->featureAvailable('antispam')&&$b->featureAvailable('bot_guard'),'controls reflect installed packages');
+checkProfile(!$b->featureAvailable('welcome_enabled')&&$b->featureAvailable('antispam')&&$b->featureAvailable('bot_guard'),'controls reflect installed packages');
 $panel=new ChatSettingsModule($b);$b->input('/chatsettings');$panel->handle($b->incomingMessage,[]);
 $last=end($b->sent);$keyboard=$last[1]['reply_markup']??'';
-checkProfile(!str_contains($keyboard,'welcome_reset')&&!str_contains($keyboard,'|welcome|')&&!str_contains($keyboard,'sp|'),'PMN panel excludes uninstalled modules');
+checkProfile(!str_contains($keyboard,'welcome_reset')&&!str_contains($keyboard,'|welcome|')&&str_contains($keyboard,'sp|'),'PMN panel includes antispam but no uninstalled welcome');
+checkProfile(str_contains($keyboard,'|antispam|')&&str_contains($keyboard,'|spam_fuzzy|'),'PMN panel exposes antispam and optional fuzzy switches');
+checkProfile($b->chatSettingsRepository()->get(-77)['features']['antispam'],'PMN antispam defaults enabled');
 checkProfile(!str_contains($keyboard,'media_instagram'),'PMN panel does not advertise missing downloaders');
 checkProfile($b->telegramUsername()==='PMN_I2_BOT'&&$b->botName==='@LegacyPMN','Telegram username separated from legacy storage identity');
 $b->input('/q Hello','private');$b->stored=['access_code'=>'legacy-activation'];$q->handle($b->incomingMessage,['Hello']);
@@ -123,7 +126,8 @@ file_put_contents($cfgFile,"<?php return ['botProfile'=>'ingress'];");
 putenv('BOT_CONFIG_FILE='.$cfgFile);
 try {
  $b->registerModules();
- checkProfile(count($b->getModules())===8,'actual Ingress registry constructs only installed modules');
+ checkProfile(count($b->getModules())===9,'actual Ingress registry includes the shared spam module');
+ checkProfile($b->getModule('spam')?->getCommands()===['/spam','/unspam'],'PMN registers moderation commands');
  checkProfile($b->getModule('wallet')===null&&$b->getModule('song')===null,'uninstalled modules cannot be directly invoked');
  $b->chatActions=new ChatActions($b);$before=count($b->fixtureAi->calls);$sent=count($b->sent);
  $b->input('/q@OtherBot PMN-I2 help');$b->work();

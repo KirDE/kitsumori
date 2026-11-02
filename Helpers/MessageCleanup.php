@@ -29,7 +29,7 @@ final class MessageCleanup
     }
     public function schedule(int $chat,int $message,int $due): void
     {
-        if($chat>=0 || $message<=0 || $due<=0){throw new \InvalidArgumentException('Invalid cleanup destination');}
+        if($chat===0 || $message<=0 || $due<=0){throw new \InvalidArgumentException('Invalid cleanup destination');}
         $this->locked(function()use($chat,$message,$due){
             $file=$this->directory.'/'.hash('sha256',$chat.':'.$message).'.json';
             if(!is_file($file) && !is_file($file.'.failed')){
