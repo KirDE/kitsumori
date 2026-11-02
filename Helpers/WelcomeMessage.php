@@ -10,7 +10,7 @@ final class WelcomeMessage
         if(empty($user['id']) || !empty($user['is_bot']) || !$settings['features']['welcome_enabled']) { return null; }
         $mention=StringsHelper::formatTelegramMention((int)$user['id'],$user);
         $template=$settings['welcome_template'];
-        if($template==='') { return Localization::text('common.welcome',['name'=>$mention],$settings['locale']); }
+        if($template==='') { return Localization::text($settings['welcome_key']??'common.welcome',['name'=>$mention],$settings['locale']); }
         // Custom templates are plain text. Only the generated mention is trusted HTML.
         return str_replace('{name}',$mention,htmlspecialchars($template,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'));
     }

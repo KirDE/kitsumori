@@ -51,7 +51,7 @@ final class ChatSettingsRepository
         if (isset($config['active_since']) && !is_array($config['active_since'])) { throw new RuntimeException('Invalid feature timestamp'); }
         $welcome = $config['welcome_template'] ?? '';
         if (!is_string($welcome) || mb_strlen($welcome)>1000) { throw new RuntimeException('Invalid welcome template'); }
-        return ['theme'=>$profile['id'], 'welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
+        return ['welcome_key'=>$profile['welcome_key']??'common.welcome', 'theme'=>$profile['id'], 'welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
             'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
     }
 

@@ -16,7 +16,7 @@ final class BotProfile
         'code'=>'CodeModule','bottle'=>'BottleModule',
     ];
 
-    public static function names(): array { return ['koba','ingress']; }
+    public static function names(): array { return ['koba','ingress','prolosos']; }
 
     public static function resolve(array $config, ?string $chatTheme = null): array
     {
