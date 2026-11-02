@@ -133,4 +133,13 @@ try {
  $b->input('/q@PMN_I2_BOT Hello');$b->work();
  checkProfile(count($b->fixtureAi->calls)===$before+1,'targeted PMN command handled exactly once');
 } finally { putenv('BOT_CONFIG_FILE');unlink($cfgFile); }
+class RoutingActions extends ChatActions {
+ public int $combos=0;
+ public function comboCheck() { $this->combos++; }
+}
+$kb=new ProfileBot($pdo);(new ReflectionProperty(Bot::class,'config'))->setValue($kb,['botProfile'=>'koba','dbPrefix'=>'mb_']);
+$kb->botName='@KobaMetalBot';$kb->chatActions=new RoutingActions($kb);
+$kb->input('/q@OtherBot Koba');$kb->work();
+checkProfile($kb->chatActions->combos===0&&count($kb->sent)===0,'foreign commands are rejected before Koba reactions too');
+checkProfile(CommandRouter::forBot('/q@OtherBot, PMN-I2','PMN_I2_BOT')===null,'punctuated foreign target cannot trigger passive listeners');
 echo 'bot_profile_checks='.$n.' passed'.PHP_EOL;

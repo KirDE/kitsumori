@@ -581,11 +581,6 @@ class Bot
     public function work()
     {
         $this->log($this->incomingMessage->data);
-        // combo
-        if ($this->themeProfile()['legacy_reactions'] && !$this->processingEditedMessage) {
-            $this->chatActions->comboCheck();
-        }
-
 		if ($this->incomingMessage->type === 'callback_query') {
             $this->processCallbackQuery();
             return;
@@ -598,6 +593,11 @@ class Bot
         $routed=Helpers\CommandRouter::forBot($textMessage,$this->telegramUsername());
         if ($routed===null) { return; }
         $textMessage=$routed;
+        // combo
+        if ($this->themeProfile()['legacy_reactions'] && !$this->processingEditedMessage) {
+            $this->chatActions->comboCheck();
+        }
+
         foreach ($this->modules as $module) {
             $module->preProcess($this->incomingMessage);
         }
