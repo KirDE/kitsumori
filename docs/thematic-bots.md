@@ -156,3 +156,28 @@ its owner adds the bot after webhook and independent worker verification.
 Telegram group privacy may limit ordinary message delivery. Explicit targeted
 commands and @mentions work with privacy enabled; moderation requires the
 appropriate Telegram administrator rights in the actual group.
+
+## Spam command reliability and cleanup
+
+Membership reads retry once after a transport failure or transient Telegram
+server error. Throttling, permission failures and invalid successful responses
+remain fail-closed; an unavailable role never permits moderation. Diagnostic
+records include only controlled outcome/attempt/error-code metadata, not tokens,
+API URLs, response descriptions or user identities.
+
+After a successful manual `/spam` action (including delete-only for established
+or unknown-age users), its command is removed immediately and the confirmation
+is removed after 30 seconds. All replies are sent before the source command is
+removed. Error/incomplete-action notices remain visible, and duplicate updates
+do not create additional confirmations or cleanup jobs. Rules remain available
+in `/chatsettings` after their transient confirmation disappears.
+
+Cleanup jobs persist in the instance's private runtime data directory. The
+detached `cli_message_cleanup.php --wait` runner handles the 30-second deadline
+without sleeping in the webhook request. It uses the same immutable private
+config and cannot consume another instance's queue. The existing minute worker
+also drains due jobs as recovery after interrupted runners; recovery can be
+later than the normal deadline. Telegram throttling is respected and permanent
+failures are bounded/retained for diagnosis. Deployment must include the cleanup
+helper and CLI before publishing handlers that schedule it. No extra public
+endpoint or new permanent cron entry is needed.

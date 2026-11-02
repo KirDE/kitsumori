@@ -33,6 +33,7 @@ feed_tests:
     - php scratch/test_join_settings.php
     - php scratch/test_localization.php
     - php scratch/test_antispam.php
+    - php scratch/test_message_cleanup.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
     - php scratch/test_pmc_reply.php
@@ -110,7 +111,7 @@ deploy_production:
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php migrations \
+        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php cli_message_cleanup.php migrations \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
