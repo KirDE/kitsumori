@@ -11,8 +11,14 @@ require_once __DIR__.'/Localization.php';
 final class AntiSpam
 {
     private \Closure $api;
+    private ?\Closure $diagnostic;
+    private ?\Closure $cleanup;
     public function __construct(private SpamRepository $repo,private ChatSettingsRepository $settings,callable $api,
-        private int $selfId,private array $superAdmins=[],private string $botName='') { $this->api=\Closure::fromCallable($api); }
+        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null) {
+        $this->api=\Closure::fromCallable($api);
+        $this->diagnostic=$diagnostic===null?null:\Closure::fromCallable($diagnostic);
+        $this->cleanup=$cleanup===null?null:\Closure::fromCallable($cleanup);
+    }
     private function call(string $method,array $args): array
     {
         try{$r=($this->api)($method,$args);return is_array($r)?$r:['ok'=>false];}
@@ -20,9 +26,30 @@ final class AntiSpam
     }
     private function member(int $chat,int $user): ?array
     {
-        $r=$this->call('getChatMember',['chat_id'=>$chat,'user_id'=>$user]);
-        $m=!empty($r['ok'])?($r['result']??null):null;
-        return is_array($m) && (!isset($m['user']['id']) || (int)$m['user']['id']===$user) && in_array($m['status']??'', ['creator','administrator','member','restricted','left','kicked'],true)?$m:null;
+        // One bounded retry of this read-only lookup recovers transport/Telegram
+        // failures. Never retry throttling, authorization errors, or malformed
+        // successful responses; none of those proves a user's current role.
+        $firstCode=0;
+        for($attempt=1;$attempt<=2;$attempt++){
+            $r=$this->call('getChatMember',['chat_id'=>$chat,'user_id'=>$user]);
+            $m=!empty($r['ok'])?($r['result']??null):null;
+            if(is_array($m) && (!isset($m['user']['id']) || (int)$m['user']['id']===$user)
+                && in_array($m['status']??'', ['creator','administrator','member','restricted','left','kicked'],true)){
+                if($attempt===2){$this->diagnose('recovered',$attempt,$firstCode);}
+                return $m;
+            }
+            $code=(int)($r['error_code']??0);$firstCode=$attempt===1?$code:$firstCode;
+            if($attempt===1 && empty($r['ok']) && ($code===0 || $code===408 || ($code>=500 && $code<=599))
+                && empty($r['parameters']['retry_after'])){continue;}
+            $this->diagnose('failed',$attempt,$code);return null;
+        }
+        return null;
+    }
+    private function diagnose(string $status,int $attempts,int $code): void
+    {
+        // Only controlled metadata: never API descriptions, URLs or user data.
+        try{($this->diagnostic)?->__invoke('antispam_member_lookup='.$status.' attempts='.$attempts.' code='.$code);}
+        catch(\Throwable){} // Diagnostics cannot alter moderation decisions.
     }
     private function admin(?array $member): bool { return in_array($member['status']??'', ['creator','administrator'],true); }
     private function authorized(int $chat,int $actor): bool
@@ -38,15 +65,17 @@ final class AntiSpam
         $self=$this->member($chat,$this->selfId);
         return $this->admin($self) && !empty($self['can_restrict_members']) && !empty($self['can_delete_messages']);
     }
-    private function notice(int $chat,int $reply,string $key,array $params=[]): void
+    private function notice(int $chat,int $reply,string $key,array $params=[]): ?int
     {
         $text=Localization::html('spam.'.$key,$params,$this->settings->get($chat)['locale']);
-        $this->call('sendMessage',['chat_id'=>$chat,'reply_to_message_id'=>$reply,'text'=>$text,'parse_mode'=>'HTML','disable_web_page_preview'=>true]);
+        $r=$this->call('sendMessage',['chat_id'=>$chat,'reply_to_message_id'=>$reply,'text'=>$text,'parse_mode'=>'HTML','disable_web_page_preview'=>true]);
+        $id=!empty($r['ok'])?(int)($r['result']['message_id']??0):0;
+        return $id>0?$id:null;
     }
     /** True consumes moderation commands/matches, preventing AI/download/reward execution. */
     public function handle(array $message,int $updateId=0,bool $edited=false,?int $now=null): bool
     {
-        $now??=time();$chat=(int)($message['chat']['id']??0);$mid=(int)($message['message_id']??0);
+        $fixedTime=$now!==null;$now??=time();$chat=(int)($message['chat']['id']??0);$mid=(int)($message['message_id']??0);
         if($chat>=0 || !in_array($message['chat']['type']??'', ['group','supergroup'],true) || $mid<=0){return false;}
         $this->repo->observe((int)($message['from']['id']??0),$now);
         $text=(string)($message['text']??'');
@@ -99,8 +128,18 @@ final class AntiSpam
             if(!$result){$this->notice($chat,$mid,'disabled');return true;}
             if(!$result['fresh']){return true;}
             $rule=$this->repo->rule($chat,$result['rule_id']);
-            $this->notice($chat,$mid,$result['state']==='done'?($result['ban_state']==='skipped'?'trained_no_ban':'trained'):'recorded',['id'=>$result['rule_id']]);
-            if(!$rule['enabled']){$this->notice($chat,$mid,'sample_inactive',['id'=>$rule['rule_id']]);}
+            $notices=[];
+            $notices[]=$this->notice($chat,$mid,$result['state']==='done'?($result['ban_state']==='skipped'?'trained_no_ban':'trained'):'recorded',['id'=>$result['rule_id']]);
+            if(!$rule['enabled']){$notices[]=$this->notice($chat,$mid,'sample_inactive',['id'=>$rule['rule_id']]);}
+            // Send every reply before removing its source command. Errors and
+            // incomplete actions stay visible; only successful moderation cleans up.
+            if($result['state']==='done' && $this->cleanup!==null){
+                try{
+                    $cleanupAt=$fixedTime?$now:time();
+                    foreach(array_filter($notices) as $id){($this->cleanup)($chat,$id,$cleanupAt+30);}
+                    ($this->cleanup)($chat,$mid,$cleanupAt);
+                }catch(\Throwable){$this->diagnose('cleanup_failed',0,0);}
+            }
             return true;
         }
         return $this->scan($message,$updateId,$edited,$now);

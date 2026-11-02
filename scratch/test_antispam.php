@@ -33,9 +33,11 @@ function command(int $id=100,int $actor=10,array $target=[]):array{
  $m=msg($id,'/spam',$actor);$m['reply_to_message']=$target?:msg(50);return $m;
 }
 final class SpamApi{
- public array $calls=[],$roles=[],$unknown=[],$fail=[];public ?Closure $onBan=null;public ?Closure $onDelete=null;
+ public array $calls=[],$roles=[],$unknown=[],$fail=[],$responses=[];public ?Closure $onBan=null;public ?Closure $onDelete=null;
  public function __invoke(string $method,array $args):array{
   $this->calls[]=[$method,$args];$chat=$args['chat_id'];$user=$args['user_id']??0;
+  $key=$method.':'.$user;
+  if(!empty($this->responses[$key])){$r=array_shift($this->responses[$key]);if($r instanceof Throwable){throw $r;}return $r;}
   if($method==='getChatMember'){
    if(in_array($user,$this->unknown,true)){return ['ok'=>false,'error_code'=>500];}
    if(isset($this->roles[$chat.':'.$user])){return ['ok'=>true,'result'=>$this->roles[$chat.':'.$user]];}
@@ -293,4 +295,58 @@ $guard->handle(msg(7003,SP_TEXT,34,SP_CHAT,SP_TIME+1),7003,false,SP_TIME+1);
 $again=new SpamRepository($db,'','@SpamTest');
 spCheck($again->knownSince(34)===SP_TIME-90000,'global first observation persists across repository reconnection');
 spCheck((new SpamRepository($db,'','@OtherBot'))->knownSince(34)===null,'acquaintance is isolated by bot identity');
+
+// A transient read failure must not discard an otherwise valid moderation
+// command. Unknown roles, throttling and malformed identities still fail closed.
+foreach([['ok'=>false,'error_code'=>500],['ok'=>false,'error_code'=>0],new RuntimeException('private transport detail')] as $first){
+ [$db,$r,$s,$api,$guard]=fixture();$events=[];
+ $guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',function($e)use(&$events){$events[]=$e;});
+ $api->responses['getChatMember:20']=[$first];$guard->handle(command(),1000,false,SP_TIME);
+ spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1 && $r->countRules(SP_CHAT)===1,'transient target lookup recovers without losing command');
+ spCheck(count($events)===1 && preg_match('/^antispam_member_lookup=recovered attempts=2 code=(0|500)$/D',$events[0])===1,'recovery diagnostic contains only controlled metadata');
+ $guard->handle(command(),1000,false,SP_TIME+1);
+ spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1,'redelivery after recovery cannot repeat effects');
+}
+[$db,$r,$s,$api,$guard]=fixture();$api->responses['getChatMember:20']=[['ok'=>false,'error_code'=>500],['ok'=>true,'result'=>['status'=>'administrator']]];
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && !$api->calls('deleteMessage') && !$r->countRules(SP_CHAT),'retry discovering target administrator never learns or punishes');
+[$db,$r,$s,$api,$guard]=fixture();$api->responses['getChatMember:99']=[['ok'=>false,'error_code'=>0]];
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(count($api->calls('deleteMessage'))===1,'bot capability lookup also recovers a single timeout');
+foreach([['ok'=>false,'error_code'=>500],['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>60]],['ok'=>false,'error_code'=>403],
+ ['ok'=>true,'result'=>['status'=>'member','user'=>['id'=>999]]],['ok'=>true,'result'=>['status'=>'unknown']]] as $failure){
+ [$db,$r,$s,$api,$guard]=fixture();$api->responses['getChatMember:20']=[$failure,$failure];
+ $guard->handle(command(),1000,false,SP_TIME);
+ spCheck(!$api->calls('banChatMember') && !$api->calls('deleteMessage') && !$r->countRules(SP_CHAT),'failed or malformed target lookup never authorizes moderation');
+ $lookups=array_filter($api->calls('getChatMember'),fn($c)=>$c[1]['user_id']===20);
+ spCheck(count($lookups)===((int)($failure['error_code']??0)===500?2:1),'retry budget bounded and throttling/permanent failures not retried');
+ spCheck(count($api->calls('sendMessage'))===1,'failed command produces exactly one refusal');
+}
+[$db,$r,$s,$api,$guard]=fixture();$api->responses['getChatMember:20']=[['ok'=>false,'error_code'=>500]];
+$guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',function(){throw new RuntimeException('diagnostic offline');});
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(count($api->calls('deleteMessage'))===1,'diagnostic failure cannot alter successful moderation decision');
+
+[$db,$r,$s,$api,$guard]=fixture();$cleanups=[];
+$api->responses['sendMessage:0']=[['ok'=>true,'result'=>['message_id'=>9001]]];
+$guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',null,function($chat,$id,$at)use(&$cleanups,$api){$cleanups[]=[$chat,$id,$at,count($api->calls('sendMessage'))];});
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck($cleanups===[[SP_CHAT,9001,SP_TIME+30,1],[SP_CHAT,100,SP_TIME,1]],'successful ban schedules confirmation after30 seconds and command immediately, after replying');
+$guard->handle(command(),1000,false,SP_TIME+1);
+spCheck(count($cleanups)===2,'duplicate moderation update cannot schedule extra cleanup');
+[$db,$r,$s,$api,$guard]=fixture();$cleanups=[];
+$db->prepare('INSERT INTO bot_users (bot_name,user_id,reg_date) VALUES (?,?,?)')->execute(['@SpamTest',20,gmdate('Y-m-d H:i:s',SP_TIME-90000)]);
+$api->responses['sendMessage:0']=[['ok'=>true,'result'=>['message_id'=>9002]]];
+$guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',null,function($chat,$id,$at)use(&$cleanups){$cleanups[]=[$chat,$id,$at];});
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && count($cleanups)===2,'successful delete-only moderation also cleans up');
+foreach(['unknown','partial','protected'] as $case){
+ [$db,$r,$s,$api,$guard]=fixture();$cleanups=[];
+ if($case==='unknown')$api->unknown=[20];
+ if($case==='partial')$api->fail['banChatMember']=['ok'=>false,'error_code'=>403];
+ if($case==='protected')$api->roles[SP_CHAT.':20']=['status'=>'administrator'];
+ $guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',null,function(...$args)use(&$cleanups){$cleanups[]=$args;});
+ $guard->handle(command(),1000,false,SP_TIME);
+ spCheck(!$cleanups,'failed or incomplete moderation leaves its command/notice visible: '.$case);
+}
 echo 'antispam_checks='.$checks." status=passed\n";

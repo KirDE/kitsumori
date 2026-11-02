@@ -29,6 +29,8 @@ try {
     $name = $config['storageBotName'] ?? ('@' . ltrim((string)$config['botName'], '@'));
     $repo = new BotGuardRepository($pdo, $prefix, $name);
     $api = new BotGuardApi(rtrim($config['botApiHost']??'http://127.0.0.1:8081','/').'/bot'.$config['botApiToken']);
+    // Recovery for cleanup jobs whose detached 30-second runner was interrupted.
+    \kirde\KobametalBot\Helpers\MessageCleanup::configured($config)->tick();
     $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0],
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo, $prefix, $name,
             \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config));
@@ -53,7 +55,8 @@ try {
     $spam=new \kirde\KobametalBot\Helpers\AntiSpam($spamRepo,
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo,$prefix,$name,
             \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config),$api,
-        (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name);
+        (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name,
+        static fn(string $event)=>fwrite(STDERR,$event.PHP_EOL));
     $spamChats=$spamRepo->chats();
     foreach($spamChats as $chatId){
         try{$spam->tick($chatId);}

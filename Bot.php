@@ -397,7 +397,12 @@ class Bot
         if (!$repository || !$settings) { return null; }
         require_once __DIR__ . '/Helpers/AntiSpam.php';
         return new Helpers\AntiSpam($repository,$settings,new Helpers\BotGuardApi($this->urlBase),
-            (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName);
+            (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName,
+            fn(string $event)=>$this->log($event),
+            function(int $chat,int $message,int $due): void {
+                $queue=Helpers\MessageCleanup::configured($this->config);
+                $queue->schedule($chat,$message,$due);Helpers\MessageCleanup::wake();
+            });
     }
 
     public function chatLocale(int|string|null $chatId = null): string
