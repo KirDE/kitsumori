@@ -216,8 +216,8 @@ class Bot
             }
 
             $this->processingEditedMessage = true;
-            $this->settings = $this->getSettings($this->userId);
             $this->register();
+            $this->settings = $this->getSettings($this->userId);
             $this->chatActions = new ChatActions($this);
             $this->registerModules();
 
@@ -262,6 +262,7 @@ class Bot
             $this->messageId = $cbMessage['message_id'] ?? 0;
 
             $this->db ??= $this->initDatabase();
+            $this->register();
             $this->settings = $this->getSettings($this->userId);
             $this->chatActions = new ChatActions($this);
             $this->registerModules();
@@ -316,9 +317,8 @@ class Bot
             exit;
         }
 
+        $this->register(); // Observe first interaction before permissions can create a settings row.
         $this->settings = $this->getSettings($this->userId); // Get sender permissions
-
-        $this->register(); // Register user
         $this->chatActions = new ChatActions($this);
         $this->registerModules();
 
@@ -530,56 +530,44 @@ class Bot
      */
     public function register()
     {
-        // Record is only considered if a sender is provided.
-        if (isset($this->incomingMessage->data['message']['from'])) {
-
-            // Create record if not exists, otherwise update
-            if (!$this->db->has("bot_users", ["AND" => ["bot_name" => $this->botName, "user_id" => $this->incomingMessage->data['message']['from']['id']]])) {
-
-                // Create user record
-                $this->db->insert("bot_users", [
-                    "bot_name" => $this->botName,
-                    "user_id" => $this->incomingMessage->data['message']['from']['id'],
-                    "user_first_name" => $this->incomingMessage->data['message']['from']['first_name'] ?: '',
-                    "user_last_name" => ($this->incomingMessage->data['message']['from']['last_name'] ?? ''),
-                    "user_username" => (empty($this->incomingMessage->data['message']['from']['username']) ? null : $this->incomingMessage->data['message']['from']['username']),
-                    "reg_date" => Medoo::raw("NOW()")
-                ]);
-                $mention = StringsHelper::formatTelegramMention(
-                    (int)$this->incomingMessage->data['message']['from']['id'],
-                    $this->incomingMessage->data['message']['from']
-                );
-                $from = $this->incomingMessage->data['message']['from'];
-                $this->sendMessage($this->t('common.new_user', [
-                    'name' => $mention,
-                    'full_name' => htmlspecialchars(trim(($from['first_name'] ?? '') . ' ' . ($from['last_name'] ?? '')), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-                    'chat' => StringsHelper::formatTelegramChatLink($this->incomingMessage->data['message']['chat'],
-                        (string)($this->incomingMessage->data['message']['message_id'] ?? '')),
-                    'id' => (int)$this->incomingMessage->data['message']['chat']['id'],
-                ], 810000036), ['chatId' => 810000036]);
-
-            } else {
-                // Update record only if data changed
-                $user = $this->db->get("bot_users", ["user_first_name", "user_last_name", "user_username"], [
-                    "AND" => ["bot_name" => $this->botName, "user_id" => $this->incomingMessage->data['message']['from']['id']]
-                ]);
-
-                $newData = [
-                    "user_first_name" => $this->incomingMessage->data['message']['from']['first_name'] ?: '',
-                    "user_last_name" => $this->incomingMessage->data['message']['from']['last_name'] ?? '',
-                    "user_username" => $this->incomingMessage->data['message']['from']['username'] ?? null
-                ];
-
-                if ($user['user_first_name'] !== $newData['user_first_name'] || 
-                    $user['user_last_name'] !== $newData['user_last_name'] || 
-                    $user['user_username'] !== $newData['user_username']) {
-                    
-                    $this->db->update("bot_users", $newData, [
-                        "AND" => ["bot_name" => $this->botName, "user_id" => $this->incomingMessage->data['message']['from']['id']]
-                    ]);
-                }
-
+        $event=$this->incomingMessage->data['message']??[];
+        if(isset($this->incomingMessage->data['callback_query'])){
+            $callback=$this->incomingMessage->data['callback_query'];
+            $event=$callback['message']??[];
+            // The message's sender is the bot; the interacting user is callback.from.
+            $event['from']=$callback['from']??[];
+        }
+        $from=$event['from']??[];$userId=(int)($from['id']??0);
+        if($userId<=0 || empty($event['chat']['id'])){return;}
+        $where=['AND'=>['bot_name'=>$this->botName,'user_id'=>$userId]];
+        $ledger=new Helpers\BotGuardRepository($this->db->pdo,$this->getDbPrefix(),(string)$this->botName);
+        $notify=$ledger->locked($userId,function()use($from,$userId,$where){
+            $profileExists=$this->db->has('bot_users',$where);
+            // A membership/profile lookup is not an interaction. Legacy interacting
+            // users already have a settings row; do not flood them after deployment.
+            $interactionExists=$this->db->has('bot_settings',['AND'=>[
+                'bot_name'=>$this->botName,'user_id'=>$userId,'setting'=>'settings']]);
+            $newData=['user_first_name'=>$from['first_name']??'',
+                'user_last_name'=>$from['last_name']??'','user_username'=>$from['username']??null];
+            if(!$profileExists){
+                $this->db->insert('bot_users',['bot_name'=>$this->botName,'user_id'=>$userId,
+                    'reg_date'=>Medoo::raw('NOW()')]+$newData);
+            }else{
+                $old=$this->db->get('bot_users',array_keys($newData),$where);
+                if($old!==$newData){$this->db->update('bot_users',$newData,$where);}
             }
+            // Set the existing interaction marker while still holding the per-user
+            // lock, so concurrent message/callback updates cannot notify twice.
+            if(!$interactionExists){$this->getSettings($userId);}
+            return !$profileExists || !$interactionExists;
+        });
+        if($notify){
+            $this->sendMessage($this->t('common.new_user',[
+                    'name'=>StringsHelper::formatTelegramMention($userId,$from),
+                    'full_name'=>htmlspecialchars(trim(($from['first_name']??'').' '.($from['last_name']??'')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),
+                    'chat'=>StringsHelper::formatTelegramChatLink($event['chat'],(string)($event['message_id']??'')),
+                    'id'=>(int)$event['chat']['id'],
+                ],810000036),['chatId'=>810000036]);
         }
     }
 
