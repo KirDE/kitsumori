@@ -99,6 +99,13 @@ deploy_production:
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
         "cd '$DEPLOY_PATH/data/deploy-dependencies' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --no-scripts && rsync -a vendor/ '$DEPLOY_PATH/vendor/'"
+    # Bootstrap helpers and profile resources are schema-independent. The new
+    # migration CLI needs them even on a host that has never seen profiles.
+    - |
+      rsync -azR --delay-updates \
+        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        Helpers/RuntimeConfig.php Helpers/BotProfile.php profiles \
+        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     # Publish and apply schema migrations before the application code that uses them.
     - |
       rsync -az --delay-updates \
