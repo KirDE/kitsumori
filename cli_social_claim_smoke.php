@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -13,7 +14,7 @@ use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\Helpers\SocialClaimExtractor;
 use kirde\KobametalBot\Helpers\SocialContextRetriever;
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');

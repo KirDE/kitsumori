@@ -1,5 +1,12 @@
 # Kobametal Bot
 
+## Thematic instances
+
+The shared runtime supports Koba and PMN-I2/Ingress profiles, explicit module
+packages, isolated instance storage and revisioned per-group theme assignment.
+PMN device activation applies only to private chats; groups work without a code.
+See [thematic bot architecture and rollout](docs/thematic-bots.md).
+
 ## Per-chat settings
 
 Use `/chatsettings` in the target chat. Current Telegram administrators/owners

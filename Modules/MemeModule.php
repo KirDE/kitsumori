@@ -344,7 +344,7 @@ class MemeModule extends Module
         $this->drawTextWithOutline($image, $p3, 36, 421, 1590, $fontPath, 800, 200);
         $this->drawTextWithOutline($image, $p4, 36, 1263, 1590, $fontPath, 800, 200);
 
-        $tempPath = tempnam(sys_get_temp_dir(), 'koba-meme-');
+        $tempPath = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba-meme-');
         if ($tempPath === false) {
             $this->bot->sendMessage($this->bot->t('meme.temp_failed'), ['reply' => true]);
             imagedestroy($image);

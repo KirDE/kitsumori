@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\HistoryTools;
@@ -23,7 +24,8 @@ class ChatGPT
 
     public function __construct()
     {
-        $config = include __DIR__ . '/config.php';
+        require_once __DIR__.'/Helpers/RuntimeConfig.php';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         if (isset($config['chatGptApiKey'])) {
             self::setApiKey($config['chatGptApiKey']);
         }
@@ -283,7 +285,7 @@ class ChatGPT
             return '';
         }
         $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION)) ?: 'mp3';
-        $tempBase = tempnam(sys_get_temp_dir(), 'koba_audio_');
+        $tempBase = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_audio_');
         $tempPath = $tempBase . '.' . preg_replace('/[^a-z0-9]/', '', $extension);
         @unlink($tempBase);
         file_put_contents($tempPath, $audio);
@@ -382,7 +384,7 @@ class ChatGPT
             "prompt" => $prompt
         );
         foreach ($images as $index => $image) {
-            $tmpFile = sys_get_temp_dir() . '/' . uniqid('img_', true) . '.png';
+            $tmpFile = \kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()) . '/' . uniqid('img_', true) . '.png';
             file_put_contents($tmpFile, $image);
             $tmpFiles[] = $tmpFile;
             $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
@@ -509,7 +511,7 @@ class ChatGPT
 
     private static function log($array)
     {
-		$filename = "logs/gptLog_" . date("Y-m") . ".txt";
+		$filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/gptLog_' . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
 		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";
 		file_put_contents($filename, $log, FILE_APPEND);

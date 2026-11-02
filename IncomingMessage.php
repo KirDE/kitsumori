@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 // Incoming message
 class IncomingMessage
@@ -15,8 +16,8 @@ class IncomingMessage
     public function __construct($botName = null, $inputData = null)
     {
         if ($botName === null) {
-            $config = include __DIR__ . '/config.php';
-            $botName = $config['botName'] ?? '';
+            $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+            $botName = $config['botUsername'] ?? $config['botName'] ?? '';
         }
         $this->botName = $botName;
         $this->dataString = $inputData ?? file_get_contents("php://input");

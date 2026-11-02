@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 class QwenAI
 {
@@ -14,7 +15,8 @@ class QwenAI
 
     public function __construct()
     {
-        $config = include __DIR__ . '/config.php';
+        require_once __DIR__.'/Helpers/RuntimeConfig.php';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         self::$apiKey = (string)($config['qwenApiKey'] ?? '');
 
         // The default is the legacy Singapore endpoint. It remains supported and
@@ -289,7 +291,7 @@ class QwenAI
 
     private static function log($data): void
     {
-        $filename = __DIR__ . '/logs/qwenLog_' . date('Y-m') . '.txt';
+        $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/qwenLog_' . date('Y-m') . '.txt';
         $text = is_array($data) ? print_r($data, true) : (string)$data;
         file_put_contents($filename, date('Y-m-d H:i:s') . ';' . $text . "\n", FILE_APPEND);
     }

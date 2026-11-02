@@ -1,12 +1,14 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\BabymetalFeed;
 
 require __DIR__ . '/vendor/autoload.php';
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+if (!in_array('koba',$config['allowedProfiles']??[$config['botProfile']??'koba'],true)) { echo "profile_job=disabled\n"; exit; }
 $dryRun = in_array('--dry-run', $argv, true);
 $prime = in_array('--prime', $argv, true);
 $lockPath = (string)($config['babymetalFeedLock'] ?? __DIR__ . '/data/babymetal-feed.lock');

@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use JamesHeinrich\GetID3\GetID3;
 
@@ -14,7 +15,8 @@ class Spotify
 
     public function __construct($url = '')
     {
-        $config = include __DIR__ . '/config.php';
+        require_once __DIR__.'/Helpers/RuntimeConfig.php';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         $this->apiKey = $config['rapidApiSpotifyKey'] ?? 'REMOVED_HISTORICAL_SECRET';
 
         if(stripos($url, 'link') !== false) {
@@ -133,7 +135,7 @@ class Spotify
 
     public function log($text)
     {
-        $filename = "logs/spotifyLog_" . date("Y-m") . ".txt";
+        $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/spotifyLog_' . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
         $log = date("Y-m-d H:i:s") . ';' . $text . "\n";
         file_put_contents($filename, $log, FILE_APPEND);

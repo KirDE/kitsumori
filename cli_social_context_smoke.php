@@ -1,8 +1,9 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');

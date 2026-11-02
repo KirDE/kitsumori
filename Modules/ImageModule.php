@@ -96,7 +96,7 @@ class ImageModule extends Module
                 );
             } elseif ($questionMedia['file_id'] !== '') {
                 if (in_array($questionMedia['kind'], ['gif', 'video'], true)) {
-                    $temporaryMediaPath = tempnam(sys_get_temp_dir(), 'koba_i_media_');
+                    $temporaryMediaPath = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_i_media_');
                     $downloadLimit = $questionMedia['kind'] === 'gif'
                         ? QuestionMedia::GIF_MAX_BYTES
                         : QuestionMedia::VIDEO_MAX_BYTES;
@@ -134,7 +134,7 @@ class ImageModule extends Module
             }
         }
 
-        $fixed = 'Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.';
+        $fixed = \kirde\KobametalBot\Helpers\BotProfile::prompt($this->bot->themeProfile(), 'image');
         
         $ai = $this->bot->getModule('ai');
         $prompt = !empty($preparedMedia['bytes'])

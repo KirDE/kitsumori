@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 // cli_apply_decay.php
 require __DIR__ . '/vendor/autoload.php';
 
@@ -8,7 +9,7 @@ use Medoo\Medoo;
 set_time_limit(0);
 ini_set('memory_limit', '1G');
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 
 // Initialization relies on the structure from Bot.php
 $db = new Medoo([

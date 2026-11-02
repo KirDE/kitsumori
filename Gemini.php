@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 
@@ -15,7 +16,8 @@ class Gemini
 
     public function __construct()
     {
-        $config = include __DIR__ . '/config.php';
+        require_once __DIR__.'/Helpers/RuntimeConfig.php';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         if (isset($config['geminiApiKey'])) {
             self::$apiKey = $config['geminiApiKey'];
         }
@@ -599,7 +601,7 @@ class Gemini
 
     private static function log($array)
     {
-        $filename = 'logs/geminiLog_' . date('Y-m') . '.txt';
+        $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/geminiLog_' . date('Y-m') . '.txt';
         $text = is_array($array) ? print_r($array, true) : $array;
         $log = date('Y-m-d H:i:s') . ';' . $text . "\n";
         file_put_contents($filename, $log, FILE_APPEND);

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 namespace kirde\KobametalBot\Helpers;
+require_once __DIR__.'/RuntimeConfig.php';
 
 use kirde\KobametalBot\Bot;
 
@@ -22,7 +23,7 @@ final class ArchivedMedia
             'video' => QuestionMedia::VIDEO_MAX_BYTES, 'gif' => QuestionMedia::GIF_MAX_BYTES,
             'audio' => QuestionMedia::AUDIO_MAX_BYTES, default => QuestionMedia::DOCUMENT_MAX_BYTES,
         };
-        $path = tempnam(sys_get_temp_dir(), 'koba_archive_');
+        $path = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_archive_');
         if ($path === false) { return ['contents_loaded' => false, 'reason' => 'temporary_storage_unavailable']; }
         try {
             if (!$bot->downloadFileToPath($media['file_id'], $path, $maxBytes)) {

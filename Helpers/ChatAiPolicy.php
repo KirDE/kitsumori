@@ -11,6 +11,9 @@ final class ChatAiPolicy
 
     public static function resolve(array $config, int $chatId): array
     {
+        if (!array_key_exists('chatAiPolicy', $config) && ($config['botProfile']??'koba')==='ingress') {
+            $config['chatAiPolicy']=['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]];
+        }
         if (!array_key_exists('chatAiPolicy', $config)) {
             return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true, 'image_analysis'=>true];
         }

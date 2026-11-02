@@ -9,12 +9,13 @@ use InvalidArgumentException;
 use RuntimeException;
 
 require_once __DIR__ . '/ChatSettings.php';
+require_once __DIR__ . '/BotProfile.php';
 require_once __DIR__ . '/Localization.php';
 require_once __DIR__ . '/BotGuardRepository.php';
 
 final class ChatSettingsRepository
 {
-    public function __construct(private PDO $pdo, private string $prefix, private string $botName, private array $superAdmins = [])
+    public function __construct(private PDO $pdo, private string $prefix, private string $botName, private array $superAdmins = [], private array $profileConfig = [])
     {
         if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
             throw new InvalidArgumentException('Invalid database prefix');
@@ -37,7 +38,9 @@ final class ChatSettingsRepository
             . ' WHERE bot_name=? AND chat_id=?', [$this->botName, $chatId])->fetch(PDO::FETCH_ASSOC);
         $config = $row ? json_decode($row['config_json'], true, 32, JSON_THROW_ON_ERROR) : [];
         if (!is_array($config)) { throw new RuntimeException('Invalid chat configuration'); }
-        $flags = ChatSettings::defaults($chatId, $this->superAdmins);
+        require_once __DIR__ . '/BotProfile.php';
+        $profile=BotProfile::resolve($this->profileConfig,$config['theme']??null);
+        $flags = array_replace(ChatSettings::defaults($chatId, $this->superAdmins),$profile['features']);
         if (isset($config['features']) && !is_array($config['features'])) { throw new RuntimeException('Invalid feature configuration'); }
         foreach ($config['features'] ?? [] as $key => $value) {
             if (array_key_exists($key, $flags)) {
@@ -48,7 +51,7 @@ final class ChatSettingsRepository
         if (isset($config['active_since']) && !is_array($config['active_since'])) { throw new RuntimeException('Invalid feature timestamp'); }
         $welcome = $config['welcome_template'] ?? '';
         if (!is_string($welcome) || mb_strlen($welcome)>1000) { throw new RuntimeException('Invalid welcome template'); }
-        return ['welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
+        return ['theme'=>$profile['id'], 'welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
             'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
     }
 
@@ -63,9 +66,13 @@ final class ChatSettingsRepository
     /** CAS update + audit under the same per-chat lock used by admission enforcement. */
     public function change(int $chatId, string $feature, bool|string $value, int $actorId, int $revision, ?int $now = null): bool
     {
-        if (($feature === 'locale' ? (!is_string($value) || !isset(Localization::LANGUAGES[$value]))
+        if ($feature==='theme') {
+            if (!is_string($value)) { throw new InvalidArgumentException('Invalid theme'); }
+            BotProfile::resolve($this->profileConfig,$value);
+        }
+        if (($feature === 'theme' ? !is_string($value) : ($feature === 'locale'  ? (!is_string($value) || !isset(Localization::LANGUAGES[$value]))
             : ($feature === 'welcome_template' ? (!is_string($value) || mb_strlen($value)>1000 || (trim($value)==='' && $value!==''))
-                : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value)))) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
+                : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value)))) ) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
             throw new InvalidArgumentException('Invalid settings change');
         }
         $now ??= time();
@@ -83,7 +90,7 @@ final class ChatSettingsRepository
                     return false;
                 }
                 $config = $current['config'];
-                if (in_array($feature,['locale','welcome_template'],true)) { $config[$feature] = $value; }
+                if (in_array($feature,['locale','welcome_template','theme'],true)) { $config[$feature] = $value; }
                 else {
                     $config['features'][$feature] = $value;
                     $config['active_since'][$feature] = $now;
@@ -94,7 +101,7 @@ final class ChatSettingsRepository
                 if ($changed->rowCount() !== 1) { throw new RuntimeException('Concurrent settings change'); }
                 $this->query('INSERT INTO ' . $this->table('bot_chat_settings_audit')
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
-                    [$this->botName, $chatId, $revision + 1, $feature, (in_array($feature,['locale','welcome_template'],true) ? $current[$feature] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
+                    [$this->botName, $chatId, $revision + 1, $feature, (in_array($feature,['locale','welcome_template','theme'],true) ? $current[$feature] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
                 if (in_array($feature, ['antispam','spam_fuzzy'], true) && !$value) {
                     require_once __DIR__ . '/SpamRepository.php';

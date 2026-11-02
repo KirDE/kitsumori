@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Helpers\BotGuard;
 use kirde\KobametalBot\Helpers\BotGuardApi;
@@ -11,12 +12,12 @@ if (PHP_SAPI !== 'cli') {
     exit;
 }
 require __DIR__ . '/vendor/autoload.php';
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix');
 }
-$lock = fopen(__DIR__ . '/data/bot-guard-worker.lock', 'c');
+$lock = fopen(\kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data').'/bot-guard-worker.lock', 'c');
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     echo "already_running=1\n";
     exit;
@@ -25,18 +26,18 @@ try {
     $pdo = new PDO('mysql:host=localhost;port=' . (int)($config['dbPort'] ?? 3306)
         . ';dbname=ingress_missions;charset=utf8mb4', $config['dbUser'], $config['dbPass'],
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-    $name = '@' . ltrim((string)$config['botName'], '@');
+    $name = $config['storageBotName'] ?? ('@' . ltrim((string)$config['botName'], '@'));
     $repo = new BotGuardRepository($pdo, $prefix, $name);
-    $api = new BotGuardApi('http://127.0.0.1:8081/bot' . $config['botApiToken']);
+    $api = new BotGuardApi(rtrim($config['botApiHost']??'http://127.0.0.1:8081','/').'/bot'.$config['botApiToken']);
     $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0],
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo, $prefix, $name,
-            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config)));
+            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config));
     $chats = $repo->chats();
     if (in_array('--discover', $argv, true)) {
         // Only recorded group IDs, never private conversations. No historical bot removal.
         $stmt = $pdo->prepare('SELECT DISTINCT chat_id FROM `' . $prefix . 'bot_messages` WHERE bot_name=? AND chat_id<0');
         $stmt->execute([$name]);
-        $chats = array_unique(array_merge($chats, [-1009000000004, -1009000000003],
+        $chats = array_unique(array_merge($chats, ($config['botProfile']??'koba')==='koba'?[-1009000000004,-1009000000003]:[],
             array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
     }
     $failed = false;
@@ -51,7 +52,7 @@ try {
     $spamRepo=new \kirde\KobametalBot\Helpers\SpamRepository($pdo,$prefix,$name);
     $spam=new \kirde\KobametalBot\Helpers\AntiSpam($spamRepo,
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo,$prefix,$name,
-            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config)),$api,
+            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config),$api,
         (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name);
     $spamChats=$spamRepo->chats();
     foreach($spamChats as $chatId){

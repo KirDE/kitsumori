@@ -9,9 +9,10 @@ class CacheHelper
     public function __construct()
     {
         // Use system temp dir or a specific cache dir
-        $this->cacheDir = sys_get_temp_dir() . '/kobametal_cache';
+        require_once __DIR__.'/RuntimeConfig.php';
+        $this->cacheDir = RuntimeConfig::path('cache',sys_get_temp_dir() . '/kobametal_cache');
         if (!is_dir($this->cacheDir)) {
-            mkdir($this->cacheDir, 0777, true);
+            mkdir($this->cacheDir, 0700, true);
         }
     }
 

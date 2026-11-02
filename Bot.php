@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 // Unicode characters: http://apps.timwhitlock.info/emoji/tables/unicode
 
@@ -8,7 +9,6 @@ use CURLFile;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\OriginalMediaRepository;
 use kirde\KobametalBot\Helpers\StringsHelper;
-use ReflectionClass;
 use Medoo\Medoo;
 use PDO;
 
@@ -65,14 +65,14 @@ class Bot
 
     public function __construct($testMessage = null, $testChat = null, $testInput = null)
     {
-        $this->config = include __DIR__ . '/config.php';
+        $this->config = Helpers\RuntimeConfig::load();
         $this->adminIds = Helpers\ChatSettings::superAdmins($this->config);
 
         $this->function = 'init';
-        $this->botName = '@' . ($this->config['botName'] ?? '');
+        $this->botName = (string)($this->config['storageBotName'] ?? ('@' . ($this->config['botName'] ?? '')));
         $this->botApiToken = $this->config['botApiToken'];
 
-		$this->urlBase = 'http://127.0.0.1:8081/bot' . $this->botApiToken;
+		$this->urlBase = rtrim($this->config['botApiHost'] ?? 'http://127.0.0.1:8081','/') . '/bot' . $this->botApiToken;
         if(!empty($testMessage) && !empty($testChat) && empty($testInput)) {
             $this->chatId = $testChat;
             $this->sendMessage($testMessage, ['chatId' => $testChat]);
@@ -80,6 +80,9 @@ class Bot
         }
 
         $this->incomingMessage = new IncomingMessage(null, $testInput);
+        if (preg_match('~^/code(?:@[A-Za-z0-9_]+)?(?:\s|_|$)~iu', (string)($this->incomingMessage->data['message']['text'] ?? ''))) {
+            $this->incomingMessage->dbMessage = '[activation command redacted]';
+        }
         $this->log($this->incomingMessage->dataString); // Logging JSON data transmitted by Telegram.
         $this->log(json_decode($this->incomingMessage->dataString, true)); // Logging JSON data transmitted by Telegram.
 
@@ -328,6 +331,41 @@ class Bot
         return true;
     }
 
+    /** Instance identity is stable; theme can later be assigned per group. */
+    public function themeProfile(int|string|null $chatId = null): array
+    {
+        require_once __DIR__ . '/Helpers/BotProfile.php';
+        $chatId = (int)($chatId ?? $this->chatId
+            ?? $this->incomingMessage->data['message']['chat']['id']
+            ?? $this->incomingMessage->data['callback_query']['message']['chat']['id'] ?? 0);
+        $theme = $chatId !== 0 ? ($this->chatSettingsRepository()?->get($chatId)['config']['theme'] ?? null) : null;
+        return Helpers\BotProfile::resolve($this->config ?? [], $theme);
+    }
+
+    public function telegramUsername(): string
+    {
+        return (string)($this->config['botUsername'] ?? $this->config['botName'] ?? ltrim((string)$this->botName,'@'));
+    }
+
+    public function privateActivationHashes(): array { return $this->config['pmnAccessCodeHashes'] ?? []; }
+
+    public function aiAccessAllowed(): bool
+    {
+        require_once __DIR__ . '/Helpers/PmnAccess.php';
+        $profile=$this->themeProfile();
+        $private=!in_array($this->incomingMessage->data['message']['chat']['type']??'', ['group','supergroup'],true);
+        return Helpers\PmnAccess::allows($profile,$private,
+            $profile['activation_required'] && $private ? $this->getSetting('access_code') : null);
+    }
+
+    public function featureAvailable(string $feature, int|string|null $chatId=null): bool
+    {
+        $required=['ai_chat'=>'question','profanity_filter'=>'ai','welcome_enabled'=>'welcome',
+            'antispam'=>'spam','spam_fuzzy'=>'spam','media_spotify'=>'spotify','media_instagram'=>'instagram',
+            'media_youtube'=>'instagram','media_tiktok'=>'instagram','media_facebook'=>'instagram'];
+        return !isset($required[$feature]) || in_array($required[$feature],$this->themeProfile($chatId)['modules'],true);
+    }
+
     public function getModules(): array
     {
         return $this->modules;
@@ -343,7 +381,7 @@ class Bot
         require_once __DIR__ . '/Helpers/ChatSettings.php';
         if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
         require_once __DIR__ . '/Helpers/ChatSettingsRepository.php';
-        return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds);
+        return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds, $this->config ?? []);
     }
 
     public function spamRepository(): ?Helpers\SpamRepository
@@ -382,6 +420,7 @@ class Bot
     public function t(string $key, array $parameters = [], int|string|null $chatId = null): string
     {
         require_once __DIR__ . '/Helpers/Localization.php';
+        $key=$this->themeProfile($chatId)['translations'][$key]??$key;
         return Helpers\Localization::text($key, $parameters, $this->chatLocale($chatId));
     }
 
@@ -395,6 +434,7 @@ class Bot
     {
         $chatId = (int)($chatId ?? $this->chatId);
         $repository = $this->chatSettingsRepository();
+        if (!$this->featureAvailable($feature,$chatId)) { return false; }
         return $repository ? $repository->enabled($chatId, $feature)
             : (Helpers\ChatSettings::defaults($chatId, $this->adminIds)[$feature] ?? false);
     }
@@ -431,15 +471,17 @@ class Bot
 
     public function registerModules()
     {
-        $moduleFiles = glob(__DIR__ . '/Modules/*.php');
-        foreach ($moduleFiles as $file) {
-            $className = 'kirde\\KobametalBot\\Modules\\' . basename($file, '.php');
-            if (class_exists($className)) {
-                $reflector = new ReflectionClass($className);
-                if (!$reflector->isAbstract() && $reflector->isSubclassOf('kirde\\KobametalBot\\Modules\\Module')) {
-                    $this->modules[] = new $className($this);
-                }
+        $this->modules = [];
+        $commands = [];
+        $profile=$this->themeProfile();
+        if ($profile['id']!=='koba') { $this->functions=array_values(array_unique(array_merge(['admin','q','c'],array_keys(Helpers\BotProfile::classes($profile))))); }
+        foreach (Helpers\BotProfile::classes($profile) as $id => $className) {
+            $module = new $className($this);
+            foreach ($module->getCommands() as $command) {
+                if (isset($commands[$command])) { throw new \RuntimeException('Duplicate module command'); }
+                $commands[$command] = $id;
             }
+            $this->modules[] = $module;
         }
     }
 
@@ -461,8 +503,8 @@ class Bot
     {
         return new Medoo([
             'type' => 'mysql',
-            'database' => 'ingress_missions',
-            'host' => 'localhost',
+            'database' => $this->config['dbName'] ?? 'ingress_missions',
+            'host' => $this->config['dbHost'] ?? 'localhost',
             'username' => $this->config['dbUser'],
             'password' => $this->config['dbPass'],
             'charset' => 'utf8mb4',
@@ -540,7 +582,7 @@ class Bot
     {
         $this->log($this->incomingMessage->data);
         // combo
-        if (!$this->processingEditedMessage) {
+        if ($this->themeProfile()['legacy_reactions'] && !$this->processingEditedMessage) {
             $this->chatActions->comboCheck();
         }
 
@@ -551,6 +593,11 @@ class Bot
         
         $textMessage = $this->incomingMessage->data['message']['text'] ?? $this->incomingMessage->data['message']['caption'] ?? '';
 
+        if (!empty($this->incomingMessage->data['message']['from']['is_bot'])) { return; }
+        require_once __DIR__ . '/Helpers/CommandRouter.php';
+        $routed=Helpers\CommandRouter::forBot($textMessage,$this->telegramUsername());
+        if ($routed===null) { return; }
+        $textMessage=$routed;
         foreach ($this->modules as $module) {
             $module->preProcess($this->incomingMessage);
         }
@@ -561,10 +608,13 @@ class Bot
             $this->chatActions->chatCheck($textMessage);
 
             // chat message content detection
-            $this->chatActions->emojiCheck($textMessage);
-            $kobaHandled = $this->chatActions->kobaCheck($textMessage);
-            $this->chatActions->keywordCheck($textMessage);
-            $this->chatActions->stringCheck($textMessage);
+            $kobaHandled = false;
+            if ($this->themeProfile()['legacy_reactions']) {
+                $this->chatActions->emojiCheck($textMessage);
+                $kobaHandled = $this->chatActions->kobaCheck($textMessage);
+                $this->chatActions->keywordCheck($textMessage);
+                $this->chatActions->stringCheck($textMessage);
+            }
 
             // Dispatch to modules (commands)
             $commandHandled = $this->dispatchToModules($textMessage);
@@ -640,7 +690,9 @@ class Bot
     private function dispatchToModules($textMessage)
     {
         if (substr($textMessage, 0, 1) == '/') {
-            $textMessage = str_ireplace($this->botName, "", $textMessage);
+            require_once __DIR__ . '/Helpers/CommandRouter.php';
+            $textMessage = Helpers\CommandRouter::forBot($textMessage,$this->telegramUsername());
+            if ($textMessage === null) { return true; }
             $param = array();
             if (strpos($textMessage, ' ') === false) {
                 $tempArray = explode('_', $textMessage, 2);
@@ -839,8 +891,8 @@ class Bot
             $ch = curl_init($officialUrl);
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
             $res = curl_exec($ch);
             curl_close($ch);
             
@@ -902,8 +954,8 @@ class Bot
         $ch = curl_init($officialUrl);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         $res = curl_exec($ch);
         curl_close($ch);
         
@@ -917,8 +969,8 @@ class Bot
                 $ch = curl_init($fileUrlOfficial);
                 curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
                 curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
                 $bytes = curl_exec($ch);
                 $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 curl_close($ch);
@@ -993,8 +1045,8 @@ class Bot
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_TIMEOUT, 20);
         if (!$verifySsl) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         }
         $response = curl_exec($ch);
         curl_close($ch);
@@ -1087,8 +1139,8 @@ class Bot
             );
         }
         if (!$verifySsl) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         }
         $success = curl_exec($ch);
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -1218,8 +1270,8 @@ class Bot
         curl_setopt ($ch, CURLOPT_POST, true);
         curl_setopt ($ch, CURLOPT_POSTFIELDS, $postString);
         if (strpos($url, 'https://') === 0) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
+            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
         }
         $response = curl_exec($ch);
         
@@ -2027,7 +2079,9 @@ class Bot
      */
     public function log($text)
     {
-		$filename = "logs/log_" . date("Y-m") . ".txt";
+        require_once __DIR__ . '/Helpers/CommandRouter.php';
+        $text=Helpers\CommandRouter::redact($text);
+		$filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/log_' . date("Y-m") . ".txt";
 		if (is_array($text) || is_object($text)) {
 			$text = print_r($text, true);
 		} else {
