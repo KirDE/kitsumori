@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -11,7 +12,7 @@ require __DIR__ . '/vendor/autoload.php';
 
 use kirde\KobametalBot\ChatGPT;
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $apiKey = trim((string)($config['chatGptApiKey'] ?? ''));
 if ($apiKey === '') {
     fwrite(STDERR, "openai_api_key=missing\n");

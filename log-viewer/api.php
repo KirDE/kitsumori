@@ -11,14 +11,11 @@ if (session_status() === PHP_SESSION_NONE) {
 
 header('Content-Type: application/json; charset=utf-8');
 
-// Load Configuration
-$configPath = dirname(__DIR__) . '/config.php';
-$config = [];
-if (file_exists($configPath)) {
-    $config = include $configPath;
-}
-
-$savedPassword = $config['logViewerPassword'] ?? 'kobametal_secret';
+// The viewer shares the application's immutable instance configuration.
+require_once dirname(__DIR__).'/Helpers/RuntimeConfig.php';
+$config=\kirde\KobametalBot\Helpers\RuntimeConfig::load();
+$savedPassword=$config['logViewerPassword']??null;
+$authKey=isset($config['instanceId'])?'log_viewer_auth_'.hash('sha256',$config['instanceId']):'log_viewer_auth';
 
 // Helper for JSON error responses
 function sendError($message, $code = 400) {
@@ -29,9 +26,11 @@ function sendError($message, $code = 400) {
 
 // Check if request is authenticated
 function isAuthenticated() {
-    return isset($_SESSION['log_viewer_auth']) && $_SESSION['log_viewer_auth'] === true;
+    global $authKey;
+    return isset($_SESSION[$authKey]) && $_SESSION[$authKey] === true;
 }
 
+if (!is_string($savedPassword) || $savedPassword==='') { sendError('Log viewer is not configured',503); }
 $action = $_GET['action'] ?? '';
 
 // Unauthenticated actions: login and status check
@@ -49,8 +48,8 @@ if ($action === 'login') {
         sendError('Password is required');
     }
     
-    if ($password === $savedPassword) {
-        $_SESSION['log_viewer_auth'] = true;
+    if (hash_equals($savedPassword,(string)$password)) {
+        $_SESSION[$authKey] = true;
         echo json_encode(['success' => true]);
         exit;
     } else {
@@ -69,15 +68,15 @@ if (!isAuthenticated()) {
 }
 
 if ($action === 'logout') {
-    $_SESSION['log_viewer_auth'] = false;
-    session_destroy();
+    $_SESSION[$authKey] = false;
+    // Do not destroy authentication belonging to another bot instance.
     echo json_encode(['success' => true]);
     exit;
 }
 
 // Action: init - scan log directory
 if ($action === 'init') {
-    $logDir = dirname(__DIR__) . '/logs';
+    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',dirname(__DIR__).'/logs');
     $logTypes = [];
     $availableLogs = [];
     
@@ -139,7 +138,7 @@ if ($action === 'get_entries') {
         sendError('Invalid log type or month format');
     }
     
-    $logFilePath = dirname(__DIR__) . "/logs/{$type}_{$month}.txt";
+    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',dirname(__DIR__).'/logs')."/{$type}_{$month}.txt";
     
     if (!file_exists($logFilePath)) {
         sendError('Log file not found', 404);

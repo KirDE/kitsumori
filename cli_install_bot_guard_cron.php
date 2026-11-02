@@ -7,13 +7,18 @@ if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
 }
+require __DIR__.'/vendor/autoload.php';
+$config=\kirde\KobametalBot\Helpers\RuntimeConfig::load();
+$instance=(string)($config['instanceId']??'kobametal');
+if (!preg_match('/^[a-z0-9_-]+$/D',$instance)) { throw new RuntimeException('Invalid instance ID'); }
+$marker='# '.$instance.'-bot-guard';
 $command = '* * * * * cd ' . escapeshellarg(__DIR__) . ' && '
-    . escapeshellarg(PHP_BINARY) . ' cli_bot_guard.php >> logs/bot-guard.log 2>&1 # kobametal-bot-guard';
+    . escapeshellarg(PHP_BINARY) . ' cli_bot_guard.php >> logs/bot-guard.log 2>&1 ' . $marker;
 exec('crontab -l 2>/dev/null', $lines, $status);
 if (!in_array($status, [0, 1], true)) {
     throw new RuntimeException('Cannot read crontab');
 }
-$entries = array_values(array_filter($lines, fn($line) => !str_ends_with(trim($line), '# kobametal-bot-guard')));
+$entries = array_values(array_filter($lines, fn($line) => !str_ends_with(trim($line), $marker)));
 $entries[] = $command;
 $expected = implode(PHP_EOL, $entries) . PHP_EOL;
 if (implode(PHP_EOL, $lines) . PHP_EOL !== $expected) {

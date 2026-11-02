@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot;
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use RuntimeException;
 
@@ -34,7 +35,8 @@ class Instagram
         $this->url = str_replace('kkinstagram', 'instagram', $this->url);
         $this->bot = $bot;
 
-        $config = include __DIR__ . '/config.php';
+        require_once __DIR__.'/Helpers/RuntimeConfig.php';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         $this->apiKey = $config['instaDownloaderRapidApiKey'] ?? '';
 
         if ($this->bot) {
@@ -859,7 +861,7 @@ class Instagram
 
     private function temporaryMediaPath(string $suffix): string
     {
-        $base = tempnam(sys_get_temp_dir(), 'koba-media-');
+        $base = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba-media-');
         if ($base === false) {
             throw new RuntimeException('Unable to allocate a temporary media file.');
         }
@@ -971,7 +973,7 @@ class Instagram
 
     public function log($text)
     {
-        $filename = "logs/instaLog_" . date("Y-m") . ".txt";
+        $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/instaLog_' . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
         $log = date("Y-m-d H:i:s") . ';' . $text . "\n";
         file_put_contents($filename, $log, FILE_APPEND);

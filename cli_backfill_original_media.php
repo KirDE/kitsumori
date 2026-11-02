@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Helpers\OriginalMediaLogBackfill;
 use kirde\KobametalBot\Helpers\OriginalMediaRepository;
@@ -21,7 +22,7 @@ if (($apply || $requireResults) && !$force && is_file($marker)) {
     }
 }
 
-$config = include __DIR__ . '/config.php';
+$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $pdo = new PDO(
     'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
     (string)$config['dbUser'],

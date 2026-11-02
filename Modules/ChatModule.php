@@ -26,6 +26,7 @@ class ChatModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        $profile=$this->bot->themeProfile();
         $chatId = $message->data['message']['chat']['id'] ?? null;
         $userId = $message->data['message']['from']['id'] ?? null;
 
@@ -40,6 +41,10 @@ class ChatModule extends Module
 
         if (!$hasPermission && !$isAdmin) {
             return;
+        }
+
+        if (!$this->bot->aiAccessAllowed()) {
+            $this->bot->sendMessage($this->bot->t('pmn.activation_required'),['reply'=>true]); return;
         }
 
         // Check for reply-to message
@@ -70,6 +75,7 @@ class ChatModule extends Module
         $fixed = 'You are ChatGPT, a helpful assistant.
         Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).';
         
+        $fixed .= "\n" . \kirde\KobametalBot\Helpers\BotProfile::prompt($profile,'chat');
         $query = implode(' ', $params);
         
         if (!empty($context)) {
@@ -101,7 +107,7 @@ class ChatModule extends Module
             "\n\n" . $query;
 
         $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
-        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) { return; }
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
         
         // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {

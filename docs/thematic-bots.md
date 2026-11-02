@@ -1,0 +1,130 @@
+# Thematic bot instances
+
+One codebase serves independently deployed Telegram bot instances. The first
+profiles are `koba` (the legacy default) and `ingress` (PMN-I2). Profiles are not
+model tiers and are not Telegram identities.
+
+## Compatibility
+
+Unconfigured Koba keeps its existing modules, reactions, storage namespace,
+settings, language and Sol/Luna assignments. Profile modules are explicitly
+registered; uninstalled modules have no passive hooks, callbacks or direct module
+entrypoint. Prompt resources live under `profiles/` rather than in handlers.
+
+PMN-I2 uses the same AI/history/media and chat-settings implementation. Its
+private conversation retains the Visur/ATEX-N4 device role and requires `/code`
+activation. Existing activations remain valid. **Group and supergroup `/q`, `/c`,
+mentions and replies do not require activation.** Ordinary unrelated group
+messages do not automatically call AI. Group replies use a general Ingress
+community assistant prompt, not compulsory device roleplay. The legacy `/bottle`
+and `/бутылка` commands are included.
+
+Device code verification uses SHA-256 hashes in private instance configuration,
+never an activation-code list in the source tree. `/code` is private-only; logs
+and stored incoming activation commands are redacted. New activation records
+contain a hash marker, not the submitted plaintext code. Do not expose codes in
+support messages or group chats.
+
+## Instance configuration
+
+Deploy each instance into its own directory/process with its own private
+`config.php`, or set `BOT_CONFIG_FILE` to an absolute private configuration path
+for a shared read-only release. PHP workers must not mix instance configurations
+in one long-lived process. Keep identity, credentials and runtime paths immutable
+for that worker. Provider-wide rate limiting remains shared where appropriate.
+
+Additional configuration keys (alongside existing API/database credentials):
+
+```php
+'instanceId' => 'pmni2',
+'botProfile' => 'ingress',
+'allowedProfiles' => ['ingress'],
+'botUsername' => 'PMN_I2_BOT',        // Actual Telegram username, no @.
+'storageBotName' => '@LegacyName',   // Preserve the existing DB namespace.
+'botApiHost' => 'https://api.telegram.org',
+'webhookSecret' => '<private random webhook secret>',
+'runtimeRoot' => '/absolute/private/pmni2-runtime',
+'dbHost' => 'localhost',
+'dbName' => 'ingress_missions',
+'dbPrefix' => 'pmncore_',
+'pmnAccessCodeHashes' => [/* SHA-256 => optional agent label; private config */],
+```
+
+`botName` remains supported. If `storageBotName` and `botUsername` are absent,
+legacy naming is unchanged. Database name/host are configurable for the main
+runtime. Existing maintenance utilities may retain legacy defaults; use separate
+per-instance deployments for those utilities rather than sharing their working
+directories. Cron identifiers are instance-specific and cannot replace the Koba
+worker. Do not schedule the BABYMETAL collector for an Ingress-only instance.
+
+An Ingress instance without an explicit `chatAiPolicy` defaults to Luna, image
+analysis enabled, web search and image generation/editing disabled. Explicit
+instance model policies remain separate from theme selection. `/chatsettings`
+can turn chat AI off, but cannot promote a model tier or bypass private activation.
+
+Use separate databases when practical, or dedicated table prefixes with
+bot-scoped migration/copy verification on existing shared hosting. Never point a
+new instance at all of Koba's state and rely only on changing the display name.
+The migrated PMN namespace should contain only its existing rows, not Koba's
+history, feed state, subscriptions, wallets or personal memory. Telegram file IDs
+are bot-specific; do not share them between bots. Use separate runtime roots for
+cache, media and logs. Paths must not be selected by a Telegram message.
+
+## Future universal bot and per-group themes
+
+An instance can explicitly install multiple profiles:
+
+```php
+'botProfile' => 'koba',
+'allowedProfiles' => ['koba', 'ingress'],
+```
+
+The `theme` field in the existing revisioned chat configuration selects the
+profile for one bot/group. Assignment changes use the same CAS revision and audit
+trail as other settings. Theme changes cannot install unknown packages, alter
+credentials, change AI tiers or transfer state from another Telegram bot.
+
+The privileged operational entrypoint is:
+
+```sh
+php cli_chat_theme.php --chat-id=-123 --theme=ingress --actor-id=123 --revision=0
+```
+
+The actor must be a configured instance superadmin. Use the current revision;
+stale writes fail. No production theme assignment is changed merely by deploying
+this feature. A public/admin web UI or Telegram theme picker is **not included**
+in this milestone; it should call this same validation/audit layer with live
+current-group authorization and instance-installed profile restrictions. Do not
+accept arbitrary prompt text or PHP module names from that interface.
+
+History remains scoped to the same bot/group when a theme changes; changing theme
+is not a request to erase or transfer that history. Existing forum-topic history
+partitioning is not changed by this release. A later product decision can add
+separate thematic conversations with an explicit migration.
+
+## Two bots in one group
+
+Use explicit `/q@BotUsername` targets when both bots handle the same commands.
+Only the leading command suffix is parsed; arguments and mentions are preserved.
+Commands targeting another bot are ignored before passive processing. Bot-authored
+messages do not trigger responses. Bare commands can reach both bots if both have
+access to the update: designate a command/moderation owner or use explicit targets.
+Select one welcome/moderation owner; shared code does not coordinate bans between
+independent instances automatically.
+
+## Verification and rollout
+
+Run the existing regression suite plus `scratch/test_bot_profiles.php`. The latter
+covers profile allowlists, module inventory, prompt separation, exact command
+routing, activation redaction/gates, PMN group behavior, real module registration,
+settings visibility and revisioned/audited per-bot/per-group assignment. Set
+`KOBA_MULTIBOT_MYSQL_TEST_CONFIG` to a private deployment config for isolated
+MySQL temporary-table acceptance; no production settings are changed by that test.
+
+Deploy dependencies and `profiles/` with the shared helpers before application
+handlers. For PMN, stage code/config and an isolated copy of legacy data first.
+Pause old webhook delivery without dropping queued updates, take the final data
+copy, register the new secret-protected endpoint, then independently verify the
+webhook, application hashes, preserved activation inventory and model policy.
+Keep the old application and rollback configuration intact. Never print Bot API
+URLs containing credentials, and do not send synthetic live messages for testing.

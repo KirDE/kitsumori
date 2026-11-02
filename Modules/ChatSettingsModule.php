@@ -57,6 +57,10 @@ class ChatSettingsModule extends Module
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.unknown'), true);
             return true;
         }
+        if ((array_key_exists($feature,ChatSettings::FEATURES) && !$this->bot->featureAvailable($feature,$chatId))
+            || (in_array($feature,['welcome','welcome_reset'],true) && !$this->bot->featureAvailable('welcome_enabled',$chatId))) {
+            $this->bot->answerCallbackQuery($queryId,$this->bot->t('settings.unknown'),true); return true;
+        }
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $noticeKey = 'settings.updated';
@@ -99,14 +103,15 @@ class ChatSettingsModule extends Module
                 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
         }
         foreach (ChatSettings::FEATURES as $key => $label) {
+            if (!$this->bot->featureAvailable($key,$chatId)) { continue; }
             $enabled = $settings['features'][$key];
             $rows[] = [['text' => ($enabled ? '✅ ' : '⛔ ') . $this->bot->t('settings.' . $key),
                 'callback_data' => "cs|{$chatId}|{$settings['revision']}|{$key}|" . (int)!$enabled]];
         }
         $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
-        $rows[] = [['text' => $this->bot->t('settings.welcome_editor'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|welcome|0"]];
-        $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
+        if ($this->bot->featureAvailable('welcome_enabled',$chatId)) $rows[] = [['text' => $this->bot->t('settings.welcome_editor'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|welcome|0"]];
+        if ($this->bot->featureAvailable('antispam',$chatId)) $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
         $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
         $text = $this->bot->t('settings.title') . "\n\n" . $this->bot->t('settings.intro');
         if ($settings['features']['bot_guard'] && !$this->bot->chatSettingsCapabilities($chatId)['can_restrict']) {

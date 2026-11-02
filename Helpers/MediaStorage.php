@@ -4,6 +4,8 @@ namespace kirde\KobametalBot\Helpers;
 
 use RuntimeException;
 
+require_once __DIR__.'/RuntimeConfig.php';
+
 final class MediaStorage
 {
     public const VIDEO_LIMIT_BYTES = 10 * 1024 * 1024 * 1024;
@@ -50,17 +52,17 @@ final class MediaStorage
 
     public static function downloadedVideosDirectory(): string
     {
-        return dirname(__DIR__) . '/images/downloaded/videos';
+        return RuntimeConfig::path('images',dirname(__DIR__).'/images') . '/downloaded/videos';
     }
 
     public static function downloadedImagesDirectory(): string
     {
-        return dirname(__DIR__) . '/images/downloaded/images';
+        return RuntimeConfig::path('images',dirname(__DIR__).'/images') . '/downloaded/images';
     }
 
     public static function generatedImagesDirectory(): string
     {
-        return dirname(__DIR__) . '/images/generated';
+        return RuntimeConfig::path('images',dirname(__DIR__).'/images') . '/generated';
     }
 
     /**
