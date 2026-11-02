@@ -25,6 +25,7 @@ feed_tests:
     - php scratch/test_message_reaction.php
     - php scratch/test_stats_social_highlights.php
     - php scratch/test_chat_member_user_sync.php
+    - php scratch/test_user_registration.php
     - php scratch/test_bot_guard.php
     - php scratch/test_spotify_trigger.php
     - php scratch/test_chat_settings.php

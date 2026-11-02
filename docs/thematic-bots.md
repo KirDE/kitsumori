@@ -195,3 +195,14 @@ user's command and access-denied/error notices are not deleted by this timer.
 Callback edits reuse the same panel and do not reset its creation deadline.
 The detached cleanup runner covers both the 30- and 120-second deadlines;
 minute-worker recovery remains available after interruption.
+
+## First-interaction notifications
+
+The shared engine observes both first messages and first callback interactions.
+A callback registers its actor, not the sender of the bot's panel, before role
+lookup/permission initialization. A cached membership profile alone does not
+prove prior interaction: the existing per-bot settings row distinguishes that
+case. Previously interacting users retain their marker and are not re-notified
+after deployment. A short per-user lock serializes marker creation; notification
+transport runs outside that lock. Profile refresh, recipients, access policy and
+private activation remain unchanged. This does not replay historical notices.
