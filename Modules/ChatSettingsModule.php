@@ -30,7 +30,12 @@ class ChatSettingsModule extends Module
             $this->bot->sendMessage($this->bot->t('settings.load_failed'), ['reply' => true]);
             return;
         }
-        $this->bot->sendMessage($panel['text'], ['reply' => true, 'reply_markup' => $panel['keyboard']]);
+        $result=$this->bot->sendMessage($panel['text'], ['reply' => true, 'reply_markup' => $panel['keyboard']]);
+        $messageId=(int)($result['result']['message_id']??0);
+        if($messageId>0){
+            try{$this->bot->scheduleMessageCleanup($chatId,$messageId,time()+120);}
+            catch(\Throwable $error){$this->bot->log('settings_cleanup_error='.$error::class);}
+        }
     }
 
     public function handleCallback(string $callbackData, array $callbackQuery): bool

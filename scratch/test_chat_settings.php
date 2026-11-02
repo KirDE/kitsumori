@@ -39,7 +39,7 @@ function database(?string $file=null): PDO {
     return $db;
 }
 final class SettingsBot extends Bot {
-    public array $sent=[],$edits=[],$answers=[],$roles=[],$photos=[];
+    public array $sent=[],$edits=[],$answers=[],$roles=[],$photos=[],$cleanups=[];
     public bool $rights=true;
     public function __construct(PDO $pdo){
         $this->db=(object)['pdo'=>$pdo];$this->botName='@SettingsTest';$this->chatId=CS_CHAT;$this->messageId=2;
@@ -56,6 +56,7 @@ final class SettingsBot extends Bot {
     public function sendChatAction($action='typing',$param=[]){}
     public function sendPhoto($path,$param=[]){$this->photos[]=[$path,$param];}
     public function log($text){}
+    public function scheduleMessageCleanup(int $chat,int $message,int $due):void{$this->cleanups[]=[$chat,$message,$due];}
 }
 function incoming(int $actor=10,int $chat=CS_CHAT,string $text='/chatsettings'):IncomingMessage {
     return new IncomingMessage('test',json_encode(['message'=>['message_id'=>2,'date'=>CS_TIME,'from'=>['id'=>$actor,'is_bot'=>false],
@@ -95,6 +96,7 @@ foreach([['-1'],['x'],[true],['0008'],'800'] as $ids){$bad=false;try{ChatSetting
 
 $db=database();$bot=new SettingsBot($db);$module=new ChatSettingsModule($bot);
 $module->handle(incoming(),[]);check(count($bot->sent)===1 && !isset($bot->sent[0][1]['reply_markup']),'ordinary user cannot open admin panel');
+check(!$bot->cleanups,'access-denied notice is not treated as an expiring settings panel');
 check(!$bot->canManageChatSettings(CS_CHAT,810000036),'legacy hardcoded administrator not configured has no special access');
 $bot->settings=['admin'=>1];check(!$bot->canManageChatSettings(CS_CHAT,10),'legacy global permission is not chat-admin authority');
 check($bot->canManageChatSettings(CS_CHAT,800),'configured super administrator may manage current chat');
@@ -102,8 +104,10 @@ check(!$bot->canManageChatSettings(500,10),'ordinary user cannot administer priv
 $bot->roles[CS_CHAT.':10']='administrator';check($bot->canManageChatSettings(CS_CHAT,10),'actual Telegram chat admin accepted');
 check(!$bot->canManageChatSettings(CS_CHAT-1,10),'admin of one chat cannot administer another');
 $bot->roles[CS_CHAT.':11']='creator';check($bot->canManageChatSettings(CS_CHAT,11),'Telegram owner accepted');
-$bot->sent=[];$bot->rights=false;$module->handle(incoming(),['-999999']);
+$bot->sent=[];$bot->rights=false;$opened=time();$module->handle(incoming(),['-999999']);
 check(count($bot->sent)===1,'one settings panel message');
+check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->cleanups[0][1]===40
+    && $bot->cleanups[0][2]>=$opened+120 && $bot->cleanups[0][2]<=time()+120,'only the settings reply is scheduled for cleanup after two minutes');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
 check(count($keyboard)===count(ChatSettings::FEATURES)+4,'feature switches, language, spam rules and refresh');

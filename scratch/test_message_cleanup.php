@@ -25,7 +25,9 @@ try{
  $lost=new MessageCleanup($root.'/lost',fn()=>['ok'=>false,'error_code'=>403]);$lost->schedule(-100,90,1000);
  for($i=0;$i<12;$i++){$lost->tick($lost->nextDue());}
  cleanupCheck($lost->nextDue()===null && count(glob($root.'/lost/*.failed'))===1,'permanent failure is bounded and retained for diagnosis');
- foreach([[100,1,1000],[-100,0,1000],[-100,1,0]] as $bad){$rejected=false;try{$queue->schedule(...$bad);}catch(InvalidArgumentException){$rejected=true;}cleanupCheck($rejected,'invalid cleanup destinations rejected');}
+ $private=new MessageCleanup($root.'/private',$api);$private->schedule(100,120,1120);
+ cleanupCheck($private->tick(1119)===0 && $private->tick(1120)===1,'own settings panel may expire after120seconds in a private chat');
+ foreach([[0,1,1000],[-100,0,1000],[-100,1,0]] as $bad){$rejected=false;try{$queue->schedule(...$bad);}catch(InvalidArgumentException){$rejected=true;}cleanupCheck($rejected,'invalid cleanup destinations rejected');}
  echo 'message_cleanup_checks='.$checks.' passed'.PHP_EOL;
 }finally{
  $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
