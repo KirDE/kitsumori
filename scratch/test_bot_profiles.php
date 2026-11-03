@@ -9,7 +9,7 @@ function checkProfile(bool $ok,string $label):void { global $n; if (!$ok) throw 
 $koba=BotProfile::resolve([]);$pmn=BotProfile::resolve(['botProfile'=>'ingress']);
 checkProfile($koba['id']==='koba'&&$koba['legacy_reactions'],'legacy default preserved');
 checkProfile(count(BotProfile::classes($koba))===24,'exact legacy module inventory');
-checkProfile(!array_intersect(['song','image','eva','wallet','game','spotify'],array_keys(BotProfile::classes($pmn))),'Ingress excludes Koba domain/economy modules');
+checkProfile(!array_intersect(['song','image','eva','wallet','game'],array_keys(BotProfile::classes($pmn))),'Ingress excludes Koba domain/economy modules');
 checkProfile(!str_contains(BotProfile::prompt($pmn,'question'),'BABYMETAL'),'Ingress has no Koba persona');
 checkProfile(str_contains(BotProfile::prompt($pmn,'question'),'Visur'),'legacy PMN persona retained');
 foreach ([['botProfile'=>'../config'],['botProfile'=>'koba','allowedProfiles'=>['ingress']]] as $bad) {
@@ -31,6 +31,13 @@ checkProfile(!PmnAccess::allows($pmn,true,null),'private PMN requires activation
 checkProfile(PmnAccess::allows($pmn,false,null),'groups do not require activation');
 checkProfile(PmnAccess::allows($pmn,true,'legacy-code'),'legacy activation retained');
 checkProfile(PmnAccess::allows($koba,true,null),'Koba has no activation gate');
+foreach (BotProfile::names() as $theme) {
+ $shared=BotProfile::resolve(['botProfile'=>$theme]);
+ checkProfile(isset(BotProfile::classes($shared)['instagram'],BotProfile::classes($shared)['spotify']),'all themes install shared downloaders: '.$theme);
+ foreach (['spotify','instagram','youtube','tiktok','facebook'] as $site) {
+  checkProfile($shared['features']['media_'.$site]===true,'all downloader defaults enabled: '.$theme.'/'.$site);
+ }
+}
 $policy=ChatAiPolicy::resolve(['botProfile'=>'ingress'],-55);
 checkProfile($policy['enabled']&&$policy['model']===ChatAiPolicy::LUNA&&!$policy['web_search']&&!$policy['images']&&$policy['image_analysis'],'PMN defaults to Luna analysis only');
 
@@ -126,15 +133,15 @@ file_put_contents($cfgFile,"<?php return ['botProfile'=>'ingress'];");
 putenv('BOT_CONFIG_FILE='.$cfgFile);
 try {
  $b->registerModules();
- checkProfile(count($b->getModules())===10,'actual Ingress registry includes shared spam and downloader modules');
+ checkProfile(count($b->getModules())===11,'actual Ingress registry includes shared spam and downloader modules');
  checkProfile($b->getModule('spam')?->getCommands()===['/spam','/unspam'],'PMN registers moderation commands');
  $downloader=$b->getModule('instagram');
  checkProfile($downloader instanceof \kirde\KobametalBot\Modules\InstagramModule,'PMN registers the shared downloader');
- foreach (['https://www.instagram.com/reel/fixture/','https://www.youtube.com/watch?v=fixture','https://youtu.be/fixture'] as $link) {
+ foreach (['https://www.instagram.com/reel/fixture/','https://www.youtube.com/watch?v=fixture','https://youtu.be/fixture','https://www.tiktok.com/@uploader/video/123','https://www.facebook.com/watch?v=123'] as $link) {
   $b->input($link);
   checkProfile($downloader->shouldHandle($b->incomingMessage),'PMN accepts supported media link without activation: '.$link);
  }
- foreach (['https://www.tiktok.com/@fixture/video/123','https://www.facebook.com/watch/?v=123','https://example.com/watch?v=fixture'] as $link) {
+ foreach (['https://example.com/watch?v=fixture'] as $link) {
   $b->input($link);
   checkProfile(!$downloader->shouldHandle($b->incomingMessage),'unrequested or unsupported downloader stays disabled');
  }
@@ -165,7 +172,7 @@ checkProfile($kb->chatActions->combos===0&&count($kb->sent)===0,'foreign command
 checkProfile(CommandRouter::forBot('/q@OtherBot, PMN-I2','PMN_I2_BOT')===null,'punctuated foreign target cannot trigger passive listeners');
 // A third theme is a community bot, not an Ingress activation or Koba persona.
 $community=BotProfile::resolve(['botProfile'=>'prolosos']);
-checkProfile(count(BotProfile::classes($community))===10,'community module package inventory');
+checkProfile(count(BotProfile::classes($community))===12,'community module package inventory');
 checkProfile(!array_intersect(['code','bottle','wallet','song','game','eva','image'],array_keys(BotProfile::classes($community))),'community excludes device, economy and unrelated theme modules');
 checkProfile(!$community['legacy_reactions']&&!$community['activation_required'],'community has no Koba reactions or activation ritual');
 checkProfile(PmnAccess::allows($community,true,null)&&PmnAccess::allows($community,false,null),'community works without activation in private and groups');
@@ -200,6 +207,6 @@ checkProfile(str_contains($bot->t('help.title'),'Романа Рябцева')&&
 checkProfile(!str_contains($bot->t('spam.help'),'Коба'),'community moderation help is bot-neutral');
 checkProfile($cr->get(-77)['theme']==='prolosos'&&$other->get(-77)['theme']==='koba','new theme/settings stay bot-scoped');
 $bot->registerModules();
-checkProfile(count($bot->getModules())===10,'actual community registry constructs its ten reusable modules');
+checkProfile(count($bot->getModules())===12,'actual community registry constructs shared modules including both downloaders');
 checkProfile($bot->getModule('code')===null&&$bot->getModule('bottle')===null&&$bot->getModule('song')===null,'actual community registry cannot invoke unrelated theme modules');
 echo 'bot_profile_checks='.$n.' passed'.PHP_EOL;

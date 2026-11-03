@@ -30,6 +30,11 @@ final class BotProfile
         $selected = $chatTheme ?? $default;
         if (!in_array($selected,$allowed,true)) { throw new \InvalidArgumentException('Profile is not installed for this instance'); }
         $profile = require dirname(__DIR__).'/profiles/'.$selected.'/profile.php';
+        // Downloaders are shared core capabilities, independent of the chat theme.
+        $profile['modules'] = array_values(array_unique(array_merge($profile['modules'], ['instagram','spotify'])));
+        $profile['features'] = array_replace(array_fill_keys([
+            'media_spotify','media_instagram','media_youtube','media_tiktok','media_facebook',
+        ], true), $profile['features']);
         $profile['id'] = $selected;
         return $profile;
     }

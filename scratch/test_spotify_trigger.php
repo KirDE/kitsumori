@@ -15,6 +15,8 @@ use kirde\KobametalBot\Modules\SpotifyModule;
 final class SpotifyTriggerBot extends Bot
 {
     public array $sent = [];
+    public bool $mediaEnabled = false;
+    public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool { return $this->mediaEnabled; }
     public function __construct() {}
     public function sendMessage($text, $param = []) { $this->sent[] = $text; }
 }
@@ -72,12 +74,14 @@ foreach ($cases as [$label, $fields, $expected]) {
     check($module->shouldHandle($message) === $expected, $label . ' detection');
     // Exercise the actual handler even when dispatch would skip it.
     $bot->chatId = -123;
+    $bot->mediaEnabled = false;
     $bot->sent = [];
     $module->downloads = [];
     $module->handle($message, []);
-    check($bot->sent === [], $label . ' is silent outside permitted chats');
-    check($module->downloads === [], $label . ' never downloads outside permitted chats');
+    check($bot->sent === [], $label . ' is silent when the chat disables downloads');
+    check($module->downloads === [], $label . ' never downloads when the chat disables downloads');
     $bot->chatId = -1009000000004;
+    $bot->mediaEnabled = true;
     $module->handle($message, []);
     check(count($module->downloads) === (int)$expected, $label . ' permitted-chat routing');
     check($bot->sent === [], $label . ' no restriction warning');

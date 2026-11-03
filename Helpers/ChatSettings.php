@@ -47,9 +47,6 @@ final class ChatSettings
         // Preserve the legacy profanity-check scope; every chat can now opt in/out.
         $flags['profanity_filter'] = in_array($chatId, [-1009000000004, -1009000000003], true)
             || in_array($chatId, array_map('intval', $superAdmins), true);
-        // Preserve the existing Spotify restriction until the chat explicitly changes it.
-        $flags['media_spotify'] = in_array($chatId, [-1009000000004, -1009000000003], true)
-            || in_array($chatId, array_map('intval', $superAdmins), true);
         return $flags;
     }
 

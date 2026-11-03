@@ -14,6 +14,5 @@ return [
     'modules'=>['ai','chat','chat_settings','help','question','settings','spam','summary','translate','welcome'],
     'legacy_reactions'=>false, 'activation_required'=>false, 'passive_activated'=>false,
     'features'=>['ai_chat'=>true,'profanity_filter'=>false,'welcome_enabled'=>false,'delete_join_messages'=>false,
-        'bot_guard'=>false,'antispam'=>false,'spam_fuzzy'=>true,'media_spotify'=>false,
-        'media_instagram'=>false,'media_youtube'=>false,'media_tiktok'=>false,'media_facebook'=>false],
+        'bot_guard'=>false,'antispam'=>false,'spam_fuzzy'=>true],
 ];
