@@ -35,6 +35,14 @@ final class BotProfile
         $profile['features'] = array_replace(array_fill_keys([
             'media_spotify','media_instagram','media_youtube','media_tiktok','media_facebook',
         ], true), $profile['features']);
+        if (isset($config['runtimeSettings'])) {
+            require_once __DIR__.'/RuntimePolicy.php';
+            RuntimePolicy::validate($config['runtimeSettings'],true);
+            $settings=$config['runtimeSettings'];
+            $profile['modules']=$settings['modules'];
+            $profile['features']=$settings['features'];
+            $profile['activation_required']=$settings['activation_required'];
+        }
         $profile['id'] = $selected;
         return $profile;
     }
@@ -47,7 +55,7 @@ final class BotProfile
             $classes[$module]='kirde\\KobametalBot\\Modules\\'.self::MODULES[$module];
         }
         foreach (['question'=>['ai'],'chat'=>['ai'],'image'=>['ai','wallet'],'game'=>['ai','wallet'],
-            'meme'=>['ai','wallet'],'image_edit'=>['ai','wallet'],'treat'=>['wallet']] as $module=>$dependencies) {
+            'meme'=>['ai','wallet'],'image_edit'=>['ai','wallet'],'treat'=>['wallet'],'summary'=>['ai'],'translate'=>['ai']] as $module=>$dependencies) {
             if (isset($classes[$module]) && array_diff($dependencies,array_keys($classes))) { throw new \InvalidArgumentException('Missing module dependency'); }
         }
         return $classes;

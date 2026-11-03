@@ -11,6 +11,12 @@ final class ChatAiPolicy
 
     public static function resolve(array $config, int $chatId): array
     {
+        require_once __DIR__.'/RuntimePolicy.php';
+        $config=RuntimePolicy::forChat($config,$chatId);
+        if(isset($config['runtimeSettings']['ai'])) {
+            $ai=$config['runtimeSettings']['ai'];
+            return array_replace($ai,['active'=>true,'enabled'=>$chatId!==0&&$ai['enabled'],'images'=>$ai['enabled']&&$ai['images'],'image_analysis'=>$ai['enabled']&&$ai['image_analysis']]);
+        }
         if (!array_key_exists('chatAiPolicy', $config) && ($config['botProfile']??'koba')==='ingress') {
             $config['chatAiPolicy']=['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]];
         }

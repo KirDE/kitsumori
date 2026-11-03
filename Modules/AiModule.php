@@ -54,7 +54,10 @@ class AiModule extends Module
      */
     public function getProviderClass(?string $forcedProvider = null): string
     {
-        $providerKey = $this->bot->chatAiPolicy()['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA
+        $policy=$this->bot->chatAiPolicy();
+        ChatGPT::setOperationalPolicy($policy);
+        if($policy['active']&&!$policy['enabled']) { throw new \RuntimeException('AI is disabled for this destination'); }
+        $providerKey = $policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA
             ? self::CHATGPT : ($forcedProvider ?? self::DEFAULT_AI);
         switch (strtolower((string)$providerKey)) {
             case 'gemini':
