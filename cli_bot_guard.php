@@ -33,7 +33,11 @@ try {
     \kirde\KobametalBot\Helpers\MessageCleanup::configured($config)->tick();
     $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0],
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo, $prefix, $name,
-            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config));
+            \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config),
+        static function(int $chat,int $message,int $due)use($config):void{
+            \kirde\KobametalBot\Helpers\MessageCleanup::configured($config)->schedule($chat,$message,$due);
+            \kirde\KobametalBot\Helpers\MessageCleanup::wake();
+        });
     $chats = $repo->chats();
     if (in_array('--discover', $argv, true)) {
         // Only recorded group IDs, never private conversations. No historical bot removal.

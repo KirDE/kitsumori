@@ -10,11 +10,13 @@ require_once __DIR__ . '/Localization.php';
 final class BotGuard
 {
     private \Closure $api;
+    private ?\Closure $cleanup;
 
     public function __construct(private BotGuardRepository $repo, callable $api, private int $selfId,
-        private ?ChatSettingsRepository $settings = null)
+        private ?ChatSettingsRepository $settings = null, ?callable $cleanup = null)
     {
         $this->api = \Closure::fromCallable($api);
+        $this->cleanup = $cleanup===null ? null : \Closure::fromCallable($cleanup);
     }
 
     public static function supports(array $update): bool
@@ -274,6 +276,11 @@ final class BotGuard
         $result = $this->call('sendMessage', ['chat_id' => $chatId, 'text' => $text, 'disable_notification' => true]);
         if (!empty($result['ok'])) {
             $this->repo->notified($chatId, $now);
+            $id=(int)($result['result']['message_id']??0);
+            if($id>0 && $this->cleanup!==null){
+                $sentAt=(int)($result['result']['date']??$now);
+                ($this->cleanup)($chatId,$id,($sentAt>0?$sentAt:$now)+120);
+            }
         }
     }
 }

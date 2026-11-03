@@ -357,4 +357,34 @@ check(!$guard->handle(guest(),GUARD_TIME) && !$api->bans() && !deletions($api),'
 $settings->change(GUARD_CHAT,'bot_guard',true,20,1,GUARD_TIME+20);
 $guard->handle(guest(203,10,505,GUARD_TIME+10),GUARD_TIME+30);
 check(!$api->bans() && !deletions($api),'old guest event before reenable is not retrospectively moderated');
+// Successful summaries use the existing durable cleanup callback, including worker notices.
+[$db,$repo,$api]=$f=fixture();$jobs=[];
+$guard=new BotGuard($repo,$api,GUARD_SELF,null,function($chat,$id,$due)use(&$jobs){$jobs[]=[$chat,$id,$due];});
+$guard->handle(admission([101]),GUARD_TIME);
+check($jobs===[[GUARD_CHAT,1,GUARD_TIME+120]],'summary is queued for deletion exactly two minutes later');
+$guard->handle(admission([102],10,GUARD_TIME+1),GUARD_TIME+1);
+check(count($jobs)===1,'throttled burst does not schedule a nonexistent summary');
+$guard->tick(GUARD_CHAT,GUARD_TIME+60);
+check(count($jobs)===2&&$jobs[1][2]===GUARD_TIME+180,'worker summary receives its own two-minute deadline');
+[$db,$repo,$api]=fixture();$jobs=[];$api->failures['sendMessage:0']=[['ok'=>false,'error_code'=>500]];
+$guard=new BotGuard($repo,$api,GUARD_SELF,null,function(...$args)use(&$jobs){$jobs[]=$args;});
+$guard->handle(admission([103]),GUARD_TIME);
+check($jobs===[],'failed notice send never schedules cleanup');
+$guard->tick(GUARD_CHAT,GUARD_TIME+60);
+check(count($jobs)===1,'successful notice retry schedules cleanup');
+[$db,$repo,$api]=fixture();$jobs=[];$api->failures['sendMessage:0']=[['ok'=>true,'result'=>['message_id'=>44,'date'=>GUARD_TIME+7]]];
+$guard=new BotGuard($repo,$api,GUARD_SELF,null,function(...$args)use(&$jobs){$jobs[]=$args;});
+$guard->handle(admission([104]),GUARD_TIME);
+check($jobs===[[GUARD_CHAT,44,GUARD_TIME+127]],'expiry follows Telegram creation time, not webhook arrival');
+require_once dirname(__DIR__).'/Helpers/MessageCleanup.php';
+[$db,$repo,$api]=fixture();$path=sys_get_temp_dir().'/guard-expiry-'.bin2hex(random_bytes(8));$deletes=[];
+$deleteApi=function($method,$args)use(&$deletes){$deletes[]=[$method,$args];return ['ok'=>true];};
+$queue=new \kirde\KobametalBot\Helpers\MessageCleanup($path,$deleteApi);
+$guard=new BotGuard($repo,$api,GUARD_SELF,null,fn($chat,$id,$due)=>$queue->schedule($chat,$id,$due));
+try {
+ $guard->handle(admission([105]),GUARD_TIME);
+ check($queue->tick(GUARD_TIME+119)===0&&$deletes===[],'guard summary is not deleted before two minutes');
+ $restarted=new \kirde\KobametalBot\Helpers\MessageCleanup($path,$deleteApi);
+ check($restarted->tick(GUARD_TIME+120)===1&&$deletes===[['deleteMessage',['chat_id'=>GUARD_CHAT,'message_id'=>1]]],'durable queue deletes exactly the summary after restart at two minutes');
+}finally{foreach(glob($path.'/*')?:[] as $file)unlink($file);if(is_file($path.'/.lock'))unlink($path.'/.lock');rmdir($path);}
 echo 'bot_guard_checks='.$checks." passed\n";
