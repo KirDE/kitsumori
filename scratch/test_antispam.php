@@ -24,6 +24,8 @@ function spDatabase(?string $file=null):PDO{
  }
  if($mysql){$pdo->exec(str_replace('{{prefix}}','',file_get_contents(dirname(__DIR__).'/migrations/016_chat_locale.sql')));}
  $pdo->exec('CREATE '.($mysql?'TEMPORARY ':'').'TABLE IF NOT EXISTS bot_users (bot_name VARCHAR(64),user_id BIGINT,reg_date DATETIME)');
+ $pdo->exec('CREATE '.($mysql?'TEMPORARY ':'').'TABLE IF NOT EXISTS bot_messages (bot_name VARCHAR(64),message_id BIGINT,user_id BIGINT,chat_id BIGINT,type VARCHAR(32),message TEXT,date DATETIME)');
+ $pdo->exec('CREATE '.($mysql?'TEMPORARY ':'').'TABLE IF NOT EXISTS bot_message_edits (bot_name VARCHAR(64),message_id BIGINT,chat_id BIGINT,edited_message TEXT)');
  return $pdo;
 }
 function msg(int $id,string $text=SP_TEXT,int $user=20,int $chat=SP_CHAT,int $date=SP_TIME):array{
@@ -349,4 +351,31 @@ foreach(['unknown','partial','protected'] as $case){
  $guard->handle(command(),1000,false,SP_TIME);
  spCheck(!$cleanups,'failed or incomplete moderation leaves its command/notice visible: '.$case);
 }
+// /spam also removes exact prior copies from this author, not other text/users/chats.
+[$db,$r,$s,$api,$guard]=fixture();
+$insert=$db->prepare('INSERT INTO bot_messages(bot_name,message_id,user_id,chat_id,type,message,date) VALUES (?,?,?,?,?,?,?)');
+foreach([
+ ['@SpamTest',40,20,SP_CHAT,SP_TEXT,SP_TIME-10],
+ ['@SpamTest',41,21,SP_CHAT,SP_TEXT,SP_TIME-10],
+ ['@SpamTest',42,20,SP_CHAT-1,SP_TEXT,SP_TIME-10],
+ ['@Other',43,20,SP_CHAT,SP_TEXT,SP_TIME-10],
+ ['@SpamTest',44,20,SP_CHAT,'Harmless unrelated text',SP_TIME-10],
+ ['@SpamTest',45,20,SP_CHAT,SP_TEXT,SP_TIME-172801],
+ ['@SpamTest',46,20,SP_CHAT,SP_TEXT,SP_TIME-10],
+ ['@SpamTest',101,20,SP_CHAT,SP_TEXT,SP_TIME],
+] as [$bot,$id,$user,$chat,$text,$at]){$insert->execute([$bot,$id,$user,$chat,'text',$text,gmdate('Y-m-d H:i:s',$at)]);}
+$db->prepare('INSERT INTO bot_message_edits VALUES (?,?,?,?)')->execute(['@SpamTest',46,SP_CHAT,'Harmless corrected text']);
+$guard->handle(command(),1000,false,SP_TIME);
+$deleted=array_map(fn($c)=>$c[1]['message_id'],$api->calls('deleteMessage'));
+spCheck($deleted===[50,40],'manual spam deletes reference and same-user exact duplicate only');
+spCheck(count($api->calls('banChatMember'))===1,'duplicate sweep never repeats a ban');
+$guard->handle(command(),1000,false,SP_TIME);spCheck(count($api->calls('deleteMessage'))===2,'duplicate moderation is idempotent');
+[$db,$r,$s,$api,$guard]=fixture();
+$insert=$db->prepare('INSERT INTO bot_messages(bot_name,message_id,user_id,chat_id,type,message,date) VALUES (?,?,?,?,?,?,?)');
+$insert->execute(['@SpamTest',40,20,SP_CHAT,'text',SP_TEXT,gmdate('Y-m-d H:i:s',SP_TIME-5)]);
+$api->onDelete=function($args)use($api){if($args['message_id']===50){$api->fail['deleteMessage']=['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>60]];}};
+$guard->handle(command(),1000,false,SP_TIME);
+spCheck(count($r->pending(SP_CHAT,SP_TIME+120))===1,'failed duplicate delete is persisted for worker recovery');
+unset($api->fail['deleteMessage']);$guard->tick(SP_CHAT,SP_TIME+120);
+spCheck($r->pending(SP_CHAT,SP_TIME+120)===[]&&count($api->calls('banChatMember'))===1,'worker retries duplicate deletion without reban');
 echo 'antispam_checks='.$checks." status=passed\n";

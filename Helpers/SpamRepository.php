@@ -44,6 +44,15 @@ final class SpamRepository
         return $times ? min(array_map('intval',$times)) : null;
     }
 
+    /** Bounded same-author history only; never sweep another chat/bot or an entire user's history. */
+    public function duplicateCandidates(int $chat,int $user,int $command,int $now):array
+    {
+        $date=$this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite' ? "CAST(strftime('%s',m.date) AS INTEGER)" : 'UNIX_TIMESTAMP(m.date)';
+        return $this->query('SELECT m.message_id,m.type,m.message FROM '.$this->table('bot_messages').' m'.
+            " WHERE m.bot_name=? AND m.chat_id=? AND m.user_id=? AND m.message_id<? AND m.type IN ('text','rich_message') AND ".$date.'>=? AND '.$date.'<=? AND NOT EXISTS (SELECT 1 FROM '.$this->table('bot_message_edits').' e WHERE e.bot_name=m.bot_name AND e.chat_id=m.chat_id AND e.message_id=m.message_id) ORDER BY m.message_id DESC LIMIT 500',
+            [$this->botName,$chat,$user,$command,$now-172800,$now+30])->fetchAll(PDO::FETCH_ASSOC);
+    }
+
     public function rules(int $chatId,bool $activeOnly=false,int $offset=0): array
     {
         $sql='SELECT * FROM '.$this->table('bot_spam_rules').' WHERE bot_name=? AND chat_id=?'.($activeOnly?' AND enabled=1':'').' ORDER BY created_at DESC,rule_id';
