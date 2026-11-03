@@ -9,9 +9,9 @@ return [
         'settings.join_missing_rights'=>'pmn.join_missing_rights','settings.missing_rights'=>'pmn.missing_rights',
         'settings.legacy_help'=>'pmn.legacy_help',
     ],
-    'modules'=>['ai','chat','bottle','chat_settings','code','help','question','settings','spam'],
+    'modules'=>['ai','chat','bottle','chat_settings','code','help','instagram','question','settings','spam'],
     'legacy_reactions'=>false, 'activation_required'=>true, 'passive_activated'=>true,
     'features'=>['profanity_filter'=>false,'welcome_enabled'=>false,'delete_join_messages'=>false,
         'bot_guard'=>false,'antispam'=>true,'spam_fuzzy'=>false,'media_spotify'=>false,
-        'media_instagram'=>false,'media_youtube'=>false,'media_tiktok'=>false,'media_facebook'=>false],
+        'media_instagram'=>true,'media_youtube'=>true,'media_tiktok'=>false,'media_facebook'=>false],
 ];
