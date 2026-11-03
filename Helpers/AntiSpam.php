@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
 require_once __DIR__.'/SpamMatcher.php';
+require_once __DIR__.'/StringsHelper.php';
 require_once __DIR__.'/SpamRepository.php';
 require_once __DIR__.'/Localization.php';
 
@@ -123,7 +124,9 @@ final class AntiSpam
                     return $this->repo->record($chat,(int)$target['message_id'],$user,$rule['rule_id'],'manual',$now,
                         ['command_id'=>$mid,'actor_id'=>$actor,'sample_hash'=>$sample['hash']],$key);
                 });}
-                $this->apply($event,$now);$result=$this->repo->event($key);$result['fresh']=$fresh;return $result;
+                $this->apply($event,$now);$result=$this->repo->event($key);
+                if($result['state']==='done'){$this->queueDuplicates($result,$now);}
+                $result['fresh']=$fresh;return $result;
             });
             if(!$result){$this->notice($chat,$mid,'disabled');return true;}
             if(!$result['fresh']){return true;}
@@ -144,6 +147,43 @@ final class AntiSpam
         }
         return $this->scan($message,$updateId,$edited,$now);
     }
+    /** Explicit recovery of one completed admin command, not a historical rule replay. */
+    public function completeManualDuplicates(string $eventKey,?int $now=null):int
+    {
+        $now??=time();$event=$this->repo->event($eventKey);
+        if(!$event || $event['kind']!=='manual' || $event['state']!=='done' || (int)$event['event_at']<$now-172800){return 0;}
+        $details=json_decode($event['details_json'],true,32,JSON_THROW_ON_ERROR);
+        if(!$this->authorized((int)$event['chat_id'],(int)($details['actor_id']??0))){return 0;}
+        return $this->repo->locked((int)$event['chat_id'],fn()=> $this->queueDuplicates($event,$now));
+    }
+    private function queueDuplicates(array $event,int $now):int
+    {
+        $chat=(int)$event['chat_id'];$user=(int)$event['user_id'];$rule=$this->repo->rule($chat,$event['rule_id']);
+        if(!$rule || !$this->settings->enabled($chat,'antispam')){return 0;}
+        $sample=json_decode($rule['sample_json'],true,32,JSON_THROW_ON_ERROR);
+        if(empty($sample['usable']) || empty($sample['text'])){return 0;}
+        $details=json_decode($event['details_json'],true,32,JSON_THROW_ON_ERROR);$command=(int)($details['command_id']??0);
+        if(!$command){return 0;}
+        $count=0;
+        foreach($this->repo->duplicateCandidates($chat,$user,$command,$now) as $row){
+            $id=(int)$row['message_id'];if($id===(int)$event['message_id']){continue;}
+            $text=$row['type']==='rich_message' ? StringsHelper::getPlainMessageText($row['message'],'rich_message') : $row['message'];
+            $payload=['text'=>$text];
+            if($row['type']==='rich_message'){$rich=json_decode($row['message'],true);if(is_array($rich)){$payload['rich_message']=$rich;}}
+            $candidate=SpamMatcher::sample($payload);
+            if(!hash_equals($sample['hash'],$candidate['hash'])){continue;}
+            $key=hash('sha256',$this->botName.':'.$chat.':manual_duplicate:'.$id.':'.$event['rule_id']);
+            $duplicate=$this->repo->event($key);
+            if(!$duplicate){
+                $duplicate=$this->repo->record($chat,$id,$user,$event['rule_id'],'manual_duplicate',$now,
+                    ['source_event'=>$event['event_key'],'sample_hash'=>$candidate['hash']],$key);
+                $this->repo->update($key,['ban_state'=>'skipped']);$duplicate=$this->repo->event($key);
+            }
+            $count++;if($count<=10){$this->apply($duplicate,$now);}
+        }
+        return $count;
+    }
+
     private function scan(array $message,int $updateId,bool $edited,int $now): bool
     {
         $chat=(int)$message['chat']['id'];$mid=(int)$message['message_id'];
@@ -178,7 +218,7 @@ final class AntiSpam
     {
         if($event['state']!=='pending' || (int)$event['retry_at']>$now){return;}
         $chat=(int)$event['chat_id'];$key=$event['event_key'];$config=$this->settings->get($chat);$rule=$this->repo->rule($chat,$event['rule_id']);
-        $automatic=$event['kind']!=='manual';
+        $automatic=!in_array($event['kind'],['manual','manual_duplicate'],true);
         if(!$config['features']['antispam'] || (int)$event['event_at']<(int)($config['active_since']['antispam']??0)
             || !$rule || ($automatic && (!$rule['enabled'] || (int)$event['event_at']<(int)$rule['active_since']))
             || ($event['kind']==='similar' && (!$config['features']['spam_fuzzy'] || (int)$event['event_at']<(int)($config['active_since']['spam_fuzzy']??0)))){
@@ -221,7 +261,9 @@ final class AntiSpam
     {
         $now??=time();$this->repo->locked($chat,function()use($chat,$now){
             $deadline=microtime(true)+20;
-            foreach($this->repo->pending($chat,$now) as $event){if(microtime(true)>$deadline){break;}$this->apply($event,$now);}
+            foreach($this->repo->pending($chat,$now) as $event){if(microtime(true)>$deadline){break;}$this->apply($event,$now);
+                if($event['kind']==='manual'){$finished=$this->repo->event($event['event_key']);if($finished['state']==='done'){$this->queueDuplicates($finished,$now);}}
+            }
             $this->repo->prune($chat,$now);
         });
     }

@@ -10,6 +10,7 @@ use kirde\KobametalBot\Helpers\CacheHelper;
 class InstagramModule extends Module
 {
     private const RETRY_LIMIT = 5;
+    private bool $lastDownloadUnsupported = false;
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
 
@@ -97,7 +98,7 @@ class InstagramModule extends Module
         $success = $this->retryDownload($originalText);
         if ($this->extractUrls($originalText) === []) { return true; }
 
-        if ($success) {
+        if ($success || $this->lastDownloadUnsupported) {
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
         } else {
             $nextRetry = $retryCount + 1;
@@ -135,6 +136,8 @@ class InstagramModule extends Module
                 continue;
             }
 
+            if ($download['status'] === 'unsupported') { continue; }
+
             if ($download['status'] !== 'success') {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
                 $this->sendRetryMessage($download['message']);
@@ -151,9 +154,12 @@ class InstagramModule extends Module
      */
     public function retryDownload(string $text): bool
     {
+        $this->lastDownloadUnsupported = false;
         $urls = $this->extractUrls($text);
+        $unsupportedCount = 0;
         foreach ($urls as $url) {
             $download = $this->downloadMediaForUrl($url);
+            if ($download['status'] === 'unsupported') { $unsupportedCount++; continue; }
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if ($download['status'] !== 'success') {
                 continue;
@@ -162,6 +168,7 @@ class InstagramModule extends Module
             $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
             return true;
         }
+        $this->lastDownloadUnsupported = $urls !== [] && $unsupportedCount === count($urls);
         return false;
     }
 
@@ -457,6 +464,7 @@ class InstagramModule extends Module
         if ($download['status'] === 'quota') {
             return false;
         }
+        if ($download['status'] === 'unsupported') { return true; }
 
         $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download, $url): void {
             if ($download['status'] !== 'success') {
@@ -486,7 +494,7 @@ class InstagramModule extends Module
             $message = $meta['message'] ?? 'Failed to fetch Instagram data';
 
             return [
-                'status' => $this->isQuotaError($message) ? 'quota' : 'error',
+                'status' => $this->isQuotaError($message) ? 'quota' : ($this->unsupportedContent($meta) ? 'unsupported' : 'error'),
                 'message' => $message,
             ];
         }
@@ -505,6 +513,16 @@ class InstagramModule extends Module
             'media' => $media,
             'caption' => $this->buildCaption($meta),
         ];
+    }
+
+    private function unsupportedContent(array $meta): bool
+    {
+        // A successful API transport can explicitly reject content. This is not
+        // a failed download worth notifying the chat about. Quota/auth/network
+        // failures must remain distinguishable and recoverable.
+        return isset($meta['success']) && !$meta['success']
+            && empty($meta['links']) && empty($meta['images']) && empty($meta['picture'])
+            && preg_match('/failed to get content|unsupported|not supported|content (?:is )?(?:unavailable|not found)|(?:private|deleted) (?:video|post)|no (?:video|media|content) found/i', (string)($meta['message']??''))===1;
     }
 
     private function hasDownloadError(array $meta): bool
