@@ -116,7 +116,7 @@ $last=end($b->sent);$keyboard=$last[1]['reply_markup']??'';
 checkProfile(!str_contains($keyboard,'welcome_reset')&&!str_contains($keyboard,'|welcome|')&&str_contains($keyboard,'sp|'),'PMN panel includes antispam but no uninstalled welcome');
 checkProfile(str_contains($keyboard,'|antispam|')&&str_contains($keyboard,'|spam_fuzzy|'),'PMN panel exposes antispam and optional fuzzy switches');
 checkProfile($b->chatSettingsRepository()->get(-77)['features']['antispam'],'PMN antispam defaults enabled');
-checkProfile(!str_contains($keyboard,'media_instagram'),'PMN panel does not advertise missing downloaders');
+checkProfile(str_contains($keyboard,'media_instagram')&&str_contains($keyboard,'media_youtube'),'PMN panel exposes shared Instagram and YouTube controls');
 checkProfile($b->telegramUsername()==='PMN_I2_BOT'&&$b->botName==='@LegacyPMN','Telegram username separated from legacy storage identity');
 $b->input('/q Hello','private');$b->stored=['access_code'=>'legacy-activation'];$q->handle($b->incomingMessage,['Hello']);
 checkProfile(str_contains(end($b->fixtureAi->calls)[1],'ATEX-N4'),'activated private /q retains device persona');
@@ -126,8 +126,25 @@ file_put_contents($cfgFile,"<?php return ['botProfile'=>'ingress'];");
 putenv('BOT_CONFIG_FILE='.$cfgFile);
 try {
  $b->registerModules();
- checkProfile(count($b->getModules())===9,'actual Ingress registry includes the shared spam module');
+ checkProfile(count($b->getModules())===10,'actual Ingress registry includes shared spam and downloader modules');
  checkProfile($b->getModule('spam')?->getCommands()===['/spam','/unspam'],'PMN registers moderation commands');
+ $downloader=$b->getModule('instagram');
+ checkProfile($downloader instanceof \kirde\KobametalBot\Modules\InstagramModule,'PMN registers the shared downloader');
+ foreach (['https://www.instagram.com/reel/fixture/','https://www.youtube.com/watch?v=fixture','https://youtu.be/fixture'] as $link) {
+  $b->input($link);
+  checkProfile($downloader->shouldHandle($b->incomingMessage),'PMN accepts supported media link without activation: '.$link);
+ }
+ foreach (['https://www.tiktok.com/@fixture/video/123','https://www.facebook.com/watch/?v=123','https://example.com/watch?v=fixture'] as $link) {
+  $b->input($link);
+  checkProfile(!$downloader->shouldHandle($b->incomingMessage),'unrequested or unsupported downloader stays disabled');
+ }
+ $mediaRepo=$b->chatSettingsRepository();$mediaState=$mediaRepo->get(-77);
+ checkProfile($mediaRepo->change(-77,'media_youtube',false,10,$mediaState['revision']),'admin can disable YouTube');
+ $b->input('https://youtu.be/fixture');
+ checkProfile(!$downloader->shouldHandle($b->incomingMessage),'explicit chat disable overrides profile defaults');
+ checkProfile($b->chatMediaEnabled('https://www.instagram.com/reel/fixture/'),'YouTube disable does not disable Instagram');
+ checkProfile($mediaRepo->change(-77,'media_youtube',true,10,$mediaRepo->get(-77)['revision']),'admin can reenable YouTube');
+
  checkProfile($b->getModule('wallet')===null&&$b->getModule('song')===null,'uninstalled modules cannot be directly invoked');
  $b->chatActions=new ChatActions($b);$before=count($b->fixtureAi->calls);$sent=count($b->sent);
  $b->input('/q@OtherBot PMN-I2 help');$b->work();
