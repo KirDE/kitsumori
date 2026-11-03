@@ -25,6 +25,14 @@ class SummaryModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        if (!$this->bot->aiAccessAllowed()) {
+            $this->bot->sendMessage($this->bot->t('pmn.activation_required'),['reply'=>true]); return;
+        }
+        $policy=$this->bot->chatAiPolicy();
+        if($policy['active']&&!$policy['enabled']) {
+            $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'),['reply'=>true]); return;
+        }
+
         $replyToMessageId = $message->data['message']['reply_to_message']['message_id'] ?? null;
 
         $condition = [

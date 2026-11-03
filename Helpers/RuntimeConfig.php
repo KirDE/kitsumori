@@ -14,6 +14,13 @@ final class RuntimeConfig
         $path=getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php';
         $config=require $path;
         if (!is_array($config)) { throw new \RuntimeException('Invalid runtime configuration'); }
+        if (($config['runtimeSettingsSource']??null)==='database') {
+            require_once __DIR__.'/RuntimePolicyRepository.php';
+            $pdo=new \PDO('mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',$config['dbUser'],$config['dbPass']);
+            $identity=(string)($config['storageBotName']??('@'.$config['botName']));
+            $config['runtimePolicies']=(new RuntimePolicyRepository($pdo,$config['dbPrefix'],$identity))->all();
+            $config=RuntimePolicy::forChat($config,0);
+        }
         BotProfile::resolve($config);
         if (isset($config['timezone']) && !date_default_timezone_set($config['timezone'])) { throw new \InvalidArgumentException('Invalid instance timezone'); }
         return self::$config=$config;

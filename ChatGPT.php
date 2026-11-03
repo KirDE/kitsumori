@@ -19,6 +19,9 @@ class ChatGPT
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.5-sunburst';
     const MAX_OUTPUT_TOKENS = 10000;
     private static string $apiKey = '';
+    private static ?array $operationalPolicy = null;
+
+    public static function setOperationalPolicy(?array $policy): void { self::$operationalPolicy=$policy; }
     private static string $apiURL = 'https://api.openai.com/v1/responses';
     private static string $imageURL = 'https://api.openai.com/v1/images';
 
@@ -273,6 +276,14 @@ class ChatGPT
 
     private static function applyModelPolicy(array $data): array
     {
+        if (!empty(self::$operationalPolicy['active'])) {
+            if (!self::$operationalPolicy['enabled']) { throw new \RuntimeException('AI is disabled for this destination'); }
+            if (!self::$operationalPolicy['web_search']) {
+                $data['tools']=array_values(array_filter($data['tools']??[],
+                    static fn(array $tool):bool => !in_array($tool['type']??'', ['web_search','web_search_preview'],true)));
+            }
+            return $data;
+        }
         if (($data['model']??null) !== self::LUNA_MODEL) { return $data; }
         $data['tools'] = array_values(array_filter($data['tools']??[],
             static fn(array $tool): bool => ($tool['type']??'') === 'function'));

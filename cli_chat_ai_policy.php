@@ -7,6 +7,7 @@ try{
     if(!isset($options['apply'])){throw new RuntimeException('Supply a reviewed inventory snapshot with --apply');}
     $snapshot=json_decode(file_get_contents($options['apply']),true,64,JSON_THROW_ON_ERROR);
     $c=require __DIR__.'/config.php';
+    if(($c['runtimeSettingsSource']??null)==='database'){throw new RuntimeException('Use cli_runtime_settings.php for database-owned AI settings');}
     if(($snapshot['bot_name']??null)!=='@'.ltrim($c['botName'],'@') || !isset($snapshot['sol_chat_ids'],$snapshot['config_fingerprint'],$snapshot['legacy_settings_fingerprint'])){
         throw new RuntimeException('Invalid inventory snapshot');
     }

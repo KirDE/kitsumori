@@ -30,7 +30,7 @@ class ChatModule extends Module
         $chatId = $message->data['message']['chat']['id'] ?? null;
         $userId = $message->data['message']['from']['id'] ?? null;
 
-        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId)) {
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($this->bot->chatAiPolicy($chatId)['active'] && !$this->bot->chatAiPolicy($chatId)['enabled'])) {
             $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]);
             return;
         }

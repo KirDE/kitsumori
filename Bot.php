@@ -339,7 +339,8 @@ class Bot
             ?? $this->incomingMessage->data['message']['chat']['id']
             ?? $this->incomingMessage->data['callback_query']['message']['chat']['id'] ?? 0);
         $theme = $chatId !== 0 ? ($this->chatSettingsRepository()?->get($chatId)['config']['theme'] ?? null) : null;
-        return Helpers\BotProfile::resolve($this->config ?? [], $theme);
+        require_once __DIR__.'/Helpers/RuntimePolicy.php';
+        return Helpers\BotProfile::resolve(Helpers\RuntimePolicy::forChat($this->config ?? [], $chatId), $theme);
     }
 
     public function telegramUsername(): string

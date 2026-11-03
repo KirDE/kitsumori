@@ -10,6 +10,7 @@ use RuntimeException;
 
 require_once __DIR__ . '/ChatSettings.php';
 require_once __DIR__ . '/BotProfile.php';
+require_once __DIR__ . '/RuntimePolicy.php';
 require_once __DIR__ . '/Localization.php';
 require_once __DIR__ . '/BotGuardRepository.php';
 
@@ -39,7 +40,7 @@ final class ChatSettingsRepository
         $config = $row ? json_decode($row['config_json'], true, 32, JSON_THROW_ON_ERROR) : [];
         if (!is_array($config)) { throw new RuntimeException('Invalid chat configuration'); }
         require_once __DIR__ . '/BotProfile.php';
-        $profile=BotProfile::resolve($this->profileConfig,$config['theme']??null);
+        $profile=BotProfile::resolve(RuntimePolicy::forChat($this->profileConfig,$chatId),$config['theme']??null);
         $flags = array_replace(ChatSettings::defaults($chatId, $this->superAdmins),$profile['features']);
         if (isset($config['features']) && !is_array($config['features'])) { throw new RuntimeException('Invalid feature configuration'); }
         foreach ($config['features'] ?? [] as $key => $value) {
