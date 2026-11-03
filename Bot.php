@@ -95,7 +95,8 @@ class Bot
                     new Helpers\BotGuardRepository($this->db->pdo, (string)$this->config['dbPrefix'], $this->botName),
                     new Helpers\BotGuardApi($this->urlBase),
                     (int)explode(':', $this->botApiToken, 2)[0],
-                    $this->chatSettingsRepository()
+                    $this->chatSettingsRepository(),
+                    fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due)
                 );
                 if ($guard->handle($this->incomingMessage->data)) {
                     return;
