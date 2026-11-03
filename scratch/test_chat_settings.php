@@ -77,7 +77,7 @@ if(($argv[1]??'')==='--cas-worker'){
 $db=database();$r=repo($db);
 check($r->get(CS_CHAT)['revision']===0,'unconfigured chat has revision zero');
 check($r->enabled(CS_CHAT,'bot_guard'),'admission protection default preserved');
-check(!$r->enabled(CS_CHAT,'media_spotify'),'Spotify outside legacy chats starts disabled');
+check($r->enabled(CS_CHAT,'media_spotify'),'Spotify is enabled in any chat by default');
 check($r->enabled(-1009000000004,'media_spotify') && $r->enabled(-1009000000003,'media_spotify'),'both original Spotify chats preserved');
 check($r->enabled(800,'media_spotify'),'configured super administrator private chat retains Spotify');
 foreach(['media_youtube','media_instagram','media_tiktok','media_facebook'] as $key){check($r->enabled(CS_CHAT,$key),'existing media default '.$key);}
@@ -131,6 +131,7 @@ check($bot->chatSettingsRepository()->get(CS_CHAT)['revision']===$before,'callba
 
 final class SettingsSpotify extends SpotifyModule {public int $downloads=0;public function spotifyDownload($text,?IncomingMessage $incomingMessage=null){$this->downloads++;}}
 $bot->chatId=CS_CHAT;$spotify=new SettingsSpotify($bot);$link='https://open.spotify.com/track/123ABC';
+setFlag(repo($db),CS_CHAT,'media_spotify',false);
 $spotify->handle(incoming(10,CS_CHAT,$link),[]);check($spotify->downloads===0,'Spotify initially silent outside legacy chats');
 setFlag(repo($db),CS_CHAT,'media_spotify',true);$spotify->handle(incoming(10,CS_CHAT,$link),[]);
 check($spotify->downloads===1,'chat admin opt-in enables actual Spotify route beyond old hardcoded chat restriction');
