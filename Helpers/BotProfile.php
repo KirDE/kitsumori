@@ -55,7 +55,7 @@ final class BotProfile
             $classes[$module]='kirde\\KobametalBot\\Modules\\'.self::MODULES[$module];
         }
         foreach (['question'=>['ai'],'chat'=>['ai'],'image'=>['ai','wallet'],'game'=>['ai','wallet'],
-            'meme'=>['ai','wallet'],'image_edit'=>['ai','wallet'],'treat'=>['wallet'],'summary'=>['ai'],'translate'=>['ai']] as $module=>$dependencies) {
+            'meme'=>['ai','wallet'],'image_edit'=>['ai','wallet'],'treat'=>['wallet'],'summary'=>['ai'],'translate'=>['ai'],'music'=>['ai'],'psycho'=>['ai'],'user'=>['ai']] as $module=>$dependencies) {
             if (isset($classes[$module]) && array_diff($dependencies,array_keys($classes))) { throw new \InvalidArgumentException('Missing module dependency'); }
         }
         return $classes;
