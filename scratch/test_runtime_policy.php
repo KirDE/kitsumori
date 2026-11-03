@@ -43,7 +43,7 @@ checkRuntime($repo->enabled(-100,'media_youtube'),'DB default features reach cha
 checkRuntime($repo->change(-100,'media_youtube',false,7,0),'existing chat override can disable media');
 checkRuntime(!$repo->enabled(-100,'media_youtube'),'chat override wins over DB instance default');
 foreach([
- ['modules'=>['unknown']],['modules'=>['summary']],['modules'=>['ai','ai']],
+ ['modules'=>['unknown']],['modules'=>['summary']],['modules'=>['psycho']],['modules'=>['music']],['modules'=>['user']],['modules'=>['ai','ai']],
  ['ai'=>['model'=>'not-a-model']],['ai'=>['web_search'=>'yes']],['features'=>['unknown'=>true]],
  ['features'=>['media_youtube'=>1]],['botApiToken'=>'must-not-be-stored'],['activation_required'=>null],
 ] as $bad){rejectRuntime(fn()=>$r->write(-100,$bad,7,2),'invalid runtime settings');}
