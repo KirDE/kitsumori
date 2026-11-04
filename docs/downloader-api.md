@@ -1,6 +1,6 @@
 # Shared downloader API
 
-Instagram, YouTube, TikTok and Facebook use the provider's v3 API through
+Instagram, YouTube, TikTok, Facebook, X/Twitter and Pinterest use the provider's v3 API through
 `Helpers/SocialMediaV3.php`. Spotify retains its separate client/provider.
 
 ## Credentials
@@ -52,3 +52,43 @@ References:
 - https://docs.smvd.xyz/api/
 - https://docs.smvd.xyz/api/schema
 - https://docs.rapidapi.com/docs/hub-listing-versioning-an-api.md
+
+## X/Twitter and Pinterest
+
+X/Twitter uses `/twitter/v3/post/details` with a status URL (including mobile,
+photo/video suffixes and `t.co` short links). Pinterest uses
+`/pinterest/v3/pin/details` with the pin URL, including regional domains and
+`pin.it`, plus a high-resolution MP4 render option. Both reuse the same shared
+verified v3 key pool; there are no per-platform or per-bot credential copies.
+
+`media_twitter` and `media_pinterest` are normal database-backed chat/runtime
+features and appear in chat settings for all bot themes. Migration 021 adds
+missing bot-default flags with an audit revision; it preserves explicit false
+values and all destination overrides. New code accepts older DB rows during the
+additive rollout but treats the new capabilities as OFF until DB initialization.
+Publish the feature definitions and compatibility validator before applying the
+migration, then publish the handlers.
+
+Photos, ordered mixed attachments, H.264 videos and silent MP4 GIFs are supported.
+Raw HLS playlists are not uploaded as video; choose a compatible ready MP4 or
+provider render, then validate the actual file. A failed render preparation must
+not hide a legitimate photo pin. Text-only tweets and documented invalid/non-media
+short-link destinations are silently ignored; auth/quota/transient errors retain
+normal recovery. Profiles, boards and search pages are not download triggers.
+
+## Error details and Spotify duration
+
+First failure, every retry and exhausted-attempt notices include the current
+concrete provider/HTTP/download/processing error, alongside the existing retry
+count. Spotify upload rejections are retained as errors rather than treated as
+success. Unknown causes have an explicit fallback; unsupported content stays
+quiet. Error text is bounded, localized at the presentation boundary, HTML-escaped
+and stripped of credentials, signed URLs and private filesystem paths.
+
+Spotify audio duration must be measured from the downloaded file (ffprobe, then
+ID3 fallback), never copied from the original provider response: that response
+can contain milliseconds or stale values. Pass measured integer seconds to
+Telegram on initial send and retries. If the measurement is unavailable, omit
+the parameter and let Telegram inspect the file. The Spotify client also uses
+only the shared configured credential, with no embedded fallback key or verbose
+credential-bearing cURL logs.

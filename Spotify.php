@@ -7,17 +7,17 @@ use JamesHeinrich\GetID3\GetID3;
 
 class Spotify
 {
-    const API_KEY = 'REMOVED_HISTORICAL_SECRET';
     public $url = '';
     private $meta;
 
     private $apiKey = '';
+    private ?int $downloadedDuration = null;
 
     public function __construct($url = '')
     {
         require_once __DIR__.'/Helpers/RuntimeConfig.php';
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-        $this->apiKey = $config['rapidApiSpotifyKey'] ?? 'REMOVED_HISTORICAL_SECRET';
+        $this->apiKey = $config['rapidApiSpotifyKey'] ?? '';
 
         if(stripos($url, 'link') !== false) {
             $this->url = 'https://open.spotify.com/track/' . $this->getSpotifyTrackId($url);
@@ -28,25 +28,23 @@ class Spotify
 
     public function getMeta()
     {
+        if ($this->apiKey === '') { return $this->meta = ['success' => false, 'message' => 'Spotify API key is not configured']; }
         Helpers\ApiRateLimiter::throttle('spotify', 2.0);
+        $ch = curl_init('https://spotify-downloader9.p.rapidapi.com/downloadSong?songId='.urlencode($this->url));
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60,
+            CURLOPT_HTTPHEADER => ['X-RapidAPI-Key: '.$this->apiKey, 'X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com']]);
+        $raw = curl_exec($ch); $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $error = curl_errno($ch); curl_close($ch);
+        $meta = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($meta)) { $meta = ['success' => false, 'message' => $error ? 'cURL '.$error.': '.curl_strerror($error) : 'Invalid Spotify API response']; }
+        if ($http < 200 || $http >= 300) { $meta['success'] = false; }
+        $meta['http_status'] = $http;
+        $this->log(['success' => !empty($meta['success']), 'http_status' => $http]);
+        return $this->meta = $meta;
+    }
 
-        $headers = [
-            "X-RapidAPI-Key: " . $this->apiKey,
-            "X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com"
-        ];
-        $apiUrl = 'https://spotify-downloader9.p.rapidapi.com/downloadSong?songId=' . $this->url;
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $apiUrl);
-        curl_setopt($ch, CURLOPT_POST, 0);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_VERBOSE , true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        $result = curl_exec($ch);
-        curl_close($ch);
-        $this->meta = json_decode($result, true);
-        $this->log($this->meta);
-        return $this->meta;
+    public function getDownloadedDuration(): ?int
+    {
+        return $this->downloadedDuration;
     }
 
     public function getUrl()
@@ -79,12 +77,19 @@ class Spotify
                 }
                 throw new \Exception($message);
             }
-            $localPath = 'images/' . $this->meta['data']['artist'].' - '.$this->meta['data']['title']. '.mp3';
-            file_put_contents($localPath, $track);
-            $this->meta['data']['duration'] = self::getMp3Duration($localPath);
+            if ($track === '' || preg_match('/^\s*(?:[\[{]|<!doctype|<html)/i', $track)) {
+                throw new \RuntimeException('Provider returned an error document instead of audio');
+            }
+            $name = ($this->meta['data']['artist'] ?? 'Spotify').' - '.($this->meta['data']['title'] ?? 'track');
+            $name = preg_replace('~[\\\\/\x00-\x1f]~u', '_', $name);
+            $directory = Helpers\RuntimeConfig::path('images', __DIR__.'/images');
+            if (!is_dir($directory) && !mkdir($directory, 0700, true)) { throw new \RuntimeException('Audio storage is unavailable'); }
+            $localPath = $directory.'/'.mb_substr($name, 0, 150).'.mp3';
+            if (file_put_contents($localPath, $track) === false) { throw new \RuntimeException('Could not save the audio file'); }
+            $this->downloadedDuration = self::getMp3Duration($localPath);
+            $this->meta['data']['duration'] = $this->downloadedDuration;
             return $localPath;
         } else {
-            echo "<pre>";
             return false;
         }
     }
@@ -105,14 +110,17 @@ class Spotify
 
     public static function getMp3Duration($localPath)
     {
-        $fileInfo = self::getId3($localPath);
-
-        // Check if duration info was successfully retrieved
-        if (isset($fileInfo['playtime_seconds'])) {
-            return (int) $fileInfo['playtime_seconds'];
+        if (!is_file($localPath)) { return null; }
+        $raw = shell_exec('ffprobe -v error -show_streams -show_format -of json '.escapeshellarg($localPath).' 2>/dev/null');
+        $probe = is_string($raw) ? json_decode($raw, true) : null;
+        $audio = array_filter($probe['streams'] ?? [], static fn($stream) => ($stream['codec_type'] ?? '') === 'audio');
+        $seconds = $probe['format']['duration'] ?? null;
+        if ($audio && is_numeric($seconds) && (float)$seconds > 0 && is_finite((float)$seconds)) {
+            return max(1, (int)round((float)$seconds));
         }
-
-        return null; // Return null if duration is unavailable
+        $fileInfo = self::getId3($localPath);
+        $seconds = $fileInfo['playtime_seconds'] ?? null;
+        return is_numeric($seconds) && (float)$seconds > 0 ? max(1, (int)round((float)$seconds)) : null; // Return null if duration is unavailable
     }
 
     public function getSpotifyTrackId($shortUrl)

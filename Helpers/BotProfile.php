@@ -33,7 +33,7 @@ final class BotProfile
         // Downloaders are shared core capabilities, independent of the chat theme.
         $profile['modules'] = array_values(array_unique(array_merge($profile['modules'], ['instagram','spotify'])));
         $profile['features'] = array_replace(array_fill_keys([
-            'media_spotify','media_instagram','media_youtube','media_tiktok','media_facebook',
+            'media_spotify','media_instagram','media_youtube','media_tiktok','media_facebook','media_twitter','media_pinterest',
         ], true), $profile['features']);
         if (isset($config['runtimeSettings'])) {
             require_once __DIR__.'/RuntimePolicy.php';

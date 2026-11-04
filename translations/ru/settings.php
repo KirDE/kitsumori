@@ -35,6 +35,8 @@ return [
     'media_youtube' => '📺 YouTube',
     'media_tiktok' => '🎬 TikTok',
     'media_facebook' => '📘 Facebook',
+    'media_twitter' => '𝕏 X / Twitter',
+    'media_pinterest' => '📌 Pinterest',
     'permission_granted' => 'Права для {name} на функцию {feature} были предоставлены.',
     'permission_revoked' => 'Права для {name} на функцию {feature} были отозваны.',
     'user_permissions' => 'Права для {name}:

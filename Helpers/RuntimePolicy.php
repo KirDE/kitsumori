@@ -24,7 +24,7 @@ final class RuntimePolicy
         if (array_key_exists('activation_required',$policy) && !is_bool($policy['activation_required'])) { throw new \InvalidArgumentException('Invalid activation policy'); }
         if (isset($policy['features'])) {
             if (!is_array($policy['features'])) { throw new \InvalidArgumentException('Invalid features'); }
-            if ($complete && array_diff(array_keys(ChatSettings::FEATURES),array_keys($policy['features']))) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
+            if ($complete && array_diff(array_keys(ChatSettings::FEATURES),array_keys($policy['features']),['media_twitter','media_pinterest'])) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
             foreach ($policy['features'] as $feature=>$enabled) {
                 if (!isset(ChatSettings::FEATURES[$feature]) || !is_bool($enabled)) { throw new \InvalidArgumentException('Invalid feature'); }
             }
@@ -54,6 +54,11 @@ final class RuntimePolicy
         $base=$config['runtimePolicies'][0]??null;
         if (!is_array($base)) { throw new \RuntimeException('Missing database bot policy'); }
         $config['runtimeSettings']=self::merge($base,$chatId!==0 ? ($config['runtimePolicies'][$chatId]??[]) : []);
+        // During an additive rollout old database policies remain valid, but
+        // new capabilities stay OFF until explicitly initialized in the DB.
+        foreach (['media_twitter','media_pinterest'] as $feature) {
+            $config['runtimeSettings']['features'][$feature] ??= false;
+        }
         self::validate($config['runtimeSettings'],true);
         return $config;
     }

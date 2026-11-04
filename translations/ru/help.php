@@ -20,7 +20,7 @@ return [
     'imageedit' => 'Редактирование изображений с помощью ИИ.',
     'imagefile' => 'Получить оригинальный файл картинки Кобы ответом на неё.',
     'image' => 'Генерация изображений с помощью ИИ.',
-    'instagram' => 'Загрузка видео/фото из Instagram, YouTube, TikTok и Facebook.',
+    'instagram' => 'Загрузка видео/фото из Instagram, YouTube, TikTok, Facebook, X/Twitter и Pinterest.',
     'meme' => 'Генератор мемов. Использование: /meme &lt;описание&gt; (ИИ) или /meme &lt;текст 1&gt; | &lt;текст 2&gt; | &lt;текст 3&gt;',
     'music' => 'Получить аудиофайл песни.',
     'psycho' => 'Психологический анализ по песне BABYMETAL.',

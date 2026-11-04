@@ -21,6 +21,8 @@ final class ChatSettings
         'media_youtube' => '📺 YouTube',
         'media_tiktok' => '🎬 TikTok',
         'media_facebook' => '📘 Facebook',
+        'media_twitter' => '𝕏 X / Twitter',
+        'media_pinterest' => '📌 Pinterest',
     ];
 
     public static function superAdmins(array $config): array
@@ -59,6 +61,8 @@ final class ChatSettings
             'media_youtube' => ['youtube.com', 'youtu.be', 'youtube-nocookie.com'],
             'media_tiktok' => ['tiktok.com'],
             'media_facebook' => ['facebook.com', 'fb.watch', 'fb.com'],
+            'media_twitter' => ['x.com', 'twitter.com', 't.co'],
+            'media_pinterest' => ['pinterest.com', 'pinterest.co.uk', 'pinterest.de', 'pinterest.fr', 'pinterest.es', 'pinterest.it', 'pinterest.pt', 'pinterest.ca', 'pinterest.com.au', 'pinterest.jp', 'pinterest.co.kr', 'pinterest.com.mx', 'pinterest.com.br', 'pinterest.at', 'pinterest.ch', 'pinterest.se', 'pinterest.dk', 'pinterest.no', 'pinterest.fi', 'pinterest.nl', 'pinterest.be', 'pinterest.co.in', 'pin.it'],
         ] as $feature => $domains) {
             foreach ($domains as $domain) {
                 if ($host === $domain || str_ends_with($host, '.' . $domain)) {

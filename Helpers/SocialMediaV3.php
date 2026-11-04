@@ -9,6 +9,8 @@ final class SocialMediaV3
 
     public static function requestUrl(string $url): ?string
     {
+        if (!in_array(strtolower((string)parse_url($url, PHP_URL_SCHEME)), ['http','https'], true)
+            || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null || parse_url($url, PHP_URL_PORT) !== null) { return null; }
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         $path = (string)parse_url($url, PHP_URL_PATH);
         $query = [];
@@ -29,6 +31,12 @@ final class SocialMediaV3
         } elseif ($is('tiktok.com')) {
             $endpoint = '/tiktok/v3/post/details';
             $params = ['url' => $url];
+        } elseif (ChatSettings::mediaFeature($url) === 'media_twitter') {
+            $endpoint = '/twitter/v3/post/details';
+            $params = ['url' => $url];
+        } elseif (ChatSettings::mediaFeature($url) === 'media_pinterest') {
+            $endpoint = '/pinterest/v3/pin/details';
+            $params = ['url' => $url, 'renderableFormats' => 'highres'];
         } else {
             return null;
         }
@@ -40,14 +48,18 @@ final class SocialMediaV3
         $error = $data['error'] ?? null;
         if ($curlError || $http < 200 || $http >= 300 || $data === null || $error) {
             $code = is_array($error) ? (string)($error['code'] ?? '') : '';
-            $message = is_array($error) ? (string)($error['message'] ?? '') : (string)($data['message'] ?? '');
+            $message = $curlError ? 'cURL '.$curlError.': '.curl_strerror($curlError)
+                : (is_array($error) ? (string)($error['message'] ?? '') : (string)($data['message'] ?? ''));
             // Only documented content codes are silent; route/auth/transport errors never are.
-            $unsupported = in_array($code, ['not_found', 'unavailable', 'signin_required', 'age_restricted'], true);
+            $unsupported = in_array($code, ['not_found', 'unavailable', 'signin_required', 'age_restricted', 'invalid_url', 'invalid_platform_url'], true);
             return ['success' => false, 'message' => $message ?: 'Failed to fetch media data',
                 'error_code' => $code, 'http_status' => $http, 'unsupported' => $unsupported];
         }
         if (!array_key_exists('contents', $data) || !is_array($data['contents'])) {
             return ['success' => false, 'message' => 'Invalid v3 response', 'http_status' => $http];
+        }
+        if (!empty($data['metadata']['post']['isTextOnly'])) {
+            return ['success' => false, 'unsupported' => true, 'message' => 'No media found'];
         }
         $result = ['success' => true, 'title' => $data['metadata']['title'] ?? '',
             'r_id' => uniqid('v3_', true), 'links' => [], 'images' => [], 'image_slides' => []];
@@ -60,6 +72,9 @@ final class SocialMediaV3
                     $url = $render ? ($item['renderConfig']['executionUrl'] ?? '') : ($item['url'] ?? '');
                     if (!is_string($url) || !str_starts_with($url, 'https://')) { continue; }
                     $metadata = is_array($item['metadata'] ?? null) ? $item['metadata'] : [];
+                    // HLS is not an MP4; use a provider render or a ready stream.
+                    if (!$render && (str_contains(strtolower((string)($metadata['mime_type'] ?? '')), 'mpegurl')
+                        || str_ends_with(strtolower((string)parse_url($url, PHP_URL_PATH)), '.m3u8'))) { continue; }
                     $link = ['link' => $url, 'quality' => ($kind === 'audios' ? 'audio_' : 'video_').($item['label'] ?? ''),
                         'slide' => $slide, 'mimeType' => $metadata['mime_type'] ?? '',
                         'width' => $metadata['width'] ?? 0, 'height' => $metadata['height'] ?? 0,
@@ -72,7 +87,8 @@ final class SocialMediaV3
                 }
             }
             // Images accompanying videos are covers, not additional carousel slides.
-            if (!empty($content['videos']) || !empty($content['renderableVideos'])) { continue; }
+            if (!empty($content['videos']) || array_filter($content['renderableVideos'] ?? [],
+                static fn($item) => is_array($item) && !empty($item['renderConfig']['executionUrl']))) { continue; }
             $images = array_filter($content['images'] ?? [], static fn($i) => is_array($i) && !empty($i['url']));
             usort($images, static fn($a, $b) => (($b['metadata']['width'] ?? 0) * ($b['metadata']['height'] ?? 0)) <=> (($a['metadata']['width'] ?? 0) * ($a['metadata']['height'] ?? 0)));
             if (str_contains((string)parse_url($sourceUrl, PHP_URL_HOST), 'tiktok.com')) {

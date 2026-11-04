@@ -20,7 +20,7 @@ return [
     'imageedit' => 'Edit images with AI.',
     'imagefile' => 'Reply to a Koba image to get its original file.',
     'image' => 'Generate images with AI.',
-    'instagram' => 'Download videos/photos from Instagram, YouTube, TikTok and Facebook.',
+    'instagram' => 'Download videos/photos from Instagram, YouTube, TikTok, Facebook, X/Twitter and Pinterest.',
     'meme' => 'Meme generator: /meme &lt;description&gt; (AI) or /meme &lt;text 1&gt; | &lt;text 2&gt; | &lt;text 3&gt;',
     'music' => 'Get a song’s audio file.',
     'psycho' => 'Psychological analysis based on a BABYMETAL song.',
