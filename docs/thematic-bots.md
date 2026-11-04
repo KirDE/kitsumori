@@ -5,6 +5,14 @@ profiles are `koba` (the legacy default), `ingress` (PMN-I2), and
 `prolosos` (Roman Ryabtsev community). Profiles are not
 model tiers and are not Telegram identities.
 
+## Platform-owned credentials
+
+One private platform `config.php` stores common provider/database credentials
+once in `shared`, with bot identities and policies in `bots`. Per-bot config
+files are credential-free bootstrap shims, not independent configurations.
+See [platform configuration](platform-config.md). A bot cannot override shared
+service credentials; Telegram bot tokens and webhook secrets stay bot-scoped.
+
 ## Compatibility
 
 Unconfigured Koba keeps its existing modules, reactions, storage namespace,
