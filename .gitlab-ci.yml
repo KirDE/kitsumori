@@ -62,6 +62,7 @@ feed_tests:
     - php scratch/test_video_download_plans.php
     - php scratch/test_unsupported_downloads.php
     - php scratch/test_social_media_v3.php
+    - php scratch/test_platform_config.php
     - php scratch/test_original_media.php
     - php scratch/test_original_media_log_backfill.php
   rules:
@@ -109,7 +110,7 @@ deploy_production:
     - |
       rsync -azR --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers/RuntimeConfig.php Helpers/BotProfile.php profiles \
+        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php profiles \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     # Publish and apply schema migrations before the application code that uses them.
     - |
@@ -126,10 +127,8 @@ deploy_production:
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
         Helpers profiles translations "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_chat_settings_config.php"
+    # Platform configuration explicitly owns admin identities. Never mutate
+    # credentials or insert legacy administrators during a code deployment.
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
