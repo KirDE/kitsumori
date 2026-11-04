@@ -401,8 +401,9 @@ class InstagramModule extends Module
             return;
         }
 
-        $config = include __DIR__ . '/../config.php';
-        $currentApiKey = $config['instaDownloaderRapidApiKey'] ?? '';
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+        $currentApiKey = hash('sha256', json_encode(Instagram::configuredApiKeys($config))
+            . Instagram::selectApiKey($config, $this->bot->getState('instaDownloaderRapidApiKey')));
 
         $lastApiKey = $cache->get('last_tried_api_key');
         $lastRetryTime = (int)$cache->get('last_quota_retry_time');
@@ -520,9 +521,9 @@ class InstagramModule extends Module
         // A successful API transport can explicitly reject content. This is not
         // a failed download worth notifying the chat about. Quota/auth/network
         // failures must remain distinguishable and recoverable.
-        return isset($meta['success']) && !$meta['success']
+        return !empty($meta['unsupported']) || (isset($meta['success']) && !$meta['success']
             && empty($meta['links']) && empty($meta['images']) && empty($meta['picture'])
-            && preg_match('/failed to get content|unsupported|not supported|content (?:is )?(?:unavailable|not found)|(?:private|deleted) (?:video|post)|no (?:video|media|content) found/i', (string)($meta['message']??''))===1;
+            && preg_match('/failed to get content|unsupported|not supported|content (?:is )?(?:unavailable|not found)|(?:private|deleted) (?:video|post)|no (?:video|media|content) found/i', (string)($meta['message']??''))===1);
     }
 
     private function hasDownloadError(array $meta): bool

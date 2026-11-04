@@ -9,24 +9,12 @@ class Instagram
 {
     public const TELEGRAM_VIDEO_LIMIT_BYTES = 1_900_000_000;
 
-    // keys from https://github.com/EinfachAleks/instagramReel/blob/main/instagramReels.js
-    const USED_API_KEYS = [
-        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 dead
-        'b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930', // API v3
-        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 dead
-        'REMOVED_HISTORICAL_SECRET', // 03.07.2026 ok / 05.07.2026 dead
-        "824dddee65msh76dbe040b14bfe4p12ab6ajsnc6532155d4f8", // 05.07.2026 dead
-        "REMOVED_HISTORICAL_SECRET", // 01.06.2026 - 07.06.2026 dead / 05.07.2026 OK
-        "REMOVED_HISTORICAL_SECRET", // 09.04.2026 dead
-        "b3a94ab247msh71c8623952b637fp18e988jsn1b6709488930",
-        "REMOVED_HISTORICAL_SECRET",
-        "baa91a90a7msh8cfc338970835e8p130d70jsn7415d4471102",
-        "REMOVED_HISTORICAL_SECRET",
-    ];
     public $url = '';
     private $meta;
 
     private $apiKey = '';
+    private array $apiKeys = [];
+    private array $attemptedApiKeys = [];
     private ?object $bot;
 
     public function __construct($url = '', ?object $bot = null)
@@ -37,44 +25,69 @@ class Instagram
 
         require_once __DIR__.'/Helpers/RuntimeConfig.php';
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-        $this->apiKey = $config['instaDownloaderRapidApiKey'] ?? '';
+        $this->apiKeys = self::configuredApiKeys($config);
+        $stateKey = $this->bot ? $this->bot->getState('instaDownloaderRapidApiKey') : null;
+        $this->apiKey = self::selectApiKey($config, $stateKey);
+    }
 
-        if ($this->bot) {
-            $stateKey = $this->bot->getState('instaDownloaderRapidApiKey');
-            if ($stateKey) {
-                $this->apiKey = $stateKey;
-            }
-        }
+    public static function configuredApiKeys(array $config): array
+    {
+        $keys = $config['instaDownloaderRapidApiKeys'] ?? [];
+        if (!is_array($keys)) { return []; }
+        return array_values(array_unique(array_filter(array_map(
+            static fn($key) => is_string($key) ? trim($key) : '', $keys
+        ), static fn($key) => $key !== '')));
+    }
+
+    public static function selectApiKey(array $config, mixed $state = null): string
+    {
+        $keys = self::configuredApiKeys($config);
+        return is_string($state) && in_array($state, $keys, true) ? $state : ($keys[0] ?? '');
     }
 
     public function getMeta()
     {
-        Helpers\ApiRateLimiter::throttle('instagram', 2.0);
-
-        $headers = [
-            "X-RapidAPI-Key: " . $this->apiKey,
-            "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
-        ];
-        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . urlencode($this->url) . '&filename=download';
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $apiUrl);
-        curl_setopt($ch, CURLOPT_POST, 0);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_VERBOSE , true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        $result = curl_exec($ch);
-        curl_close($ch);
-        $this->meta =  json_decode($result, true);
-
-        if (!empty($this->meta['message']) && stripos($this->meta['message'], 'MONTHLY quota') !== false) {
-            if ($this->rotateApiKey()) {
-                return $this->getMeta(); // retry with new key
-            }
+        $requestUrl = Helpers\SocialMediaV3::requestUrl($this->url);
+        if ($requestUrl === null) {
+            return $this->meta = ['success' => false, 'unsupported' => true, 'message' => 'Unsupported media URL'];
         }
+        $this->attemptedApiKeys = [];
+        $last = ['success' => false, 'message' => 'No downloader API keys configured'];
+        while ($this->apiKey !== '') {
+            $this->attemptedApiKeys[$this->apiKey] = true;
+            $this->throttleMetadata();
+            [$data, $http, $curlError] = $this->requestMetadata($requestUrl, $this->apiKey);
+            $last = Helpers\SocialMediaV3::normalize($data, $http, $curlError, $this->url);
+            if (!empty($last['success'])) {
+                if ($this->bot) { $this->bot->setState('instaDownloaderRapidApiKey', $this->apiKey); }
+                break;
+            }
+            // A 404 without an extraction error means this app is subscribed to
+            // the retired API version. Never rotate for missing/private content.
+            $keyFailure = ($last['error_code'] ?? '') === 'invalid_user_details'
+                || (in_array($http, [401, 403, 404, 410], true) && empty($last['unsupported']) && empty($last['error_code']));
+            $quota = stripos($last['message'], 'MONTHLY quota') !== false;
+            if ((!$keyFailure && !$quota) || !$this->rotateApiKey()) { break; }
+        }
+        // Never log provider payloads, signed media/render URLs or key fragments.
+        $this->log(['api_version' => 3, 'success' => !empty($last['success']),
+            'http_status' => $last['http_status'] ?? 200, 'media_links' => count($last['links'] ?? [])]);
+        return $this->meta = $last;
+    }
 
-        $this->log($this->meta);
-        return $this->meta;
+    protected function throttleMetadata(): void
+    {
+        Helpers\ApiRateLimiter::throttle('instagram', 2.0);
+    }
+
+    protected function requestMetadata(string $url, string $key): array
+    {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60,
+            CURLOPT_HTTPHEADER => ['X-RapidAPI-Key: '.$key, 'X-RapidAPI-Host: '.Helpers\SocialMediaV3::HOST]]);
+        $raw = curl_exec($ch); $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $error = curl_errno($ch); curl_close($ch);
+        $data = is_string($raw) ? json_decode($raw, true) : null;
+        return [is_array($data) ? $data : null, $http, $error];
     }
 
     /**
@@ -214,7 +227,7 @@ class Instagram
         // ready-looking video links as assembly fallbacks too: the ready plan
         // is tried first at equal quality, then ffprobe decides whether it
         // actually contains audio.
-        $potentialVideoStreams = array_merge($videoOnly, $ready);
+        $potentialVideoStreams = array_filter(array_merge($videoOnly, $ready), static fn($link) => !isset($link['renderConfig']));
         foreach ($potentialVideoStreams as $video) {
             foreach ($audioOnly as $audio) {
                 $videoSize = self::linkSize($video);
@@ -233,7 +246,10 @@ class Instagram
             }
         }
 
-        foreach ($ready as $link) {
+        // With no separate audio anywhere in this slide, video-only may be an
+        // originally silent clip. Keep the existing ffprobe final validation.
+        $standalone = $audioOnly === [] ? array_merge($ready, $videoOnly) : $ready;
+        foreach ($standalone as $link) {
             $plans[] = [
                 'kind' => 'ready',
                 'height' => self::linkResolution($link),
@@ -325,7 +341,8 @@ class Instagram
             (string)($link['vcodec'] ?? ''),
             (string)($link['videoCodec'] ?? ''),
             (string)($link['mimeType'] ?? $link['mime_type'] ?? ''),
-            (string)($link['link'] ?? ''),
+            // Render URLs contain opaque source configs, not output codec evidence.
+            isset($link['renderConfig']) ? '' : (string)($link['link'] ?? ''),
         ])));
         if (preg_match('/(?:h264|avc1)/', $haystack)) {
             return 'h264';
@@ -566,7 +583,8 @@ class Instagram
 
                 $item = [
                     'path' => $path,
-                    'type' => 'video'
+                    'type' => 'video',
+                    '_slide' => $vIndex
                 ];
 
                 $dimensions = $this->getVideoDimensions($path);
@@ -610,11 +628,16 @@ class Instagram
                 $media[] = [
                     'path' => $path,
                     'type' => 'photo',
-                    'source_kind' => 'instagram'
+                    'source_kind' => 'instagram',
+                    '_slide' => $meta['image_slides'][$imgIndex] ?? $imgIndex
                 ];
             }
         }
 
+        if (isset($meta['image_slides'])) {
+            usort($media, static fn($a, $b) => ($a['_slide'] ?? 0) <=> ($b['_slide'] ?? 0));
+        }
+        foreach ($media as &$item) { unset($item['_slide']); }
         return $media;
     }
 
@@ -662,7 +685,10 @@ class Instagram
                         continue;
                     }
                 } else {
-                    $input = $this->downloadLinkToTemporaryFile($plan['link']['link']);
+                    $url = isset($plan['link']['renderConfig'])
+                        ? Helpers\SocialMediaV3::renderUrl($plan['link']['renderConfig'])
+                        : $plan['link']['link'];
+                    $input = $url ? $this->downloadLinkToTemporaryFile($url) : false;
                     if ($input === false) {
                         continue;
                     }
@@ -685,7 +711,7 @@ class Instagram
                 );
                 return $path;
             } catch (\Throwable $exception) {
-                $this->log("Video plan #$planIndex failed: " . $exception->getMessage());
+                $this->log("Video plan #$planIndex failed: " . $exception::class);
             } finally {
                 foreach ($temporaryFiles as $temporaryFile) {
                     if (is_file($temporaryFile)) {
@@ -921,54 +947,14 @@ class Instagram
 
     public function rotateApiKey(): bool
     {
-        if (!$this->bot) {
-            return false;
-        }
-
-        $mask = function($k) { return substr($k, 0, 4) . '...' . substr($k, -4); };
-        $oldKeyMasked = $mask($this->apiKey);
-
-        $this->log("MONTHLY quota reached for key: " . $oldKeyMasked . ". Rotating...");
-
-        $demoUrl = 'https://www.instagram.com/p/DNxoYkmUIwm/';
-
-        foreach (self::USED_API_KEYS as $key) {
-            if ($key === $this->apiKey) continue;
-
-            if ($this->testApiKey($key, $demoUrl)) {
-                $newKeyMasked = $mask($key);
-                $this->log("Found working API key: " . $newKeyMasked);
-                
+        $this->attemptedApiKeys[$this->apiKey] = true;
+        foreach ($this->apiKeys as $key) {
+            if (!isset($this->attemptedApiKeys[$key])) {
                 $this->apiKey = $key;
-                $this->bot->setState('instaDownloaderRapidApiKey', $key);
-                
-                $this->bot->sendToDev("Instagram API Key rotated: " . $oldKeyMasked . " -> " . $newKeyMasked);
                 return true;
             }
         }
-
-        $this->log("No working API keys found in USED_API_KEYS.");
-        $this->bot->sendToDev("All Instagram API keys in USED_API_KEYS are exhausted or dead. Last tried: " . $oldKeyMasked);
         return false;
-    }
-
-    private function testApiKey(string $key, string $url): bool
-    {
-        $headers = [
-            "X-RapidAPI-Key: " . $key,
-            "X-RapidAPI-Host: social-media-video-downloader.p.rapidapi.com"
-        ];
-        $apiUrl = 'https://social-media-video-downloader.p.rapidapi.com/smvd/get/all?url=' . urlencode($url);
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $apiUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-        $result = curl_exec($ch);
-        curl_close($ch);
-
-        $data = json_decode($result, true);
-        return !empty($data['links']);
     }
 
     public function log($text)
