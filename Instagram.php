@@ -58,6 +58,7 @@ class Instagram
             return $this->meta = ['success' => false, 'unsupported' => true, 'message' => 'Unsupported media URL'];
         }
         $this->attemptedApiKeys = [];
+        $contentRechecked = false;
         $last = ['success' => false, 'message' => 'No downloader API keys configured'];
         while ($this->apiKey !== '') {
             $this->attemptedApiKeys[$this->apiKey] = true;
@@ -67,6 +68,16 @@ class Instagram
             if (!empty($last['success'])) {
                 if ($this->bot) { $this->bot->setState('instaDownloaderRapidApiKey', $this->apiKey); }
                 break;
+            }
+            // The Instagram extractor can briefly report a public post missing
+            // while its upstream/cache warms. Recheck once with the SAME key;
+            // this is not credential rotation. Private/sign-in errors stay quiet.
+            $host = strtolower((string)parse_url($this->url, PHP_URL_HOST));
+            if (!$contentRechecked && $http === 200
+                && ($host === 'instagram.com' || str_ends_with($host, '.instagram.com'))
+                && in_array($last['error_code'] ?? '', ['not_found', 'unavailable'], true)) {
+                $contentRechecked = true;
+                continue;
             }
             // A 404 without an extraction error means this app is subscribed to
             // the retired API version. Never rotate for missing/private content.

@@ -54,7 +54,7 @@ final class SettingsBot extends Bot {
     public function claimSourceMessageAction(string $actionType,string $payload):bool{return true;}
     public function releaseSourceMessageAction(string $actionType,string $payload):void{}
     public function sendChatAction($action='typing',$param=[]){}
-    public function sendPhoto($path,$param=[]){$this->photos[]=[$path,$param];}
+    public function sendPhoto($path,$param=[]){$this->photos[]=[$path,$param];return ['ok'=>true];}
     public function log($text){}
     public function scheduleMessageCleanup(int $chat,int $message,int $due):void{$this->cleanups[]=[$chat,$message,$due];}
 }
