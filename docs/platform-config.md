@@ -39,6 +39,12 @@ Only Telegram bot tokens and webhook secrets differ because they identify and
 authenticate different bots. PMN activation hashes remain PMN-scoped access
 policy. Provider availability must not require copying a key to a new bot.
 
+The active `shared.instaDownloaderRapidApiKeys` array contains only keys which
+passed a real v3 media extraction check. Rotation is retained within that verified
+pool; failed/unsubscribed/old-version candidates stay out of runtime. Preserve an
+unfiltered candidate list only in a private backup, not a second active source.
+Revalidate new candidates before adding them to the shared active pool.
+
 The effective provider keys come from `shared`; refreshing this single file
 changes all fresh requests. The per-request immutable `RuntimeConfig` snapshot
 and database-owned feature/model overrides remain unchanged. Shared credentials

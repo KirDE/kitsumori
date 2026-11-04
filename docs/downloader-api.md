@@ -7,8 +7,9 @@ Instagram, YouTube, TikTok and Facebook use the provider's v3 API through
 
 The single private platform `config.php` owns `shared.instaDownloaderRapidApiKeys`,
 a non-empty array of RapidAPI key strings. Thin bot entrypoints flatten this
-shared configuration through `PlatformConfig`; they store no credentials. No downloader keys are embedded in
-source. The legacy singular config field is no longer used by this client.
+shared configuration through `PlatformConfig`; they store no credentials. Only independently verified v3 keys belong in this active pool; failed
+candidates remain in private backups only. Rotation stays enabled between the
+verified keys. No downloader keys are embedded in source. The legacy singular config field is no longer used by this client.
 
 The last successful key is kept in the existing per-bot
 `instaDownloaderRapidApiKey` database state. It is accepted only while it remains
