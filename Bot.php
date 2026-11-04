@@ -2010,7 +2010,7 @@ class Bot
         }
 
         $url = $this->urlBase."/sendAudio";
-        $this->send($url, $post);
+        return $this->send($url, $post);
     }
 
     public function deleteMessage($chatId, $messageId)

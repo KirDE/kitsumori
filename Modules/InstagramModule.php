@@ -6,11 +6,13 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Instagram;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\DownloadError;
 
 class InstagramModule extends Module
 {
     private const RETRY_LIMIT = 5;
     private bool $lastDownloadUnsupported = false;
+    private string $lastDownloadError = '';
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
 
@@ -49,6 +51,7 @@ class InstagramModule extends Module
         if (strpos($callbackData, 'retry_insta') !== 0) {
             return false;
         }
+        $this->lastDownloadError = '';
         $original = $callbackQuery['message']['reply_to_message'] ?? [];
         $candidateText = ($original['text'] ?? $original['caption'] ?? '') . ' '
             . implode(' ', $this->extractTextLinkUrls($original));
@@ -61,11 +64,11 @@ class InstagramModule extends Module
         // Parse retry attempt from callback_data: retry_insta or retry_insta_N
         $retryCount = 1;
         if (preg_match('/retry_insta_(\d+)/', $callbackData, $rm)) {
-            $retryCount = (int)$rm[1];
+            $retryCount = max(1, (int)$rm[1]);
         }
 
         if ($retryCount > self::RETRY_LIMIT) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
+            $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId), $this->lastDownloadError ?: DownloadError::previous($message['text'] ?? ''), $errorChatId));
             return true;
         }
 
@@ -103,10 +106,10 @@ class InstagramModule extends Module
         } else {
             $nextRetry = $retryCount + 1;
             if ($nextRetry > self::RETRY_LIMIT) {
-                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
+                $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId), $this->lastDownloadError ?: DownloadError::previous($message['text'] ?? ''), $errorChatId));
             } else {
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry_count', ['count' => $retryCount], $errorChatId), 'callback_data' => "retry_insta_$nextRetry"]]]]);
-                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), ['reply_markup' => $keyboard]);
+                $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), $this->lastDownloadError, $errorChatId), ['reply_markup' => $keyboard]);
             }
         }
 
@@ -155,6 +158,7 @@ class InstagramModule extends Module
     public function retryDownload(string $text): bool
     {
         $this->lastDownloadUnsupported = false;
+        $this->lastDownloadError = '';
         $urls = $this->extractUrls($text);
         $unsupportedCount = 0;
         foreach ($urls as $url) {
@@ -162,6 +166,7 @@ class InstagramModule extends Module
             if ($download['status'] === 'unsupported') { $unsupportedCount++; continue; }
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if ($download['status'] !== 'success') {
+                $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
                 continue;
             }
 
@@ -502,39 +507,43 @@ class InstagramModule extends Module
 
     private function downloadMediaForUrl(string $url): array
     {
-        $instagram = $this->createInstagram($url);
-        $meta = $instagram->getMeta();
+        try {
+            $instagram = $this->createInstagram($url);
+            $meta = $instagram->getMeta();
 
-        if (!is_array($meta)) {
+            if (!is_array($meta)) {
+                return [
+                    'status' => 'error',
+                    'message' => 'Failed to fetch Instagram data',
+                ];
+            }
+
+            if ($this->hasDownloadError($meta)) {
+                $message = DownloadError::metadata($meta, $this->bot->t('downloads.failed'));
+
+                return [
+                    'status' => $this->isQuotaError($message) ? 'quota' : ($this->unsupportedContent($meta) ? 'unsupported' : 'error'),
+                    'message' => $message,
+                ];
+            }
+
+            $media = $instagram->downloadAllMedia();
+            if (empty($media)) {
+                return [
+                    'status' => 'error',
+                    'message' => $instagram->getLastError() ?: DownloadError::metadata($meta, $this->bot->t('downloads.failed')),
+                ];
+            }
+
             return [
-                'status' => 'error',
-                'message' => 'Failed to fetch Instagram data',
+                'status' => 'success',
+                'message' => '',
+                'media' => $media,
+                'caption' => $this->buildCaption($meta),
             ];
+        } catch (\Throwable $error) {
+            return ['status' => 'error', 'message' => DownloadError::text($error, $this->bot->t('downloads.unknown_error'))];
         }
-
-        if ($this->hasDownloadError($meta)) {
-            $message = $meta['message'] ?? 'Failed to fetch Instagram data';
-
-            return [
-                'status' => $this->isQuotaError($message) ? 'quota' : ($this->unsupportedContent($meta) ? 'unsupported' : 'error'),
-                'message' => $message,
-            ];
-        }
-
-        $media = $instagram->downloadAllMedia();
-        if (empty($media)) {
-            return [
-                'status' => 'error',
-                'message' => $meta['message'] ?? 'Failed to download media',
-            ];
-        }
-
-        return [
-            'status' => 'success',
-            'message' => '',
-            'media' => $media,
-            'caption' => $this->buildCaption($meta),
-        ];
     }
 
     private function unsupportedContent(array $meta): bool
@@ -581,7 +590,8 @@ class InstagramModule extends Module
 
     private function sendRetryMessage(string $message): void
     {
-        $this->bot->sendMessage($this->bot->t('downloads.failed'), [
+        $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $message), [
+            'parse_mode' => 'html',
             'reply' => true,
             'reply_markup' => $this->buildRetryKeyboard(),
         ]);

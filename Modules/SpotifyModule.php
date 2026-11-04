@@ -4,9 +4,11 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Spotify;
+use kirde\KobametalBot\Helpers\DownloadError;
 
 class SpotifyModule extends Module
 {
+    private string $lastDownloadError = '';
 
     public function getName(): string
     {
@@ -46,42 +48,67 @@ class SpotifyModule extends Module
 
     public function spotifyDownload($text, ?IncomingMessage $incomingMessage = null)
     {
-        $urls = $this->extractUrls($text, $incomingMessage);
-
-        foreach ($urls as $url) {
-            $spotify = new Spotify($url);
-            $meta = $spotify->getMeta();
-            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
-            if ($meta['success'] != 1) {
-                $msg = $this->bot->t('downloads.spotify_failed');
+        foreach ($this->extractUrls($text, $incomingMessage) as $url) {
+            $result = $this->downloadTrack($url);
+            if (!empty($result['disabled'])) { return; }
+            if (isset($result['error'])) {
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                $this->bot->sendMessage($msg, ['reply' => true, 'reply_markup' => $keyboard]);
-            } else if (empty($meta['data']['downloadLink'])) {
-                $msg = $this->bot->t('downloads.pending');
+                $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.spotify_failed'), $result['error']),
+                    ['reply' => true, 'parse_mode' => 'html', 'reply_markup' => $keyboard]);
+                continue;
+            }
+            if (!$this->sendTrack($result)) {
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                $this->bot->sendMessage($msg, ['reply' => true, 'reply_markup' => $keyboard]);
-            } else {
-                try {
-                    $track = $spotify->download();
-                    if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
-                    if ($track && $this->bot->chatFeatureEnabled('media_spotify')) {
-                        $this->bot->sendAudio($track, [
-                            'reply' => true,
-                            'title' => $meta['data']['title'],
-                            'performer' => $meta['data']['artists'],
-                            'duration' => $meta['data']['duration'],
-                        ]);
-                    } else {
-                        $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                        $this->bot->sendMessage($this->bot->t('downloads.failed'), ['reply' => true, 'reply_markup' => $keyboard]);
-                    }
-                } catch (\Exception $e) {
-                    if (!$this->bot->chatFeatureEnabled('media_spotify')) { return; }
-                    $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                    $this->bot->sendMessage($this->bot->t('downloads.failed'), ['reply' => true, 'reply_markup' => $keyboard]);
-                }
+                $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $this->lastDownloadError), ['reply' => true, 'parse_mode' => 'html', 'reply_markup' => $keyboard]);
             }
         }
+    }
+
+    private function downloadTrack(string $url): array
+    {
+        try {
+            $spotify = $this->createSpotify($url);
+            $meta = $spotify->getMeta();
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
+            if (!is_array($meta) || (int)($meta['success'] ?? 0) !== 1) {
+                return ['error' => DownloadError::metadata($meta, $this->bot->t('downloads.spotify_failed'))];
+            }
+            if (empty($meta['data']['downloadLink'])) {
+                return ['error' => DownloadError::metadata($meta, $this->bot->t('downloads.pending'))];
+            }
+            $track = $spotify->download();
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
+            if (!$track) { return ['error' => $this->bot->t('downloads.failed')]; }
+            $params = ['reply' => true, 'title' => $meta['data']['title'] ?? '', 'performer' => $meta['data']['artists'] ?? $meta['data']['artist'] ?? ''];
+            // The API's duration can be milliseconds or stale. Only send seconds
+            // measured from the downloaded file; otherwise let Telegram probe it.
+            $duration = $spotify->getDownloadedDuration();
+            if ($duration !== null && $duration > 0) { $params['duration'] = $duration; }
+            return ['track' => $track, 'params' => $params];
+        } catch (\Throwable $e) {
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
+            return ['error' => DownloadError::text($e, $this->bot->t('downloads.unknown_error'))];
+        }
+    }
+
+    private function sendTrack(array $result): bool
+    {
+        try {
+            $reply = $this->bot->sendAudio($result['track'], $result['params']);
+            if (!is_array($reply) || empty($reply['ok'])) {
+                $this->lastDownloadError = DownloadError::text(is_array($reply) ? ($reply['description'] ?? '') : '', $this->bot->t('downloads.telegram_failed'));
+                return false;
+            }
+            return true;
+        } catch (\Throwable $error) {
+            $this->lastDownloadError = DownloadError::text($error, $this->bot->t('downloads.telegram_failed'));
+            return false;
+        }
+    }
+
+    protected function createSpotify(string $url): Spotify
+    {
+        return new Spotify($url);
     }
 
     /**
@@ -92,6 +119,7 @@ class SpotifyModule extends Module
         if (strpos($callbackData, 'retry_spotify') !== 0) {
             return false;
         }
+        $this->lastDownloadError = '';
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
 
         $message = $callbackQuery['message'] ?? [];
@@ -100,11 +128,11 @@ class SpotifyModule extends Module
 
         $retryCount = 1;
         if (preg_match('/retry_spotify_(\d+)/', $callbackData, $rm)) {
-            $retryCount = (int)$rm[1];
+            $retryCount = max(1, (int)$rm[1]);
         }
 
         if ($retryCount > 5) {
-            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
+            $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId), $this->lastDownloadError ?: DownloadError::previous($message['text'] ?? ''), $errorChatId));
             return true;
         }
 
@@ -148,10 +176,10 @@ class SpotifyModule extends Module
         } else {
             $nextRetry = $retryCount + 1;
             if ($nextRetry > 5) {
-                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId));
+                $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempts_exhausted', [], $errorChatId), $this->lastDownloadError ?: DownloadError::previous($message['text'] ?? ''), $errorChatId));
             } else {
                 $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry_count', ['count' => $retryCount], $errorChatId), 'callback_data' => "retry_spotify_$nextRetry"]]]]);
-                $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), ['reply_markup' => $keyboard]);
+                $this->bot->editMessageText($errorChatId, $errorMsgId, DownloadError::notice($this->bot, $this->bot->t('downloads.attempt_failed', ['count' => $retryCount], $errorChatId), $this->lastDownloadError, $errorChatId), ['reply_markup' => $keyboard]);
             }
         }
 
@@ -163,27 +191,12 @@ class SpotifyModule extends Module
      */
     public function retryDownload(string $text): bool
     {
-        $urls = $this->extractUrls($text);
-        foreach ($urls as $url) {
-            $spotify = new Spotify($url);
-            $meta = $spotify->getMeta();
-            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return false; }
-            if ($meta['success'] == 1 && !empty($meta['data']['downloadLink'])) {
-                try {
-                    $track = $spotify->download();
-                    if ($track && $this->bot->chatFeatureEnabled('media_spotify')) {
-                        $this->bot->sendAudio($track, [
-                            'reply' => true,
-                            'title' => $meta['data']['title'],
-                            'performer' => $meta['data']['artists'],
-                            'duration' => $meta['data']['duration'],
-                        ]);
-                        return true;
-                    }
-                } catch (\Exception $e) {
-                    // Continue to next URL if any
-                }
-            }
+        $this->lastDownloadError = '';
+        foreach ($this->extractUrls($text) as $url) {
+            $result = $this->downloadTrack($url);
+            if (!empty($result['disabled'])) { return false; }
+            if (isset($result['error'])) { $this->lastDownloadError = $result['error']; continue; }
+            if ($this->sendTrack($result)) { return true; }
         }
         return false;
     }

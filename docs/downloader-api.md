@@ -75,3 +75,20 @@ provider render, then validate the actual file. A failed render preparation must
 not hide a legitimate photo pin. Text-only tweets and documented invalid/non-media
 short-link destinations are silently ignored; auth/quota/transient errors retain
 normal recovery. Profiles, boards and search pages are not download triggers.
+
+## Error details and Spotify duration
+
+First failure, every retry and exhausted-attempt notices include the current
+concrete provider/HTTP/download/processing error, alongside the existing retry
+count. Spotify upload rejections are retained as errors rather than treated as
+success. Unknown causes have an explicit fallback; unsupported content stays
+quiet. Error text is bounded, localized at the presentation boundary, HTML-escaped
+and stripped of credentials, signed URLs and private filesystem paths.
+
+Spotify audio duration must be measured from the downloaded file (ffprobe, then
+ID3 fallback), never copied from the original provider response: that response
+can contain milliseconds or stale values. Pass measured integer seconds to
+Telegram on initial send and retries. If the measurement is unavailable, omit
+the parameter and let Telegram inspect the file. The Spotify client also uses
+only the shared configured credential, with no embedded fallback key or verbose
+credential-bearing cURL logs.

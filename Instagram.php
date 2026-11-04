@@ -11,6 +11,7 @@ class Instagram
 
     public $url = '';
     private $meta;
+    private string $lastError = '';
 
     private $apiKey = '';
     private array $apiKeys = [];
@@ -43,6 +44,11 @@ class Instagram
     {
         $keys = self::configuredApiKeys($config);
         return is_string($state) && in_array($state, $keys, true) ? $state : ($keys[0] ?? '');
+    }
+
+    public function getLastError(): string
+    {
+        return $this->lastError;
     }
 
     public function getMeta()
@@ -614,7 +620,12 @@ class Instagram
             }
 
             Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
+            unset($http_response_header);
             $imgBytes = @file_get_contents($imgUrl);
+            if ($imgBytes === false) {
+                $this->lastError = 'Image download connection failed';
+                foreach ($http_response_header ?? [] as $header) { if (preg_match('~HTTP/\S+ ([0-9]{3})~', $header, $status)) { $this->lastError = 'HTTP '.$status[1].' while downloading image'; break; } }
+            }
             if ($imgBytes !== false && $imgBytes !== '') {
                 if ($imgBytes !== '' && ($imgBytes[0] === '{' || $imgBytes[0] === '[')) {
                     // Reached API rate limit or got JSON error instead of image
@@ -663,7 +674,9 @@ class Instagram
      */
     private function downloadBestVideoFile(array $links, string $filename)
     {
-        foreach (self::buildVideoDownloadPlans($links) as $planIndex => $plan) {
+        $plans = self::buildVideoDownloadPlans($links);
+        if ($plans === []) { $this->lastError = 'No compatible H.264 video format below the upload limit'; }
+        foreach ($plans as $planIndex => $plan) {
             $temporaryFiles = [];
             try {
                 $output = $this->temporaryMediaPath('.mp4');
@@ -711,6 +724,7 @@ class Instagram
                 );
                 return $path;
             } catch (\Throwable $exception) {
+                $this->lastError = $exception->getMessage();
                 $this->log("Video plan #$planIndex failed: " . $exception::class);
             } finally {
                 foreach ($temporaryFiles as $temporaryFile) {
@@ -749,12 +763,15 @@ class Instagram
             },
         ]);
         $success = curl_exec($curl);
+        $curlError = curl_errno($curl);
         $httpCode = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
         curl_close($curl);
         fclose($handle);
 
         $size = is_file($path) ? filesize($path) : 0;
         if (!$success || $httpCode >= 400 || $size <= 0 || $size >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
+            $this->lastError = $httpCode >= 400 ? 'HTTP '.$httpCode.' while downloading media'
+                : ($curlError ? 'cURL '.$curlError.': '.curl_strerror($curlError) : 'Media file is empty or exceeds the upload limit');
             @unlink($path);
             return false;
         }
@@ -766,10 +783,12 @@ class Instagram
         $videoProbe = $this->probeMedia($videoInput);
         $audioProbe = $this->probeMedia($audioInput);
         if (!$this->hasStream($videoProbe, 'video') || !$this->hasStream($audioProbe, 'audio')) {
+            $this->lastError = 'Required video or audio stream is missing';
             return false;
         }
 
         if ($this->streamCodec($videoProbe, 'video') !== 'h264') {
+            $this->lastError = 'Video codec is not H.264';
             return false;
         }
 
@@ -788,10 +807,12 @@ class Instagram
     {
         $probe = $this->probeMedia($input);
         if (!$this->hasStream($probe, 'video')) {
+            $this->lastError = 'Downloaded file has no video stream';
             return false;
         }
 
         if ($this->streamCodec($probe, 'video') !== 'h264') {
+            $this->lastError = 'Video codec '.$this->streamCodec($probe, 'video').' is not supported (H.264 required)';
             return false;
         }
 
@@ -838,7 +859,8 @@ class Instagram
         $command = implode(' ', array_map('escapeshellarg', $parts)) . ' 2>&1';
         exec($command, $lines, $exitCode);
         if ($exitCode !== 0) {
-            $this->log('ffmpeg failed: ' . implode(' ', array_slice($lines, -4)));
+            $this->lastError = 'ffmpeg failed: '.implode(' ', array_slice($lines, -4));
+            $this->log('ffmpeg failed.');
             return false;
         }
         return is_file($output) && filesize($output) > 0;

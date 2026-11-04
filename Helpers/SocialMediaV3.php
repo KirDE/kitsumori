@@ -48,7 +48,8 @@ final class SocialMediaV3
         $error = $data['error'] ?? null;
         if ($curlError || $http < 200 || $http >= 300 || $data === null || $error) {
             $code = is_array($error) ? (string)($error['code'] ?? '') : '';
-            $message = is_array($error) ? (string)($error['message'] ?? '') : (string)($data['message'] ?? '');
+            $message = $curlError ? 'cURL '.$curlError.': '.curl_strerror($curlError)
+                : (is_array($error) ? (string)($error['message'] ?? '') : (string)($data['message'] ?? ''));
             // Only documented content codes are silent; route/auth/transport errors never are.
             $unsupported = in_array($code, ['not_found', 'unavailable', 'signin_required', 'age_restricted', 'invalid_url', 'invalid_platform_url'], true);
             return ['success' => false, 'message' => $message ?: 'Failed to fetch media data',

@@ -64,6 +64,8 @@ feed_tests:
     - php scratch/test_social_media_v3.php
     - php scratch/test_platform_config.php
     - php scratch/test_extended_downloads.php
+    - php scratch/test_download_retry_details.php
+    - php scratch/test_spotify_duration.php
     - php scratch/test_original_media.php
     - php scratch/test_original_media_log_backfill.php
   rules:
