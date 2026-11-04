@@ -1837,7 +1837,7 @@ class Bot
         }
 
         $url = $this->urlBase."/sendVideo";
-        $this->send($url, $post);
+        return $this->send($url, $post);
     }
 
     // Send one or multiple images in a single message.

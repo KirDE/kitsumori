@@ -92,3 +92,20 @@ Telegram on initial send and retries. If the measurement is unavailable, omit
 the parameter and let Telegram inspect the file. The Spotify client also uses
 only the shared configured credential, with no embedded fallback key or verbose
 credential-bearing cURL logs.
+
+## Recoverable Instagram post processing
+
+A missing/unavailable extraction response must not leave a permanent successful
+source-message claim. Keep unsupported content quiet, but release its reservation
+so a later edit/retry can recover when the provider becomes able to extract it.
+For Instagram only, a `not_found`/`unavailable` error inside HTTP 200 receives one
+bounded recheck on the **same verified key** through the existing rate limiter.
+This is not credential rotation; explicit sign-in/private restrictions and other
+platforms are not rechecked by this rule.
+
+A download is not a delivered message. Single-photo, single-video and album
+paths must inspect Telegram's acknowledgment. A rejection, empty response or
+exception retains its concrete error and releases the failed source claim;
+callbacks must not delete their warning on failed delivery. Successful delivery
+still retains deduplication. Pending-queue cleanup must release the original
+item's chat/message scope, not the current incoming message.

@@ -1,0 +1,70 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+use kirde\KobametalBot\{Bot,Instagram};
+use kirde\KobametalBot\Modules\InstagramModule;
+$n=0;function recoveryCheck(bool $ok,string $why):void{global $n;if(!$ok)throw new RuntimeException($why);$n++;}
+class RecoveryBot extends Bot {
+ public array $claims=[],$releases=[],$sent=[],$edited=[],$deleted=[],$photos=[],$videos=[],$groups=[];
+ public mixed $reply=['ok'=>true];
+ public function __construct(){$this->chatId=-123;$this->messageId=1;}
+ private function key($action,$url):string{return $this->chatId.':'.$this->messageId.':'.$action.':'.$url;}
+ public function chatMediaEnabled(string $url,int|string|null $chatId=null,int $createdAt=0):bool{return true;}
+ public function claimSourceMessageAction(string $action,string $url):bool{$k=$this->key($action,$url);if(isset($this->claims[$k]))return false;$this->claims[$k]=true;return true;}
+ public function releaseSourceMessageAction(string $action,string $url):void{unset($this->claims[$this->key($action,$url)]);$this->releases[]=[$this->chatId,$this->messageId];}
+ public function sendPhoto($path,$params=[]){$this->photos[]=$path;return $this->reply;}
+ public function sendVideo($path,$params=[]){$this->videos[]=$path;return $this->reply;}
+ public function sendMediaGroup(array $paths,$params=[]){$this->groups[]=$paths;return $this->reply;}
+ public function sendChatAction($action='typing',$params=[]){}
+ public function sendMessage($text,$params=[]){$this->sent[]=$text;}
+ public function editMessageText($chatId,$messageId,string $text,array $params=[]){$this->edited[]=$text;}
+ public function deleteMessage($chatId,$messageId){$this->deleted[]=$messageId;}
+ public function t(string $key,array $params=[],int|string|null $chatId=null):string{$s=$key;foreach($params as $k=>$v)$s.=' '.$k.'='.$v;return $s;}
+ public function log($text){}
+}
+class RecoveryDownloader extends Instagram {
+ public function __construct(public array $fixture,public array $media){}
+ public function getMeta(){return $this->fixture;}
+ public function downloadAllMedia():array{return $this->media;}
+}
+class RecoveryModule extends InstagramModule {
+ public array $fixture=['success'=>false,'unsupported'=>true,'message'=>'not found'];public array $media=[['type'=>'photo','path'=>'fixture.jpg']];
+ protected function createInstagram($url):Instagram{return new RecoveryDownloader($this->fixture,$this->media);}
+}
+$b=new RecoveryBot();$m=new RecoveryModule($b);$url='https://www.instagram.com/p/DfTpQCKIaR0/?rpxt=fixture';
+$m->instaDownload($url);recoveryCheck($b->claims===[]&&$b->sent===[],'silent missing response does not permanently claim a post');
+$m->fixture=['success'=>true,'title'=>'','links'=>[]];$b->reply=['ok'=>false,'description'=>'Bad Request: PHOTO_INVALID'];$m->instaDownload($url);
+recoveryCheck($b->claims===[]&&count($b->photos)===1&&str_contains(end($b->sent),'PHOTO_INVALID'),'photo rejection releases claim and reports real Telegram error');
+$b->reply=['ok'=>true];$m->instaDownload($url);recoveryCheck(count($b->photos)===2&&count($b->claims)===1,'same source can recover and success is retained');
+$m->instaDownload($url);recoveryCheck(count($b->photos)===2,'confirmed delivery still deduplicated');
+$b=new RecoveryBot();$m=new RecoveryModule($b);$m->fixture=['success'=>true,'title'=>''];$b->reply=null;$m->instaDownload($url);
+recoveryCheck($b->claims===[]&&count($b->sent)===1,'unconfirmed empty response is a failure, not completion');
+$callback=['message'=>['chat'=>['id'=>-123],'message_id'=>2,'reply_to_message'=>['message_id'=>1,'text'=>$url]]];
+$b->reply=['ok'=>false,'description'=>'HTTP 413 upload rejected'];$m->handleCallback('retry_insta_2',$callback);
+recoveryCheck($b->deleted===[]&&str_contains(end($b->edited),'413')&&str_contains(end($b->edited),'count=2'),'failed callback retains error/count and does not delete warning');
+$b->reply=['ok'=>true];$m->handleCallback('retry_insta_3',$callback);
+recoveryCheck($b->deleted===[2]&&count($b->claims)===1,'successful callback records delivery and removes error');
+$b=new RecoveryBot();$m=new RecoveryModule($b);$m->fixture=['success'=>true,'title'=>''];$m->media=[['type'=>'video','path'=>'fixture.mp4','width'=>10,'height'=>10,'duration'=>1]];$b->reply=['ok'=>false,'description'=>'VIDEO_INVALID'];$m->instaDownload($url);
+recoveryCheck(count($b->videos)===1&&$b->claims===[]&&str_contains(end($b->sent),'VIDEO_INVALID'),'video upload failure preserved too');
+$m->media=[['type'=>'photo','path'=>'one.jpg'],['type'=>'photo','path'=>'two.jpg']];$b->reply=['ok'=>false,'description'=>'ALBUM_INVALID'];$m->instaDownload($url);
+recoveryCheck(count($b->groups)===1&&$b->claims===[]&&str_contains(end($b->sent),'ALBUM_INVALID'),'album rejection does not commit a source');
+$b=new RecoveryBot();$m=new RecoveryModule($b);$pending=new ReflectionMethod($m,'retryPendingItem');
+$pending->invoke($m,['url'=>$url,'chat_id'=>-999,'message_id'=>5,'time'=>1]);
+recoveryCheck(end($b->releases)===[-999,5]&&$b->chatId===-123&&$b->messageId===1,'pending content failure releases the correct original scope');
+
+$root=sys_get_temp_dir().'/post-retry-'.bin2hex(random_bytes(5));mkdir($root,0700);$config=$root.'/config.php';file_put_contents($config,"<?php return ['instaDownloaderRapidApiKeys'=>['verified-one','verified-two']];");putenv('BOT_CONFIG_FILE='.$config);
+class TransientPost extends Instagram {
+ public array $calls=[];public array $responses=[];public int $index=0;
+ public function log($x){}protected function throttleMetadata():void{}
+ protected function requestMetadata(string $url,string $key):array{$this->calls[]=$key;return $this->responses[min($this->index++,count($this->responses)-1)];}
+}
+try{
+ $missing=[['error'=>['code'=>'not_found','message'=>'temporarily not found']],200,0];$success=[['error'=>null,'contents'=>[['images'=>[['url'=>'https://media.example/photo.jpg']]]]],200,0];
+ $d=new TransientPost($url);$d->responses=[$missing,$success];recoveryCheck($d->getMeta()['success']&&$d->calls===['verified-one','verified-one'],'one transient Instagram miss rechecked on the SAME verified key');
+ $d=new TransientPost($url);$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===2,'repeated missing response bounded at two calls');
+ $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'signin_required','message'=>'private']],200,0]];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'private/sign-in response not retried');
+ $d=new TransientPost('https://www.facebook.com/reel/123/');$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'content recheck does not change other platforms');
+}finally{unlink($config);rmdir($root);}
+$transport=new class extends Bot {public function __construct(){$this->chatId=-1;$this->urlBase='https://fixture.invalid';}protected function send($url,$post,$retries=0){return ['ok'=>false,'description'=>'VIDEO_INVALID'];}};
+recoveryCheck(($transport->sendVideo('fixture.mp4')['description']??null)==='VIDEO_INVALID','real sendVideo returns transport acknowledgment');
+echo 'instagram_post_recovery_checks='.$n.' passed'.PHP_EOL;

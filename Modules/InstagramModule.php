@@ -139,7 +139,10 @@ class InstagramModule extends Module
                 continue;
             }
 
-            if ($download['status'] === 'unsupported') { continue; }
+            if ($download['status'] === 'unsupported') {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+                continue;
+            }
 
             if ($download['status'] !== 'success') {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
@@ -147,7 +150,10 @@ class InstagramModule extends Module
                 continue;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
+            if (!$this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+                if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
+            }
         }
     }
 
@@ -163,15 +169,18 @@ class InstagramModule extends Module
         $unsupportedCount = 0;
         foreach ($urls as $url) {
             $download = $this->downloadMediaForUrl($url);
-            if ($download['status'] === 'unsupported') { $unsupportedCount++; continue; }
+            if ($download['status'] === 'unsupported') { $this->bot->releaseSourceMessageAction('media_download', $url); $unsupportedCount++; continue; }
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if ($download['status'] !== 'success') {
                 $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
                 continue;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
-            return true;
+            if ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                $this->bot->claimSourceMessageAction('media_download', $url);
+                return true;
+            }
+            $this->bot->releaseSourceMessageAction('media_download', $url);
         }
         $this->lastDownloadUnsupported = $urls !== [] && $unsupportedCount === count($urls);
         return false;
@@ -491,15 +500,24 @@ class InstagramModule extends Module
         if ($download['status'] === 'quota') {
             return false;
         }
-        if ($download['status'] === 'unsupported') { return true; }
+        if ($download['status'] === 'unsupported') {
+            $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($url): void {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+            });
+            return true;
+        }
 
         $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download, $url): void {
             if ($download['status'] !== 'success') {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
                 $this->sendRetryMessage($download['message']);
                 return;
             }
 
-            $this->sendDownloadedMedia($download['media'], $download['caption'], $url);
+            if (!$this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+                if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
+            }
         });
 
         return true;
@@ -614,50 +632,46 @@ class InstagramModule extends Module
         return '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
     }
 
-    private function sendDownloadedMedia(array $media, string $caption, string $sourceUrl): void
+    private function sendDownloadedMedia(array $media, string $caption, string $sourceUrl): bool
     {
-        if (!$this->bot->chatMediaEnabled($sourceUrl)) { return; }
-        if (count($media) === 1) {
-            $this->sendSingleMedia($media[0], $caption);
-            return;
-        }
-
-        foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
-            if (!$this->bot->chatMediaEnabled($sourceUrl)) { return; }
-            $chunkParam = ['reply' => true];
-            if ($chunkIdx === 0) {
-                $chunkParam['caption'] = $caption;
-                $chunkParam['parse_mode'] = 'html';
+        try {
+            if (!$this->bot->chatMediaEnabled($sourceUrl)) { return false; }
+            if (count($media) === 1) { return $this->sendSingleMedia($media[0], $caption); }
+            foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
+                if (!$this->bot->chatMediaEnabled($sourceUrl)) { return false; }
+                $params = ['reply' => true];
+                if ($chunkIdx === 0) { $params['caption'] = $caption; $params['parse_mode'] = 'html'; }
+                $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo');
+                if (!$this->confirmedMediaDelivery($this->bot->sendMediaGroup($chunk, $params))) { return false; }
             }
-
-            $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo');
-            $this->bot->sendMediaGroup($chunk, $chunkParam);
+            return true;
+        } catch (\Throwable $error) {
+            $this->lastDownloadError = DownloadError::text($error, $this->bot->t('downloads.telegram_media_failed'));
+            return false;
         }
     }
 
-    private function sendSingleMedia(array $item, string $caption): void
+    private function confirmedMediaDelivery(mixed $response): bool
+    {
+        if (is_array($response) && !empty($response['ok'])) { return true; }
+        $this->lastDownloadError = DownloadError::text(is_array($response) ? ($response['description'] ?? '') : '', $this->bot->t('downloads.telegram_media_failed'));
+        return false;
+    }
+
+    private function sendSingleMedia(array $item, string $caption): bool
     {
         if ($item['type'] === 'video') {
             $this->bot->sendChatAction('upload_video');
-            $this->bot->sendVideo($item['path'], [
-                'reply' => true,
-                'caption' => $caption,
-                'parse_mode' => 'html',
-                'supports_streaming' => 'true',
-                'width'  => (string)($item['width'] ?? ''),
-                'height' => (string)($item['height'] ?? ''),
+            return $this->confirmedMediaDelivery($this->bot->sendVideo($item['path'], [
+                'reply' => true, 'caption' => $caption, 'parse_mode' => 'html', 'supports_streaming' => 'true',
+                'width' => (string)($item['width'] ?? ''), 'height' => (string)($item['height'] ?? ''),
                 'duration' => (string)($item['duration'] ?? ''),
-            ]);
-            return;
+            ]));
         }
-
         $this->bot->sendChatAction('upload_photo');
-        $this->bot->sendPhoto($item['path'], [
-            'reply' => true,
-            'caption' => $caption,
-            'parse_mode' => 'html',
-            'source_kind' => 'instagram',
-        ]);
+        return $this->confirmedMediaDelivery($this->bot->sendPhoto($item['path'], [
+            'reply' => true, 'caption' => $caption, 'parse_mode' => 'html', 'source_kind' => 'instagram',
+        ]));
     }
 
     private function hasVideo(array $media): bool

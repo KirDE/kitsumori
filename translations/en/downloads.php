@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    'telegram_media_failed' => 'Telegram did not confirm the media upload',
     'telegram_failed' => 'Telegram did not confirm the audio upload',
     'error' => 'Error: {error}',
     'unknown_error' => 'Unknown download error',
