@@ -1,0 +1,52 @@
+# Shared downloader API
+
+Instagram, YouTube, TikTok and Facebook use the provider's v3 API through
+`Helpers/SocialMediaV3.php`. Spotify retains its separate client/provider.
+
+## Credentials
+
+Each instance's private `config.php` must return `instaDownloaderRapidApiKeys`,
+a non-empty array of RapidAPI key strings. No downloader keys are embedded in
+source. The legacy singular config field is no longer used by this client.
+
+The last successful key is kept in the existing per-bot
+`instaDownloaderRapidApiKey` database state. It is accepted only while it remains
+in the configured list. Removing a key from config revokes it immediately for
+new requests. Provision the shared credential list on every bot instance; never
+put credentials into a profile or the database-owned operational policy.
+
+Only authentication/subscription-version failures and monthly exhaustion rotate
+keys. The current request tries each configured key at most once. Per-second
+rate limits, transient failures and content restrictions do not cycle the pool.
+No successful key means the existing error/quota recovery path remains active.
+
+RapidAPI subscriptions are version-bound per application. The public endpoint
+host is `social-media-video-downloader.p.rapidapi.com`; the different default
+host in example OpenAPI documents is not an instruction to change production.
+A key tied to the retired version returns a route error on v3. A real successful
+media extraction, not a health check or an unrecognised endpoint, validates v3
+access.
+
+## Media contract
+
+The adapter translates `error`, `contents[]` and `metadata` into the downloader's
+internal links/photos format. It retains slide order, separate audio/video,
+resolution, codec and file size. Instagram image sizes are alternatives;
+TikTok photo-mode images are separate photos. Video covers are not sent as
+extra photos. Ready files and assembled streams still undergo H.264/AAC,
+size and ffprobe validation before sending to Telegram.
+
+YouTube requests proxied links plus a high-resolution render fallback (at most
+two provider credits per details call under the documented current contract).
+Returned signed render execution/SSE URLs are opaque, never logged, and watched
+with bounded timeouts. Failed direct streams can fall back to a server render.
+
+Documented `not_found`, `unavailable`, `signin_required` and `age_restricted`
+content errors are silently skipped. Route/auth/transport errors remain visible
+and recoverable. Instagram stories have no supported endpoint in the documented
+v3 API; these are skipped rather than sent to the retired endpoint.
+
+References:
+- https://docs.smvd.xyz/api/
+- https://docs.smvd.xyz/api/schema
+- https://docs.rapidapi.com/docs/hub-listing-versioning-an-api.md
