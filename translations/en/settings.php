@@ -35,6 +35,8 @@ Disabled downloaders ignore links. Settings do not change personal permissions o
     'media_youtube' => '📺 YouTube',
     'media_tiktok' => '🎬 TikTok',
     'media_facebook' => '📘 Facebook',
+    'media_twitter' => '𝕏 X / Twitter',
+    'media_pinterest' => '📌 Pinterest',
     'permission_granted' => 'Permission for {name} to use {feature} was granted.',
     'permission_revoked' => 'Permission for {name} to use {feature} was revoked.',
     'user_permissions' => 'Permissions for {name}:

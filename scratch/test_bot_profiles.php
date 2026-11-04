@@ -34,7 +34,7 @@ checkProfile(PmnAccess::allows($koba,true,null),'Koba has no activation gate');
 foreach (BotProfile::names() as $theme) {
  $shared=BotProfile::resolve(['botProfile'=>$theme]);
  checkProfile(isset(BotProfile::classes($shared)['instagram'],BotProfile::classes($shared)['spotify']),'all themes install shared downloaders: '.$theme);
- foreach (['spotify','instagram','youtube','tiktok','facebook'] as $site) {
+ foreach (['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest'] as $site) {
   checkProfile($shared['features']['media_'.$site]===true,'all downloader defaults enabled: '.$theme.'/'.$site);
  }
 }

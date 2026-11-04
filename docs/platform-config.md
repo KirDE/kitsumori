@@ -32,6 +32,10 @@ Per-bot `config.php` files are compatibility bootstrap shims only. They require
 with a fixed, deployment-selected bot ID. They contain no arrays of credential
 values and never accept the bot ID or config path from a Telegram message.
 This also supports legacy clients that still directly include `config.php`.
+Guard the bootstrap require with `class_exists(PlatformConfig::class, false)`:
+maintenance/verification tools may read several bot shims in one PHP process,
+and unconditional includes of different deployed copies would redeclare the
+same class. This does not allow message-selected tenant switching.
 
 `PlatformConfig` rejects per-bot overrides of platform service credentials and
 rejects putting Telegram identity/private data namespaces into `shared`.

@@ -28,7 +28,7 @@ checkRuntime($pdo->query('SELECT COUNT(*) FROM rp_bot_runtime_settings_audit')->
 $config=['botProfile'=>'ingress','runtimePolicies'=>$r->all()];
 $profile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
 checkRuntime(in_array('summary',$profile['modules'],true)&&in_array('translate',$profile['modules'],true),'PMN exposes summary/translation from DB');
-foreach(['spotify','instagram','youtube','tiktok','facebook'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
+foreach(['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
 $scoped=$base['modules'];$scoped=array_values(array_diff($scoped,['summary','instagram','spotify']));
 checkRuntime($r->write(-100,['modules'=>$scoped,'ai'=>['model'=>ChatAiPolicy::SOL,'web_search'=>false]],7,0),'write destination override');
 $config['runtimePolicies']=$r->all();$scopeProfile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));

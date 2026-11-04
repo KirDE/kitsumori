@@ -221,7 +221,9 @@ class InstagramModule extends Module
         return $this->isInstagramMediaUrl($url)
             || $this->isYoutubeMediaUrl($url)
             || $this->isFacebookMediaUrl($url)
-            || $this->isTikTokMediaUrl($url);
+            || $this->isTikTokMediaUrl($url)
+            || $this->isTwitterMediaUrl($url)
+            || $this->isPinterestMediaUrl($url);
     }
 
     private function isInstagramMediaUrl(string $url): bool
@@ -294,6 +296,24 @@ class InstagramModule extends Module
             || preg_match('~^/embed/v2/\d+/?$~i', $path) === 1;
     }
 
+    private function isTwitterMediaUrl(string $url): bool
+    {
+        if (\kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url) !== 'media_twitter') { return false; }
+        $path = $this->getUrlPath($url);
+        return $this->getUrlHost($url) === 't.co'
+            ? preg_match('~^/[A-Za-z0-9]+/?$~', $path) === 1
+            : preg_match('~^/(?:[^/]+/status|i/status|i/web/status)/[0-9]+(?:/(?:photo|video)/[0-9]+)?/?$~', $path) === 1;
+    }
+
+    private function isPinterestMediaUrl(string $url): bool
+    {
+        if (\kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url) !== 'media_pinterest') { return false; }
+        $path = $this->getUrlPath($url);
+        return $this->getUrlHost($url) === 'pin.it'
+            ? preg_match('~^/[A-Za-z0-9_-]+/?$~', $path) === 1
+            : preg_match('~^/pin/[0-9]+/?$~', $path) === 1;
+    }
+
     private function hasSupportedHost(string $url): bool
     {
         $host = $this->getUrlHost($url);
@@ -304,7 +324,8 @@ class InstagramModule extends Module
         return $this->isInstagramHost($host)
             || $this->isYoutubeHost($host)
             || $this->isFacebookHost($host)
-            || $this->isTikTokHost($host);
+            || $this->isTikTokHost($host)
+            || in_array(\kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url), ['media_twitter','media_pinterest'], true);
     }
 
     private function isInstagramHost(string $host): bool

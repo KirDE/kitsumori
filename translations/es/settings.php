@@ -35,6 +35,8 @@ Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los p
     'media_youtube' => '📺 YouTube',
     'media_tiktok' => '🎬 TikTok',
     'media_facebook' => '📘 Facebook',
+    'media_twitter' => '𝕏 X / Twitter',
+    'media_pinterest' => '📌 Pinterest',
     'permission_granted' => 'Se ha concedido a {name} permiso para usar {feature}.',
     'permission_revoked' => 'Se ha revocado a {name} el permiso para usar {feature}.',
     'user_permissions' => 'Permisos de {name}:
