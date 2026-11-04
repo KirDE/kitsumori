@@ -110,7 +110,7 @@ deploy_production:
     - |
       rsync -azR --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers/RuntimeConfig.php Helpers/BotProfile.php profiles \
+        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php profiles \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     # Publish and apply schema migrations before the application code that uses them.
     - |
