@@ -64,8 +64,8 @@ class Instagram
             }
             // A 404 without an extraction error means this app is subscribed to
             // the retired API version. Never rotate for missing/private content.
-            $keyFailure = in_array($http, [401, 403, 404, 410], true)
-                && empty($last['unsupported']) && (empty($last['error_code']) || $last['error_code'] === 'invalid_user_details');
+            $keyFailure = ($last['error_code'] ?? '') === 'invalid_user_details'
+                || (in_array($http, [401, 403, 404, 410], true) && empty($last['unsupported']) && empty($last['error_code']));
             $quota = stripos($last['message'], 'MONTHLY quota') !== false;
             if ((!$keyFailure && !$quota) || !$this->rotateApiKey()) { break; }
         }
@@ -246,7 +246,10 @@ class Instagram
             }
         }
 
-        foreach ($ready as $link) {
+        // With no separate audio anywhere in this slide, video-only may be an
+        // originally silent clip. Keep the existing ffprobe final validation.
+        $standalone = $audioOnly === [] ? array_merge($ready, $videoOnly) : $ready;
+        foreach ($standalone as $link) {
             $plans[] = [
                 'kind' => 'ready',
                 'height' => self::linkResolution($link),

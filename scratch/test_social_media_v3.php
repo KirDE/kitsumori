@@ -24,6 +24,8 @@ $fixture=['error'=>null,'contents'=>[['images'=>[$photo(100),$photo(1000)]],['vi
 $m=V3::normalize($fixture,200);
 v3check($m['success']&&$m['title']==='caption'&&count($m['links'])===2,'v3 envelope adapted');
 v3check($m['images']===['https://media.example/photo1000']&&$m['image_slides']===[0],'best photo only and video covers suppressed');
+$silent=V3::normalize(['contents'=>[['videos'=>[$video]]]],200);
+v3check(Instagram::buildVideoDownloadPlans($silent['links'])[0]['kind']==='ready','originally silent video remains downloadable');
 $plans=Instagram::buildVideoDownloadPlans($m['links']);v3check($plans[0]['kind']==='assemble'&&$plans[0]['height']===1080,'v3 h264 video plus audio assembled');
 v3check($m['links'][0]['slide']===1&&$m['links'][0]['contentLength']===2000,'slide and size retained');
 $t=V3::normalize(['contents'=>[['images'=>[$photo(1),$photo(2)]]]],200,0,'https://www.tiktok.com/@user/photo/123');v3check(count($t['images'])===2,'TikTok slideshow photos retained');
