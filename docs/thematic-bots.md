@@ -49,7 +49,10 @@ for a shared read-only release. PHP workers must not mix instance configurations
 in one long-lived process. Keep identity, credentials and runtime paths immutable
 for that worker. Provider-wide rate limiting remains shared where appropriate.
 
-Additional configuration keys (alongside existing API/database credentials):
+Bot identity/policy keys in the platform's `bots.<id>` record (not standalone
+credential copies). Telegram transport belongs only to `shared.botApiHost`;
+never set it in a bot record. New instances inherit the local large-file API.
+See [platform configuration](platform-config.md#shared-telegram-transport).
 
 ```php
 'instanceId' => 'pmni2',
@@ -57,7 +60,6 @@ Additional configuration keys (alongside existing API/database credentials):
 'allowedProfiles' => ['ingress'],
 'botUsername' => 'PMN_I2_BOT',        // Actual Telegram username, no @.
 'storageBotName' => '@LegacyName',   // Preserve the existing DB namespace.
-'botApiHost' => 'https://api.telegram.org',
 'webhookSecret' => '<private random webhook secret>',
 'runtimeRoot' => '/absolute/private/pmni2-runtime',
 'dbHost' => 'localhost',

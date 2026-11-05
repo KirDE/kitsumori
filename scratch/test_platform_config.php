@@ -13,6 +13,12 @@ platformCheck($a['superAdminIds']===[],'missing admin list stays explicitly empt
 platformCheck($a['chatGptApiKey']===$b['chatGptApiKey']&&$a['instaDownloaderRapidApiKeys']===$b['instaDownloaderRapidApiKeys'],'same shared provider credentials');
 platformCheck($a['botApiToken']!==$b['botApiToken']&&$a['dbPrefix']!==$b['dbPrefix']&&$a['runtimeRoot']!==$b['runtimeRoot'],'Telegram identity and private data isolated');
 platformCheck($a['chatAiPolicy']===$p['bots']['one']['chatAiPolicy']&&$b['chatAiPolicy']===$p['bots']['two']['chatAiPolicy'],'bot policies preserved without recursive merging');
+platformCheck($a['botApiHost']==='http://127.0.0.1:8081'&&$b['botApiHost']===$a['botApiHost'],'all bots default to the same large-upload local transport');
+$p['bots']['new-bot']=['botName'=>'new-bot','botApiToken'=>'fixture-new','dbPrefix'=>'new_'];
+platformCheck(PlatformConfig::forBot($p,'new-bot')['botApiHost']===$a['botApiHost'],'new platform bots inherit local transport without configuration copies');
+$p['shared']['botApiHost']='http://localhost:8090';
+foreach(array_keys($p['bots']) as $id)platformCheck(PlatformConfig::forBot($p,$id)['botApiHost']==='http://localhost:8090','one transport change reaches every existing and future bot');
+foreach(['https://api.telegram.org','http://127.0.0.1:8081',null] as $override){$bad=$p;$bad['bots']['two']['botApiHost']=$override;platformReject(fn()=>PlatformConfig::forBot($bad,'two'),'bot cannot diverge or shadow shared transport');}
 $p['shared']['chatGptApiKey']='fixture-replacement';platformCheck(PlatformConfig::forBot($p,'one')['chatGptApiKey']===PlatformConfig::forBot($p,'two')['chatGptApiKey'],'one platform update visible to every bot');
 foreach(PlatformConfig::SHARED_CREDENTIAL_FIELDS as $field){$bad=$p;$bad['bots']['one'][$field]='override';platformReject(fn()=>PlatformConfig::forBot($bad,'one'),'no per-bot credential override');}
 foreach(['botApiToken','webhookSecret','botName','storageBotName','dbPrefix','runtimeRoot'] as $field){$bad=$p;$bad['shared'][$field]='shared';platformReject(fn()=>PlatformConfig::forBot($bad,'one'),'no shared Telegram identity/private namespace');}

@@ -5,6 +5,8 @@ namespace kirde\KobametalBot\Helpers;
 /** One private platform configuration; bot IDs are chosen by trusted entrypoints. */
 final class PlatformConfig
 {
+    public const DEFAULT_BOT_API_HOST = 'http://127.0.0.1:8081';
+
     public const SHARED_CREDENTIAL_FIELDS = [
         'dbUser', 'dbPass', 'dbPort', 'chatGptApiKey', 'geminiApiKey',
         'perplexApiKey', 'qwenApiKey', 'instaDownloaderRapidApiKeys',
@@ -29,6 +31,9 @@ final class PlatformConfig
             throw new \RuntimeException('Invalid platform configuration or unknown bot');
         }
         $shared = $platform['shared']; $bot = $platform['bots'][$botId];
+        if (array_key_exists('botApiHost', $bot)) {
+            throw new \RuntimeException('Telegram transport must be platform-owned');
+        }
         foreach (self::SHARED_CREDENTIAL_FIELDS as $field) {
             if (array_key_exists($field, $bot)) {
                 throw new \RuntimeException('Service credentials must be platform-owned');
@@ -45,6 +50,6 @@ final class PlatformConfig
         // Shallow merge: each bot's complete operational settings are preserved.
         // Explicit empty admin lists prevent the obsolete bootstrap migration from
         // inventing administrators when the platform intentionally has none.
-        return array_replace(['superAdminIds' => []], $shared, $bot);
+        return array_replace(['superAdminIds' => [], 'botApiHost' => self::DEFAULT_BOT_API_HOST], $shared, $bot);
     }
 }
