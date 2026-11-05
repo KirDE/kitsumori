@@ -16,7 +16,7 @@ return [
     'trained' => 'Author banned and message deleted. Rule: <code>{id}</code>. Disable: /unspam {id}',
     'trained_no_ban' => 'Message deleted and rule saved. Author not banned: known for at least 24 hours, or first-seen time is unknown. Rule: <code>{id}</code>. Disable: /unspam {id}',
     'recorded' => 'The action was recorded but is not fully completed. See status and retries for rule <code>{id}</code> in /chatsettings.',
-    'sample_inactive' => 'Rule {id} is inactive: the sample is too generic/short, contains a quotation, or the active-rule limit was reached. It will not block new messages.',
+    'sample_inactive' => 'Rule {id} is inactive: the sample contains a quotation, has no distinguishable fingerprint, or the active-rule limit was reached. It will not block new messages.',
     'rules_button' => '🚫 Antispam rules',
     'rules_title' => '<b>Antispam rules in this chat: {count}</b>',
     'no_rules' => 'No rules yet. An admin can reply /spam to a spam message.',

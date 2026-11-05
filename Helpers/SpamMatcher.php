@@ -47,8 +47,11 @@ final class SpamMatcher
         foreach ($entities as $entity) { if (in_array($entity['type'] ?? '', ['blockquote','expandable_blockquote'], true)) { $quoted = true; } }
         $quoted = $quoted || preg_match('/^\s*[>«“]/u', $text) === 1 || preg_match('/^\s*(?:[>«“]|(?:warning|beware|do not|don\x27t|avoid|report this|this is (?:spam|a scam)|это (?:спам|мошенничество)|не (?:переходите|ведитесь|открывайте)|осторожно|внимание.{0,15}мошен|cuidado|advertencia|esto es (?:spam|una estafa)|no (?:abras|abran|hagas clic)))\b/iu', $text) === 1;
         $long = mb_strlen($normal) >= 80 && count($tokens) >= 12 && count($unique) >= 8;
-        $specific = $anchors && mb_strlen($normal) >= 24 && count($unique) >= 3;
-        $usable = !$quoted && ($long || $specific || ($media && $normal === ''));
+        // /spam is an explicit administrator decision, including for one-word text.
+        // Length gates only fuzzy matching; short samples match the complete fingerprint.
+        // A bare common hosting URL still is not a distinctive message/contact.
+        $withoutUrls = preg_replace('~(?:https?://|www\.|t\.me/)[^\s<>"\x{00ab}\x{00bb}]+~iu', '', $text);
+        $usable = !$quoted && (self::normalize($withoutUrls) !== '' || $anchors || ($media && $normal === ''));
         return ['version'=>self::VERSION,'text'=>$text,'normal'=>$normal,'tokens'=>$tokens,'anchors'=>$anchors,
             'media'=>$media,'usable'=>(bool)$usable,'fuzzy'=>(bool)$long,'quoted'=>$quoted,
             'hash'=>hash('sha256', json_encode([$normal,$anchors,$media,$quoted], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))];

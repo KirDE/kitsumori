@@ -16,7 +16,7 @@ return [
     'trained' => 'Autor expulsado y mensaje borrado. Regla: <code>{id}</code>. Desactivar: /unspam {id}',
     'trained_no_ban' => 'Mensaje borrado y regla guardada. Autor no expulsado: conocido desde hace al menos 24 horas o se desconoce la fecha. Regla: <code>{id}</code>. Desactivar: /unspam {id}',
     'recorded' => 'La acción se ha registrado, pero no se ha completado. Consulta el estado y los reintentos de la regla <code>{id}</code> en /chatsettings.',
-    'sample_inactive' => 'La regla {id} está inactiva: el ejemplo es demasiado genérico o corto, contiene una cita o se ha alcanzado el límite de reglas activas. No bloqueará mensajes nuevos.',
+    'sample_inactive' => 'La regla {id} está inactiva: el ejemplo contiene una cita, no tiene una huella distinguible o se ha alcanzado el límite de reglas activas. No bloqueará mensajes nuevos.',
     'rules_button' => '🚫 Reglas antispam',
     'rules_title' => '<b>Reglas antispam de este chat: {count}</b>',
     'no_rules' => 'Todavía no hay reglas. Un administrador puede responder /spam a un mensaje de spam.',

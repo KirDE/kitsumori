@@ -77,7 +77,8 @@ spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$variant)))['kind']
 spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$variant)),false)===null,'exact-only mode rejects fuzzy variation');
 spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,'Обсуждаем удалённую работу и выплаты. Кто был на концерте BABYMETAL?')))===null,'same subject is not same spam template');
 spCheck(!SpamMatcher::sample(msg(2,'https://t.me'))['usable'],'common host alone cannot become a rule');
-spCheck(!SpamMatcher::sample(msg(2,'Привет всем какая ваша любимая песня BABYMETAL'))['usable'],'short generic phrase cannot become autoban');
+spCheck(SpamMatcher::sample(msg(2,'Привет'))['usable'],'explicit administrator sample may be one word');
+spCheck(!SpamMatcher::sample(msg(2," \u{200B}!!!"))['usable'],'empty normalized text cannot train');
 foreach(['Осторожно! Это мошенничество: ','Warning: this is a scam. ','Cuidado: esto es una estafa. '] as $prefix){spCheck(SpamMatcher::match($sample,SpamMatcher::sample(msg(2,$prefix.SP_TEXT)))===null,'warning quotation is not punished');}
 $q=msg(2);$q['entities']=[['type'=>'blockquote','offset'=>0,'length'=>100]];
 spCheck(SpamMatcher::match($sample,SpamMatcher::sample($q))===null,'Telegram blockquote protected');
@@ -113,9 +114,9 @@ foreach([10,800,99] as $protected){$guard->handle(command(300+$protected,10,msg(
 spCheck(count($api->calls('banChatMember'))===3,'manual spam cannot punish protected users');
 $anonymous=msg(207);$anonymous['sender_chat']=['id'=>-500];spCheck(!$guard->handle($anonymous,1100,false,SP_TIME+5),'channel sender not attributed to fake user');
 $forward=msg(208);$forward['is_automatic_forward']=true;spCheck(!$guard->handle($forward,1101,false,SP_TIME+5),'automatic channel forwards excluded');
-$guard->handle(command(600,10,msg(601,'Привет')),1600,false,SP_TIME+5);
+$guard->handle(command(600,10,msg(601,'')),1600,false,SP_TIME+5);
 spCheck(count($api->calls('banChatMember'))===3,'already-banned original author is not banned twice');
-spCheck(count($r->rules(SP_CHAT,true))===1 && $r->countRules(SP_CHAT)===2,'generic sample saved inactive without autoban');
+spCheck(count($r->rules(SP_CHAT,true))===1 && $r->countRules(SP_CHAT)===2,'empty sample saved inactive without autoban');
 $before=count($api->calls('banChatMember'));spCheck(!$guard->handle(msg(209,'Привет',40,SP_CHAT,SP_TIME+6),1200,false,SP_TIME+6),'generic future greeting remains unpunished');
 $edit=msg(210,SP_TEXT,41,SP_CHAT,SP_TIME-100);$edit['edit_date']=SP_TIME+7;
 spCheck($guard->handle($edit,1201,true,SP_TIME+7),'edited message checked');
@@ -378,4 +379,52 @@ $guard->handle(command(),1000,false,SP_TIME);
 spCheck(count($r->pending(SP_CHAT,SP_TIME+120))===1,'failed duplicate delete is persisted for worker recovery');
 unset($api->fail['deleteMessage']);$guard->tick(SP_CHAT,SP_TIME+120);
 spCheck($r->pending(SP_CHAT,SP_TIME+120)===[]&&count($api->calls('banChatMember'))===1,'worker retries duplicate deletion without reban');
+
+// Short real-world reports train exact-only rules, not semantic or substring bans.
+foreach([
+ 'Нужны водители межгород на своем авто, подробности в лс',
+ 'Ищем курьеров на подработку зп от 10-15 тыс в день',
+ 'Курьеры по городу, любой район на выбор от 10-15к в день',
+ "Нужен человек для перевозки мебели за город\n6 800 ₽ на руки, ставьте «+» в лс",
+ "Нужны курьеры для доставки пиццы по районам\nДо 500 ₽ за один заказ, пишите в лс",
+ 'Спам',
+ '@scamcontact',
+] as $shortText){
+ [$db,$r,$s,$api,$guard]=fixture();
+ $short=SpamMatcher::sample(msg(1,$shortText));
+ spCheck($short['usable'] && !$short['fuzzy'],'short explicit sample is usable but exact-only');
+ $guard->handle(command(100,10,msg(50,$shortText)),1000,false,SP_TIME);
+ spCheck(count($r->rules(SP_CHAT,true))===1,'manual short spam creates active rule');
+ spCheck(!$guard->handle(msg(201,'Обсуждаем: '.$shortText,30,SP_CHAT,SP_TIME+1),1001,false,SP_TIME+1),'short rule never matches a substring in another message');
+ $repeat=mb_strtoupper($shortText).'!!!';
+ spCheck($guard->handle(msg(202,$repeat,31,SP_CHAT,SP_TIME+2),1002,false,SP_TIME+2),'normalized short copy is moderated');
+ spCheck(count($api->calls('deleteMessage'))===2 && count($api->calls('banChatMember'))===2,'short repeat uses ordinary moderation pipeline');
+ $quoted=msg(203,$shortText,32,SP_CHAT,SP_TIME+3);$quoted['entities']=[['type'=>'blockquote','offset'=>0,'length'=>1]];
+ spCheck(!$guard->handle($quoted,1003,false,SP_TIME+3),'short quoted copies remain protected');
+ spCheck(!$guard->handle(msg(204,$shortText,33,SP_CHAT-1,SP_TIME+3),1004,false,SP_TIME+3),'short rule stays in its own chat');
+}
+// An old inactive short sample is refreshed on explicit re-training, not globally enabled.
+[$db,$r,$s,$api,$guard]=fixture();
+$short=SpamMatcher::sample(msg(1,'Нужны водители межгород на своем авто, подробности в лс'));
+$legacy=$short;$legacy['usable']=false;
+$old=$r->learn(SP_CHAT,$legacy,10,50,SP_TIME);
+spCheck(!$old['enabled'],'legacy fixture starts inactive');
+$guard->handle(command(100,10,msg(50,$short['text'])),1000,false,SP_TIME+1);
+$refreshed=$r->rule(SP_CHAT,$old['rule_id']);
+spCheck($refreshed['enabled'] && json_decode($refreshed['sample_json'],true)['usable'],'retraining refreshes stored usability before enabling');
+spCheck($r->countRules(SP_CHAT)===1 && (int)$refreshed['active_since']===SP_TIME+1,'refresh keeps rule identity and starts at new activation time');
+spCheck(!$guard->handle(msg(201,$short['text'],30,SP_CHAT,SP_TIME),1001,false,SP_TIME+2),'refresh never replays pre-activation messages');
+spCheck($guard->handle(msg(202,$short['text'],31,SP_CHAT,SP_TIME+2),1002,false,SP_TIME+2),'refreshed legacy rule matches future short spam');
+$rule=$r->rule(SP_CHAT,$old['rule_id']);$r->setRule(SP_CHAT,$rule['rule_id'],false,10,(int)$rule['revision'],SP_TIME+3);
+spCheck(!$guard->handle(msg(203,$short['text'],32,SP_CHAT,SP_TIME+4),1003,false,SP_TIME+4),'disabled short rule stops matching');
+
+// The new length policy does not bypass quotation protection or the active-rule cap.
+$shortQuote=msg(1,'Короткий спам');$shortQuote['entities']=[['type'=>'blockquote','offset'=>0,'length'=>13]];
+spCheck(!SpamMatcher::sample($shortQuote)['usable'],'quoted short training sample stays inactive');
+[$db,$r,$s,$api,$guard]=fixture();
+for($i=0;$i<250;$i++){$r->learn(SP_CHAT,SpamMatcher::sample(msg(1,'Образец '.$i)),10,$i+1,SP_TIME);}
+$capped=$r->learn(SP_CHAT,SpamMatcher::sample(msg(1,'Короткий спам')),10,300,SP_TIME+1);
+spCheck(!$capped['enabled'] && count($r->rules(SP_CHAT,true))===250,'short samples respect 250 active-rule cap');
+spCheck(!$r->setRule(SP_CHAT,$capped['rule_id'],true,10,(int)$capped['revision'],SP_TIME+2),'manual enabling also respects cap');
+
 echo 'antispam_checks='.$checks." status=passed\n";
