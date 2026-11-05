@@ -71,6 +71,15 @@ final class SpamRepository
     {
         $old=$this->query('SELECT * FROM '.$this->table('bot_spam_rules').' WHERE bot_name=? AND chat_id=? AND sample_hash=?',[$this->botName,$chatId,$sample['hash']])->fetch(PDO::FETCH_ASSOC);
         if ($old) {
+            // Re-training a pre-fix short sample must replace its stale usability flags
+            // before setRule validates it. Keep identity/hash, and audit the refresh.
+            $oldSample=json_decode($old['sample_json'],true,32,JSON_THROW_ON_ERROR);
+            if (empty($oldSample['usable']) && $sample['usable']) {
+                $this->query('UPDATE '.$this->table('bot_spam_rules').' SET sample_json=?,revision=revision+1 WHERE bot_name=? AND chat_id=? AND rule_id=?',
+                    [json_encode($sample,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE),$this->botName,$chatId,$old['rule_id']]);
+                $this->audit($chatId,$old['rule_id'],'refresh',$actor,$now);
+                $old=$this->rule($chatId,$old['rule_id']);
+            }
             if (!$old['enabled'] && $sample['usable'] && count($this->rules($chatId,true))<250) { $this->setRule($chatId,$old['rule_id'],true,$actor,(int)$old['revision'],$now); }
             return $this->rule($chatId,$old['rule_id']);
         }

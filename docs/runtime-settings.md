@@ -36,3 +36,9 @@ Configuration is read afresh for each webhook request/minute worker process;
 there is no shared persistent policy cache. Changes require neither source edits
 nor deployment. Available module classes remain a trusted code catalog, not
 arbitrary PHP file paths or executable database content.
+
+## Short learned spam samples
+
+An administrator's explicit `/spam` report can train text of any length, including a single word. Short samples use the complete normalized text, contacts and media fingerprint; they do not match substrings or shared topics. Length, token and diversity thresholds apply only to fuzzy template matching. Quoted warnings, empty fingerprints, bare common hosting URLs, administrator exemptions, per-chat isolation, the active-rule cap and moderation retry policy remain unchanged.
+
+Reporting a previously rejected short sample again refreshes its stored flags and enables the same rule ID with a new activation timestamp, subject to the cap. No inactive rules are enabled automatically and no historical automatic moderation is replayed.
