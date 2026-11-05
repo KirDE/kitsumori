@@ -11,6 +11,7 @@ independent service credential stores.
 return [
     'version' => 1,
     'shared' => [
+        'botApiHost' => 'http://127.0.0.1:8081', // One local-mode API for all bots.
         // Database and provider credentials, configured privately once:
         // dbUser/dbPass/dbPort, chatGptApiKey, geminiApiKey, perplexApiKey,
         // qwenApiKey, instaDownloaderRapidApiKeys, rapidApiSpotifyKey,
@@ -76,3 +77,32 @@ migration tool, not an automatic authority source.
    synthetic Telegram messages.
 6. Keep pre-cutover backups private for rollback. Do not treat these archives
    as active configuration sources.
+
+## Shared Telegram transport
+
+`shared.botApiHost` is the single Telegram API endpoint for every bot. If absent,
+`PlatformConfig` defaults to `http://127.0.0.1:8081`. Bot-level `botApiHost` is
+rejected, even when it happens to equal the shared endpoint. Add new bots using
+the same private platform file and fixed-ID shim; never create separate provider
+or transport configuration copies. Identity, namespaces, themes and authorized
+chat policies remain independently bot-scoped.
+
+The server must run Telegram Bot API in `--local` mode to support uploads up to
+2 GB (the downloader retains its conservative 1.9 GB guard). Cloud API uploads
+are limited to 50 MB; silently mixing cloud and local transports caused large
+YouTube uploads to fail despite successful downloads. A local-to-cloud fallback
+for an unsupported API method is not a second bot-specific configuration.
+
+When moving an existing cloud bot, first save its identity and complete webhook
+settings in a private recoverable backup. Call cloud `logOut`, verify the same
+identity on the local API, and install its webhook with the same URL, secret,
+allowed updates and max connections. Keep `drop_pending_updates=false`. Only
+then publish the shared transport atomically and remove bot-level host fields.
+Do not query the cloud endpoint again after logout or restart the shared API
+unnecessarily. New bots register their webhook directly on the shared endpoint.
+
+Verify every bot's effective host, identity, webhook, pending updates and endpoint
+health. A large multipart upload to a deliberately invalid destination can check
+transport acceptance without publishing a test message; this does not prove
+actual Telegram message delivery. Preserve private runtime/media directories and
+bot-specific Telegram file IDs; a shared transport does not merge identities.
