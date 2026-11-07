@@ -6,9 +6,9 @@ require_once __DIR__.'/Helpers/RuntimeConfig.php';
 class QwenAI
 {
     public const CURRENT_MODEL = 'qwen3.8-max';
-    public const CURRENT_IMAGE_MODEL = 'wan2.7-image-pro'; //'qwen-image-3.0-pro';
+    public const CURRENT_IMAGE_MODEL = 'qwen-image-3.0-pro';
     public const MAX_OUTPUT_TOKENS = 10000;
-    public const CURRENT_IMAGE_EDIT_MODEL = 'wan2.7-image-pro';
+    public const CURRENT_IMAGE_EDIT_MODEL = 'qwen-image-3.0-pro';
 
     private static string $apiKey = '';
     private static string $apiBase = 'https://dashscope-intl.aliyuncs.com';
