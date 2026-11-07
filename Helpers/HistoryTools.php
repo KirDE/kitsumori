@@ -52,7 +52,7 @@ final class HistoryTools
                 ['query' => $text],
             ],
             'search_messages' => [
-                'Search stored incoming messages/captions in this chat before the question. Short words work. For mentions ABOUT a person use participant_id (includes replies and current-profile alias hypotheses); author_id only filters WHO WROTE. For inflections use substring stems. Paginate next_cursor; oldest uses asc. Sources are not verified claims.',
+                'Search stored incoming messages/captions AND own saved assistant replies in this chat before the question. Assistant replies are included only without author_id/participant_id filters. An empty page with has_more=true is NOT absence: continue next_cursor. Short words work. For mentions ABOUT a person use participant_id (includes replies and current-profile alias hypotheses); author_id only filters WHO WROTE. For inflections use substring stems. Paginate next_cursor; oldest uses asc. Sources are not verified claims.',
                 ['query' => $text, 'match_mode' => ['type' => 'string', 'enum' => ['phrase', 'all_terms', 'any_terms', 'substring']]] + $filters + [
                     'participant_id' => $nullableText,
                     'order' => ['type' => 'string', 'enum' => ['asc', 'desc']],
@@ -90,6 +90,7 @@ final class HistoryTools
     public static function instructions(): string
     {
         return "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
+            'Для проверки прежних рекомендаций используй search_messages без author_id/participant_id: он включает сохранённые ответы бота. Пустая страница с has_more=true не доказывает отсутствие: продолжай next_cursor; при исчерпании бюджета назови проверку неполной, не ошибкой. Об ошибке говори только при error в результате инструмента. ' .
             'Для количества упоминаний используй count_mentions, не считай выборку search_messages или видимую цепочку. Различай число сообщений и вхождений; указывай период и включены ли вопросы с этой фразой. complete=false запрещает выдавать нижнюю границу за полный итог. ' .
             'Для «сегодня» задай полуоткрытый интервал от 00:00 даты Current question time до 00:00 следующего дня в часах хранилища. ' .
             'Для упоминаний участника сначала resolve_participant, затем search_messages с participant_id: он ищет и прямые упоминания, и ответы, и варианты имени. author_id — автор, а не тот, о ком говорят. Для первого упоминания ищи asc, проверь релевантность и продолжай по next_cursor при необходимости. Текущий username/имя не доказывает историческое прозвище; вопрос или шутка не доказывает факт. ' .
@@ -131,7 +132,7 @@ final class HistoryTools
             'get_media' => $this->media($arguments),
         };
         return ['scope' => ['chat_id' => (string)$this->chatId, 'before_message_id' => $this->beforeMessageId,
-            'archive' => 'stored incoming messages and captions; own bot replies only in get_message_context',
+            'archive' => 'search_messages includes stored incoming messages/captions and saved assistant replies; count_mentions counts incoming only',
             'current_question_included' => false, 'dates' => 'stored chat clock; date_from inclusive, date_to exclusive']] + $result;
     }
 
@@ -173,6 +174,17 @@ final class HistoryTools
         }
         $order = $ascending ? 'ASC' : 'DESC';
         $rows = $this->messageRows($where, $params, $order, 1001);
+        if ($args['author_id'] === null && $args['participant_id'] === null) {
+            $own = $this->rows("SELECT m.* FROM (SELECT message_id, NULL AS user_id, 'text' AS type, content AS message,
+                created_at AS date, reply_to_message_id, bot_name, chat_id, 'assistant' AS source_role
+                FROM {$this->dialogs} WHERE role='assistant') m WHERE $where ORDER BY m.message_id $order LIMIT 1001", $params);
+            $byId = [];
+            foreach (array_merge($rows, $own) as $row) { $byId[(string)$row['message_id']] = $row; }
+            $rows = array_values($byId);
+            usort($rows, static fn(array $a, array $b): int => $ascending
+                ? (int)$a['message_id'] <=> (int)$b['message_id'] : (int)$b['message_id'] <=> (int)$a['message_id']);
+            $rows = array_slice($rows, 0, 1001);
+        }
         $matches = [];
         $lastId = null;
         $processed = 0;
@@ -340,31 +352,10 @@ final class HistoryTools
         $mode = $args['match_mode'];
         $terms = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
         if (count($terms) > 12) { throw new InvalidArgumentException('Use at most 12 search terms'); }
-        $needles = $mode === 'substring' ? [$text] : $terms;
-        $clauses = [];
         $params = $this->scopeParams();
-        foreach ($needles as $i => $term) {
-            $name = ':term' . $i;
-            // Coarse SQL candidates only. Match extracted text below, never file IDs or JSON metadata.
-            $clause = "LOWER(m.message) LIKE $name ESCAPE '!'";
-            $params[$name] = $this->like($term);
-            // Also cover older JSON-escaped Unicode captions, still verifying decoded text below.
-            $encoded = substr(json_encode(mb_strtolower($term), JSON_THROW_ON_ERROR), 1, -1);
-            if ($encoded !== mb_strtolower($term)) {
-                $clause = '(' . $clause . " OR LOWER(m.message) LIKE {$name}_json ESCAPE '!')";
-                $params[$name . '_json'] = $this->like($encoded);
-            }
-            $clauses[] = $clause;
-        }
-        $candidate = '(' . implode($mode === 'any_terms' ? ' OR ' : ' AND ', $clauses) . ')';
-        if (preg_match('/[^\x00-\x7f]/', $text)) {
-            // LOWER cannot case-fold escaped code points (\\u0414 vs \\u0434).
-            // Admit legacy Unicode JSON as coarse candidates and verify decoded
-            // text. The scan cap still reports incomplete rather than a false total.
-            $candidate = '(' . $candidate . " OR m.message LIKE :unicode_json ESCAPE '!')";
-            $params[':unicode_json'] = '%\\u%';
-        }
-        $where = $this->scopeWhere() . ' AND ' . $candidate;
+        // Bound the indexed archive window BEFORE decoding or matching text.
+        // A global LOWER/LIKE scan can time out even when LIMIT is small.
+        $where = $this->scopeWhere();
         if ($args['author_id'] !== null) { $where .= ' AND m.user_id = :author'; $params[':author'] = $this->id($args['author_id']); }
         foreach (['date_from' => '>=', 'date_to' => '<'] as $keyName => $op) {
             if ($args[$keyName] !== null) { $where .= " AND m.date $op :$keyName"; $params[":$keyName"] = $this->date($args[$keyName]); }
@@ -410,7 +401,10 @@ final class HistoryTools
         $text = $this->plainText($row);
         $id = (string)$row['message_id'];
         $profile = $row;
-        if (!array_key_exists('user_username', $row) && isset($row['user_id'])) {
+        if (($row['source_role'] ?? '') === 'assistant') {
+            $profile = ['user_id' => '', 'user_username' => ltrim($this->botName, '@'), 'user_first_name' => 'Bot', 'user_last_name' => ''];
+        }
+        if (($row['source_role'] ?? '') !== 'assistant' && !array_key_exists('user_username', $row) && isset($row['user_id'])) {
             $userId = (string)$row['user_id'];
             if (!array_key_exists($userId, $this->profiles)) {
                 $users = $this->rows("SELECT user_id, user_username, user_first_name, user_last_name FROM {$this->users}
@@ -420,7 +414,7 @@ final class HistoryTools
             $profile = $this->profiles[$userId];
         }
         return ['message_id' => $id, 'date' => $row['date'], 'author' => $this->profile($profile),
-            'text' => mb_substr($text, 0, $limit), 'text_truncated' => mb_strlen($text) > $limit,
+            'source_role' => $row['source_role'] ?? 'incoming', 'text' => mb_substr($text, 0, $limit), 'text_truncated' => mb_strlen($text) > $limit,
             'reply_to_message_id' => isset($row['reply_to_message_id']) ? (string)$row['reply_to_message_id'] : null,
             'url' => str_starts_with((string)$this->chatId, '-100') ? 'https://t.me/c/' . substr((string)$this->chatId, 4) . '/' . $id : null];
     }

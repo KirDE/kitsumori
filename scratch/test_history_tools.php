@@ -106,3 +106,26 @@ $put(150, 'Ты идеальный бот', author: '2', chat: '-1003', parent: 
 $aliasTools = new HistoryTools($db, 'test_', '@koba', '-1003', 200);
 $aliasMatches = $aliasTools->execute('search_messages', array_replace($searchArgs, ['query' => 'бот', 'participant_id' => '1', 'limit' => 20, 'date_from' => null, 'date_to' => null]));
 check(array_column($aliasMatches['messages'], 'message_id') === ['100', '150'] && str_contains($aliasMatches['participant_filter']['note'], 'hypotheses'), 'earlier unthreaded Cyrillic profile-name question precedes later direct reply without becoming a verified claim');
+
+$queryStart = count($db->queries);
+// Assistant recommendations are searchable without attributing them to their requester.
+$pdo->exec("INSERT INTO test_bot_ai_dialogs VALUES
+ ('@koba','-1001',7,'1','assistant','Оцепеневшие от страха (2017)','2026-10-16 12:00:00',6),
+ ('@koba','-1002',6,'1','assistant','private recommendation','2026-10-16 12:00:00',5),
+ ('@other','-1001',6,'1','assistant','other bot recommendation','2026-10-16 12:00:00',5),
+ ('@koba','-1001',13,'1','assistant','future recommendation','2026-10-16 12:00:00',12)");
+$recommend = array_replace($searchArgs, ['query'=>'Оцепеневшие', 'match_mode'=>'substring', 'limit'=>20]);
+$result = $tools->execute('search_messages', $recommend);
+check(count($result['messages'])===1 && $result['messages'][0]['source_role']==='assistant' && $result['messages'][0]['author']['username']==='koba', 'saved recommendation is searchable and labelled as bot, not requester');
+check($tools->execute('search_messages', array_replace($recommend,['author_id'=>'1']))['messages']===[], 'assistant reply is not attributed to requesting author');
+foreach (['private recommendation','other bot recommendation','future recommendation'] as $secret) {
+ check($tools->execute('search_messages',array_replace($recommend,['query'=>$secret]))['messages']===[], 'assistant search preserves chat/bot/cutoff scope: '.$secret);
+}
+// Empty raw windows must advance, not claim that a phrase never occurred.
+for ($id=100; $id<1110; $id++) { $put($id, $id===100 ? 'rare-title' : 'irrelevant'); }
+$paged = new HistoryTools($db,'test_','@koba','-1001',1200);
+$arg = array_replace($searchArgs,['query'=>'rare-title','order'=>'desc','date_from'=>null,'date_to'=>null,'limit'=>20]);
+$first=$paged->execute('search_messages',$arg);
+$second=$paged->execute('search_messages',array_replace($arg,['cursor'=>$first['next_cursor']]));
+check($first['messages']===[] && $first['has_more'] && !$first['complete'] && $second['messages'][0]['message_id']==='100', 'empty bounded page advances to older match without false absence');
+check(!array_filter(array_slice($db->queries,$queryStart), static fn(array $q): bool => str_contains($q[0], 'LOWER(m.message) LIKE')), 'archive text matching never precedes indexed window LIMIT');
