@@ -15,8 +15,8 @@ class ChatGPT
     const LUNA_MODEL = 'gpt-6-luna';
     const AUDIO_ANALYSIS_MODEL = 'gpt-audio-1.5';
     const MINI_MODEL = 'gpt-5-mini';
-    const CURRENT_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
-    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.5-sunburst';
+    const CURRENT_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
+    const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.6-sunburst';
     const MAX_OUTPUT_TOKENS = 10000;
     private static string $apiKey = '';
     private static ?array $operationalPolicy = null;
