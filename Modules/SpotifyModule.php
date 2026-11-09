@@ -27,6 +27,7 @@ class SpotifyModule extends Module
 
     public function shouldHandle(IncomingMessage $message): bool
     {
+        if (!$this->bot->downloadSourceAllowed($message->data['message'] ?? [])) { return false; }
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         // Detection must be local: short-link resolution belongs to the download
         // path, after the silent chat restriction has been checked.
@@ -120,6 +121,7 @@ class SpotifyModule extends Module
             return false;
         }
         $this->lastDownloadError = '';
+        if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
 
         $message = $callbackQuery['message'] ?? [];
@@ -206,6 +208,7 @@ class SpotifyModule extends Module
      */
     private function extractUrls($text, ?IncomingMessage $incomingMessage = null)
     {
+        if (!$this->bot->downloadSourceAllowed($incomingMessage?->data['message'] ?? null)) { return []; }
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return []; }
         $normalizedUrls = [];
         foreach ($this->extractCandidateUrls($text, $incomingMessage) as $url) {

@@ -60,6 +60,7 @@ feed_tests:
     - php scratch/test_media_storage.php
     - php scratch/test_eva_pagination.php
     - php scratch/test_video_download_plans.php
+    - php scratch/test_channel_downloads.php
     - php scratch/test_unsupported_downloads.php
     - php scratch/test_social_media_v3.php
     - php scratch/test_platform_config.php

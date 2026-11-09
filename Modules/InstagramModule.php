@@ -33,6 +33,7 @@ class InstagramModule extends Module
 
     public function shouldHandle(IncomingMessage $message): bool
     {
+        if (!$this->bot->downloadSourceAllowed($message->data['message'] ?? [])) { return false; }
         $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         return !empty($this->extractUrls($text, $message));
     }
@@ -52,6 +53,7 @@ class InstagramModule extends Module
             return false;
         }
         $this->lastDownloadError = '';
+        if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
         $original = $callbackQuery['message']['reply_to_message'] ?? [];
         $candidateText = ($original['text'] ?? $original['caption'] ?? '') . ' '
             . implode(' ', $this->extractTextLinkUrls($original));
@@ -191,6 +193,7 @@ class InstagramModule extends Module
      */
     private function extractUrls($text, ?IncomingMessage $incomingMessage = null): array
     {
+        if (!$this->bot->downloadSourceAllowed($incomingMessage?->data['message'] ?? null)) { return []; }
         $urls = [];
         $pattern = '/\bhttps?:\/\/[^\s]+/i';
 
@@ -492,6 +495,7 @@ class InstagramModule extends Module
      */
     private function retryPendingItem(array $item): bool
     {
+        if (!$this->bot->downloadSourceAllowed($item['download_source'] ?? [], $item['chat_id'])) { return true; }
         $url = $item['url'];
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
         $download = $this->downloadMediaForUrl($url);
@@ -601,6 +605,7 @@ class InstagramModule extends Module
             'message_id' => $this->bot->messageId,
             'url' => $url,
             'time' => time(),
+            'download_source' => array_intersect_key($this->bot->incomingMessage->data['message'] ?? [], array_flip(['chat','sender_chat','is_automatic_forward'])),
         ];
 
         $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);

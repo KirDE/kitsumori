@@ -449,6 +449,20 @@ class Bot
             : (Helpers\ChatSettings::defaults($chatId, $this->adminIds)[$feature] ?? false);
     }
 
+    public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
+    {
+        require_once __DIR__.'/Helpers/RuntimePolicy.php';
+        require_once __DIR__.'/Helpers/DownloadSource.php';
+        if ($message === null) {
+            $data = $this->incomingMessage->data ?? [];
+            $message = $data['callback_query']['message']['reply_to_message']
+                ?? $data['message'] ?? $data['edited_message']
+                ?? $data['channel_post'] ?? $data['edited_channel_post'] ?? [];
+        }
+        return Helpers\DownloadSource::allowed($this->config ?? [], $message,
+            (int)($chatId ?? $message['chat']['id'] ?? $this->chatId));
+    }
+
     public function chatMediaEnabled(string $url, int|string|null $chatId = null, int $createdAt = 0): bool
     {
         $repository = $this->chatSettingsRepository();
