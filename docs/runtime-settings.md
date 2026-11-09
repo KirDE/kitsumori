@@ -42,3 +42,14 @@ arbitrary PHP file paths or executable database content.
 An administrator's explicit `/spam` report can train text of any length, including a single word. Short samples use the complete normalized text, contacts and media fingerprint; they do not match substrings or shared topics. Length, token and diversity thresholds apply only to fuzzy template matching. Quoted warnings, empty fingerprints, bare common hosting URLs, administrator exemptions, per-chat isolation, the active-rule cap and moderation retry policy remain unchanged.
 
 Reporting a previously rejected short sample again refreshes its stored flags and enables the same rule ID with a new activation timestamp, subject to the cap. No inactive rules are enabled automatically and no historical automatic moderation is replayed.
+
+## Channel-origin downloads
+
+Optional boolean `downloads_from_channels` defaults to `true` for existing
+policies. Set it to `false` in an instance's database policy to silently skip
+all social/audio downloaders for channel senders, channel posts and automatic
+channel forwards into discussions. Anonymous group admins and human messages
+(including manual forwards) remain eligible. The check covers new/edited
+messages, retry buttons and quota retries before any provider request. New
+queued jobs store minimal source metadata; legacy jobs with unknown origin are
+discarded when this restriction is active. Other bot instances are unchanged.
