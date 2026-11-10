@@ -12,6 +12,10 @@ class Instagram
     public $url = '';
     private $meta;
     private string $lastError = '';
+    private ?float $videoDeadline = null;
+    private string $videoTrace = '';
+    private ?float $videoAttemptDeadline = null;
+
 
     private $apiKey = '';
     private array $apiKeys = [];
@@ -470,7 +474,7 @@ class Instagram
         if (!is_file($path)) {
             throw new RuntimeException("Input not found: $path");
         }
-        $cmd = 'ffprobe -v error -print_format json -show_streams -show_format ' . escapeshellarg($path);
+        $cmd = 'timeout -s KILL 10 ffprobe -v error -print_format json -show_streams -show_format ' . escapeshellarg($path);
         $out = shell_exec($cmd);
         if (!$out) {
             throw new RuntimeException("ffprobe failed");
@@ -683,110 +687,131 @@ class Instagram
      * quality ready file. Every returned file is H.264, has AAC when an audio
      * stream is present, and stays below Telegram's upload limit.
      */
-    private function downloadBestVideoFile(array $links, string $filename)
+    protected function videoDownloadLimits():array
     {
-        $plans = self::buildVideoDownloadPlans($links);
-        if ($plans === []) { $this->lastError = 'No compatible H.264 video format below the upload limit'; }
-        foreach ($plans as $planIndex => $plan) {
-            $temporaryFiles = [];
-            try {
-                $output = $this->temporaryMediaPath('.mp4');
-                $temporaryFiles[] = $output;
-
-                if ($plan['kind'] === 'assemble') {
-                    $videoInput = $this->downloadLinkToTemporaryFile($plan['video']['link']);
-                    if ($videoInput !== false) {
-                        $temporaryFiles[] = $videoInput;
-                    }
-                    $audioInput = $this->downloadLinkToTemporaryFile($plan['audio']['link']);
-                    if ($audioInput !== false) {
-                        $temporaryFiles[] = $audioInput;
-                    }
-                    if ($videoInput === false || $audioInput === false) {
-                        continue;
-                    }
-                    if (!$this->assembleTelegramVideo($videoInput, $audioInput, $output)) {
-                        continue;
-                    }
-                } else {
-                    $url = isset($plan['link']['renderConfig'])
-                        ? Helpers\SocialMediaV3::renderUrl($plan['link']['renderConfig'])
-                        : $plan['link']['link'];
-                    $input = $url ? $this->downloadLinkToTemporaryFile($url) : false;
-                    if ($input === false) {
-                        continue;
-                    }
-                    $temporaryFiles[] = $input;
-                    if (!$this->normalizeReadyTelegramVideo($input, $output)) {
-                        continue;
-                    }
-                }
-
-                if (!$this->isTelegramCompatibleVideo($output)) {
-                    $this->log("Video plan #$planIndex failed final A/V validation.");
-                    continue;
-                }
-
-                $path = Helpers\MediaStorage::storeDownloadedVideoFile($filename, $output);
-                $temporaryFiles = array_values(array_diff($temporaryFiles, [$output]));
-                $this->log(
-                    "Video plan #$planIndex selected: {$plan['kind']}, " .
-                    (int)($plan['height'] ?? 0) . 'p, ' . filesize($path) . ' bytes.'
-                );
-                return $path;
-            } catch (\Throwable $exception) {
-                $this->lastError = $exception->getMessage();
-                $this->log("Video plan #$planIndex failed: " . $exception::class);
-            } finally {
-                foreach ($temporaryFiles as $temporaryFile) {
-                    if (is_file($temporaryFile)) {
-                        @unlink($temporaryFile);
-                    }
-                }
-            }
-        }
-
-        return false;
+        return ['total'=>180.0,'first_byte'=>12.0,'ready_after'=>45.0,'low_speed'=>16384,'low_seconds'=>15];
     }
 
-    private function downloadLinkToTemporaryFile(string $url)
+    private function downloadBestVideoFile(array $links, string $filename)
     {
-        $path = $this->temporaryMediaPath('.part');
-        $handle = fopen($path, 'wb');
-        if ($handle === false) {
+        $plans=self::buildVideoDownloadPlans($links);$start=microtime(true);$limits=$this->videoDownloadLimits();
+        $this->videoDeadline=$start+$limits['total'];$this->videoTrace=bin2hex(random_bytes(6));
+        $this->log(['event'=>'video_start','trace'=>$this->videoTrace,'source'=>substr(hash('sha256',$this->url),0,12),'plans'=>count($plans),'budget'=>$limits['total']]);
+        $sources=[];$sourceFiles=[];$sourceErrors=[];$validated=[];$remaining=array_keys($plans);
+        $fetch=function(string $url)use(&$sources,&$sourceFiles,&$sourceErrors){
+            $key=hash('sha256',$url);
+            if(array_key_exists($key,$sources)){$this->lastError=$sourceErrors[$key]??'';return $sources[$key];}
+            $path=$this->downloadLinkToTemporaryFile($url);$sources[$key]=$path;$sourceErrors[$key]=$path===false?$this->lastError:'';
+            if($path!==false){$sourceFiles[]=$path;}
+            return $path;
+        };
+        if(!$plans){$this->lastError='No compatible H.264 video format below the upload limit';}
+        try {
+            while($remaining){
+                if(microtime(true)>=$this->videoDeadline){$this->lastError='Video preparation time budget exhausted';break;}
+                // Preserve resolution priority initially; after slow failed attempts,
+                // give a ready fallback its own chance before spending all the budget.
+                $position=0;
+                if(microtime(true)-$start>=$limits['ready_after']){
+                    foreach($remaining as $pos=>$index){if($plans[$index]['kind']==='ready'){$position=$pos;break;}}
+                }
+                $planIndex=$remaining[$position];array_splice($remaining,$position,1);$plan=$plans[$planIndex];
+                $readyPending=false;foreach($remaining as $index){if($plans[$index]['kind']==='ready'){$readyPending=true;break;}}
+                // A progressing but very slow adaptive transfer must not starve
+                // the final ready fallback of its entire remaining budget.
+                $reserve=$plan['kind']==='assemble' && $readyPending?min(45.0,$limits['total']/4):0.0;
+                $this->videoAttemptDeadline=$this->videoDeadline-$reserve;
+                $attempt=microtime(true);$output=null;$stage='video';$selected=false;$this->lastError='';
+                try {
+                    $output=$this->temporaryMediaPath('.mp4');
+                    if($plan['kind']==='assemble'){
+                        $video=$fetch($plan['video']['link']);
+                        if($video===false){$stage='video_transfer';continue;}
+                        $key=hash('sha256',$plan['video']['link']);
+                        if(!isset($validated['video'][$key])){$probe=$this->probeMedia($video);$validated['video'][$key]=$this->hasStream($probe,'video') && $this->streamCodec($probe,'video')==='h264';}
+                        if(!$validated['video'][$key]){$sources[$key]=false;$stage='video_validation';$this->lastError='Source has no compatible H.264 video';$sourceErrors[$key]=$this->lastError;continue;}
+                        // Do not fetch any audio for a video that failed. Reuse both
+                        // successes and failures for alternative stream combinations.
+                        $stage='audio_transfer';$audio=$fetch($plan['audio']['link']);
+                        if($audio===false){continue;}
+                        $key=hash('sha256',$plan['audio']['link']);
+                        if(!isset($validated['audio'][$key])){$validated['audio'][$key]=$this->hasStream($this->probeMedia($audio),'audio');}
+                        if(!$validated['audio'][$key]){$sources[$key]=false;$stage='audio_validation';$this->lastError='Source has no audio stream';$sourceErrors[$key]=$this->lastError;continue;}
+                        $stage='assemble';if(!$this->assembleTelegramVideo($video,$audio,$output)){continue;}
+                    } else {
+                        $url=$plan['link']['link'];
+                        if(isset($plan['link']['renderConfig'])){
+                            $renderStart=microtime(true);$url=Helpers\SocialMediaV3::renderUrl($plan['link']['renderConfig'],max(0,min(45,$this->videoDeadline-microtime(true))));
+                            $this->log(['event'=>'video_render','trace'=>$this->videoTrace,'plan'=>$planIndex,'elapsed'=>round(microtime(true)-$renderStart,3),'ready'=>$url!==null]);
+                            if($url===null){$this->lastError='Renderer did not produce a URL within its time budget';}
+                        }
+                        $input=$url?$fetch($url):false;
+                        if($input===false){$stage='ready_transfer';continue;}
+                        $stage='normalize';if(!$this->normalizeReadyTelegramVideo($input,$output)){continue;}
+                    }
+                    $stage='validate';if(!$this->isTelegramCompatibleVideo($output)){$this->lastError='Final video validation failed';continue;}
+                    $path=Helpers\MediaStorage::storeDownloadedVideoFile($filename,$output);$output=null;$selected=true;
+                    $this->log(['event'=>'video_selected','trace'=>$this->videoTrace,'plan'=>$planIndex,'kind'=>$plan['kind'],'height'=>$plan['height']??0,'bytes'=>filesize($path),'elapsed'=>round(microtime(true)-$start,3)]);
+                    return $path;
+                } catch(\Throwable $e){$this->lastError=$e->getMessage();$stage='exception';}
+                finally {
+                    if(!$selected){
+                        require_once __DIR__.'/Helpers/DownloadError.php';
+                        $this->log(['event'=>'video_plan_failed','trace'=>$this->videoTrace,'plan'=>$planIndex,'stage'=>$stage,'elapsed'=>round(microtime(true)-$attempt,3),'reason'=>Helpers\DownloadError::text($this->lastError,'Source failed earlier in this request')]);
+                    }
+                    if($output!==null && is_file($output)){@unlink($output);}
+                }
+            }
             return false;
+        } finally {
+            foreach($sourceFiles as $path){if(is_file($path)){@unlink($path);}}
+            $this->log(['event'=>'video_finished','trace'=>$this->videoTrace,'elapsed'=>round(microtime(true)-$start,3),'unique_sources'=>count($sources)]);
+            $this->videoDeadline=null;$this->videoAttemptDeadline=null;
         }
+    }
 
-        Helpers\ApiRateLimiter::throttle('proxy_download', 1.5);
-        $curl = curl_init($url);
-        curl_setopt_array($curl, [
-            CURLOPT_FILE => $handle,
-            CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_CONNECTTIMEOUT => 20,
-            CURLOPT_TIMEOUT => 600,
-            CURLOPT_MAXREDIRS => 5,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
-            CURLOPT_FAILONERROR => false,
-            CURLOPT_NOPROGRESS => false,
-            CURLOPT_PROGRESSFUNCTION => static function ($resource, $downloadSize, $downloaded): int {
-                return $downloaded >= self::TELEGRAM_VIDEO_LIMIT_BYTES ? 1 : 0;
-            },
-        ]);
-        $success = curl_exec($curl);
-        $curlError = curl_errno($curl);
-        $httpCode = (int)curl_getinfo($curl, CURLINFO_HTTP_CODE);
-        curl_close($curl);
-        fclose($handle);
+    protected function throttleVideoDownload(float $remaining):bool
+    {
+        return Helpers\ApiRateLimiter::tryThrottle('proxy_download',1.5,$remaining);
+    }
 
-        $size = is_file($path) ? filesize($path) : 0;
-        if (!$success || $httpCode >= 400 || $size <= 0 || $size >= self::TELEGRAM_VIDEO_LIMIT_BYTES) {
-            $this->lastError = $httpCode >= 400 ? 'HTTP '.$httpCode.' while downloading media'
-                : ($curlError ? 'cURL '.$curlError.': '.curl_strerror($curlError) : 'Media file is empty or exceeds the upload limit');
-            @unlink($path);
-            return false;
+    protected function downloadLinkToTemporaryFile(string $url)
+    {
+        $limits=$this->videoDownloadLimits();$deadline=$this->videoAttemptDeadline??$this->videoDeadline??(microtime(true)+$limits['total']);
+        if(!$this->throttleVideoDownload(max(0,$deadline-microtime(true)))){
+            $this->lastError='Download rate-limit wait exceeds remaining time budget';return false;
         }
+        $remaining=$deadline-microtime(true);if($remaining<=0){$this->lastError='Video preparation time budget exhausted';return false;}
+        $path=$this->temporaryMediaPath('.part');$handle=fopen($path,'wb');if($handle===false){return false;}
+        $start=microtime(true);$abort='';$bodyTime=null;$curl=curl_init($url);
+        curl_setopt_array($curl,[CURLOPT_FILE=>$handle,CURLOPT_FOLLOWLOCATION=>true,
+            CURLOPT_CONNECTTIMEOUT_MS=>(int)max(1,min(5000,ceil($remaining*1000))),CURLOPT_TIMEOUT_MS=>(int)max(1,ceil($remaining*1000)),
+            CURLOPT_LOW_SPEED_LIMIT=>$limits['low_speed'],CURLOPT_LOW_SPEED_TIME=>$limits['low_seconds'],
+            CURLOPT_MAXREDIRS=>5,CURLOPT_PROTOCOLS=>CURLPROTO_HTTP|CURLPROTO_HTTPS,CURLOPT_REDIR_PROTOCOLS=>CURLPROTO_HTTP|CURLPROTO_HTTPS,
+            CURLOPT_FAILONERROR=>false,CURLOPT_NOPROGRESS=>false,
+            CURLOPT_XFERINFOFUNCTION=>static function($resource,$total,$downloaded)use($start,$deadline,$limits,&$abort,&$bodyTime):int{
+                if($downloaded>0 && $bodyTime===null){$bodyTime=microtime(true)-$start;}
+                if($downloaded>=self::TELEGRAM_VIDEO_LIMIT_BYTES){$abort='size_limit';return 1;}
+                if(microtime(true)>=$deadline){$abort='total_budget';return 1;}
+                if($downloaded<=0 && microtime(true)-$start>=$limits['first_byte']){$abort='first_byte_timeout';return 1;}
+                return 0;
+            }]);
+        $success=curl_exec($curl);$error=curl_errno($curl);$http=(int)curl_getinfo($curl,CURLINFO_HTTP_CODE);
+        $first=(float)curl_getinfo($curl,CURLINFO_STARTTRANSFER_TIME);curl_close($curl);fclose($handle);
+        clearstatcache(true,$path);$bytes=is_file($path)?filesize($path):0;
+        $ok=$success && $http<400 && $bytes>0 && $bytes<self::TELEGRAM_VIDEO_LIMIT_BYTES;
+        $reason=$ok?'ok':($abort!==''?$abort:($http>=400?'http_'.$http:($error?'curl_'.$error:'empty_media')));
+        if(!$ok && $abort==='' && $error===CURLE_OPERATION_TIMEDOUT){$reason=microtime(true)>=$deadline-0.05?'time_budget':($bytes>0?'low_speed_timeout':'connect_timeout');}
+        $this->log(['event'=>'video_transfer','trace'=>$this->videoTrace,'source'=>substr(hash('sha256',$url),0,12),
+            'elapsed'=>round(microtime(true)-$start,3),'headers_time'=>round($first,3),'first_body'=>$bodyTime===null?null:round($bodyTime,3),'bytes'=>$bytes,'http'=>$http,'curl'=>$error,'result'=>$reason]);
+        if(!$ok){$this->lastError='Media transfer failed: '.$reason;@unlink($path);return false;}
         return $path;
+    }
+
+    private function processingSeconds(int $maximum):int
+    {
+        $deadline=$this->videoAttemptDeadline??$this->videoDeadline;
+        return $deadline===null?$maximum:max(0,min($maximum,(int)floor($deadline-microtime(true))));
     }
 
     private function assembleTelegramVideo(string $videoInput, string $audioInput, string $output): bool
@@ -853,7 +878,8 @@ class Instagram
         bool $includeAudio = true
     ): bool
     {
-        $parts = ['ffmpeg', '-y', '-loglevel', 'error'];
+        $seconds=$this->processingSeconds(120);if($seconds<=0){$this->lastError='Video preparation time budget exhausted';return false;}
+        $parts = ['timeout','-s','KILL',(string)$seconds,'ffmpeg', '-y', '-loglevel', 'error'];
         foreach ($inputs as $input) {
             $parts[] = '-i';
             $parts[] = $input;
@@ -879,7 +905,8 @@ class Instagram
 
     private function probeMedia(string $path): ?array
     {
-        $command = 'ffprobe -v error -print_format json -show_streams -show_format ' .
+        $seconds=$this->processingSeconds(10);if($seconds<=0){return null;}
+        $command = 'timeout -s KILL '.(string)$seconds.' ffprobe -v error -print_format json -show_streams -show_format ' .
             escapeshellarg($path) . ' 2>/dev/null';
         $output = shell_exec($command);
         $data = is_string($output) ? json_decode($output, true) : null;

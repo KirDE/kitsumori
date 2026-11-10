@@ -60,6 +60,7 @@ feed_tests:
     - php scratch/test_media_storage.php
     - php scratch/test_eva_pagination.php
     - php scratch/test_video_download_plans.php
+    - php scratch/test_video_download_latency.php
     - php scratch/test_channel_downloads.php
     - php scratch/test_unsupported_downloads.php
     - php scratch/test_social_media_v3.php
@@ -90,7 +91,7 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null"
+        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null"
     - test -s "$YOUTUBE_API_KEY_FILE"
     - |
       rsync -az --chmod=F600 --delay-updates \
