@@ -401,7 +401,8 @@ class Bot
         return new Helpers\AntiSpam($repository,$settings,new Helpers\BotGuardApi($this->urlBase),
             (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName,
             fn(string $event)=>$this->log($event),
-            fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due));
+            fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due),
+            new Helpers\SemanticSpamMatcher((string)($this->config['chatGptApiKey']??'')));
     }
 
     public function scheduleMessageCleanup(int $chat,int $message,int $due): void

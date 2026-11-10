@@ -44,6 +44,28 @@ final class SpamRepository
         return $times ? min(array_map('intval',$times)) : null;
     }
 
+    /** Private debug destination is database-owned, never hardcoded into the engine. */
+    public function debugRecipient():int
+    {
+        try{$raw=$this->query('SELECT config_json FROM '.$this->table('bot_runtime_settings').' WHERE bot_name=? AND chat_id=0',[$this->botName])->fetchColumn();}
+        catch(\PDOException){return 0;}
+        $value=$raw?json_decode($raw,true):[];$id=$value['spam_debug_recipient']??0;
+        return is_int($id) && $id>0?$id:0;
+    }
+
+    /** AI-only gate: acquaintance under 24h OR fewer than 20 authored messages. */
+    public function semanticEligible(int $user,int $now,int $chat,int $message):bool
+    {
+        $known=$this->knownSince($user);
+        if($known===null || $known>$now || $now-$known<86400){return true;}
+        $rows=$this->query('SELECT chat_id,message_id FROM '.$this->table('bot_messages').
+            " WHERE bot_name=? AND user_id=? AND type IN ('text','rich_message','photo','animation','video','audio','voice','video_note','sticker','document','location','contact','poll','dice') LIMIT 20",
+            [$this->botName,$user])->fetchAll(PDO::FETCH_ASSOC);
+        // Include the incoming message, which is normally scanned before archival.
+        $current=false;foreach($rows as $row){if((int)$row['chat_id']===$chat && (int)$row['message_id']===$message){$current=true;break;}}
+        return count($rows)+($current?0:1)<20;
+    }
+
     /** Bounded same-author history only; never sweep another chat/bot or an entire user's history. */
     public function duplicateCandidates(int $chat,int $user,int $command,int $now):array
     {
@@ -120,7 +142,7 @@ final class SpamRepository
     }
     public function update(string $key,array $changes): void
     {
-        $allowed=['ban_state','delete_state','state','attempts','retry_at','result_code'];$set=[];$values=[];
+        $allowed=['ban_state','delete_state','state','attempts','retry_at','result_code','kind','rule_id','details_json'];$set=[];$values=[];
         foreach($changes as $field=>$value){if(!in_array($field,$allowed,true)){throw new \InvalidArgumentException('Invalid event column');}$set[]=$field.'=?';$values[]=$value;}
         $values[]=$key;$values[]=$this->botName;
         $this->query('UPDATE '.$this->table('bot_moderation_events').' SET '.implode(',',$set).' WHERE event_key=? AND bot_name=?',$values);
@@ -135,9 +157,9 @@ final class SpamRepository
     }
     public function cancel(int $chatId,?string $rule=null,bool $similarOnly=false): void
     {
-        $sql='UPDATE '.$this->table('bot_moderation_events')." SET state='cancelled',result_code='disabled' WHERE bot_name=? AND chat_id=? AND state='pending'";
+        $sql='UPDATE '.$this->table('bot_moderation_events')." SET state='cancelled',result_code='disabled' WHERE bot_name=? AND chat_id=? AND state='pending' AND kind!='debug_notice'";
         $args=[$this->botName,$chatId];if($rule!==null){$sql.=' AND rule_id=?';$args[]=$rule;}
-        if($similarOnly){$sql.=" AND kind='similar'";}$this->query($sql,$args);
+        if($similarOnly){$sql.=" AND kind IN ('similar','semantic')";}$this->query($sql,$args);
     }
     /** Preserve newest Telegram version; a corrected message cancels old pending effects. */
     public function see(int $chatId,int $messageId,int $at,int $updateId,string $hash,int $now): bool
@@ -147,13 +169,13 @@ final class SpamRepository
         if($old){$this->query('UPDATE '.$this->table('bot_spam_seen').' SET event_at=?,update_id=?,sample_hash=?,seen_at=? WHERE bot_name=? AND chat_id=? AND message_id=?',[$at,$updateId,$hash,$now,$this->botName,$chatId,$messageId]);}
         else{$this->query('INSERT INTO '.$this->table('bot_spam_seen').' (bot_name,chat_id,message_id,event_at,update_id,sample_hash,seen_at) VALUES (?,?,?,?,?,?,?)',[$this->botName,$chatId,$messageId,$at,$updateId,$hash,$now]);}
         if($old && $old['sample_hash']!==$hash){
-            $this->query('UPDATE '.$this->table('bot_moderation_events')." SET state='cancelled',result_code='message_changed' WHERE bot_name=? AND chat_id=? AND message_id=? AND state='pending' AND kind!='manual'",[$this->botName,$chatId,$messageId]);
+            $this->query('UPDATE '.$this->table('bot_moderation_events')." SET state='cancelled',result_code='message_changed' WHERE bot_name=? AND chat_id=? AND message_id=? AND state='pending' AND kind NOT IN ('manual','debug_notice')",[$this->botName,$chatId,$messageId]);
         }
         return true;
     }
     public function stats(int $chatId,string $id): array
     {
-        return $this->query('SELECT state,COUNT(*) AS total FROM '.$this->table('bot_moderation_events')." WHERE bot_name=? AND chat_id=? AND rule_id=? AND kind!='unspam' GROUP BY state",[$this->botName,$chatId,$id])->fetchAll(PDO::FETCH_KEY_PAIR);
+        return $this->query('SELECT state,COUNT(*) AS total FROM '.$this->table('bot_moderation_events')." WHERE bot_name=? AND chat_id=? AND rule_id=? AND kind NOT IN ('unspam','debug_notice') GROUP BY state",[$this->botName,$chatId,$id])->fetchAll(PDO::FETCH_KEY_PAIR);
     }
     public function prune(int $chatId,int $now): void
     {

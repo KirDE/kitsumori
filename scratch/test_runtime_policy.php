@@ -88,4 +88,8 @@ rejectRuntime(fn()=>$filter->invoke(null,$payload),'master AI OFF blocks transpo
 $disabled=$base;$disabled['ai']['enabled']=false;$disabled['ai']['images']=true;
 $disabledPolicy=ChatAiPolicy::resolve(['runtimePolicies'=>[0=>$disabled]],-10);
 checkRuntime(!$disabledPolicy['enabled']&&!$disabledPolicy['images']&&!$disabledPolicy['image_analysis'],'master AI OFF disables image paths too');
+RuntimePolicy::validate(['spam_debug_recipient'=>800]);checkRuntime(true,'positive debug recipient accepted');
+RuntimePolicy::validate(['spam_debug_recipient'=>0]);checkRuntime(true,'debug notifications can be disabled');
+rejectRuntime(fn()=>RuntimePolicy::validate(['spam_debug_recipient'=>-1]),'debug destination must be private positive id');
+rejectRuntime(fn()=>RuntimePolicy::validate(['spam_debug_recipient'=>'800']),'debug destination rejects string type');
 echo 'runtime_policy_checks='.$n.' passed'.PHP_EOL;

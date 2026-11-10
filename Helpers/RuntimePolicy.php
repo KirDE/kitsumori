@@ -10,7 +10,7 @@ final class RuntimePolicy
 {
     public static function validate(array $policy, bool $complete = false): void
     {
-        if (array_diff(array_keys($policy), ['modules','features','ai','activation_required','downloads_from_channels'])) {
+        if (array_diff(array_keys($policy), ['modules','features','ai','activation_required','downloads_from_channels','spam_debug_recipient'])) {
             throw new \InvalidArgumentException('Unknown runtime setting');
         }
         if ($complete && array_diff(['modules','features','ai','activation_required'],array_keys($policy))) {
@@ -21,6 +21,7 @@ final class RuntimePolicy
             foreach($policy['modules'] as $module) { if(!is_string($module))throw new \InvalidArgumentException('Invalid module'); }
             BotProfile::classes(['modules'=>$policy['modules']]);
         }
+        if (array_key_exists('spam_debug_recipient',$policy) && (!is_int($policy['spam_debug_recipient']) || $policy['spam_debug_recipient']<0)) { throw new \InvalidArgumentException('Invalid spam debug recipient'); }
         if (array_key_exists('downloads_from_channels',$policy) && !is_bool($policy['downloads_from_channels'])) { throw new \InvalidArgumentException('Invalid channel download policy'); }
         if (array_key_exists('activation_required',$policy) && !is_bool($policy['activation_required'])) { throw new \InvalidArgumentException('Invalid activation policy'); }
         if (isset($policy['features'])) {
