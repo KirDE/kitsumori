@@ -14,11 +14,13 @@ final class AntiSpam
     private \Closure $api;
     private ?\Closure $diagnostic;
     private ?\Closure $cleanup;
+    private ?\Closure $semantic;
     public function __construct(private SpamRepository $repo,private ChatSettingsRepository $settings,callable $api,
-        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null) {
+        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null,?callable $semantic=null) {
         $this->api=\Closure::fromCallable($api);
         $this->diagnostic=$diagnostic===null?null:\Closure::fromCallable($diagnostic);
         $this->cleanup=$cleanup===null?null:\Closure::fromCallable($cleanup);
+        $this->semantic=$semantic===null?null:\Closure::fromCallable($semantic);
     }
     private function call(string $method,array $args): array
     {
@@ -122,7 +124,7 @@ final class AntiSpam
                 if(!$event){$event=$this->repo->atomic(function()use($chat,$mid,$target,$user,$actor,$now,$key){
                     $sample=SpamMatcher::sample($target);$rule=$this->repo->learn($chat,$sample,$actor,(int)$target['message_id'],$now);
                     return $this->repo->record($chat,(int)$target['message_id'],$user,$rule['rule_id'],'manual',$now,
-                        ['command_id'=>$mid,'actor_id'=>$actor,'sample_hash'=>$sample['hash']],$key);
+                        ['command_id'=>$mid,'actor_id'=>$actor,'sample_hash'=>$sample['hash'],'debug'=>$this->debugEvidence($target)],$key);
                 });}
                 $this->apply($event,$now);$result=$this->repo->event($key);
                 if($result['state']==='done'){$this->queueDuplicates($result,$now);}
@@ -195,7 +197,7 @@ final class AntiSpam
         $at=(int)($edited?($message['edit_date']??0):($message['date']??0));
         if($at<=0 || $at<$now-172800 || $at>$now+30 || $at<(int)($config['active_since']['antispam']??0)){return false;}
         $sample=SpamMatcher::sample($message);
-        return $this->repo->locked($chat,function()use($chat,$mid,$user,$at,$updateId,$sample,$now){
+        $result=$this->repo->locked($chat,function()use($chat,$mid,$user,$at,$updateId,$sample,$now,$message){
             $config=$this->settings->get($chat);
             if(!$config['features']['antispam'] || $at<(int)($config['active_since']['antispam']??0)){return false;}
             if(!$this->repo->see($chat,$mid,$at,$updateId,$sample['hash'],$now)){return true;}
@@ -207,15 +209,91 @@ final class AntiSpam
                 if($this->protected($user,$target)){return false;}
                 $key=hash('sha256',$this->botName.':'.$chat.':auto:'.$mid.':'.$sample['hash']);
                 $event=$this->repo->record($chat,$mid,$user,$rule['rule_id'],$match['kind'],$at,
-                    ['sample_hash'=>$sample['hash'],'score'=>$match['score']],$key);
+                    ['sample_hash'=>$sample['hash'],'score'=>$match['score'],'debug'=>$this->debugEvidence($message)],$key);
                 $this->apply($event,$now);return true;
             }
+            if($this->semantic!==null && $this->repo->semanticEligible($user,$now,$chat,$mid) && $config['features']['spam_fuzzy'] && !$sample['quoted'] && mb_strlen($sample['normal'])>=12
+                && $at>=(int)($config['active_since']['spam_fuzzy']??0)){
+                $refs=[];foreach($this->repo->rules($chat,true) as $rule){
+                    $rs=json_decode($rule['sample_json'],true);
+                    if($at>=(int)$rule['active_since'] && !empty($rs['usable']) && !empty($rs['text'])){$refs[$rule['rule_id']]=(int)$rule['revision'];}
+                }
+                if($refs){
+                    $key=hash('sha256',$this->botName.':'.$chat.':semantic:'.$mid.':'.$sample['hash'].':'.$at);
+                    $this->repo->record($chat,$mid,$user,'','semantic',$at,['sample_hash'=>$sample['hash'],'text'=>$sample['text'],'debug'=>$this->debugEvidence($message),'rules'=>$refs,'checked'=>[]],$key);
+                    return $key;
+                }
+            }
             return false;
+        });
+        if(is_string($result)){
+            $this->resolveSemantic($result,$now);
+            $event=$this->repo->event($result);
+            return $event && $event['kind']==='similar' && in_array($event['state'],['pending','done'],true);
+        }
+        return $result;
+    }
+    /** Model HTTP is outside the chat lock; the final decision is revalidated under it. */
+    private function resolveSemantic(string $key,int $now):void
+    {
+        $event=$this->repo->event($key);
+        if(!$event || $event['kind']!=='semantic' || $event['state']!=='pending' || (int)$event['retry_at']>$now || $this->semantic===null){return;}
+        $chat=(int)$event['chat_id'];$details=json_decode($event['details_json'],true,32,JSON_THROW_ON_ERROR);
+        $config=$this->settings->get($chat);
+        if(!$config['features']['antispam'] || !$config['features']['spam_fuzzy'] || (int)$event['event_at']<$now-172800
+            || !$this->repo->semanticEligible((int)$event['user_id'],$now,$chat,(int)$event['message_id'])){
+            $this->repo->locked($chat,function()use($key){$current=$this->repo->event($key);if($current && $current['state']==='pending' && $current['kind']==='semantic'){$this->repo->update($key,['state'=>'cancelled','result_code'=>'semantic_disabled']);}});return;
+        }
+        $rules=[];$bytes=0;
+        foreach($details['rules'] as $id=>$revision){
+            if(in_array($id,$details['checked'],true)){continue;}
+            $r=$this->repo->rule($chat,$id);$sample=$r?json_decode($r['sample_json'],true):null;
+            if(!$r || !$r['enabled'] || (int)$r['revision']!==$revision || (int)$r['active_since']>(int)$event['event_at'] || empty($sample['usable'])){continue;}
+            $length=mb_strlen($sample['text']);if($rules && $bytes+$length>32000){break;}
+            $bytes+=$length;$rules[]=['id'=>$id,'text'=>$sample['text']];
+        }
+        // A short lease prevents webhook redelivery/worker overlap from doubling API cost.
+        $claimed=$this->repo->locked($chat,function()use($key,$event,$now){
+            $current=$this->repo->event($key);
+            if(!$current || $current['state']!=='pending' || $current['kind']!=='semantic' || (int)$current['retry_at']>$now || $current['details_json']!==$event['details_json']){return false;}
+            $this->repo->update($key,['retry_at'=>$now+30]);return true;
+        });
+        if(!$claimed){return;}
+        try{$answer=$rules?($this->semantic)($details['text'],$rules):['available'=>true,'rule_id'=>null,'score'=>1.0];}
+        catch(\Throwable){$answer=['available'=>false,'error_code'=>0];}
+        $this->repo->locked($chat,function()use($key,$event,$details,$rules,$answer,$chat,$now){
+            $current=$this->repo->event($key);
+            if(!$current || $current['state']!=='pending' || $current['kind']!=='semantic' || $current['details_json']!==$event['details_json']){return;}
+            $config=$this->settings->get($chat);
+            if(!$config['features']['antispam'] || !$config['features']['spam_fuzzy']
+                || !$this->repo->semanticEligible((int)$event['user_id'],$now,$chat,(int)$event['message_id'])
+                || (int)$event['event_at']<max((int)($config['active_since']['antispam']??0),(int)($config['active_since']['spam_fuzzy']??0))){
+                $this->repo->update($key,['state'=>'cancelled','result_code'=>'disabled']);return;
+            }
+            if(empty($answer['available'])){$this->retry($current,$answer,$now,'semantic');return;}
+            $id=$answer['rule_id']??null;
+            if($id!==null){
+                $rule=$this->repo->rule($chat,$id);
+                if(!in_array($id,array_column($rules,'id'),true) || !$rule || !$rule['enabled']
+                    || (int)$rule['revision']!==($details['rules'][$id]??null) || (int)$rule['active_since']>(int)$event['event_at']){
+                    $this->repo->update($key,['state'=>'cancelled','result_code'=>'semantic_rule_changed']);return;
+                }
+                $details=['debug'=>$details['debug']??[],'sample_hash'=>$details['sample_hash'],'score'=>$answer['score'],'method'=>'semantic','model'=>$answer['model']??'', 'reason'=>$answer['reason']??''];
+                $this->repo->update($key,['kind'=>'similar','rule_id'=>$id,'details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'result_code'=>'semantic_match','attempts'=>0,'retry_at'=>0]);
+                $this->apply($this->repo->event($key),$now);return;
+            }
+            $details['checked']=array_values(array_unique(array_merge($details['checked'],array_column($rules,'id'))));
+            // If no eligible rules remain, finish. Otherwise persist the batch cursor.
+            $remaining=false;foreach($details['rules'] as $rid=>$rev){$r=$this->repo->rule($chat,$rid);if(!in_array($rid,$details['checked'],true) && $r && $r['enabled'] && (int)$r['revision']===$rev && (int)$r['active_since']<=(int)$event['event_at']){$remaining=true;break;}}
+            $this->repo->update($key,['details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'state'=>$remaining?'pending':'done',
+                'ban_state'=>$remaining?'pending':'skipped','delete_state'=>$remaining?'pending':'skipped','result_code'=>$remaining?'semantic_next_batch':'semantic_clear']);
         });
     }
     /** Called with the shared chat lock; successful effects are recorded independently. */
     private function apply(array $event,int $now): void
     {
+        if($event['kind']==='debug_notice'){$this->sendDebug($event,$now);return;}
+        if($event['kind']==='semantic'){return;}
         if($event['state']!=='pending' || (int)$event['retry_at']>$now){return;}
         $chat=(int)$event['chat_id'];$key=$event['event_key'];$config=$this->settings->get($chat);$rule=$this->repo->rule($chat,$event['rule_id']);
         $automatic=!in_array($event['kind'],['manual','manual_duplicate'],true);
@@ -234,7 +312,8 @@ final class AntiSpam
             } else {
                 $result=($member['status']==='kicked')?['ok'=>true]:$this->call('banChatMember',['chat_id'=>$chat,'user_id'=>$user,'revoke_messages'=>false]);
                 if(empty($result['ok'])){$this->retry($event,$result,$now,'ban');return;}
-                $this->repo->update($key,['ban_state'=>'done']);
+                $metadata=json_decode($event['details_json'],true);$metadata['ban_performed']=$member['status']!=='kicked';
+                $this->repo->update($key,['ban_state'=>'done','details_json'=>json_encode($metadata,JSON_THROW_ON_ERROR)]);
             }
         }
         if($event['delete_state']!=='done'){
@@ -248,8 +327,43 @@ final class AntiSpam
             }
             $this->repo->update($key,['delete_state'=>'done']);
         }
+        $this->queueDebug($this->repo->event($key),$now);
         $this->repo->update($key,['state'=>'done','result_code'=>'ok']);
     }
+    private function debugEvidence(array $message):array
+    {
+        $from=$message['from']??[];$name=trim(($from['first_name']??'').' '.($from['last_name']??''));
+        if(!empty($from['username'])){$name.=' (@'.mb_substr($from['username'],0,40).')';}
+        return ['text'=>(string)($message['text']??$message['caption']??'[media without caption]'),
+            'author'=>mb_substr($name,0,120),'source'=>mb_substr((string)($message['chat']['title']??''),0,80)];
+    }
+    private function queueDebug(array $event,int $now):void
+    {
+        $metadata=json_decode($event['details_json'],true);$recipient=$this->repo->debugRecipient();
+        if(!$recipient || empty($metadata['ban_performed']) || $event['delete_state']!=='done'){return;}
+        $evidence=$metadata['debug']??[];
+        $header='🚫 Бан за спам · '.$this->botName."\n".'Чат: '.($evidence['source']??'').' ['.$event['chat_id']."]\n".
+            'Пользователь: '.($evidence['author']??'').' [id '.$event['user_id']."]\n".'Проверка: '.($metadata['method']??$event['kind'])."\nУдалённое сообщение:\n";
+        $text=(string)($evidence['text']??'[message text unavailable]');$parts=[];
+        for($i=0,$n=max(1,mb_strlen($text));$i<$n;$i+=1500){$parts[]=$header.mb_substr($text,$i,1500);}
+        $key=hash('sha256',$event['event_key'].':debug');
+        $notice=$this->repo->record((int)$event['chat_id'],(int)$event['message_id'],(int)$event['user_id'],$event['rule_id'],'debug_notice',$now,
+            ['recipient'=>$recipient,'parts'=>$parts,'sent'=>0,'source_event'=>$event['event_key']],$key);
+        $this->sendDebug($notice,$now);
+    }
+    private function sendDebug(array $event,int $now):void
+    {
+        if($event['state']!=='pending' || (int)$event['retry_at']>$now){return;}
+        $d=json_decode($event['details_json'],true);$key=$event['event_key'];
+        if($this->repo->debugRecipient()!==($d['recipient']??null)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'debug_disabled']);return;}
+        for($i=$d['sent'];$i<count($d['parts']);$i++){
+            $response=$this->call('sendMessage',['chat_id'=>$d['recipient'],'text'=>$d['parts'][$i],'disable_web_page_preview'=>true]);
+            if(empty($response['ok'])){$this->retry($event,$response,$now,'debug');return;}
+            $d['sent']=$i+1;$this->repo->update($key,['details_json'=>json_encode($d,JSON_THROW_ON_ERROR)]);
+        }
+        $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'debug_sent']);
+    }
+
     private function retry(array $event,array $result,int $now,string $phase): void
     {
         $attempts=(int)$event['attempts']+1;
@@ -259,12 +373,15 @@ final class AntiSpam
     }
     public function tick(int $chat,?int $now=null): void
     {
-        $now??=time();$this->repo->locked($chat,function()use($chat,$now){
-            $deadline=microtime(true)+20;
-            foreach($this->repo->pending($chat,$now) as $event){if(microtime(true)>$deadline){break;}$this->apply($event,$now);
-                if($event['kind']==='manual'){$finished=$this->repo->event($event['event_key']);if($finished['state']==='done'){$this->queueDuplicates($finished,$now);}}
-            }
-            $this->repo->prune($chat,$now);
-        });
+        $now??=time();$deadline=microtime(true)+20;
+        foreach($this->repo->pending($chat,$now) as $event){
+            if(microtime(true)>$deadline){break;}
+            if($event['kind']==='semantic'){$this->resolveSemantic($event['event_key'],$now);continue;}
+            $this->repo->locked($chat,function()use($event,$now){
+                $current=$this->repo->event($event['event_key']);if(!$current){return;}$this->apply($current,$now);
+                if($current['kind']==='manual'){$finished=$this->repo->event($current['event_key']);if($finished['state']==='done'){$this->queueDuplicates($finished,$now);}}
+            });
+        }
+        $this->repo->locked($chat,fn()=> $this->repo->prune($chat,$now));
     }
 }

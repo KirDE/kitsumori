@@ -465,4 +465,122 @@ $capped=$r->learn(SP_CHAT,SpamMatcher::sample(msg(1,'Короткий спам')
 spCheck(!$capped['enabled'] && count($r->rules(SP_CHAT,true))===250,'short samples respect 250 active-rule cap');
 spCheck(!$r->setRule(SP_CHAT,$capped['rule_id'],true,10,(int)$capped['revision'],SP_TIME+2),'manual enabling also respects cap');
 
+// Semantic fallback: lifecycle, eligibility, API validation and unchanged ban policy.
+function semFixture(callable $classifier):array{
+ $f=trained();$f[4]=new AntiSpam($f[1],$f[2],$f[3],99,[800],'@SpamTest',null,null,$classifier);return $f;
+}
+function semYes(string $text,array $rules):array{return ['available'=>true,'rule_id'=>$rules[0]['id'],'score'=>0.99,'reason'=>'same unsolicited recruitment','model'=>'fixture'];}
+const SEM_TEXT='Кто свободен вечером? Есть лёгкое оплачиваемое дело, напишите лично.';
+spCheck(SpamMatcher::match(SpamMatcher::sample(msg(1)),SpamMatcher::sample(msg(2,SEM_TEXT)))===null,'semantic acceptance is not a lexical near-copy');
+[$db,$r,$s,$api,$guard]=semFixture('semYes');
+spCheck($guard->handle(msg(880,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1880,false,SP_TIME+1),'semantic match consumes message');
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'semantic match uses durable ban/delete path');
+$e=$db->query('SELECT * FROM bot_moderation_events WHERE message_id=880')->fetch(PDO::FETCH_ASSOC);
+spCheck($e['kind']==='similar' && json_decode($e['details_json'],true)['method']==='semantic','semantic evidence identifies concrete rule');
+$guard->handle(msg(880,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1880,false,SP_TIME+1);
+spCheck(count($api->calls('deleteMessage'))===2,'duplicate semantic update is idempotent');
+
+$calls=0;[$db,$r,$s,$api,$guard]=semFixture(function()use(&$calls){$calls++;return ['available'=>true,'rule_id'=>null,'score'=>1];});
+spCheck(!$guard->handle(msg(881,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1881,false,SP_TIME+1),'semantic clear permits ordinary processing');
+spCheck($calls===1 && count($api->calls('banChatMember'))===1,'semantic clear has no moderation effects');
+$guard->tick(SP_CHAT,SP_TIME+120);spCheck($calls===1,'negative decision is durable and never rescanned by worker');
+flag($s,'spam_fuzzy',false,SP_TIME+2);$guard->handle(msg(882,SEM_TEXT,90,SP_CHAT,SP_TIME+3),1882,false,SP_TIME+3);
+spCheck($calls===1,'exact-only switch prevents model calls');
+
+[$db,$r,$s,$api,$guard]=semFixture(fn()=>['available'=>false,'error_code'=>503]);
+spCheck(!$guard->handle(msg(883,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1883,false,SP_TIME+1),'provider failure never bans');
+spCheck(count($r->pending(SP_CHAT,SP_TIME+61))===1,'provider failure creates bounded durable retry');
+$recovered=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',null,null,'semYes');$recovered->tick(SP_CHAT,SP_TIME+61);
+spCheck(count($api->calls('banChatMember'))===2,'worker recovers semantic failure');
+
+[$db,$r,$s,$api,$guard]=semFixture('semYes');
+$db->exec("INSERT INTO bot_users VALUES ('@SpamTest',90,'".gmdate('Y-m-d H:i:s',SP_TIME-90000)."')");
+spCheck($r->semanticEligible(90,SP_TIME,SP_CHAT,900),'old author with fewer than twenty messages remains AI-eligible');
+$guard->handle(msg(884,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1884,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'old but low-volume author is semantic delete-only');
+for($i=1;$i<=19;$i++){$q=$db->prepare('INSERT INTO bot_messages (bot_name,message_id,user_id,chat_id,type,message) VALUES (?,?,?,?,?,?)');$q->execute(['@SpamTest',$i,90,SP_CHAT,'text','ordinary']);}
+spCheck(!$r->semanticEligible(90,SP_TIME,SP_CHAT,900),'twentieth incoming message plus age24h stops AI');
+spCheck($r->semanticEligible(90,SP_TIME,SP_CHAT,19),'already archived nineteenth message is not counted twice');
+$q=$db->prepare('INSERT INTO bot_messages (bot_name,message_id,user_id,chat_id,type,message) VALUES (?,?,?,?,?,?)');$q->execute(['@SpamTest',20,90,SP_CHAT,'text','ordinary']);
+spCheck(!$r->semanticEligible(90,SP_TIME,SP_CHAT,20),'twenty archived messages are sufficient');
+for($i=1;$i<=20;$i++){$q=$db->prepare('INSERT INTO bot_messages (bot_name,message_id,user_id,chat_id,type,message) VALUES (?,?,?,?,?,?)');$q->execute(['@SpamTest',$i+100,20,SP_CHAT,'text','ordinary']);}
+spCheck($r->semanticEligible(20,SP_TIME,SP_CHAT,900),'new acquaintance remains eligible regardless of message count');
+$before=count($api->calls('deleteMessage'));$guard->handle(msg(885,SEM_TEXT,90,SP_CHAT,SP_TIME+2),1885,false,SP_TIME+2);
+spCheck(count($api->calls('deleteMessage'))===$before,'established high-volume author is not AI-moderated');
+$guard->handle(msg(886,SP_TEXT,90,SP_CHAT,SP_TIME+3),1886,false,SP_TIME+3);
+spCheck(count($api->calls('deleteMessage'))===$before+1,'ordinary lexical check still applies to established author');
+
+// Classification runs outside the chat lock and cannot act on stale evidence.
+[$db,$r,$s,$api,$guard]=semFixture(function($text,$rules)use(&$r){$r->see(SP_CHAT,887,SP_TIME+2,1888,'corrected-hash',SP_TIME+2);return semYes($text,$rules);});
+$guard->handle(msg(887,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1887,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1,'edit during model request cancels stale punishment');
+[$db,$r,$s,$api,$guard]=semFixture(function($text,$rules)use(&$s){flag($s,'spam_fuzzy',false,SP_TIME+2);return semYes($text,$rules);});
+$guard->handle(msg(888,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1888,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1,'disable during model request prevents effects');
+[$db,$r,$s,$api,$guard]=semFixture(function($text,$rules)use(&$r){$rule=$r->rule(SP_CHAT,$rules[0]['id']);$r->setRule(SP_CHAT,$rule['rule_id'],false,800,(int)$rule['revision'],SP_TIME+2);return semYes($text,$rules);});
+$guard->handle(msg(889,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1889,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1,'rule disable during model request invalidates decision');
+[$db,$r,$s,$api,$guard]=semFixture('semYes');$api->roles[SP_CHAT.':90']=['status'=>'administrator'];
+$guard->handle(msg(890,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1890,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===1,'semantic decisions cannot punish admins');
+
+$calls=0;[$db,$r,$s,$api,$guard]=semFixture(function($text,$rules)use(&$calls,&$guard){$calls++;$guard->tick(SP_CHAT,SP_TIME+2);return semYes($text,$rules);});
+$guard->handle(msg(891,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1891,false,SP_TIME+1);
+spCheck($calls===1 && count($api->calls('deleteMessage'))===2,'durable inference lease suppresses overlapping worker calls');
+
+// Later training rules must not be presented to the model for old arrivals.
+$captured=[];[$db,$r,$s,$api,$guard]=semFixture(function($text,$rules)use(&$captured){$captured=$rules;return ['available'=>true,'rule_id'=>null,'score'=>1];});
+$r->learn(SP_CHAT,SpamMatcher::sample(msg(2,'Fresh sample only learned later')),800,55,SP_TIME+5);
+$guard->handle(msg(892,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1892,false,SP_TIME+6);
+spCheck(count($captured)===1,'later rules excluded from arrival-time evidence');
+
+use kirde\KobametalBot\Helpers\SemanticSpamMatcher;
+function semResponse(array $decision,string $status='completed'):array{return ['status'=>$status,'output'=>[['content'=>[['type'=>'output_text','text'=>json_encode($decision)]]]]];}
+$decision=['rule_id'=>'one','same_abuse'=>true,'unsolicited_solicitation'=>true,'confidence'=>0.99,'reason'=>'clear solicitation'];
+$adapter=new SemanticSpamMatcher('',function($request)use($decision){spCheck($request['model']==='gpt-6-luna' && $request['store']===false,'cheap Luna model and no response storage');return semResponse($decision);});
+spCheck($adapter(SEM_TEXT,[['id'=>'one','text'=>SP_TEXT]])['rule_id']==='one','structured output selects supplied rule');
+foreach([
+ array_replace($decision,['confidence'=>0.89]),array_replace($decision,['same_abuse'=>false]),array_replace($decision,['unsolicited_solicitation'=>false]),
+] as $negative){$adapter=new SemanticSpamMatcher('',fn()=>semResponse($negative));spCheck($adapter(SEM_TEXT,[['id'=>'one','text'=>SP_TEXT]])['rule_id']===null,'ambiguous or non-solicitation output cannot ban');}
+$adapter=new SemanticSpamMatcher('',fn()=>semResponse(array_replace($decision,['rule_id'=>'invented'])));
+spCheck(!$adapter(SEM_TEXT,[['id'=>'one','text'=>SP_TEXT]])['available'],'unknown rule is rejected');
+$adapter=new SemanticSpamMatcher('',fn()=>semResponse($decision,'incomplete'));
+spCheck(!$adapter(SEM_TEXT,[['id'=>'one','text'=>SP_TEXT]])['available'],'incomplete API result remains retryable');
+$adapter=new SemanticSpamMatcher('',fn()=>['status'=>'completed','output'=>[['content'=>[['type'=>'refusal']]]]]);
+spCheck(!$adapter(SEM_TEXT,[['id'=>'one','text'=>SP_TEXT]])['available'],'refusal never becomes a clean or a ban');
+
+function semDebugEnable(PDO $pdo,int $recipient=800):void{
+ $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';$pdo->exec('CREATE '.($mysql?'TEMPORARY ':'').'TABLE bot_runtime_settings (bot_name VARCHAR(64),chat_id BIGINT,config_json TEXT)');
+ $q=$pdo->prepare('INSERT INTO bot_runtime_settings VALUES (?,0,?)');$q->execute(['@SpamTest',json_encode(['spam_debug_recipient'=>$recipient])]);
+}
+[$db,$r,$s,$api,$guard]=semFixture('semYes');semDebugEnable($db);
+$m=msg(893,SEM_TEXT,90,SP_CHAT,SP_TIME+1);$m['from']['username']='fixture_spammer';$guard->handle($m,1893,false,SP_TIME+1);
+$private=array_values(array_filter($api->calls('sendMessage'),fn($c)=>$c[1]['chat_id']===800));
+spCheck(count($private)===1 && str_contains($private[0][1]['text'],SEM_TEXT) && str_contains($private[0][1]['text'],'fixture_spammer') && str_contains($private[0][1]['text'],'90'),'private debug notice includes deleted text and author');
+$guard->tick(SP_CHAT,SP_TIME+120);spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('sendMessage'))===2,'debug notice does not duplicate moderation or confirmed delivery');
+
+[$db,$r,$s,$api,$guard]=semFixture('semYes');semDebugEnable($db);$api->fail['sendMessage']=['ok'=>false,'error_code'=>403];
+$guard->handle(msg(894,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1894,false,SP_TIME+1);
+$failedNotice=$db->query("SELECT * FROM bot_moderation_events WHERE kind='debug_notice'")->fetch(PDO::FETCH_ASSOC);
+spCheck($failedNotice['state']==='pending' && $failedNotice['result_code']==='debug_403','debug transport failure is durable');
+flag($s,'antispam',false,SP_TIME+2);unset($api->fail['sendMessage']);$guard->tick(SP_CHAT,SP_TIME+61);
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'debug recovery never replays ban/delete');
+$sentNotice=$db->query("SELECT * FROM bot_moderation_events WHERE kind='debug_notice'")->fetch(PDO::FETCH_ASSOC);
+spCheck($sentNotice['state']==='done','already-performed ban notification survives antispam disable');
+
+[$db,$r,$s,$api,$guard]=semFixture('semYes');semDebugEnable($db);$api->fail['deleteMessage']=['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>60]];
+$guard->handle(msg(895,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1895,false,SP_TIME+1);
+spCheck(count($api->calls('sendMessage'))===1,'debug waits for deletion confirmation, not merely a successful ban');
+unset($api->fail['deleteMessage']);$guard->tick(SP_CHAT,SP_TIME+61);
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('sendMessage'))===2,'post-delete notification recovers independently from prior ban');
+[$db,$r,$s,$api,$guard]=semFixture('semYes');semDebugEnable($db);
+$longDebug=SEM_TEXT.str_repeat('☃️',1600);$api->responses['sendMessage:0']=[['ok'=>true,'result'=>['message_id'=>1]],['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>60]]];
+$guard->handle(msg(896,$longDebug,90,SP_CHAT,SP_TIME+1),1896,false,SP_TIME+1);
+$notice=$db->query("SELECT * FROM bot_moderation_events WHERE kind='debug_notice'")->fetch(PDO::FETCH_ASSOC);$payload=json_decode($notice['details_json'],true);
+spCheck($payload['sent']===1 && count($payload['parts'])>1,'long debug text retains confirmed part progress');
+$first=$payload['parts'][0];$guard->tick(SP_CHAT,SP_TIME+61);
+$firstAttempts=array_filter($api->calls('sendMessage'),fn($call)=>$call[1]['text']===$first);
+spCheck(count($firstAttempts)===1,'confirmed private part is not resent after a later-part failure');
+spCheck(count($api->calls('banChatMember'))===2,'multipart notification retry never replays ban');
+foreach($payload['parts'] as $part){spCheck(mb_strlen(mb_convert_encoding($part,'UTF-16LE','UTF-8'),'UTF-16LE')<=4096,'debug part respects Telegram UTF16 length');}
 echo 'antispam_checks='.$checks." status=passed\n";

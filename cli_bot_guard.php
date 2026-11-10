@@ -60,7 +60,8 @@ try {
         new \kirde\KobametalBot\Helpers\ChatSettingsRepository($pdo,$prefix,$name,
             \kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$config),$api,
         (int)explode(':',$config['botApiToken'],2)[0],\kirde\KobametalBot\Helpers\ChatSettings::superAdmins($config),$name,
-        static fn(string $event)=>fwrite(STDERR,$event.PHP_EOL));
+        static fn(string $event)=>fwrite(STDERR,$event.PHP_EOL),null,
+        new \kirde\KobametalBot\Helpers\SemanticSpamMatcher((string)($config['chatGptApiKey']??'')));
     $spamChats=$spamRepo->chats();
     foreach($spamChats as $chatId){
         try{$spam->tick($chatId);}
