@@ -88,6 +88,37 @@ $photo=msg(2,'');$photo['photo']=[['file_id'=>'one','file_unique_id'=>'image-a']
 spCheck(SpamMatcher::match(SpamMatcher::sample($photo),SpamMatcher::sample($other))['kind']==='exact','media uses stable unique fingerprint');
 $other['photo'][0]['file_unique_id']='image-b';spCheck(SpamMatcher::match(SpamMatcher::sample($photo),SpamMatcher::sample($other))===null,'different image is not same media');
 
+// Short templates, reordered phrases, amount changes and old persisted flags.
+$similarPairs = [
+ ['Предлагаем курьерам доставку посылок вечером, оплата ежедневно', 'Курьерам предлагаем доставку посылок утром, оплата ежедневно'],
+ ['Поможем погасить задолженность, подробности в личном сообщении', 'Поможем погасить задолженность в личном сообщении'],
+ ['Раздаю пробники товара первым 5 желающим', 'Первым 9 желающим раздаю пробники товара'],
+ ['Приглашаем водителей доставлять посылки собственным транспортом', 'Приглашаем водителей доставлять посылки своим собственным транспортом'],
+ ['Deliver parcels around town, earn 200 daily', 'Earn 350 daily, deliver parcels around town'],
+ ['Ищем помощников для доставки заказов, ежедневная оплата', 'Ищем помощников для доставки заказов, хорошая ежедневная оплата'],
+];
+foreach ($similarPairs as [$original,$changed]) {
+ $old = SpamMatcher::sample(msg(1,$original)); $old['fuzzy']=false;
+ $candidate = SpamMatcher::sample(msg(2,$changed));
+ spCheck((SpamMatcher::match($old,$candidate)['kind']??'')==='similar','existing short rule catches template variant');
+ spCheck(SpamMatcher::match($old,$candidate,false)===null,'short similarity obeys exact-only switch');
+ foreach (['Обсуждаем: ', 'Осторожно! Это мошенничество: '] as $prefix) {
+  spCheck(SpamMatcher::match($old,SpamMatcher::sample(msg(3,$prefix.$changed)))===null,'discussion/warning about a short template is protected');
+ }
+}
+foreach ([
+ ['Привет всем', 'Привет всем друзьям'],
+ ['Поможем погасить задолженность, подробности в личном сообщении', 'Как погасить задолженность? Поделитесь опытом'],
+ ['Нужны водители межгород на своем авто', 'Водители обсуждают поездку на концерт на своем авто'],
+ ['Предлагаем доставку заказов, оплата ежедневно', 'Обсуждаем доставку заказов: оплата ежедневно?'],
+ ['Работа через https://t.me/example_contact', 'Концерт через https://t.me/example_contact'],
+ ['Предлагаем доставлять посылки ежедневно', 'Не предлагаем доставлять посылки ежедневно'],
+ ['Deliver parcels around town daily', 'Do not deliver parcels around town daily'],
+ ['Предлагаем доставлять посылки ежедневно', 'Предлагаем доставлять посылки ежедневно '.str_repeat('слово ',301)],
+] as [$original,$innocent]) {
+ spCheck(SpamMatcher::match(SpamMatcher::sample(msg(1,$original)),SpamMatcher::sample(msg(2,$innocent)))===null,'shared topic, contact or tiny phrase is not sufficient: '.$original);
+}
+
 [$db,$r,$s,$api,$guard]=fixture();
 $guard->handle(command(100,20),1000,false,SP_TIME);
 spCheck(!$api->calls('banChatMember') && !$r->rules(SP_CHAT,true),'ordinary member cannot train');
@@ -392,7 +423,7 @@ foreach([
 ] as $shortText){
  [$db,$r,$s,$api,$guard]=fixture();
  $short=SpamMatcher::sample(msg(1,$shortText));
- spCheck($short['usable'] && !$short['fuzzy'],'short explicit sample is usable but exact-only');
+ spCheck($short['usable'],'short explicit sample is usable');
  $guard->handle(command(100,10,msg(50,$shortText)),1000,false,SP_TIME);
  spCheck(count($r->rules(SP_CHAT,true))===1,'manual short spam creates active rule');
  spCheck(!$guard->handle(msg(201,'Обсуждаем: '.$shortText,30,SP_CHAT,SP_TIME+1),1001,false,SP_TIME+1),'short rule never matches a substring in another message');
@@ -403,6 +434,13 @@ foreach([
  spCheck(!$guard->handle($quoted,1003,false,SP_TIME+3),'short quoted copies remain protected');
  spCheck(!$guard->handle(msg(204,$shortText,33,SP_CHAT-1,SP_TIME+3),1004,false,SP_TIME+3),'short rule stays in its own chat');
 }
+[$db,$r,$s,$api,$guard]=fixture();
+$guard->handle(command(100,10,msg(50,$similarPairs[0][0])),1000,false,SP_TIME);
+$guard->handle(msg(700,$similarPairs[0][1],90,SP_CHAT,SP_TIME+1),1700,false,SP_TIME+1);
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'short similar message uses ban/delete pipeline');
+$events=$db->query("SELECT kind FROM bot_moderation_events WHERE message_id=700")->fetchAll(PDO::FETCH_COLUMN);
+spCheck($events===['similar'],'short template records similarity evidence');
+
 // An old inactive short sample is refreshed on explicit re-training, not globally enabled.
 [$db,$r,$s,$api,$guard]=fixture();
 $short=SpamMatcher::sample(msg(1,'Нужны водители межгород на своем авто, подробности в лс'));
