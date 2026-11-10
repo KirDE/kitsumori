@@ -12,46 +12,22 @@ class ApiRateLimiter
      */
     public static function throttle(string $apiName, float $minIntervalSeconds = 2.0): void
     {
-        $lockFile = sys_get_temp_dir() . '/koba_api_limit_' . md5($apiName) . '.lock';
-        $fp = @fopen($lockFile, 'c+');
-        if (!$fp) {
-            // If we can't open/create lock file, bypass rate limiting to prevent crashes
-            return;
-        }
+        self::tryThrottle($apiName,$minIntervalSeconds,INF);
+    }
 
-        // Acquire exclusive lock
-        if (flock($fp, LOCK_EX)) {
-            // Read next allowed time from file
-            rewind($fp);
-            $content = stream_get_contents($fp);
-            $allowedTime = floatval($content);
-
-            $now = microtime(true);
-            $sleepTime = 0.0;
-
-            if ($now < $allowedTime) {
-                $sleepTime = $allowedTime - $now;
-                $newAllowedTime = $allowedTime + $minIntervalSeconds;
-            } else {
-                $newAllowedTime = $now + $minIntervalSeconds;
-            }
-
-            // Write the updated allowed time
-            ftruncate($fp, 0);
-            rewind($fp);
-            fwrite($fp, strval($newAllowedTime));
-            fflush($fp);
-
-            // Release lock and close file immediately
-            flock($fp, LOCK_UN);
-            fclose($fp);
-
-            // Sleep outside the lock, allowing subsequent processes to calculate their slots
-            if ($sleepTime > 0.0) {
-                usleep((int)($sleepTime * 1000000));
-            }
-        } else {
-            fclose($fp);
-        }
+    /** Reserve a slot only when its wait fits the caller's remaining budget. */
+    public static function tryThrottle(string $apiName,float $minIntervalSeconds,float $maxWaitSeconds):bool
+    {
+        $lockFile=sys_get_temp_dir().'/koba_api_limit_'.md5($apiName).'.lock';
+        $fp=@fopen($lockFile,'c+');if(!$fp){return true;}
+        if(!flock($fp,LOCK_EX)){fclose($fp);return true;}
+        rewind($fp);$allowedTime=(float)stream_get_contents($fp);$now=microtime(true);
+        $wait=max(0.0,$allowedTime-$now);
+        if($wait>$maxWaitSeconds){flock($fp,LOCK_UN);fclose($fp);return false;}
+        $next=max($now,$allowedTime)+$minIntervalSeconds;
+        ftruncate($fp,0);rewind($fp);fwrite($fp,(string)$next);fflush($fp);
+        flock($fp,LOCK_UN);fclose($fp);
+        if($wait>0){usleep((int)($wait*1000000));}
+        return true;
     }
 }

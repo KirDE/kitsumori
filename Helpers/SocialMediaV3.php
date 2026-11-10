@@ -107,20 +107,23 @@ final class SocialMediaV3
     }
 
     /** Read the bounded SSE status stream instead of polling a signed render URL. */
-    public static function renderUrl(array $config): ?string
+    public static function renderUrl(array $config, float $budgetSeconds=205.0): ?string
     {
         foreach (['executionUrl', 'sseStatusUrl'] as $field) {
             if (!is_string($config[$field] ?? null) || !str_starts_with($config[$field], 'https://')) { return null; }
         }
+        if($budgetSeconds<=0){return null;}
+        $deadline=microtime(true)+$budgetSeconds;
         $ch = curl_init($config['executionUrl']);
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 25]);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT_MS => (int)max(1,min(10000,ceil($budgetSeconds*1000))), CURLOPT_TIMEOUT_MS => (int)max(1,min(25000,ceil($budgetSeconds*1000)))]);
         $raw = curl_exec($ch); $http = curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
         if (!in_array($http, [200, 202], true) || !is_string($raw)) { return null; }
         $start = json_decode($raw, true);
         if (!empty($start['output']['url'])) { return $start['output']['url']; }
+        $remaining=$deadline-microtime(true);if($remaining<=0){return null;}
         $buffer = ''; $output = null; $finished = false;
         $ch = curl_init($config['sseStatusUrl']);
-        curl_setopt_array($ch, [CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 180,
+        curl_setopt_array($ch, [CURLOPT_CONNECTTIMEOUT_MS => (int)max(1,min(10000,ceil($remaining*1000))), CURLOPT_TIMEOUT_MS => (int)max(1,min(180000,ceil($remaining*1000))),
             CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$buffer, &$output, &$finished): int {
                 $buffer .= $chunk;
                 if (strlen($buffer) > 1_000_000) { return 0; }

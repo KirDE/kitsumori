@@ -109,3 +109,14 @@ exception retains its concrete error and releases the failed source claim;
 callbacks must not delete their warning on failed delivery. Successful delivery
 still retains deduplication. Pending-queue cleanup must release the original
 item's chat/message scope, not the current incoming message.
+
+
+## Bounded video preparation
+
+Video candidates retain resolution-first H.264 selection and ready-file priority at equal resolution. Each distinct signed source is fetched at most once per video attempt; successful streams are reused across audio combinations, failed or malformed videos do not trigger audio downloads, and temporary files are cleaned on completion/failure. No HEAD/Range preflight is assumed supported by the provider.
+
+After metadata, each video gets a 180-second preparation budget, covering transfers, render requests, probing and FFmpeg. Transfers stop after 12 seconds without media-body bytes (headers alone do not count), after sustained speed below 16 KiB/s for 15 seconds, or on their remaining deadline/size limit. Active rate-limit waits cannot exceed that deadline. After 45 seconds of unsuccessful exploration, an untried ready format is prioritized; adaptive attempts reserve up to 45 seconds for a remaining ready fallback. Quality is not capped: a working higher-resolution assembled candidate still wins initially. Metadata and Telegram publication have separate limits; carousel budgets are per video. The final presentation-dimensions probe is separately capped at 10 seconds.
+
+Renderer execution and SSE waits share the caller's remaining budget (at most 45 seconds per render attempt). Local FFmpeg/ffprobe run under the system `timeout` utility, checked at deployment. Existing unrelated rate-limit callers retain their original spacing.
+
+Safe structured log events include `video_start`, `video_transfer`, `video_plan_failed`, `video_render`, `video_selected` and `video_finished`: request trace, hashed source identity, plan/stage, response headers/media-body timing, elapsed seconds, HTTP/cURL status, bytes and controlled failure reasons. Raw provider payloads, signed URLs and credential fragments are never logged. Failed-source caching is request-local so a user-requested retry can obtain fresh metadata and try again.
