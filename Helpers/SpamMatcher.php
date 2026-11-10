@@ -35,7 +35,6 @@ final class SpamMatcher
         }
         $normal = self::normalize($text);
         $tokens = preg_split('/\s+/u', $normal, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-        $unique = array_values(array_unique($tokens));
         $quoted = false;
         $stack=isset($message['rich_message'])?[$message['rich_message']]:[];$budget=1000;
         while($stack && $budget-->0){
@@ -45,15 +44,15 @@ final class SpamMatcher
         }
         if($budget<=0){$quoted=true;}
         foreach ($entities as $entity) { if (in_array($entity['type'] ?? '', ['blockquote','expandable_blockquote'], true)) { $quoted = true; } }
-        $quoted = $quoted || preg_match('/^\s*[>«“]/u', $text) === 1 || preg_match('/^\s*(?:[>«“]|(?:warning|beware|do not|don\x27t|avoid|report this|this is (?:spam|a scam)|это (?:спам|мошенничество)|не (?:переходите|ведитесь|открывайте)|осторожно|внимание.{0,15}мошен|cuidado|advertencia|esto es (?:spam|una estafa)|no (?:abras|abran|hagas clic)))\b/iu', $text) === 1;
-        $long = mb_strlen($normal) >= 80 && count($tokens) >= 12 && count($unique) >= 8;
+        $quoted = $quoted || preg_match('/^\s*[>«“]/u', $text) === 1 || preg_match('/^\s*(?:[>«“]|(?:обсуждаем|мне прислали|пример спама|warning|beware|do not|don\x27t|avoid|report this|this is (?:spam|a scam)|это (?:спам|мошенничество)|не (?:переходите|ведитесь|открывайте)|осторожно|внимание.{0,15}мошен|cuidado|advertencia|esto es (?:spam|una estafa)|no (?:abras|abran|hagas clic)))\b/iu', $text) === 1;
+        $similarityEligible = count(self::comparisonTokens($text)) >= 3;
         // /spam is an explicit administrator decision, including for one-word text.
-        // Length gates only fuzzy matching; short samples match the complete fingerprint.
+        // Stored fingerprints remain version 1; similarity eligibility is derived at match time.
         // A bare common hosting URL still is not a distinctive message/contact.
         $withoutUrls = preg_replace('~(?:https?://|www\.|t\.me/)[^\s<>"\x{00ab}\x{00bb}]+~iu', '', $text);
         $usable = !$quoted && (self::normalize($withoutUrls) !== '' || $anchors || ($media && $normal === ''));
         return ['version'=>self::VERSION,'text'=>$text,'normal'=>$normal,'tokens'=>$tokens,'anchors'=>$anchors,
-            'media'=>$media,'usable'=>(bool)$usable,'fuzzy'=>(bool)$long,'quoted'=>$quoted,
+            'media'=>$media,'usable'=>(bool)$usable,'fuzzy'=>(bool)$similarityEligible,'quoted'=>$quoted,
             'hash'=>hash('sha256', json_encode([$normal,$anchors,$media,$quoted], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR))];
     }
 
@@ -85,22 +84,57 @@ final class SpamMatcher
         if (($rule['version'] ?? 0) !== self::VERSION || empty($rule['usable']) || !empty($candidate['quoted'])) { return null; }
         if ($rule['normal'] === $candidate['normal'] && $rule['anchors'] === $candidate['anchors']
             && $rule['media'] === $candidate['media']) { return ['kind'=>'exact','score'=>1.0]; }
-        if (!$fuzzy || empty($rule['fuzzy']) || empty($candidate['fuzzy']) || $rule['media'] !== $candidate['media']) { return null; }
-        $a = $rule['tokens']; $b = $candidate['tokens'];
-        if (min(count($a), count($b)) / max(count($a), count($b)) < 0.90) { return null; }
-        $setA = array_unique($a); $setB = array_unique($b);
-        $intersection = count(array_intersect($setA, $setB));
-        $jaccard = $intersection / max(1, count(array_unique(array_merge($setA, $setB))));
-        $grams = static function(array $tokens): array {
-            $result=[]; for ($i=0;$i<count($tokens)-2;$i++) { $result[]=implode(' ',array_slice($tokens,$i,3)); }
-            return array_values(array_unique($result));
-        };
-        $ga=$grams($a);$gb=$grams($b);
-        $dice=2*count(array_intersect($ga,$gb))/max(1,count($ga)+count($gb));
-        $sameContact = count(array_intersect($rule['anchors'], $candidate['anchors'])) > 0;
-        // Shared contact alone is insufficient; changing contacts needs even closer text.
-        $threshold = $sameContact ? 0.84 : 0.92;
-        if ($jaccard < $threshold || $dice < ($sameContact ? 0.72 : 0.86)) { return null; }
-        return ['kind'=>'similar','score'=>round(min($jaccard,$dice),4)];
+        if (!$fuzzy || $rule['media'] !== $candidate['media']) { return null; }
+        // Do not turn a denial into the registered solicitation.
+        foreach (['не','нет','not','never','no'] as $negation) {
+            if (in_array($negation,$rule['tokens'],true) !== in_array($negation,$candidate['tokens'],true)) { return null; }
+        }
+        // Recompute from text, not persisted fuzzy flags: existing short rules must
+        // work immediately without re-training, changing hashes or replaying history.
+        $a = self::comparisonTokens($rule['text']);
+        $b = self::comparisonTokens($candidate['text']);
+        if (min(count($a), count($b)) < 3 || min(count($a), count($b)) / max(count($a), count($b)) < 0.55) { return null; }
+        $common = count(array_intersect($a, $b));
+        $tokenDice = 2 * $common / (count($a) + count($b));
+        // Shared contacts never substitute for concrete wording. Three distinct
+        // content words plus whole-message overlap prevent topic/domain-only bans.
+        if ($common < 3 || $tokenDice < 0.72) { return null; }
+        $ga = self::characterGrams($a); $gb = self::characterGrams($b);
+        $charDice = 2 * count(array_intersect($ga, $gb)) / max(1, count($ga) + count($gb));
+        if ($charDice < 0.72) { return null; }
+        return ['kind'=>'similar','score'=>round(min($tokenDice, $charDice), 4)];
+    }
+
+    /** Bounded lexical fingerprints; keep exact fingerprints and their hashes unchanged. */
+    private static function comparisonTokens(string $text): array
+    {
+        // Amounts and inflections vary between copies. Do not infer spam from
+        // topic labels, contacts or a hand-maintained list of spam categories.
+        $text = preg_replace('~(?:https?://|www\.|t\.me/)[^\s<>]+|(?<![\pL\pN_])@[a-z0-9_]+|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}~iu', '', $text);
+        $normal = str_replace('ё', 'е', self::normalize($text));
+        $tokens = preg_split('/\s+/u', $normal, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $result = [];
+        $stop = ['и','в','во','на','по','за','к','ко','от','до','с','со','у','из','для','а','но','или','это','как','что','то','же','бы','the','a','an','and','or','of','to','in','for','on','at','de','la','el','en','y'];
+        if (count($tokens) > 300) { return []; }
+        foreach ($tokens as $token) {
+            if (in_array($token, $stop, true) || preg_match('/\pN/u', $token) || mb_strlen($token) < 3) { continue; }
+            // A narrow suffix fold (not arbitrary prefix matching) handles ordinary
+            // Russian case/number changes while retaining at least four stem letters.
+            $stem = preg_replace('/(?<=\p{Cyrillic})(?:ами|ями|ого|ему|ому|ыми|ими|ов|ев|ам|ям|ах|ях|ый|ий|ой|ая|яя|ое|ее|ые|ие|ы|и|а|я|у|ю|е|о)$/u', '', $token);
+            if (mb_strlen($stem) >= 4) { $token = $stem; }
+            $result[$token] = true;
+        }
+        $result = array_keys($result); sort($result);
+        return $result;
+    }
+
+    private static function characterGrams(array $tokens): array
+    {
+        $grams = [];
+        foreach ($tokens as $token) {
+            $token = '^' . $token . '$';
+            for ($i=0, $n=mb_strlen($token)-2; $i<$n; $i++) { $grams[mb_substr($token,$i,3)] = true; }
+        }
+        return array_keys($grams);
     }
 }
