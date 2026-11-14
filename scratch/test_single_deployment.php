@@ -6,6 +6,11 @@ $n=0;
 function check(bool $ok,string $why):void {global $n;if(!$ok)throw new RuntimeException($why);$n++;}
 function reject(callable $f,string $why):void {try{$f();}catch(Throwable){check(true,$why);return;}check(false,$why);}
 putenv('BOT_CONFIG_FILE');putenv('BOT_ID');putenv('BOT_PLATFORM_CONFIG_FILE');
+$profileEnv=getenv('BOT_PROFILE_ROOT');putenv('BOT_PROFILE_ROOT');
+$neutral=\kirde\KobametalBot\Helpers\BotProfile::resolve([]);
+check(!$neutral['legacy_reactions']&&!$neutral['activation_required'],'neutral engine defaults');
+check(!array_intersect(['game','wallet','song','eva'], $neutral['modules']),'no domain persona modules by default');
+if($profileEnv!==false)putenv('BOT_PROFILE_ROOT='.$profileEnv);
 $root=dirname(__DIR__);check(RuntimeConfig::configFile()===$root.'/config.php','unselected config compatibility');
 $base=sys_get_temp_dir().'/engine-topology-'.bin2hex(random_bytes(5));mkdir($base,0700);
 $engine=$base.'/engine';mkdir($engine);mkdir($engine.'/Helpers');mkdir($base.'/private');

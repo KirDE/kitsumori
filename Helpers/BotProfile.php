@@ -47,8 +47,8 @@ final class BotProfile
         if ($root!==null) { $profile=require $root.'/'.$selected.'/profile.php'; }
         else {
             $profile=['title'=>'Assistant','translations'=>[],'passive_private'=>false,'mention_pattern'=>null,
-                'modules'=>['ai','chat','chat_settings','eva','game','help','image_edit','image_file','image','meme','music','psycho','question','settings','song','spam','summary','translate','treat','user','wallet','welcome'],
-                'legacy_reactions'=>true,'legacy_commands'=>true,'activation_required'=>false,'passive_activated'=>false,'features'=>[]];
+                'modules'=>['ai','chat','chat_settings','help','question','settings','spam','summary','translate'],
+                'legacy_reactions'=>false,'legacy_commands'=>false,'activation_required'=>false,'passive_activated'=>false,'features'=>[]];
         }
         if (!is_array($profile)) { throw new \InvalidArgumentException('Invalid external profile'); }
         $profile['resourceRoot']=$root===null?null:$root.'/'.$selected;
