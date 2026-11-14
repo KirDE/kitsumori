@@ -20,7 +20,9 @@ feed_tests:
     - curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o /tmp/composer.phar
     - php /tmp/composer.phar install --no-dev --no-interaction --prefer-dist --ignore-platform-req=ext-gd
   script:
-    - php scratch/test_koba_mention.php
+    - export BOT_PROFILE_ROOT="$PWD/scratch/fixtures/profiles"
+    - export BOT_TRANSLATIONS_ROOT="$PWD/scratch/fixtures/translations"
+    - php scratch/test_configured_alias.php
     - php scratch/test_babymetal_feed.php
     - php scratch/test_message_reaction.php
     - php scratch/test_stats_social_highlights.php
@@ -38,7 +40,7 @@ feed_tests:
     - php scratch/test_message_cleanup.php
     - php scratch/test_q_provider_fallback.php
     - php scratch/test_openai_models.php
-    - php scratch/test_pmc_reply.php
+    - php scratch/test_keyword_replies.php
     - php scratch/test_q_user_metadata.php
     - php scratch/test_q_reply_chain_context.php
     - php scratch/test_social_context_retriever.php
@@ -81,7 +83,7 @@ deploy_production:
   image: alpine:3.22
   environment:
     name: production
-    url: https://ingress.example.invalid/bot/kobametal/
+    url: $PRODUCTION_URL
   before_script:
     - apk add --no-cache openssh-client rsync
     - chmod 600 "$DEPLOY_SSH_KEY"
@@ -117,8 +119,12 @@ deploy_production:
     - |
       rsync -azR --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php Helpers/ChatSettings.php Helpers/RuntimePolicy.php profiles \
+        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php Helpers/PlatformDeployment.php cli_platform.php cli_single_deployment.php Helpers/ChatSettings.php Helpers/RuntimePolicy.php \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+    - |
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
+        "$DEPLOY_USER@$DEPLOY_HOST" \
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_single_deployment.php --apply"
     # Publish and apply schema migrations before the application code that uses them.
     - |
       rsync -az --delay-updates \
@@ -128,22 +134,22 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_migrate.php || exit 1; done"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_migrate.php"
     # Helpers can depend on the new schema; publish them only after migrations succeed.
     - |
       rsync -az --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers profiles translations "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+        Helpers translations "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     # Platform configuration explicitly owns admin identities. Never mutate
     # credentials or insert legacy administrators during a code deployment.
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_social_context_smoke.php || exit 1; done"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_social_context_smoke.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_backfill_original_media.php --require-results"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_backfill_original_media.php --require-results"
     - |
       rsync -az --delay-updates \
         --exclude='/.git/' \
@@ -167,19 +173,19 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_install_bot_guard_cron.php && BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_bot_guard.php --discover || exit 1; done"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_install_bot_guard_cron.php && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_bot_guard.php --discover"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_backfill_original_media.php --apply"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_backfill_original_media.php --apply"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_openai_smoke.php || exit 1; done"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_openai_smoke.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_social_claim_smoke.php || exit 1; done"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_social_claim_smoke.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -187,6 +193,6 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_babymetal_feed.php --dry-run | awk '/^youtube_api=(success|skipped)/ { api=1; print } /^source_done=youtube/ { youtube=1; print } /^posted=/ { posted=1; print } END { exit !(api && youtube && posted) }'"
+        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_babymetal_feed.php --dry-run | awk '/^youtube_api=(success|skipped)/ { api=1; print } /^source_done=youtube/ { youtube=1; print } /^posted=/ { posted=1; print } END { exit !(api && youtube && posted) }'"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

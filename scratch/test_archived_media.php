@@ -37,7 +37,7 @@ demand(!$rejected['contents_loaded'] && $bot->downloads === $before, 'known over
 $bot->fixture = 'not an image';
 $invalid = ArchivedMedia::load($bot,$image,false);
 demand(!$invalid['contents_loaded'] && !isset($invalid['_model_content']), 'unsupported legacy sticker/image never masquerades as visual input');
-$fixture = tempnam(sys_get_temp_dir(),'koba_silent_').'.mp4';
+$fixture = tempnam(sys_get_temp_dir(),'engine_silent_').'.mp4';
 $process = proc_open(['ffmpeg','-nostdin','-loglevel','error','-y','-f','lavfi','-i','color=red:s=32x32:r=2','-t','2','-c:v','libx264','-pix_fmt','yuv420p',$fixture],[0=>['file','/dev/null','r'],1=>['file','/dev/null','w'],2=>['file','/dev/null','w']],$pipes);
 if (!is_resource($process) || proc_close($process) !== 0) { throw new RuntimeException('ffmpeg fixture failed'); }
 $bot->fixture = file_get_contents($fixture); @unlink($fixture);

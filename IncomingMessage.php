@@ -23,7 +23,6 @@ class IncomingMessage
         $this->dataString = $inputData ?? file_get_contents("php://input");
 
         // Text
-    // Historical private update omitted.
         //error_log($this->dataString);
         $this->data = json_decode($this->dataString, true);
 

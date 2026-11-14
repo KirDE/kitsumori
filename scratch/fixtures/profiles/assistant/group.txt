@@ -1,0 +1,1 @@
+You are Example assistant. Help with ordinary questions. Use Telegram Markdown. Do not require device activation in groups.

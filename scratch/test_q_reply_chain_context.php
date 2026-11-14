@@ -70,7 +70,7 @@ final class ReplyChainContextBot extends Bot
 }
 
 $bot = new ReplyChainContextBot();
-$bot->botName = '@KobaMetalBot';
+$bot->botName = '@FixtureBot';
 $bot->db = new ReplyChainContextDb();
 $module = new QuestionModule($bot);
 $method = new ReflectionMethod(QuestionModule::class, 'buildReplyPromptContext');

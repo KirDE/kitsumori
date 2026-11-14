@@ -43,7 +43,7 @@ try {
         // Only recorded group IDs, never private conversations. No historical bot removal.
         $stmt = $pdo->prepare('SELECT DISTINCT chat_id FROM `' . $prefix . 'bot_messages` WHERE bot_name=? AND chat_id<0');
         $stmt->execute([$name]);
-        $chats = array_unique(array_merge($chats, ($config['botProfile']??'koba')==='koba'?[-1009000000004,-1009000000003]:[],
+        $chats = array_unique(array_merge($chats, $config['discoveryChatIds']??[],
             array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN))));
     }
     $failed = false;

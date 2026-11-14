@@ -25,7 +25,7 @@ class TranslateModule extends Module
     public function handle(IncomingMessage $message, array $params): void
     {
         if (!$this->bot->aiAccessAllowed()) {
-            $this->bot->sendMessage($this->bot->t('pmn.activation_required'),['reply'=>true]); return;
+            $this->bot->sendMessage($this->bot->t('activation.activation_required'),['reply'=>true]); return;
         }
         $policy=$this->bot->chatAiPolicy();
         if($policy['active']&&!$policy['enabled']) {

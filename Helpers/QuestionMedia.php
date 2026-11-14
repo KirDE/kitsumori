@@ -373,7 +373,7 @@ class QuestionMedia
 
     private static function temporaryFile(string $bytes, string $extension): string
     {
-        $base = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_q_');
+        $base = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'engine_q_');
         $path = $base . '.' . preg_replace('/[^a-z0-9]/i', '', $extension);
         @unlink($base);
         file_put_contents($path, $bytes);

@@ -1,1 +1,0 @@
-Create a prompt for image generator somehow related to BABYMETAL taking in count user request. Output only prompt without any additional text.

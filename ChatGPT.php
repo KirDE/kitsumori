@@ -296,7 +296,7 @@ class ChatGPT
             return '';
         }
         $extension = strtolower(pathinfo($fileName, PATHINFO_EXTENSION)) ?: 'mp3';
-        $tempBase = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_audio_');
+        $tempBase = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'engine_audio_');
         $tempPath = $tempBase . '.' . preg_replace('/[^a-z0-9]/', '', $extension);
         @unlink($tempBase);
         file_put_contents($tempPath, $audio);

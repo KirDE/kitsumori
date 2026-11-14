@@ -8,7 +8,7 @@ use kirde\KobametalBot\BabymetalFeed;
 require __DIR__ . '/vendor/autoload.php';
 
 $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-if (!in_array('koba',$config['allowedProfiles']??[$config['botProfile']??'koba'],true)) { echo "profile_job=disabled\n"; exit; }
+if (empty($config['babymetalFeedEnabled'])) { echo "profile_job=disabled\n"; exit; }
 $dryRun = in_array('--dry-run', $argv, true);
 $prime = in_array('--prime', $argv, true);
 $lockPath = (string)($config['babymetalFeedLock'] ?? \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed.lock');

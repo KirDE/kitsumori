@@ -147,7 +147,7 @@ $fallback=new \Symfony\Component\Translation\Translator('ru'); $fallback->setFal
 $fallback->addLoader('array',new \Symfony\Component\Translation\Loader\ArrayLoader());
 $fallback->addResource('array',['only_ru'=>'Запасной текст'],'ru','test+intl-icu');
 $translatorProperty->setValue(null,$fallback);
-$errorLog=ini_get('error_log'); $fallbackLog=tempnam(sys_get_temp_dir(),'koba_locale_log_');ini_set('error_log',$fallbackLog);
+$errorLog=ini_get('error_log'); $fallbackLog=tempnam(sys_get_temp_dir(),'engine_locale_log_');ini_set('error_log',$fallbackLog);
 try {
     assertLocale(Localization::text('test.only_ru',[],'es')==='Запасной текст','missing Spanish message uses Russian fallback');
     assertLocale(str_contains(file_get_contents($fallbackLog),'locale=es key=test.only_ru'),'missing-key diagnostic contains locale/key only');
@@ -174,7 +174,7 @@ class LocaleAi extends AiModule {
     public function getProviderClass(?string $forcedProvider=null):string { return LocaleProvider::class; }
 }
 $ai=new LocaleAi($bot);$bot->ai=$ai;
-$user="Translate to English: Hola {name} <b>Коба</b>"; $fixed='Task-specific translation target: English. Keep protocol false unchanged.';
+$user="Translate to English: Hola {name} <b>Другой</b>"; $fixed='Task-specific translation target: English. Keep protocol false unchanged.';
 $ai->query($user,$fixed);
 assertLocale(LocaleProvider::$last[0]===$user, 'plain user prompt remains unchanged');
 assertLocale(str_starts_with(LocaleProvider::$last[1],$fixed) && str_contains(LocaleProvider::$last[1],'default response language is Spanish'), 'one task prompt plus destination language instruction');

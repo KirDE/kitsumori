@@ -20,7 +20,7 @@ class ChatSettingsTestBot extends Bot
     public array $storedSettings = [];
     public array $sent = [];
 
-    public function __construct() {}
+    public function __construct() {$this->adminIds=[70001];(new ReflectionProperty(Bot::class,'config'))->setValue($this,['unrestrictedChatIds'=>[-70002]]);}
     public function getSettings($id) { return $this->storedSettings[$id] ?? []; }
     public function updateSettings($id, $settings) {
         $this->storedSettings[$id] = $settings;
@@ -69,7 +69,7 @@ function runCommand(ChatSettingsTestBot $bot, ReflectionMethod $dispatch, string
 
 $chat = -100777888;
 $member = 12345;
-$admin = 810000036;
+$admin = 70001;
 $denied = runCommand($bot, $dispatch, '/iec', $chat, $member);
 check(str_contains($denied, '/settings_allow_image_edit'), 'unconfigured chat is denied with setup hint');
 $help = runCommand($bot, $dispatch, '/settings', $chat, $admin);
@@ -81,6 +81,6 @@ check(str_contains($allowed, 'Пожалуйста, ответьте на соо
 runCommand($bot, $dispatch, '/settings_deny_image_edit', $chat, $admin);
 check(($bot->storedSettings[$chat]['image_edit'] ?? null) === 0, 'deny clears chat image_edit key');
 check(str_contains(runCommand($bot, $dispatch, '/iec', $chat, $member), 'выключено'), 'denied chat is blocked again');
-check(str_contains(runCommand($bot, $dispatch, '/iec', -1009000000004, $member), 'Пожалуйста, ответьте'), 'original chat remains enabled');
+check(str_contains(runCommand($bot, $dispatch, '/iec', -70002, $member), 'Пожалуйста, ответьте'), 'configured unrestricted chat remains enabled');
 check(str_contains(runCommand($bot, $dispatch, '/iec', $chat, $admin), 'Пожалуйста, ответьте'), 'bot administrator can access like /c');
 echo "Image edit chat settings passed.\n";

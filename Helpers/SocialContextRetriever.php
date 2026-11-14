@@ -32,13 +32,12 @@ final class SocialContextRetriever
         'вчера', 'завтра', 'сегодня', 'сколько', 'тебе', 'тебя', 'то', 'тоже', 'тот', 'ты', 'у', 'уже', 'что', 'чего', 'чем', 'эта',
         'эти', 'это', 'этот', 'я', 'the', 'this', 'that', 'what', 'who', 'with', 'from',
         'have', 'has', 'was', 'were', 'are', 'and', 'but', 'for', 'not', 'you', 'your',
-        'коба', 'кобы', 'кобе', 'кобу', 'кобой', 'koba',
     ];
 
     private string $table;
     private string $usersTable;
 
-    public function __construct(private object $db, string $prefix, private string $botName)
+    public function __construct(private object $db, string $prefix, private string $botName, private array $mentionStopWords=[])
     {
         if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
             throw new RuntimeException('Invalid database prefix.');
@@ -48,7 +47,7 @@ final class SocialContextRetriever
     }
 
     /** @return list<string> */
-    public static function extractTerms(string $text): array
+    public static function extractTerms(string $text, array $mentionStopWords=[]): array
     {
         $text = preg_replace('~https?://\S+|@[\p{L}\p{N}_]+~u', ' ', $text);
         $tokens = preg_split('/[^\p{L}\p{N}_-]+/u', (string)$text, -1, PREG_SPLIT_NO_EMPTY) ?: [];
@@ -57,7 +56,7 @@ final class SocialContextRetriever
         foreach ($tokens as $token) {
             $token = trim($token, "_- ");
             $normalized = mb_strtolower($token);
-            if (mb_strlen($normalized) < 4 || in_array($normalized, self::STOP_WORDS, true) || preg_match('/^\d+$/', $normalized)) {
+            if (mb_strlen($normalized) < 4 || in_array($normalized, array_merge(self::STOP_WORDS,$mentionStopWords), true) || preg_match('/^\d+$/', $normalized)) {
                 continue;
             }
             if (preg_match('/^\p{Lu}/u', $token)) {
@@ -101,7 +100,7 @@ final class SocialContextRetriever
         int|string|null $currentUserId,
         int|string|null $replyUserId
     ): array {
-        $terms = self::extractTerms($text);
+        $terms = self::extractTerms($text,$this->mentionStopWords);
         $earliestBotMentions = $this->findEarliestBotMentions($chatId, $beforeMessageId, $text);
         $emphasizedTerms = $this->extractEmphasizedTerms($text, $terms);
         $namedParticipants = $this->resolveNamedParticipants($emphasizedTerms, $chatId, $beforeMessageId);
@@ -160,7 +159,7 @@ final class SocialContextRetriever
         if ($user === null) {
             return [];
         }
-        $terms = array_values(array_filter(self::extractTerms($question), static fn(string $term): bool =>
+        $terms = array_values(array_filter(self::extractTerms($question,$this->mentionStopWords), static fn(string $term): bool =>
             !preg_match('/^(?:день|дней|дня|дни|какой|груст|грущ|скуч|жд[её]|ждать)/u', $term)
         ));
         if ($terms === []) {
@@ -383,7 +382,7 @@ final class SocialContextRetriever
         ?array $plannedTerms = null
     ): array {
         $terms = $plannedTerms === null
-            ? self::extractTerms($text)
+            ? self::extractTerms($text,$this->mentionStopWords)
             : $this->normalizePlannedTerms($plannedTerms);
         if ($terms === []) {
             return [];

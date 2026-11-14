@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 return [
-    'ai_chat' => '🤖 Chat con IA (/q, /c, Koba)',
+    'ai_chat' => '🤖 Chat con IA (/q, /c, Bot)',
     'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
 
     'delete_join_messages' => '🧹 Borrar mensajes de entrada',
-    'join_missing_rights' => '⚠️ Para borrar mensajes de entrada, Koba necesita ser administrador con permiso para borrar mensajes.',
+    'join_missing_rights' => '⚠️ Para borrar mensajes de entrada, Bot necesita ser administrador con permiso para borrar mensajes.',
     'welcome_enabled' => '👋 Dar la bienvenida',
     'welcome_editor' => '✏️ Texto de bienvenida',
     'welcome_usage' => 'Usa /setwelcome TEXTO (hasta 1000 caracteres). Inserta <code>{placeholder}</code> para el nombre. /setwelcome default restaura el texto original. Activa o desactiva la bienvenida en /chatsettings.',
@@ -26,7 +26,7 @@ Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los p
     'updated' => 'Ajustes actualizados.',
     'stale' => 'Este panel está desactualizado. Se muestran los ajustes actuales; pulsa de nuevo.',
     'save_failed' => 'No se pudieron actualizar los ajustes. Actualiza el panel y comprueba el estado actual.',
-    'missing_rights' => '⚠️ La protección está activada, pero no se ha podido confirmar que Koba tenga permiso para expulsar miembros.',
+    'missing_rights' => '⚠️ La protección está activada, pero no se ha podido confirmar que Bot tenga permiso para expulsar miembros.',
     'language' => '🌐 Idioma: {language}',
     'choose_language' => 'Elige el idioma de los mensajes del bot en este chat.',
     'bot_guard' => '🛡 Bloquear bots añadidos por no administradores',

@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    'file_reply' => 'Reply with /if to an image sent by Koba.',
+    'file_reply' => 'Reply with /if to an image sent by Bot.',
     'original_missing' => 'The original file for this image was not found or is no longer available.',
     'send_failed' => 'Could not send the original file. Please try again.',
     'edit_disabled' => 'Image editing is disabled in this chat. A bot administrator can enable it with /settings_allow_image_edit.',

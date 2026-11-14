@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    'title' => '<b>¡Soy Koba, grande y bigotudo!</b> 🦊🤘
+    'title' => '<b>¡Soy Bot, grande y bigotudo!</b> 🦊🤘
 
 ',
     'intro' => 'Esto es lo que puedo hacer:
@@ -18,7 +18,7 @@ return [
     'game' => 'Jugar a adivinar la canción.',
     'help' => 'Mostrar la ayuda de los comandos.',
     'imageedit' => 'Editar imágenes con IA.',
-    'imagefile' => 'Responde a una imagen de Koba para obtener el archivo original.',
+    'imagefile' => 'Responde a una imagen de Bot para obtener el archivo original.',
     'image' => 'Generar imágenes con IA.',
     'instagram' => 'Descargar vídeos y fotos de Instagram, YouTube, TikTok, Facebook, X/Twitter y Pinterest.',
     'meme' => 'Generador de memes: /meme &lt;descripción&gt; (IA) o /meme &lt;texto 1&gt; | &lt;texto 2&gt; | &lt;texto 3&gt;',

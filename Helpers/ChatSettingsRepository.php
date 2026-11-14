@@ -41,7 +41,7 @@ final class ChatSettingsRepository
         if (!is_array($config)) { throw new RuntimeException('Invalid chat configuration'); }
         require_once __DIR__ . '/BotProfile.php';
         $profile=BotProfile::resolve(RuntimePolicy::forChat($this->profileConfig,$chatId),$config['theme']??null);
-        $flags = array_replace(ChatSettings::defaults($chatId, $this->superAdmins),$profile['features']);
+        $flags = array_replace(ChatSettings::defaults($chatId, $this->superAdmins, $this->profileConfig['profanityChatIds']??[]),$profile['features']);
         if (isset($config['features']) && !is_array($config['features'])) { throw new RuntimeException('Invalid feature configuration'); }
         foreach ($config['features'] ?? [] as $key => $value) {
             if (array_key_exists($key, $flags)) {

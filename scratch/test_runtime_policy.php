@@ -25,7 +25,7 @@ checkRuntime(!$r->write(0,$base,7,0),'stale instance revision rejected');
 checkRuntime($other->get(0)===null,'bot isolation');
 checkRuntime($r->get(0)['revision']===1,'revision increments');
 checkRuntime($pdo->query('SELECT COUNT(*) FROM rp_bot_runtime_settings_audit')->fetchColumn()==1,'stale write has no audit');
-$config=['botProfile'=>'ingress','runtimePolicies'=>$r->all()];
+$config=['botProfile'=>'assistant','runtimePolicies'=>$r->all()];
 $profile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
 checkRuntime(in_array('summary',$profile['modules'],true)&&in_array('translate',$profile['modules'],true),'PMN exposes summary/translation from DB');
 foreach(['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
@@ -62,7 +62,7 @@ class RuntimeFixtureBot extends Bot {
  public function __construct(PDO $pdo,array $config){$this->chatId=-101;$this->botName='@A';$this->adminIds=[];$this->db=(object)['pdo'=>$pdo];(new ReflectionProperty(Bot::class,'config'))->setValue($this,$config+['dbPrefix'=>'rp_']);}
  public function log($message){}
 }
-$file=tempnam(sys_get_temp_dir(),'runtime-policy-fixture');file_put_contents($file,"<?php return ['botProfile'=>'ingress'];");putenv('BOT_CONFIG_FILE='.$file);
+$file=tempnam(sys_get_temp_dir(),'runtime-policy-fixture');file_put_contents($file,"<?php return ['botProfile'=>'assistant','chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]]];");putenv('BOT_CONFIG_FILE='.$file);
 try {
  $bot=new RuntimeFixtureBot($pdo,$config);$bot->registerModules();
  checkRuntime($bot->getModule('summary')?->getCommands()===['/summary','/s'],'real registry exposes summary commands');

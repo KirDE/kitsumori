@@ -56,7 +56,7 @@ try{
  latencyCheck(!str_contains(json_encode($d->logs),'signature')&&!str_contains(json_encode($d->logs),'secret'),'transport diagnostics redact source credentials');
  $key='latency-fixture-'.bin2hex(random_bytes(4));latencyCheck(ApiRateLimiter::tryThrottle($key,1.0,0.0),'initial rate-limit slot succeeds');
  $start=microtime(true);latencyCheck(!ApiRateLimiter::tryThrottle($key,1.0,0.01) && microtime(true)-$start<0.1,'budget-aware throttle declines without sleeping');
- @unlink(sys_get_temp_dir().'/koba_api_limit_'.md5($key).'.lock');
+ @unlink(sys_get_temp_dir().'/engine_api_limit_'.md5($key).'.lock');
 }finally{
  if(is_resource($process)){proc_terminate($process);proc_close($process);}
  $property->setValue(null,$old);

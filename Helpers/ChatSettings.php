@@ -9,7 +9,7 @@ use InvalidArgumentException;
 final class ChatSettings
 {
     public const FEATURES = [
-        'ai_chat' => '🤖 ИИ-чат (/q, /c, Коба)',
+        'ai_chat' => '🤖 ИИ-чат (/q, /c, бот)',
         'profanity_filter' => '🤬 Фильтр мата',
         'welcome_enabled' => '👋 Приветствие новых участников',
         'delete_join_messages' => '🧹 Удалять сообщения о вступлении',
@@ -42,12 +42,12 @@ final class ChatSettings
         return array_values(array_unique($result));
     }
 
-    public static function defaults(int $chatId, array $superAdmins): array
+    public static function defaults(int $chatId, array $superAdmins, array $profanityChatIds=[]): array
     {
         $flags = array_fill_keys(array_keys(self::FEATURES), true);
         $flags['delete_join_messages'] = false;
         // Preserve the legacy profanity-check scope; every chat can now opt in/out.
-        $flags['profanity_filter'] = in_array($chatId, [-1009000000004, -1009000000003], true)
+        $flags['profanity_filter'] = in_array($chatId, $profanityChatIds, true)
             || in_array($chatId, array_map('intval', $superAdmins), true);
         return $flags;
     }

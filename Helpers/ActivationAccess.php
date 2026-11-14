@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
-final class PmnAccess
+final class ActivationAccess
 {
     public static function isPrivate(array $message): bool { return ($message['chat']['type']??'')==='private'; }
     public static function verify(string $code, array $hashes): ?string

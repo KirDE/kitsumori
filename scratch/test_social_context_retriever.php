@@ -129,11 +129,11 @@ final class SocialContextDb
 }
 
 $db = new SocialContextDb();
-$retriever = new SocialContextRetriever($db, 'test_', '@KobaMetalBot');
-$terms = SocialContextRetriever::extractTerms('Коба, кто такая Акула и почему её так называют?');
+$retriever = new SocialContextRetriever($db, 'test_', '@FixtureBot',['другой']);
+$terms = SocialContextRetriever::extractTerms('Другой, кто такая Акула и почему её так называют?',['другой']);
 $result = $retriever->retrieve(-100, 100, 'Кто такая акула?', 1, 2);
-$quantityResult = $retriever->retrieve(-100, 100, 'Коба, сколько бухал Игорь?', 1, null);
-$drinkingResult = $retriever->retrieve(-100, 100, 'Коба, сколько дней пьёт Игорь?', 1, null);
+$quantityResult = $retriever->retrieve(-100, 100, 'Другой, сколько бухал Игорь?', 1, null);
+$drinkingResult = $retriever->retrieve(-100, 100, 'Другой, сколько дней пьёт Игорь?', 1, null);
 $migration = file_get_contents(__DIR__ . '/../migrations/012_social_context_search.sql');
 $deploySmoke = file_get_contents(__DIR__ . '/../cli_social_context_smoke.php');
 $questionSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
@@ -193,12 +193,12 @@ $assertions = [
         $method = new ReflectionMethod(kirde\KobametalBot\Modules\QuestionModule::class, 'enforceConsecutiveActivityAnswer');
         $answer = $method->invoke(
             null,
-            "Два дня.\n— Коба-метал",
-            'Коба, сколько дней пьёт Игорь?',
+            "Два дня.\n— Другой-метал",
+            'Другой, сколько дней пьёт Игорь?',
             'Conservative consecutive lower bound from these dated messages: 4 days, 2026-09-09 through 2026-09-12.'
         );
         return str_contains($answer, '**4 дня подряд — 09.09–12.09**') &&
-            !str_contains($answer, 'Два дня') && str_ends_with($answer, '— Коба-метал');
+            !str_contains($answer, 'Два дня') && str_ends_with($answer, '— Другой-метал');
     })(),
     'legacy evidence labels retained, q uses demand-driven tools instead of eager dialogue search' =>
         str_contains($questionSource, 'matches registered Telegram profile User [') &&
@@ -211,7 +211,7 @@ $assertions = [
         ($result['reply_author_examples'][0]['message_id'] ?? null) === 30,
     'invalid table prefix is rejected' => (static function (): bool {
         try {
-            new SocialContextRetriever(new SocialContextDb(), 'bad-prefix;', '@KobaMetalBot');
+            new SocialContextRetriever(new SocialContextDb(), 'bad-prefix;', '@FixtureBot',['другой']);
             return false;
         } catch (RuntimeException) {
             return true;

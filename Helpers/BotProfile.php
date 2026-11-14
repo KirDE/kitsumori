@@ -16,20 +16,42 @@ final class BotProfile
         'code'=>'CodeModule','bottle'=>'BottleModule',
     ];
 
-    public static function names(): array { return ['koba','ingress','prolosos']; }
-
+    private static function root(array $config): ?string
+    {
+        $root=$config['profileRoot']??(getenv('BOT_PROFILE_ROOT')?:null);
+        if ($root!==null && (!is_string($root) || !str_starts_with($root,'/') || !is_dir($root))) {
+            throw new \InvalidArgumentException('External profile root unavailable');
+        }
+        return $root;
+    }
+    public static function names(array $config=[]): array
+    {
+        $root=self::root($config);
+        if ($root===null) { return ['default']; }
+        return array_values(array_map('basename',array_filter(glob($root.'/*',GLOB_ONLYDIR)?:[],
+            static fn($d)=>preg_match('/^[a-z0-9][a-z0-9_-]*$/D',basename($d)) && is_file($d.'/profile.php'))));
+    }
     public static function resolve(array $config, ?string $chatTheme = null): array
     {
-        $default = $config['botProfile'] ?? 'koba';
-        $allowed = $config['allowedProfiles'] ?? [$default];
-        if (!is_string($default) || !is_array($allowed) || !array_is_list($allowed)
-            || !in_array($default, $allowed, true)) { throw new \InvalidArgumentException('Invalid profile configuration'); }
-        foreach ($allowed as $theme) {
-            if (!is_string($theme) || !in_array($theme,self::names(),true)) { throw new \InvalidArgumentException('Unknown profile'); }
+        $default=$config['botProfile']??'default';
+        $allowed=$config['allowedProfiles']??[$default];
+        if (!is_string($default)||!is_array($allowed)||!array_is_list($allowed)||!in_array($default,$allowed,true)) {
+            throw new \InvalidArgumentException('Invalid profile configuration');
         }
-        $selected = $chatTheme ?? $default;
+        foreach ($allowed as $theme) {
+            if (!is_string($theme)||!in_array($theme,self::names($config),true)) { throw new \InvalidArgumentException('Unknown external profile'); }
+        }
+        $selected=$chatTheme??$default;
         if (!in_array($selected,$allowed,true)) { throw new \InvalidArgumentException('Profile is not installed for this instance'); }
-        $profile = require dirname(__DIR__).'/profiles/'.$selected.'/profile.php';
+        $root=self::root($config);
+        if ($root!==null) { $profile=require $root.'/'.$selected.'/profile.php'; }
+        else {
+            $profile=['title'=>'Assistant','translations'=>[],'passive_private'=>false,'mention_pattern'=>null,
+                'modules'=>['ai','chat','chat_settings','help','question','settings','spam','summary','translate'],
+                'legacy_reactions'=>false,'legacy_commands'=>false,'activation_required'=>false,'passive_activated'=>false,'features'=>[]];
+        }
+        if (!is_array($profile)) { throw new \InvalidArgumentException('Invalid external profile'); }
+        $profile['resourceRoot']=$root===null?null:$root.'/'.$selected;
         // Downloaders are shared core capabilities, independent of the chat theme.
         $profile['modules'] = array_values(array_unique(array_merge($profile['modules'], ['instagram','spotify'])));
         $profile['features'] = array_replace(array_fill_keys([
@@ -68,7 +90,16 @@ final class BotProfile
         if ($mode==='chat') { $file=$profile['chat_prompt']??null; }
         if ($mode==='question' && !$private) { $file=$profile['group_prompt']??$file; }
         if ($file===null) { return ''; }
-        return trim(file_get_contents(dirname(__DIR__).'/profiles/'.$profile['id'].'/'.$file));
+        return self::asset($profile,$file);
+    }
+
+    public static function asset(array $profile,string $file): string
+    {
+        if (!preg_match('/^[a-z0-9_-]+\.txt$/D',$file)) { throw new \InvalidArgumentException('Invalid profile asset'); }
+        if (empty($profile['resourceRoot'])) { return ''; }
+        $path=$profile['resourceRoot'].'/'.$file;
+        if (!is_file($path)) { throw new \RuntimeException('External profile asset unavailable'); }
+        return trim(file_get_contents($path));
     }
 
     public static function mentioned(array $profile,string $text,string $username): bool

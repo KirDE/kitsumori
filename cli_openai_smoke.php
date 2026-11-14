@@ -34,7 +34,7 @@ $structured = ChatGPT::queryStructured(
         'required' => ['reply', 'memory_action', 'memory'],
         'additionalProperties' => false,
     ],
-    'koba_deploy_smoke'
+    'engine_deploy_smoke'
 );
 if (!empty($structured['error']) || trim((string)($structured['reply'] ?? '')) === '') {
     fwrite(STDERR, "text_model=failed\n");
@@ -50,7 +50,7 @@ $luna = ChatGPT::uploadMediaStructured(
     'Inspect this synthetic test image. Return OK and no memory change.', 'Follow the supplied schema. No web search.',
     ['type'=>'object','properties'=>['reply'=>['type'=>'string'],'memory_action'=>['type'=>'string','enum'=>['none']],
         'memory'=>['type'=>'string']],'required'=>['reply','memory_action','memory'],'additionalProperties'=>false],
-    'koba_luna_deploy_smoke', ChatGPT::LUNA_MODEL
+    'engine_luna_deploy_smoke', ChatGPT::LUNA_MODEL
 );
 if (!empty($luna['error']) || trim((string)($luna['reply']??''))==='') {
     fwrite(STDERR,"luna_model=failed\n");exit(1);

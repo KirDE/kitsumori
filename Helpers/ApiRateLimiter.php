@@ -18,7 +18,7 @@ class ApiRateLimiter
     /** Reserve a slot only when its wait fits the caller's remaining budget. */
     public static function tryThrottle(string $apiName,float $minIntervalSeconds,float $maxWaitSeconds):bool
     {
-        $lockFile=sys_get_temp_dir().'/koba_api_limit_'.md5($apiName).'.lock';
+        $lockFile=sys_get_temp_dir().'/engine_api_limit_'.md5($apiName).'.lock';
         $fp=@fopen($lockFile,'c+');if(!$fp){return true;}
         if(!flock($fp,LOCK_EX)){fclose($fp);return true;}
         rewind($fp);$allowedTime=(float)stream_get_contents($fp);$now=microtime(true);

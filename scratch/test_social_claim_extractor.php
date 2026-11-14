@@ -31,10 +31,10 @@ final class ClaimDb
 }
 
 $db = new ClaimDb();
-$extractor = new SocialClaimExtractor($db, 'test_', '@KobaMetalBot');
+$extractor = new SocialClaimExtractor($db, 'test_', '@FixtureBot');
 $planCalls = 0;
 $plan = $extractor->plan(
-    'Коба, кто был в Турции?',
+    'Другой, кто был в Турции?',
     static function (string $prompt, string $fixed, array $schema, string $name) use (&$planCalls): array {
         $planCalls++;
         return [
@@ -89,7 +89,7 @@ $candidates = [
 $calls = 0;
 $context = $extractor->buildContext(
     -100,
-    'Коба, кто был в Турции?',
+    'Другой, кто был в Турции?',
     $candidates,
     static function (string $prompt, string $fixed, array $schema, string $name) use (&$calls): array {
         $calls++;

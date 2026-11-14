@@ -19,19 +19,19 @@ if(isset($options['seed'])) {
     $profile=kirde\KobametalBot\Helpers\BotProfile::resolve($c);
     $ai=kirde\KobametalBot\Helpers\ChatAiPolicy::resolve($c,-999999999999);
     unset($ai['active']);
-    $features=array_replace(kirde\KobametalBot\Helpers\ChatSettings::defaults(0,kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c)),$profile['features']);
+    $features=array_replace(kirde\KobametalBot\Helpers\ChatSettings::defaults(0,kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c),$c['profanityChatIds']??[]),$profile['features']);
     $settings=['modules'=>array_values(array_unique(array_merge($profile['modules'],['summary','translate']))),'features'=>$features,'ai'=>$ai,'activation_required'=>$profile['activation_required']];
-    if(!$r->get(0)&&!$r->write(0,$settings,(int)($options['actor']??810000036),0))throw new RuntimeException('Concurrent initialization');
+    if(!$r->get(0)&&!$r->write(0,$settings,(int)($options['actor']??0),0))throw new RuntimeException('Concurrent initialization');
     echo "Seeded bot policy.\n";
-    $ids=array_unique(array_merge($c['chatAiPolicy']['sol_chat_ids']??[],[-1009000000004,-1009000000003],kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c)));
+    $ids=array_unique(array_merge($c['chatAiPolicy']['sol_chat_ids']??[],kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c),$c['profanityChatIds']??[]));
     foreach($ids as $chatId) {
         $chatId=(int)$chatId;$scope=[];
         $scopedAi=kirde\KobametalBot\Helpers\ChatAiPolicy::resolve($c,$chatId);unset($scopedAi['active']);
         if($scopedAi!==$ai)$scope['ai']=$scopedAi;
-        $scopedFlags=array_replace(kirde\KobametalBot\Helpers\ChatSettings::defaults($chatId,kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c)),$profile['features']);
+        $scopedFlags=array_replace(kirde\KobametalBot\Helpers\ChatSettings::defaults($chatId,kirde\KobametalBot\Helpers\ChatSettings::superAdmins($c),$c['profanityChatIds']??[]),$profile['features']);
         $delta=array_diff_assoc($scopedFlags,$features);if($delta)$scope['features']=$delta;
         if($scope&&!$r->get($chatId)){
-            if(!$r->write($chatId,$scope,(int)($options['actor']??810000036),0))throw new RuntimeException('Concurrent scope initialization');
+            if(!$r->write($chatId,$scope,(int)($options['actor']??0),0))throw new RuntimeException('Concurrent scope initialization');
         }
     }
     echo "Seeded existing destination policies; private configuration unchanged.\n";

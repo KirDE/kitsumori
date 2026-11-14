@@ -55,7 +55,7 @@ final class UserArchiveBot extends Bot {
     public UserArchiveAi $ai;
     public function __construct($db) {
         $this->db = $db; $this->botName = '@test'; $this->chatId = -100999;
-        $this->userId = 810000036; $this->ai = new UserArchiveAi($this);
+        $this->adminIds=[70001]; $this->userId = 70001; $this->ai = new UserArchiveAi($this);
     }
     public function getModule(string $name): ?Module { return $name === 'ai' ? $this->ai : null; }
     public function sendMessage($text, $param = []) { $this->sent[] = $text; return []; }
@@ -74,7 +74,7 @@ $db->rows[] = $row('media-file-id', 'photo');
 $db->rows[] = $row('service-payload', 'new_chat_members');
 $db->rows[] = $row('   ', null);
 $bot = new UserArchiveBot($db);
-$message = new IncomingMessage('test', json_encode(['message' => ['text' => '/u @target', 'message_id' => 10, 'chat' => ['id' => -100999], 'from' => ['id' => 810000036]]]));
+$message = new IncomingMessage('test', json_encode(['message' => ['text' => '/u @target', 'message_id' => 10, 'chat' => ['id' => -100999], 'from' => ['id' => 70001]]]));
 $module = new UserModule($bot);
 $module->handle($message, [' @target ']);
 $prompt = $bot->ai->prompts[0] ?? '';
@@ -86,7 +86,7 @@ $before = $db->reads;
 $bot->userId = 123;
 $module->handle($message, ['@target']);
 check($db->reads === $before && count($bot->ai->prompts) === 1 && count($bot->sent) === 1, 'non-admin cannot read cross-chat history or invoke the model');
-$bot->userId = '810000036';
+$bot->userId = '70001';
 $module->handle($message, ['missing']);
 check(end($bot->sent) === 'Пользователь не найден', 'unknown username has a distinct response');
 $db->rows = [$row('media-only', 'photo'), $row(' ', null)];

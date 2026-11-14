@@ -103,7 +103,7 @@ try{
     (new QuestionModule($bot))->handle($message,['Describe']);
     (new ChatModule($bot))->handle($message,['Describe']);
     demand(count(PolicyTransport::$requests)===$before&&$bot->downloads===$downloads,'AI chat off blocks /q and /c before model/media work, including superadmin');
-    $message->data['message']['text']='Коба, что думаешь?';$sent=count($bot->sent);(new QuestionModule($bot))->handleChatComment($message);
+    $message->data['message']['text']='Другой, что думаешь?';$sent=count($bot->sent);(new QuestionModule($bot))->handleChatComment($message);
     demand(count($bot->sent)===$sent&&count(PolicyTransport::$requests)===$before,'disabled passive Koba comments stay silent');
     $bot->flags['-999']['ai_chat']=true;(new QuestionModule($bot))->handle($message,['Describe']);
     demand(count(PolicyTransport::$requests)===$before+1&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','re-enable resumes same Luna profile without privilege escalation');

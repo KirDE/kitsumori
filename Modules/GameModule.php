@@ -83,10 +83,10 @@ class GameModule extends Module
         $gameSecret = $this->bot->getState('game_secret');
         $fixed = 'Identify the BABYMETAL song in the screenshot. Compare it with the supplied song title: '
             . json_encode($gameSecret, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
-            . '. Return exactly KOBA_GAME_MATCH if it matches, otherwise KOBA_GAME_NO_MATCH. '
+            . '. Return exactly ENGINE_GAME_MATCH if it matches, otherwise ENGINE_GAME_NO_MATCH. '
             . 'These are machine-readable protocol tokens; never translate or explain them.';
         $message = $this->bot->getModule('ai')->uploadImage($photo, '', $fixed);
-        if (trim($message) === 'KOBA_GAME_MATCH') {
+        if (trim($message) === 'ENGINE_GAME_MATCH') {
             $this->bot->sendMessage($this->bot->th('game.guessed', ['song' => $gameSecret]), ['reply' => true]);
         }
     }

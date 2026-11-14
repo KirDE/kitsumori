@@ -106,26 +106,20 @@ class ChatActions
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis)) {
 
             $this->bot->function = 'question';
-            $this->bot->runModule('question', explode(' ', 'Тебя назвали гением, поблагодари за личную похвалу, как это сделал бы Коба'));
+            $this->bot->runModule('question', explode(' ', ($this->bot->themeProfile()['reaction_prompts']['praise']??'Поблагодари за личную похвалу.')));
         } else if (stripos($textMessage, "🧠🧠") !== false
             && in_array(5431817050165102289, $this->bot->incomingMessage->customEmojis)
             && in_array(5429159122538874556, $this->bot->incomingMessage->customEmojis)) {
             $this->bot->function = 'question';
             $this->bot->runModule('question', 
-                explode(' ', 'Креативно обидься на личное оскорбление, тебя назвали геем или даже как то похлеще (если сообщение в конце пустое), как это сделал бы Коба. 
-                Не упоминай само оскорбление. вот сообщение (если оно есть можно упоминать): '.str_ireplace("🧠🧠", '', $textMessage.''))
+                explode(' ', ($this->bot->themeProfile()['reaction_prompts']['insult']??'Ответь на оскорбление без грубости. Сообщение: ').str_ireplace("🧠🧠", '', $textMessage.''))
             );
         }
     }
 
-    /**
-     * Treat a distinct "коба" mention (including Russian case forms),
-     * "koba", or "otfgk" as an invitation to join the current discussion.
-     * QuestionModule decides whether there is anything worth saying.
-     */
-    public function kobaCheck(string $textMessage): bool
+    public function aliasCheck(string $textMessage): bool
     {
-        if (!self::containsKobaMention($textMessage)) {
+        if (!self::containsAlias($textMessage,$this->bot->themeProfile()['alias_pattern']??null)) {
             return false;
         }
 
@@ -135,18 +129,15 @@ class ChatActions
         }
 
         $messageId = $this->bot->incomingMessage->data['message']['message_id'] ?? 'unknown';
-        $this->bot->log('ChatActions: koba mention matched for message_id=' . $messageId);
+        $this->bot->log('ChatActions: configured alias matched for message_id=' . $messageId);
         $this->bot->function = 'question';
         $questionModule->handleChatComment($this->bot->incomingMessage);
         return true;
     }
 
-    public static function containsKobaMention(string $textMessage): bool
+    public static function containsAlias(string $textMessage,?string $pattern): bool
     {
-        return preg_match(
-            '/(?<![\p{L}\p{N}_])(?:коб(?:а|ы|е|у|ой|ою)|koba|otfgk)(?![\p{L}\p{N}_])/iu',
-            $textMessage
-        ) === 1;
+        return $pattern!==null && preg_match('/(?<![\p{L}\p{N}_])(?:'.$pattern.')(?![\p{L}\p{N}_])/iu',$textMessage)===1;
     }
 
     /**
@@ -155,41 +146,13 @@ class ChatActions
      * 'reply'    — the bot's response.
      * 'match'    — 'exact' (full message must equal keyword) or 'contains' (keyword anywhere in the message).
      */
-    protected array $keywordConfig = [
-        [
-            'keywords' => ['меркари', 'mercari'],
-            'reply'    => 'https://telegra.ph/kak-pokupat-na-mercari-02-16',
-            'match'    => 'exact',
-        ],
-        [
-            'keywords' => ['pmc'],
-            'reply'    => 'https://t.me/babymetall/4115',
-            'match'    => 'exact',
-        ],
-        [
-            'keywords' => ['foxcoin'],
-            'reply'    => 'https://teletype.in/@demoobserver/Mc00FPLbGR4',
-            'match'    => 'exact',
-        ],
-        [
-            'keywords' => ['джо джо', 'jo jo', 'джоджо', 'jojo'],
-            'reply'    => 'Frieren',
-            'match'    => 'contains',
-            'mute_seconds' => 15,
-        ],
-        [
-            'keywords' => ['kurwa', 'курва'],
-            'reply'    => 'Bobr',
-            'match'    => 'contains',
-        ],
-    ];
 
     public function keywordCheck($textMessage)
     {
         // Clean punctuation, symbols, and whitespace from edges
         $cleanText = preg_replace('/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/u', '', mb_strtolower($textMessage));
 
-        foreach ($this->keywordConfig as $entry) {
+        foreach (($this->bot->themeProfile()['keywords']??[]) as $entry) {
             foreach ($entry['keywords'] as $keyword) {
                 $matched = ($entry['match'] === 'exact')
                     ? ($cleanText === $keyword)
@@ -422,7 +385,7 @@ class ChatActions
         $enteredCmd = trim(explode(' ', $textMessage)[0]);
         $enteredCmdLower = mb_strtolower($enteredCmd);
 
-        // Strip the bot name if it is attached, e.g. /top@KobaMetalBot -> /top
+        // Strip the bot name if it is attached, e.g. /top@ExampleBot -> /top
         $enteredCmdLower = str_ireplace(mb_strtolower($this->bot->botName), "", $enteredCmdLower);
 
         if (strlen($enteredCmdLower) <= 1) {

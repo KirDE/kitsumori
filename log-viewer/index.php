@@ -9,7 +9,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>KOBA-METAL BOT - Log Viewer</title>
+    <title>BOT ENGINE - Log Viewer</title>
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -119,7 +119,7 @@
     <!-- Login Dialog Panel -->
     <div id="login-screen" class="fixed inset-0 flex items-center justify-center bg-[radial-gradient(circle_at_50%_50%,rgba(15,11,30,0.95)_0%,#030207_100%)] z-[9999] transition-opacity duration-300">
         <div class="login-card bg-bgGlass backdrop-blur-xl border border-borderGlass rounded-[24px] p-10 w-full max-w-[420px] shadow-[0_20px_50px_rgba(0,0,0,0.6),0_0_40px_var(--accent-glow)] text-center animate-floatIn">
-            <h1 class="login-logo text-3xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-widest mb-2 uppercase">Koba-Metal</h1>
+            <h1 class="login-logo text-3xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-widest mb-2 uppercase">Bot Engine</h1>
             <p class="login-subtitle color-textSecondary text-sm mb-8">Log Web Interface</p>
             <form id="login-form">
                 <div class="input-group relative mb-6">
@@ -136,7 +136,7 @@
     <div id="app-layout" class="hidden flex-col min-h-screen">
         <header class="bg-black/60 backdrop-blur-md border-b border-borderGlass px-6 md:px-10 py-5 sticky top-0 z-50 flex justify-between items-center">
             <div class="header-left flex items-center gap-4">
-                <span class="logo text-xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-wider uppercase">Koba-Metal Bot</span>
+                <span class="logo text-xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-wider uppercase">Bot Engine</span>
                 <span class="badge bg-accentPrimary/15 border border-accentPrimary/30 text-accentPrimary px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wider">Console v1.0</span>
             </div>
             <div class="header-right flex items-center gap-5">

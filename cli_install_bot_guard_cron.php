@@ -9,7 +9,7 @@ if (PHP_SAPI !== 'cli') {
 }
 require __DIR__.'/vendor/autoload.php';
 $config=\kirde\KobametalBot\Helpers\RuntimeConfig::load();
-$instance=(string)($config['instanceId']??'kobametal');
+$instance=(string)($config['instanceId']??$config['botName']);
 if (!preg_match('/^[a-z0-9_-]+$/D',$instance)) { throw new RuntimeException('Invalid instance ID'); }
 $marker='# '.$instance.'-bot-guard';
 $command = '* * * * * cd ' . escapeshellarg(__DIR__) . ' && '

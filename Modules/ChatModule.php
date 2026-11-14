@@ -44,7 +44,7 @@ class ChatModule extends Module
         }
 
         if (!$this->bot->aiAccessAllowed()) {
-            $this->bot->sendMessage($this->bot->t('pmn.activation_required'),['reply'=>true]); return;
+            $this->bot->sendMessage($this->bot->t('activation.activation_required'),['reply'=>true]); return;
         }
 
         // Check for reply-to message

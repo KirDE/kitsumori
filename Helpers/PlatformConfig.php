@@ -26,7 +26,7 @@ final class PlatformConfig
     {
         if (!is_array($platform) || ($platform['version'] ?? null) !== 1
             || !is_array($platform['shared'] ?? null) || !is_array($platform['bots'] ?? null)
-            || !preg_match('/^[a-z0-9][a-z0-9-]*$/D', $botId)
+            || !preg_match('/^[a-z0-9][a-z0-9_-]*$/D', $botId)
             || !is_array($platform['bots'][$botId] ?? null)) {
             throw new \RuntimeException('Invalid platform configuration or unknown bot');
         }
