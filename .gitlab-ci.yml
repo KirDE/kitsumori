@@ -20,6 +20,7 @@ feed_tests:
     - curl -fsSL https://getcomposer.org/download/latest-stable/composer.phar -o /tmp/composer.phar
     - php /tmp/composer.phar install --no-dev --no-interaction --prefer-dist --ignore-platform-req=ext-gd
   script:
+    - unset BOT_PLATFORM_CONFIG_FILE BOT_CONFIG_FILE BOT_ID
     - export BOT_PROFILE_ROOT="$PWD/scratch/fixtures/profiles"
     - export BOT_TRANSLATIONS_ROOT="$PWD/scratch/fixtures/translations"
     - php scratch/test_configured_alias.php
