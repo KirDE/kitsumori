@@ -170,6 +170,7 @@ class BotAlerts
         $sendParams = [
             'chatId' => $param['chat_id'] ?? null,
             'nopreview' => $param['nopreview'] ?? false,
+            'expand' => $this->alert === 'stats',
         ];
 
         $this->bot->sendMessage($text, $sendParams);

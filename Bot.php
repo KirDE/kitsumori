@@ -1513,6 +1513,31 @@ class Bot
     /**
      * Send a message to the chat channel
      */
+    /** Full visible HTML via the ordinary Telegram transport, including mention entities. */
+    private function sendExpandedMessage(string $text, array $param): mixed
+    {
+        // Statistics entries are complete HTML lines: keep a mention and its href together.
+        $parts=[]; $current='';
+        foreach (explode("\n",StringsHelper::sanitizeTelegramHtml($text)) as $line) {
+            if ($current!=='' && mb_strlen($current."\n".$line,'UTF-8')>3500) { $parts[]=$current; $current=''; }
+            if (mb_strlen($line,'UTF-8')>3500) {
+                foreach (StringsHelper::splitTelegramHtmlMessage($line,3500) as $piece) { $parts[]=$piece; }
+            } else { $current.=($current!==''?"\n":'').$line; }
+        }
+        if ($current!=='') { $parts[]=$current; }
+        $responses = [];
+        foreach ($parts as $i => $part) {
+            $post = ['chat_id'=>$param['chatId'] ?? $this->chatId, 'text'=>$part, 'parse_mode'=>'HTML'];
+            if (!empty($param['nopreview'])) { $post['disable_web_page_preview']=1; }
+            if ($i===0) {
+                if (!empty($param['reply_to_message_id'])) { $post['reply_to_message_id']=$param['reply_to_message_id']; }
+                elseif (!empty($param['reply']) && isset($this->messageId)) { $post['reply_to_message_id']=$this->messageId; }
+            }
+            $responses[]=$this->send($this->urlBase.'/sendMessage',$post);
+        }
+        return !empty($param['return_all']) ? $responses : ($responses[0] ?? null);
+    }
+
     public function sendMessage($text, $param = [])
     {
         if(empty($text)) {
@@ -1522,6 +1547,7 @@ class Bot
             $this->log('Duplicate edited-message response suppressed for message ' . $this->messageId);
             return;
         }
+        if (!empty($param['expand'])) { return $this->sendExpandedMessage((string)$text, $param); }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);

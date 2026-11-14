@@ -127,3 +127,10 @@ ledger deduplication, reference/summary remapping, rollback and repeat imports.
 Use temporary MySQL tables to rehearse actual source data without live writes.
 Operational acceptance must also inspect installed artifact hashes, actual webhook
 responses and frozen-backup/media verification receipts.
+
+## Statistics delivery
+
+Daily and monthly statistics are sent as fully visible ordinary Telegram HTML
+messages. Long reports are split without collapse blocks or continuation buttons;
+mention links remain attached to their names and notifications are not suppressed.
+The daily job schedule/timezone is operator configuration, not engine code.

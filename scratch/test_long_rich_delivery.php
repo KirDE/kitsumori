@@ -60,3 +60,18 @@ check(count($bot->requests) === 1 && isset($bot->requests[0]['reply_parameters']
 $bot = new LongRichBot(); $bot->failRich = true;
 $bot->sendMessage('Ответ при недоступном rich transport.', ['parse_mode' => 'markdown', 'reply' => true]);
 check(count($bot->requests) === 2 && $bot->requests[1]['text'] === 'Ответ при недоступном rich transport.' && $bot->requests[1]['reply_to_message_id'] === 42, 'existing plain-text fallback and reply are preserved');
+
+$bot = new LongRichBot();
+$stats = "<b>Daily statistics</b>\n";
+for ($i=0;$i<100;$i++) { $stats .= '<a href="tg://user?id='.(10000+$i).'">Member-'.$i.'</a> — '.str_repeat('message ',10)."\n"; }
+$responses=$bot->sendMessage($stats,['expand'=>true,'return_all'=>true]);
+check(count($responses)>1,'expanded statistics uses multiple ordinary messages when necessary');
+$joined='';
+foreach ($bot->requests as $request) {
+    check(isset($request['text'])&&!isset($request['rich_message']),$request['text']!==''?'expanded statistics uses ordinary text transport':'nonempty statistics');
+    check(!isset($request['reply_markup'])&&!isset($request['disable_notification']),'statistics is not hidden behind buttons or sent silently');
+    check(mb_strlen(html_entity_decode(strip_tags($request['text']),ENT_QUOTES|ENT_HTML5,'UTF-8'),'UTF-8')<=4000&&!str_contains($request['text'],'<details'),'statistics stays within ordinary Telegram limits without collapsed blocks');
+    $joined.=$request['text'];
+}
+check($normalize($joined)===$normalize($stats),'every statistics line remains visible in order');
+check(substr_count($joined,'tg://user?id=')===100,'every user mention survives splitting');
