@@ -148,3 +148,12 @@ through a canonical symlink. Restore the previous canonical code and config shim
 without changing runtime data or private credentials. Restore only owned cron
 entries from baseline and preserve unrelated jobs. Verify every endpoint, identity,
 policy and queue. No schema rollback is required for this transition.
+
+### Nested public endpoints
+
+`public-entrypoints.json` is the engine's generic web API manifest, not a bot list.
+Every declared nested PHP endpoint receives a fixed-identity route adapter too;
+its non-executable assets remain canonical symlink references. In particular,
+administrative log APIs must never select an instance from their canonical
+`__DIR__`, which would bind all secondary URLs to the primary config. The
+20-instance integration regression exercises both root and nested endpoints.

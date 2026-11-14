@@ -119,7 +119,7 @@ deploy_production:
     - |
       rsync -azR --delay-updates \
         -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php Helpers/PlatformDeployment.php cli_platform.php cli_single_deployment.php Helpers/ChatSettings.php Helpers/RuntimePolicy.php \
+        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php Helpers/PlatformDeployment.php cli_platform.php cli_single_deployment.php public-entrypoints.json Helpers/ChatSettings.php Helpers/RuntimePolicy.php \
         "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
