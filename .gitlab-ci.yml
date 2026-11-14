@@ -92,7 +92,7 @@ deploy_production:
     name: production
     url: $PRODUCTION_URL
   before_script:
-    - apk add --no-cache openssh-client rsync tar
+    - apk add --no-cache openssh-client rsync tar git
     - chmod 600 "$DEPLOY_SSH_KEY"
     - install -d -m 700 ~/.ssh
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
@@ -100,9 +100,9 @@ deploy_production:
   script:
     - test -s vendor/autoload.php
     - |
-      tar -czf /tmp/engine-package.tar.gz --exclude='./.git' --exclude='./config.php' --exclude='./.env' \
-        --exclude='./.youtube-api-key' --exclude='./.htaccess' --exclude='./images' --exclude='./songs' \
-        --exclude='./logs' --exclude='./data' --exclude='./dumps' --exclude='./insta' .
+      git archive --format=tar HEAD > /tmp/engine-package.tar
+      tar -rf /tmp/engine-package.tar vendor
+      gzip -f /tmp/engine-package.tar
     - |
       rsync -az --chmod=F600 -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
         /tmp/engine-package.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/engine-package-$CI_PIPELINE_ID.tar.gz"
