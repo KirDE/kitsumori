@@ -52,7 +52,7 @@ final class BabymetalFeed
     {
         $this->config = $config;
         $this->legacyStatePath = $statePath
-            ?? (string)($config['babymetalFeedState'] ?? __DIR__ . '/data/babymetal-feed-state.json');
+            ?? (string)($config['babymetalFeedState'] ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed-state.json');
         $this->chatId = (string)($config['babymetalFeedChatId'] ?? '@babymetalfeed');
         // botHost is the public webhook URL in the existing configuration.
         // Outgoing calls use the same local Telegram Bot API endpoint as Bot.php.
@@ -315,7 +315,7 @@ final class BabymetalFeed
         }
 
         $statePath = (string)($this->config['babymetalYouTubeApiState']
-            ?? __DIR__ . '/data/youtube-api-fetch.json');
+            ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/youtube-api-fetch.json');
         $now = time();
         $state = $this->loadYouTubeApiState($statePath, $now);
         if ($commitProgress && self::discardYouTubeApiBackfillState($state)) {

@@ -3,9 +3,9 @@
 namespace kirde\KobametalBot;
 
 
-include 'BotAlerts.php';
+require_once __DIR__.'/BotAlerts.php';
 
-require 'vendor/autoload.php';
+require __DIR__.'/vendor/autoload.php';
 
 echo "<pre>";
 
