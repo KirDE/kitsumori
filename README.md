@@ -1,11 +1,4 @@
-# Kobametal Bot
-
-## Thematic instances
-
-The shared runtime supports Koba and PMN-I2/Ingress profiles, explicit module
-packages, isolated instance storage and revisioned per-group theme assignment.
-PMN device activation applies only to private chats; groups work without a code.
-See [thematic bot architecture and rollout](docs/thematic-bots.md).
+# Universal Telegram bot engine
 
 ## Per-chat settings
 
@@ -18,17 +11,10 @@ its actual chat. Existing `/settings` remains a separate bot-wide permission too
 'superAdminIds' => [123456789], // Telegram user IDs, not usernames or chat IDs
 ```
 
-Deployment migrates the existing two code-defined administrators into this key
-only when it is absent. Existing explicit values, including an empty list, are
-never replaced. Config updates are atomic with private backups; no credentials
-are printed. Runtime super-administrator authority comes from this config key.
-
-The Russian-only panel currently controls bot admission protection and separate
-Spotify, Instagram, YouTube, TikTok, and Facebook download switches. Language
-selection/translations and learned `/spam` rules are not implemented in this release.
-New chats preserve previous behavior: admission protection and the general media
-downloader default on; Spotify defaults on in the two original BABYMETAL groups
-and super-administrator private chats, off elsewhere until explicitly enabled.
+Deployment never inserts administrators or edits instance credentials. Runtime
+super-administrator authority comes only from the external configuration. The
+localized settings panel controls independently installed capabilities; defaults
+come from external profiles and per-bot/per-chat database policy, not fixed chat IDs.
 
 Settings are ordinary validated JSON in `bot_chat_settings`, keyed by bot/chat.
 Changes use a revision check and append `bot_chat_settings_audit` records. These

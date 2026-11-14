@@ -13,13 +13,9 @@ final class RuntimeConfig
     {
         $id=getenv('BOT_ID');
         if ($id!==false && $id!=='') {
-            if (!in_array($id,['kobametal','pmni2-core','prolosos'],true)) {
-                throw new \InvalidArgumentException('Unknown deployment bot');
-            }
-            if (getenv('BOT_CONFIG_FILE')) {
-                throw new \InvalidArgumentException('Ambiguous bot selection');
-            }
-            return dirname(__DIR__,2).'/'.$id.'/config.php';
+            if (getenv('BOT_CONFIG_FILE')) { throw new \InvalidArgumentException('Ambiguous bot selection'); }
+            require_once __DIR__.'/PlatformDeployment.php';
+            return PlatformDeployment::configFile(PlatformDeployment::read(),$id);
         }
         return getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php';
     }

@@ -71,11 +71,11 @@ final class EarliestDb
 }
 
 $db = new EarliestDb();
-$retriever = new SocialContextRetriever($db, 'test_', '@KobaMetalBot');
+$retriever = new SocialContextRetriever($db, 'test_', '@FixtureBot');
 $result = $retriever->retrieve(-1009000000004, 858248,
     'первое упоминание в чате о том, что @demo_vesta бот', 810000036, null);
 $evidence = $result['earliest_bot_mentions'];
-$normal = $retriever->retrieve(-1009000000004, 858248, 'Коба, кто такая акула?', 810000036, null);
+$normal = $retriever->retrieve(-1009000000004, 858248, 'Другой, кто такая акула?', 810000036, null);
 $queries = array_values(array_filter($db->queries, static fn(array $query): bool =>
     str_contains($query[0], 'm.message LIKE :bot_word')));
 $questionSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');

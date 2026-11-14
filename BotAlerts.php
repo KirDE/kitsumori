@@ -84,7 +84,7 @@ class BotAlerts
     private function handleEvaAlert()
     {
         $eva = new Eva($this->bot);
-        $eva->pickEva(-1009000000004);
+        $eva->pickEva((int)(Helpers\RuntimeConfig::load()['alertChatId']??0));
     }
 
     /**
@@ -93,7 +93,7 @@ class BotAlerts
     private function handleStatsAlert()
     {
         $stats = new Stats($this->bot);
-        $this->text = $stats->generateTopMessage(24, -1009000000004);
+        $this->text = $stats->generateTopMessage(24, (int)(Helpers\RuntimeConfig::load()['alertChatId']??0));
         $this->resetMuteCounters();
     }
 
@@ -105,7 +105,7 @@ class BotAlerts
         $stats = new Stats($this->bot);
         $dateFrom = date('Y-m-d 00:00:00', strtotime('first day of last month'));
         $dateTo = date('Y-m-d 23:59:59', strtotime('last day of last month'));
-        $this->text = $stats->generateTopMessage(0, -1009000000004, $dateFrom, $dateTo);
+        $this->text = $stats->generateTopMessage(0, (int)(Helpers\RuntimeConfig::load()['alertChatId']??0), $dateFrom, $dateTo);
     }
 
     /**

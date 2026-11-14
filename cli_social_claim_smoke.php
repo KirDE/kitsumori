@@ -39,7 +39,8 @@ $db = new class($pdo) {
 };
 
 $botName = '@' . ltrim((string)$config['botName'], '@');
-$chatId = '-1009000000004';
+$chatId = (string)($config['socialClaimSmokeChatId']??'');
+if($chatId===''){echo "social_claims=skipped reason=not_configured\n";exit(0);}
 $question = 'По сохранённой истории этого группового Telegram-чата найди участников, которые уже лично побывали в Турции. Нужны совершённые поездки, не планы и не обсуждение чужих поездок.';
 $planQuery = static fn(string $prompt, string $fixedPrompt, array $schema, string $schemaName): array =>
     ChatGPT::queryStructured($prompt, $fixedPrompt, $schema, $schemaName, ChatGPT::MINI_MODEL);

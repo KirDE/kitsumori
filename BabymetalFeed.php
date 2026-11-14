@@ -53,7 +53,8 @@ final class BabymetalFeed
         $this->config = $config;
         $this->legacyStatePath = $statePath
             ?? (string)($config['babymetalFeedState'] ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed-state.json');
-        $this->chatId = (string)($config['babymetalFeedChatId'] ?? '@babymetalfeed');
+        $this->chatId = (string)($config['babymetalFeedChatId'] ?? '');
+        if ($this->chatId==='') { throw new \InvalidArgumentException('Feed destination must be configured externally'); }
         // botHost is the public webhook URL in the existing configuration.
         // Outgoing calls use the same local Telegram Bot API endpoint as Bot.php.
         $host = rtrim((string)($config['botApiHost'] ?? 'http://127.0.0.1:8081'), '/');
@@ -682,7 +683,7 @@ final class BabymetalFeed
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 30,
-            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; KobametalFeed/1.0)']);
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (compatible; BotEngineFeed/1.0)']);
         if ($payload !== null) {
             $headers[] = 'Content-Type: application/json';
             curl_setopt($ch, CURLOPT_POST, true);

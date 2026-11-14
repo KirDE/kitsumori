@@ -265,7 +265,7 @@ spCheck(!$r->rules(SP_CHAT,true) && !$api->calls('banChatMember'),'disabled anti
 spCheck(!$guard->handle(msg(4100,SP_TEXT,91,SP_CHAT,SP_TIME-200000),4100,false,SP_TIME),'expired Telegram updates are not replayed');
 spCheck((new SpamRepository($db,'','@DifferentBot'))->countRules(SP_CHAT)===0,'bot identity isolates learned rules');
 // Compare two independent processes handling exactly the same incoming message.
-$file=tempnam(sys_get_temp_dir(),'koba_spam_db_');$log=tempnam(sys_get_temp_dir(),'koba_spam_effects_');
+$file=tempnam(sys_get_temp_dir(),'engine_spam_db_');$log=tempnam(sys_get_temp_dir(),'engine_spam_effects_');
 try{
  $pdo=spDatabase($file);$f=fixture($pdo);$f[4]->handle(command(),1000,false,SP_TIME);
  $processes=[];

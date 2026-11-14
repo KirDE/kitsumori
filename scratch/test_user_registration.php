@@ -12,7 +12,7 @@ final class RegistrationDb {
 }
 final class RegistrationBot extends Bot {
  public array $notices=[];
- public function __construct(public RegistrationDb $fixture){$this->db=$fixture;$this->botName='@PMN_I2_BOT';(new ReflectionProperty(Bot::class,'config'))->setValue($this,['dbPrefix'=>'','botProfile'=>'ingress']);}
+ public function __construct(public RegistrationDb $fixture){$this->db=$fixture;$this->botName='@Example_Assistant_Bot';(new ReflectionProperty(Bot::class,'config'))->setValue($this,['dbPrefix'=>'','botProfile'=>'assistant','registrationNoticeRecipient'=>70001]);}
  public function t(string $key,array $parameters=[],int|string|null $chatId=null):string{return $key.' '.json_encode($parameters,JSON_UNESCAPED_UNICODE);}
  public function sendMessage($text,$params=[]){$this->notices[]=[$text,$params];return ['ok'=>true,'result'=>['message_id'=>1]];}
  public function log($text){}
@@ -29,7 +29,7 @@ $bot=new RegistrationBot(new RegistrationDb($pdo));$checks=0;
 function rc(bool $ok,string $label):void{global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 $bot->event(true);$bot->register();
 rc(count($bot->notices)===1,'first callback notifies');
-rc($bot->notices[0][1]===['chatId'=>810000036],'recipient unchanged');
+rc($bot->notices[0][1]===['chatId'=>70001],'recipient unchanged');
 rc($bot->db->has('bot_users',['AND'=>['bot_name'=>$bot->botName,'user_id'=>10]])&&!$bot->db->has('bot_users',['AND'=>['bot_name'=>$bot->botName,'user_id'=>99]]),'callback actor registered, not panel sender');
 $bot->register();$bot->event(false);$bot->register();rc(count($bot->notices)===1,'redelivery and following message do not notify again');
 $bot->db->insert('bot_users',['bot_name'=>$bot->botName,'user_id'=>11,'user_first_name'=>'Cached']);

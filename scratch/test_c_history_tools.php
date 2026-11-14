@@ -62,7 +62,7 @@ class ChatHistoryBot extends Bot {
     public bool $allowed = true;
     public ChatHistoryAi $ai;
     public function __construct(object $db) {
-        $this->db = $db; $this->botName = '@koba'; $this->chatId = -1001; $this->messageId = 20;
+        $this->db = $db; $this->botName = '@default'; $this->chatId = -1001; $this->messageId = 20;
         $this->ai = new ChatHistoryAi($this);
     }
     public function getDbPrefix(): string { return 'test_'; }
@@ -82,13 +82,13 @@ $pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_usern
 $pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
 $insert = $pdo->prepare('INSERT INTO test_bot_messages VALUES (?,?,?,?,?,?,?,?,?)');
 foreach ([
-    ['@koba', '-1001', 1, '7', 'джо джо'],
-    ['@koba', '-1001', 2, '7', 'Джо Джо, джо джо!'],
-    ['@koba', '-1001', 3, '8', 'джо джо'],
-    ['@koba', '-1002', 4, '7', 'джо джо'],
+    ['@default', '-1001', 1, '7', 'джо джо'],
+    ['@default', '-1001', 2, '7', 'Джо Джо, джо джо!'],
+    ['@default', '-1001', 3, '8', 'джо джо'],
+    ['@default', '-1002', 4, '7', 'джо джо'],
     ['@other', '-1001', 5, '7', 'джо джо'],
-    ['@koba', '-1001', 20, '7', 'джо джо'],
-    ['@koba', '-1001', 21, '7', 'джо джо'],
+    ['@default', '-1001', 20, '7', 'джо джо'],
+    ['@default', '-1001', 21, '7', 'джо джо'],
 ] as [$botName, $chat, $id, $author, $text]) {
     $insert->execute([$botName, $chat, $id, $author, 'text', $text, '2026-10-23 22:00:00', null, null]);
 }
@@ -97,7 +97,7 @@ $db = new class($pdo) {
     public int $clockReads = 0;
     public function __construct(private PDO $pdo) {}
     public function get($table, $columns, $where) {
-        check($where['AND'] === ['bot_name' => '@koba', 'chat_id' => -1001, 'message_id' => 20], 'question clock lookup is server-scoped');
+        check($where['AND'] === ['bot_name' => '@default', 'chat_id' => -1001, 'message_id' => 20], 'question clock lookup is server-scoped');
         $this->clockReads++;
         return '2026-10-23 22:00:00';
     }
@@ -112,7 +112,7 @@ $db = new class($pdo) {
 
 $bot = new ChatHistoryBot($db);
 $module = new ChatModule($bot);
-$message = new IncomingMessage('koba', json_encode(['message' => [
+$message = new IncomingMessage('default', json_encode(['message' => [
     'message_id' => 20, 'date' => 1792785600, 'chat' => ['id' => -1001],
     'from' => ['id' => 7, 'username' => 'tester', 'first_name' => 'Test'], 'text' => '/c Count history'
 ]]));

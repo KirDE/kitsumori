@@ -1,0 +1,1 @@
+<?php return ['welcome'=>'Welcome to Example Artist community, {name}', 'help_title'=>'Example Artist community'];

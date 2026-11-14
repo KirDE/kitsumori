@@ -45,7 +45,7 @@ $r=SocialMediaV3::normalize($fixture,200,0,'https://x.com/u/status/123');
 extendedCheck(count($r['images'])===1&&count($r['links'])===1,'mixed tweet attachments retained, raw HLS excluded');
 extendedCheck($r['links'][0]['slide']===1&&$r['image_slides']===[0],'display order retained');
 extendedCheck(Instagram::buildVideoDownloadPlans($r['links'])[0]['kind']==='ready','silent Twitter GIF downloadable');
-foreach(['koba','ingress','prolosos'] as $theme){$p=BotProfile::resolve(['botProfile'=>$theme]);extendedCheck($p['features']['media_twitter']&&$p['features']['media_pinterest'],'all bot themes offer both platforms');}
+foreach(['default','assistant','community'] as $theme){$p=BotProfile::resolve(['botProfile'=>$theme]);extendedCheck($p['features']['media_twitter']&&$p['features']['media_pinterest'],'all bot themes offer both platforms');}
 $legacy=['modules'=>['instagram'],'features'=>ChatSettings::defaults(0,[]),'ai'=>['enabled'=>true,'model'=>'gpt-6-luna','web_search'=>false,'images'=>false,'image_analysis'=>true],'activation_required'=>false];
 unset($legacy['features']['media_twitter'],$legacy['features']['media_pinterest']);
 $adapted=RuntimePolicy::forChat(['runtimePolicies'=>[0=>$legacy]],-1);

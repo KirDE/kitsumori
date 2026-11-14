@@ -47,12 +47,12 @@ final class DurationBot extends Bot
 }
 
 $db = new DurationDb();
-$retriever = new SocialContextRetriever($db, 'test_', '@KobaMetalBot');
+$retriever = new SocialContextRetriever($db, 'test_', '@FixtureBot');
 $question = 'сколько дней уже @demo_vesta грустит без Мики';
 $result = $retriever->retrieve(-1009000000004, 862702, $question, null, null);
 $counters = $result['duration_counters'];
 $bot = new DurationBot();
-$bot->botName = '@KobaMetalBot';
+$bot->botName = '@FixtureBot';
 $bot->db = $db;
 $module = new QuestionModule($bot);
 $context = (new ReflectionMethod(QuestionModule::class, 'buildSocialContext'))->invoke($module,

@@ -1,0 +1,1 @@
+Create an Ingress/Example lore-inspired fictional visual following the user request. Output only the image prompt.

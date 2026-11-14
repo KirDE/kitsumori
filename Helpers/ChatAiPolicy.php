@@ -17,9 +17,6 @@ final class ChatAiPolicy
             $ai=$config['runtimeSettings']['ai'];
             return array_replace($ai,['active'=>true,'enabled'=>$chatId!==0&&$ai['enabled'],'images'=>$ai['enabled']&&$ai['images'],'image_analysis'=>$ai['enabled']&&$ai['image_analysis']]);
         }
-        if (!array_key_exists('chatAiPolicy', $config) && ($config['botProfile']??'koba')==='ingress') {
-            $config['chatAiPolicy']=['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]];
-        }
         if (!array_key_exists('chatAiPolicy', $config)) {
             return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true, 'image_analysis'=>true];
         }

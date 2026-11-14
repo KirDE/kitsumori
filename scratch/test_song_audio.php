@@ -44,7 +44,7 @@ namespace {
         }
     }
 
-    $base = tempnam(sys_get_temp_dir(), 'koba_song_test_');
+    $base = tempnam(sys_get_temp_dir(), 'engine_song_test_');
     $videoPath = $base . '.mp4';
     $silentPath = $base . '.silent.mp4';
     $audioPath = $base . '.mp3';
@@ -74,7 +74,7 @@ namespace {
         $failedAnalysis = QuestionMedia::prepareFile($video, $videoPath, false, true);
 
         $assertions = [
-            'Russian song query requests audio analysis' => QuestionMedia::wantsSongIdentification('Коба что за песня'),
+            'Russian song query requests audio analysis' => QuestionMedia::wantsSongIdentification('Другой что за песня'),
             'English song query requests audio analysis' => QuestionMedia::wantsSongIdentification('What song is this?'),
             'ordinary video question does not request song recognition' => !QuestionMedia::wantsSongIdentification('Что на видео?'),
             'video song question analyzes bounded real audio' => $callsAfterSong === 1 && ChatGPT::$lastAudioBytes > 0 &&

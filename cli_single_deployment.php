@@ -4,20 +4,23 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $apply=in_array('--apply',$argv,true);
 $root=__DIR__;
-$private=dirname($root,3).'/private/kobametal-single-deploy';
+require_once $root.'/Helpers/PlatformDeployment.php';
+$platform=\kirde\KobametalBot\Helpers\PlatformDeployment::read();
+$private=$platform['deployment']['backupRoot'];
 // The private vhost directory is outside the public document root.
 if (!is_dir(dirname($private))) { throw new RuntimeException('Private vhost directory unavailable'); }
 $entries=array_filter(scandir($root), static fn($n)=>$n!=='.' && $n!=='..'
     && !in_array($n,['config.php','.youtube-api-key','.env','.git','images','songs','logs','data','dumps','insta'],true));
 $backup=$private.'/'.gmdate('Ymd-His').'-'.bin2hex(random_bytes(4));
 if ($apply && !mkdir($backup,0700,true)) { throw new RuntimeException('Cannot create private rollback archive'); }
-$lock=fopen(dirname($root).'/kobametal-single-deploy.lock','c');
+$lock=fopen($private.'.lock','c');
 if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) { throw new RuntimeException('Migration already running'); }
-foreach (['pmni2-core','prolosos'] as $id) {
-    $target=dirname($root).'/'.$id;
-    if (!is_dir($target) || !is_file($target.'/config.php')) { throw new RuntimeException('Bot endpoint missing'); }
+foreach (array_keys($platform['bots']) as $id) {
+    $target=$platform['deployment']['routes'][$id];
+    if ($target===$root) { continue; }
+    if (!is_dir($target) && $apply && !mkdir($target,0755,true)) { throw new RuntimeException('Cannot create bot endpoint'); }
     // Retain the same registry and identity, but resolve helper code from the sole engine.
-    $config="<?php\nrequire_once ".var_export($root.'/Helpers/PlatformConfig.php',true).";\nreturn \\kirde\\KobametalBot\\Helpers\\PlatformConfig::load(".var_export(dirname($root,3).'/private/kobametal-platform/config.php',true).", ".var_export($id,true).");\n";
+    $config="<?php\nrequire_once ".var_export($root.'/Helpers/PlatformConfig.php',true).";\nreturn \\kirde\\KobametalBot\\Helpers\\PlatformConfig::load(".var_export($platform['_registryFile'],true).", ".var_export($id,true).");\n";
     $plan=['config.php'=>$config];
     foreach ($entries as $name) {
         if (!is_file($root.'/'.$name) || pathinfo($name,PATHINFO_EXTENSION)!=='php'

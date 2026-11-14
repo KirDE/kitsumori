@@ -206,7 +206,8 @@ try{
 $db=database();$r=repo($db);$bot=new SettingsBot($db);
 $bot->roles[CS_CHAT.':10']='administrator';$module=new ChatSettingsModule($bot);
 check($r->enabled(CS_CHAT,'ai_chat')&&!$r->enabled(CS_CHAT,'profanity_filter'),'new chat starts with AI on and profanity filter off');
-check($r->enabled(-1009000000004,'profanity_filter')&&$r->enabled(800,'profanity_filter'),'legacy profanity filter scope preserved');
+$scoped=new ChatSettingsRepository($db,'','@Fixture',[800],['profanityChatIds'=>[-70001]]);
+check($scoped->enabled(-70001,'profanity_filter')&&$scoped->enabled(800,'profanity_filter')&&!$r->enabled(-70001,'profanity_filter'),'configured profanity scope, no built-in chat IDs');
 $module->handle(incoming(),[]);$keyboard=json_decode(end($bot->sent)[1]['reply_markup'],true)['inline_keyboard'];
 $keys=implode(' ',array_map(fn($row)=>$row[0]['callback_data'],$keyboard));
 check(str_contains($keys,'|ai_chat|')&&str_contains($keys,'|profanity_filter|'),'both independent switches visible');

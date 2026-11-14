@@ -99,7 +99,7 @@ Plan retrieval for a factual question about people, entities, events, places, re
 
 When historical claims are required, identify one canonical relation and object and produce up to eight concise lexical search terms. Every item must be a single noun, proper name or established alias, never a sentence, question fragment, web-search phrase, participant guess or relation verb. Include inflections and tightly related names that can reveal the same event or place (for example: Турция, Turkey, Türkiye, Стамбул). Do not answer the question and do not invent participants. Return only the requested structured output.
 PROMPT;
-        $result = $structuredQuery($query, $instruction, self::planSchema(), 'koba_social_claim_plan');
+        $result = $structuredQuery($query, $instruction, self::planSchema(), 'engine_social_claim_plan');
         if (!is_array($result) || isset($result['error'])) {
             return null;
         }
@@ -195,7 +195,7 @@ PROMPT;
             "Current question:\n{$query}\n\nRetrieval plan:\n{$planText}\n\nCandidate historical messages:\n{$evidence}",
             $instruction,
             self::schema(),
-            'koba_social_claims'
+            'engine_social_claims'
         );
         if (!is_array($result) || isset($result['error'])) {
             return null;

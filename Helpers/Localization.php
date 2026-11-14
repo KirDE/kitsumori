@@ -26,11 +26,21 @@ final class Localization
             $translator = new Translator('ru');
             $translator->setFallbackLocales(['ru']);
             $translator->addLoader('array', new ArrayLoader());
+            $roots=[dirname(__DIR__).'/translations'];
+            $file=RuntimeConfig::configFile();
+            $external=getenv('BOT_TRANSLATIONS_ROOT')?:null;
+            if (is_file($file)) { $external=RuntimeConfig::load()['translationRoot']??$external; }
+            if ($external!==null) {
+                if (!is_string($external)||!str_starts_with($external,'/')||!is_dir($external)) { throw new \RuntimeException('External translation root unavailable'); }
+                $roots[]=$external;
+            }
             foreach (self::LANGUAGES as $language => $_name) {
-                foreach (glob(dirname(__DIR__) . '/translations/' . $language . '/*.php') as $path) {
+              foreach ($roots as $root) {
+                foreach (glob($root . '/' . $language . '/*.php') as $path) {
                     $translator->addResource('array', require $path, $language, basename($path, '.php') . '+intl-icu');
                 }
             }
+              }
             self::$translator = $translator;
         }
         $locale = self::locale($locale);

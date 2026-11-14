@@ -53,7 +53,7 @@ class Bot
     public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c', 'meme'); // Added new modules keys
     public $db;
 	public $function;
-	public $adminIds = ['810000015', '810000036'];
+	public $adminIds = [];
     public IncomingMessage $incomingMessage;
     public ChatActions $chatActions;
 
@@ -349,14 +349,14 @@ class Bot
         return (string)($this->config['botUsername'] ?? $this->config['botName'] ?? ltrim((string)$this->botName,'@'));
     }
 
-    public function privateActivationHashes(): array { return $this->config['pmnAccessCodeHashes'] ?? []; }
+    public function privateActivationHashes(): array { return $this->config['activationCodeHashes'] ?? []; }
 
     public function aiAccessAllowed(): bool
     {
-        require_once __DIR__ . '/Helpers/PmnAccess.php';
+        require_once __DIR__ . '/Helpers/ActivationAccess.php';
         $profile=$this->themeProfile();
         $private=!in_array($this->incomingMessage->data['message']['chat']['type']??'', ['group','supergroup'],true);
-        return Helpers\PmnAccess::allows($profile,$private,
+        return Helpers\ActivationAccess::allows($profile,$private,
             $profile['activation_required'] && $private ? $this->getSetting('access_code') : null);
     }
 
@@ -447,7 +447,7 @@ class Bot
         $repository = $this->chatSettingsRepository();
         if (!$this->featureAvailable($feature,$chatId)) { return false; }
         return $repository ? $repository->enabled($chatId, $feature)
-            : (Helpers\ChatSettings::defaults($chatId, $this->adminIds)[$feature] ?? false);
+            : (Helpers\ChatSettings::defaults($chatId, $this->adminIds, $this->config['profanityChatIds']??[])[$feature] ?? false);
     }
 
     public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
@@ -499,7 +499,7 @@ class Bot
         $this->modules = [];
         $commands = [];
         $profile=$this->themeProfile();
-        if ($profile['id']!=='koba') { $this->functions=array_values(array_unique(array_merge(['admin','q','c'],array_keys(Helpers\BotProfile::classes($profile))))); }
+        if (empty($profile['legacy_commands'])) { $this->functions=array_values(array_unique(array_merge(['admin','q','c'],array_keys(Helpers\BotProfile::classes($profile))))); }
         foreach (Helpers\BotProfile::classes($profile) as $id => $className) {
             $module = new $className($this);
             foreach ($module->getCommands() as $command) {
@@ -578,13 +578,13 @@ class Bot
             if(!$interactionExists){$this->getSettings($userId);}
             return !$profileExists || !$interactionExists;
         });
-        if($notify){
+        if($notify && !empty($this->config['registrationNoticeRecipient'])){
             $this->sendMessage($this->t('common.new_user',[
                     'name'=>StringsHelper::formatTelegramMention($userId,$from),
                     'full_name'=>htmlspecialchars(trim(($from['first_name']??'').' '.($from['last_name']??'')),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8'),
                     'chat'=>StringsHelper::formatTelegramChatLink($event['chat'],(string)($event['message_id']??'')),
                     'id'=>(int)$event['chat']['id'],
-                ],810000036),['chatId'=>810000036]);
+                ],(int)$this->config['registrationNoticeRecipient']),['chatId'=>(int)$this->config['registrationNoticeRecipient']]);
         }
     }
 
@@ -621,10 +621,10 @@ class Bot
             $this->chatActions->chatCheck($textMessage);
 
             // chat message content detection
-            $kobaHandled = false;
+            $aliasHandled = false;
             if ($this->themeProfile()['legacy_reactions']) {
                 $this->chatActions->emojiCheck($textMessage);
-                $kobaHandled = $this->chatActions->kobaCheck($textMessage);
+                $aliasHandled = $this->chatActions->aliasCheck($textMessage);
                 $this->chatActions->keywordCheck($textMessage);
                 $this->chatActions->stringCheck($textMessage);
             }
@@ -637,14 +637,12 @@ class Bot
             }
 
             // If not handled as command, run additional checks
-            if ($this->incomingMessage->data['message']['from']['id'] == 810000036) {
-                //TODO: debugging
-            }
+
 
             // Passive modules check (Instagram, Spotify)
              foreach ($this->modules as $module) {
-                 // A standalone koba trigger has already gone through QuestionModule.
-                 if ($kobaHandled && $module->getName() === 'question') {
+                 // A standalone configured alias trigger has already gone through QuestionModule.
+                 if ($aliasHandled && $module->getName() === 'question') {
                      continue;
                  }
                  if ($module->shouldHandle($this->incomingMessage)) {
@@ -1740,6 +1738,7 @@ class Bot
 
     public function sendToDev($message, $originalUrl = null)
     {
+        if (empty($this->config['developerNoticeRecipient'])) { return; }
         $chat = $this->incomingMessage->data['message']['chat'] ?? [];
         $messageId = $this->incomingMessage->data['message']['message_id'] ?? '';
         
@@ -1753,7 +1752,7 @@ class Bot
         }
         $text .= "Message: " . htmlspecialchars($message);
         
-        $this->sendMessage($text, ['chatId' => 810000036, 'parse_mode' => 'html']);
+        $this->sendMessage($text, ['chatId' => (int)$this->config['developerNoticeRecipient'], 'parse_mode' => 'html']);
     }
 
     public function sendDocument($path, $param = [])
@@ -2247,7 +2246,7 @@ class Bot
 
     public function chatRestriction($reply = true): bool
     {
-        if(!in_array($this->chatId, [-1009000000004, -1009000000003]) && !in_array($this->chatId, $this->adminIds)) {
+        if(!in_array($this->chatId, $this->config['unrestrictedChatIds']??[]) && !in_array($this->chatId, $this->adminIds)) {
             if ($reply) $this->sendMessage($this->t('common.restricted'), ['reply' => true]);
             return true;
         }

@@ -3,11 +3,11 @@
 declare(strict_types=1);
 
 return [
-    'ai_chat' => '🤖 AI chat (/q, /c, Koba)',
+    'ai_chat' => '🤖 AI chat (/q, /c, Bot)',
     'profanity_filter' => '🤬 Profanity filter',
 
     'delete_join_messages' => '🧹 Delete join messages',
-    'join_missing_rights' => '⚠️ Deleting join messages requires Koba to be an administrator with permission to delete messages.',
+    'join_missing_rights' => '⚠️ Deleting join messages requires Bot to be an administrator with permission to delete messages.',
     'welcome_enabled' => '👋 Welcome new members',
     'welcome_editor' => '✏️ Welcome message text',
     'welcome_usage' => 'Use /setwelcome TEXT (up to 1000 characters). Insert <code>{placeholder}</code> for the member’s name. /setwelcome default restores the default text. Enable or disable it in /chatsettings.',
@@ -26,7 +26,7 @@ Disabled downloaders ignore links. Settings do not change personal permissions o
     'updated' => 'Settings updated.',
     'stale' => 'This panel is outdated. Current settings are shown — please tap again.',
     'save_failed' => 'Could not update settings. Refresh the panel and check the current state.',
-    'missing_rights' => '⚠️ Protection is enabled, but Koba’s permission to ban members could not be confirmed.',
+    'missing_rights' => '⚠️ Protection is enabled, but Bot’s permission to ban members could not be confirmed.',
     'language' => '🌐 Language: {language}',
     'choose_language' => 'Choose the language of bot messages in this chat.',
     'bot_guard' => '🛡 Block bots added by non-admins',

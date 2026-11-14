@@ -271,7 +271,7 @@ final class HistoryTools
         $rows = $this->messageRows($this->scopeWhere() . ' AND m.message_id = :anchor', $params, 'ASC', 1);
         if ($rows !== []) { return $rows[0]; }
         $rows = $this->rows("SELECT d.message_id, d.user_id, 'text' AS type, d.content AS message,
-            d.created_at AS date, d.reply_to_message_id, NULL AS user_username, 'Koba' AS user_first_name, NULL AS user_last_name
+            d.created_at AS date, d.reply_to_message_id, NULL AS user_username, 'Assistant' AS user_first_name, NULL AS user_last_name
             FROM {$this->dialogs} d WHERE d.bot_name = :bot AND d.chat_id = :chat AND d.message_id < :cutoff
             AND d.message_id = :anchor AND d.role = 'assistant' LIMIT 1", $params);
         return $rows[0] ?? null;

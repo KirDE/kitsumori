@@ -96,7 +96,7 @@ class ImageModule extends Module
                 );
             } elseif ($questionMedia['file_id'] !== '') {
                 if (in_array($questionMedia['kind'], ['gif', 'video'], true)) {
-                    $temporaryMediaPath = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'koba_i_media_');
+                    $temporaryMediaPath = tempnam(\kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()), 'engine_i_media_');
                     $downloadLimit = $questionMedia['kind'] === 'gif'
                         ? QuestionMedia::GIF_MAX_BYTES
                         : QuestionMedia::VIDEO_MAX_BYTES;

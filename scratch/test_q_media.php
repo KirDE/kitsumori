@@ -77,11 +77,11 @@ $videoSticker = QuestionMedia::detect([
 $questionModuleSource = file_get_contents(__DIR__ . '/../Modules/QuestionModule.php');
 $imageModuleSource = file_get_contents(__DIR__ . '/../Modules/ImageModule.php');
 $botSource = file_get_contents(__DIR__ . '/../Bot.php');
-$streamSource = tempnam(sys_get_temp_dir(), 'koba_stream_source_');
-$streamDestination = tempnam(sys_get_temp_dir(), 'koba_stream_destination_');
-$oversizedDestination = tempnam(sys_get_temp_dir(), 'koba_stream_oversized_');
-$delayedSource = tempnam(sys_get_temp_dir(), 'koba_delayed_source_');
-$delayedDestination = tempnam(sys_get_temp_dir(), 'koba_delayed_destination_');
+$streamSource = tempnam(sys_get_temp_dir(), 'engine_stream_source_');
+$streamDestination = tempnam(sys_get_temp_dir(), 'engine_stream_destination_');
+$oversizedDestination = tempnam(sys_get_temp_dir(), 'engine_stream_oversized_');
+$delayedSource = tempnam(sys_get_temp_dir(), 'engine_delayed_source_');
+$delayedDestination = tempnam(sys_get_temp_dir(), 'engine_delayed_destination_');
 @unlink($delayedSource);
 file_put_contents($streamSource, str_repeat('a', 4096));
 $copyFileStream = new ReflectionMethod(Bot::class, 'copyFileStream');

@@ -1,1 +1,0 @@
-Create an Ingress/Visur-inspired fictional visual following the user request. Output only the image prompt.

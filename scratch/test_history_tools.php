@@ -15,9 +15,9 @@ $pdo->sqliteCreateFunction('LOWER', static fn(?string $s): string => mb_strtolow
 $pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, type TEXT, message TEXT, date TEXT, reply_to_message_id INTEGER, raw TEXT)');
 $pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
 $pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
-$pdo->exec("INSERT INTO test_bot_users VALUES ('@koba','1','counter_user','Counter',''),('@koba','2','other','Other',''),('@koba','3','private','Secret',''),('@other','1','leak','Wrong bot','')");
+$pdo->exec("INSERT INTO test_bot_users VALUES ('@default','1','counter_user','Counter',''),('@default','2','other','Other',''),('@default','3','private','Secret',''),('@other','1','leak','Wrong bot','')");
 $insert = $pdo->prepare('INSERT INTO test_bot_messages VALUES (?,?,?,?,?,?,?,?,?)');
-$put = static function(int $id, string $text, string $type = 'text', string $date = '2026-10-16 12:00:00', string $author = '1', string $chat = '-1001', string $bot = '@koba', ?int $parent = null) use ($insert): void {
+$put = static function(int $id, string $text, string $type = 'text', string $date = '2026-10-16 12:00:00', string $author = '1', string $chat = '-1001', string $bot = '@default', ?int $parent = null) use ($insert): void {
     $insert->execute([$bot, $chat, $id, $author, $type, $text, $date, $parent, null]);
 };
 $put(1, 'Джо Джо', date: '2026-10-15 23:59:59');
@@ -33,7 +33,7 @@ $put(10, 'Джо Джо', chat: '-1002', author: '3');
 $put(11, 'Джо Джо', bot: '@other');
 $put(12, 'Джо Джо', date: '2026-10-16 12:00:00'); // current question: excluded
 $put(13, 'Джо Джо', date: '2026-10-16 12:00:00'); // future: excluded
-$pdo->exec("INSERT INTO test_bot_ai_dialogs VALUES ('@koba','-1001', 10, NULL, 'assistant','Own reply','2026-10-16 12:01:00',8)");
+$pdo->exec("INSERT INTO test_bot_ai_dialogs VALUES ('@default','-1001', 10, NULL, 'assistant','Own reply','2026-10-16 12:01:00',8)");
 $db = new class($pdo) {
     public array $queries = [];
     public function __construct(private PDO $pdo) {}
@@ -50,7 +50,7 @@ $loader = static function(array $media, bool $music) use (&$downloads): array {
     $downloads[] = $media['file_id'];
     return ['contents_loaded' => true, '_model_content' => [['type' => 'input_image', 'image_url' => 'data:image/png;base64,aGVsbG8=']]];
 };
-$tools = new HistoryTools($db, 'test_', '@koba', '-1001', 12, mediaLoader: $loader);
+$tools = new HistoryTools($db, 'test_', '@default', '-1001', 12, mediaLoader: $loader);
 $filters = ['author_id' => null, 'date_from' => '2026-10-16', 'date_to' => '2026-10-17'];
 $args = ['phrase' => 'джо джо', 'match_mode' => 'phrase'] + $filters;
 $count = $tools->execute('count_mentions', $args);
@@ -58,7 +58,7 @@ check($count['complete'] && $count['message_count'] === 3 && $count['occurrence_
 check(array_column($count['examples'], 'message_id') === ['2','4','8'], 'case, whitespace and escaped-Unicode captions; metadata/substrings/other chat/bot/future/midnight excluded');
 $author = $tools->execute('count_mentions', array_replace($args, ['author_id' => '2']));
 check($author['message_count'] === 1, 'stable author filter');
-$incomplete = (new HistoryTools($db, 'test_', '@koba', '-1001', 12, scanLimit: 1))->execute('count_mentions', $args);
+$incomplete = (new HistoryTools($db, 'test_', '@default', '-1001', 12, scanLimit: 1))->execute('count_mentions', $args);
 check(!$incomplete['complete'] && $incomplete['message_count'] === null && $incomplete['occurrence_count_lower_bound'] === 2, 'scan cap returns lower bounds, never a false exact total');
 $searchArgs = ['query' => 'джо джо', 'participant_id' => null, 'match_mode' => 'phrase', 'order' => 'asc', 'cursor' => null, 'limit' => 1] + $filters;
 $page1 = $tools->execute('search_messages', $searchArgs);
@@ -103,27 +103,27 @@ $put(100, 'Может коунтер — бот?', author: '2', chat: '-1003');
 $put(101, 'Соседнее фото', type: 'photo', chat: '-1003');
 $put(149, 'Привет', chat: '-1003');
 $put(150, 'Ты идеальный бот', author: '2', chat: '-1003', parent: 149);
-$aliasTools = new HistoryTools($db, 'test_', '@koba', '-1003', 200);
+$aliasTools = new HistoryTools($db, 'test_', '@default', '-1003', 200);
 $aliasMatches = $aliasTools->execute('search_messages', array_replace($searchArgs, ['query' => 'бот', 'participant_id' => '1', 'limit' => 20, 'date_from' => null, 'date_to' => null]));
 check(array_column($aliasMatches['messages'], 'message_id') === ['100', '150'] && str_contains($aliasMatches['participant_filter']['note'], 'hypotheses'), 'earlier unthreaded Cyrillic profile-name question precedes later direct reply without becoming a verified claim');
 
 $queryStart = count($db->queries);
 // Assistant recommendations are searchable without attributing them to their requester.
 $pdo->exec("INSERT INTO test_bot_ai_dialogs VALUES
- ('@koba','-1001',7,'1','assistant','Оцепеневшие от страха (2017)','2026-10-16 12:00:00',6),
- ('@koba','-1002',6,'1','assistant','private recommendation','2026-10-16 12:00:00',5),
+ ('@default','-1001',7,'1','assistant','Оцепеневшие от страха (2017)','2026-10-16 12:00:00',6),
+ ('@default','-1002',6,'1','assistant','private recommendation','2026-10-16 12:00:00',5),
  ('@other','-1001',6,'1','assistant','other bot recommendation','2026-10-16 12:00:00',5),
- ('@koba','-1001',13,'1','assistant','future recommendation','2026-10-16 12:00:00',12)");
+ ('@default','-1001',13,'1','assistant','future recommendation','2026-10-16 12:00:00',12)");
 $recommend = array_replace($searchArgs, ['query'=>'Оцепеневшие', 'match_mode'=>'substring', 'limit'=>20]);
 $result = $tools->execute('search_messages', $recommend);
-check(count($result['messages'])===1 && $result['messages'][0]['source_role']==='assistant' && $result['messages'][0]['author']['username']==='koba', 'saved recommendation is searchable and labelled as bot, not requester');
+check(count($result['messages'])===1 && $result['messages'][0]['source_role']==='assistant' && $result['messages'][0]['author']['username']==='default', 'saved recommendation is searchable and labelled as bot, not requester');
 check($tools->execute('search_messages', array_replace($recommend,['author_id'=>'1']))['messages']===[], 'assistant reply is not attributed to requesting author');
 foreach (['private recommendation','other bot recommendation','future recommendation'] as $secret) {
  check($tools->execute('search_messages',array_replace($recommend,['query'=>$secret]))['messages']===[], 'assistant search preserves chat/bot/cutoff scope: '.$secret);
 }
 // Empty raw windows must advance, not claim that a phrase never occurred.
 for ($id=100; $id<1110; $id++) { $put($id, $id===100 ? 'rare-title' : 'irrelevant'); }
-$paged = new HistoryTools($db,'test_','@koba','-1001',1200);
+$paged = new HistoryTools($db,'test_','@default','-1001',1200);
 $arg = array_replace($searchArgs,['query'=>'rare-title','order'=>'desc','date_from'=>null,'date_to'=>null,'limit'=>20]);
 $first=$paged->execute('search_messages',$arg);
 $second=$paged->execute('search_messages',array_replace($arg,['cursor'=>$first['next_cursor']]));
