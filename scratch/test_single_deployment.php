@@ -15,6 +15,8 @@ $root=dirname(__DIR__);check(RuntimeConfig::configFile()===$root.'/config.php','
 $base=sys_get_temp_dir().'/engine-topology-'.bin2hex(random_bytes(5));mkdir($base,0700);
 $engine=$base.'/engine';mkdir($engine);mkdir($engine.'/Helpers');mkdir($base.'/private');
 foreach(['cli_single_deployment.php','cli_platform.php'] as $f)copy($root.'/'.$f,$engine.'/'.$f);
+file_put_contents($engine.'/public-entrypoints.json',json_encode(['index.php','log-viewer/api.php']));
+mkdir($engine.'/log-viewer');file_put_contents($engine.'/log-viewer/api.php',"<?php echo getenv('BOT_CONFIG_FILE');");file_put_contents($engine.'/log-viewer/static.txt','asset');
 copy($root.'/Helpers/PlatformDeployment.php',$engine.'/Helpers/PlatformDeployment.php');
 file_put_contents($engine.'/Helpers/code.php','canonical');
 file_put_contents($engine.'/index.php',"<?php echo getenv('BOT_CONFIG_FILE');");
@@ -52,6 +54,9 @@ foreach(array_keys($p['bots']) as $id){
  $out=[];exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($d.'/index.php'),$out,$rc);
  check($rc===0&&end($out)===$d.'/config.php','entrypoint identity');
  check(count(glob($base.'/private/backups/*/'.$id.'/Helpers/code.php'))===1,'source archived once');
+ $nested=[];exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($d.'/log-viewer/api.php'),$nested,$nestedRc);
+ check($nestedRc===0&&end($nested)===$d.'/config.php','nested web endpoint identity');
+ check(realpath($d.'/log-viewer/static.txt')===$engine.'/log-viewer/static.txt','nested resource shared');
 }
 $output=$run('cli_platform.php','--all cli_fixture.php');
 foreach(array_keys($p['bots']) as $id)check(str_contains($output,'worker='.$id."\n"),'worker selected '.$id);
