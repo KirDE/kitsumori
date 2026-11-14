@@ -9,7 +9,7 @@ final class OriginalMediaLogBackfill
     /**
      * @return array<int, array{chat_id:int|string,message_id:int,path:string}>
      */
-    public static function extract(string $log): array
+    public static function extract(string $log,?string $botName=null): array
     {
         $entries = preg_split(
             '/(?=^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2};[^\r\n]*;\R)/m',
@@ -21,7 +21,7 @@ final class OriginalMediaLogBackfill
         $pending = null;
         $mappings = [];
         foreach ($entries as $entry) {
-            array_push($mappings, ...self::consumeEntry($entry, $pending));
+            array_push($mappings, ...self::consumeEntry($entry, $pending,$botName));
         }
 
         return $mappings;
@@ -32,7 +32,7 @@ final class OriginalMediaLogBackfill
      *
      * @return \Generator<int, array{chat_id:int|string,message_id:int,path:string}>
      */
-    public static function extractFile(string $path): \Generator
+    public static function extractFile(string $path,?string $botName=null): \Generator
     {
         $handle = fopen($path, 'rb');
         if ($handle === false) {
@@ -44,7 +44,7 @@ final class OriginalMediaLogBackfill
         try {
             while (($line = fgets($handle)) !== false) {
                 if ($entry !== '' && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2};[^\r\n]*;\R$/', $line)) {
-                    foreach (self::consumeEntry($entry, $pending) as $mapping) {
+                    foreach (self::consumeEntry($entry, $pending,$botName) as $mapping) {
                         yield $mapping;
                     }
                     $entry = '';
@@ -52,7 +52,7 @@ final class OriginalMediaLogBackfill
                 $entry .= $line;
             }
             if ($entry !== '') {
-                foreach (self::consumeEntry($entry, $pending) as $mapping) {
+                foreach (self::consumeEntry($entry, $pending,$botName) as $mapping) {
                     yield $mapping;
                 }
             }
@@ -65,8 +65,9 @@ final class OriginalMediaLogBackfill
      * @param array{method:string,paths:array<int,string>,chat_id:int|string}|null $pending
      * @return array<int, array{chat_id:int|string,message_id:int,path:string}>
      */
-    private static function consumeEntry(string $entry, ?array &$pending): array
+    private static function consumeEntry(string $entry, ?array &$pending,?string $botName=null): array
     {
+        if($botName!==null && (!preg_match('/;bot_name=([^;\r\n]+);/',$entry,$identity)||$identity[1]!==$botName))return [];
         if (str_contains($entry, 'Request: ') && preg_match('~/send(Photo|MediaGroup)(?:\?|\s|$)~', $entry, $methodMatch)) {
             preg_match_all('/\[name\]\s*=>\s*([^\r\n]+)/', $entry, $pathMatches);
             $paths = array_values(array_filter(array_map('trim', $pathMatches[1] ?? [])));

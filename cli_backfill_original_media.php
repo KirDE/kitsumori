@@ -14,14 +14,6 @@ $requireResults = in_array('--require-results', $argv, true);
 $marker = \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/original-media-backfill.done.json';
 $backfillSchema = 2;
 
-if (($apply || $requireResults) && !$force && is_file($marker)) {
-    $completed = json_decode((string)file_get_contents($marker), true);
-    if (is_array($completed) && (int)($completed['backfill_schema'] ?? 0) >= $backfillSchema) {
-        echo "backfill=already_completed\n";
-        exit(0);
-    }
-}
-
 $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 $pdo = new PDO(
     'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
@@ -29,8 +21,12 @@ $pdo = new PDO(
     (string)$config['dbPass'],
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
 );
-$repository = new OriginalMediaRepository($pdo, (string)($config['dbPrefix'] ?? ''), __DIR__);
-$botName = '@' . (string)($config['botName'] ?? '');
+$repository = new OriginalMediaRepository($pdo, (string)($config['dbPrefix'] ?? ''), $config['runtimeRoot']??__DIR__);
+$botName = \kirde\KobametalBot\Helpers\RuntimeConfig::botName($config);
+$markerState='original_media_backfill_done';
+$stateTable='`'.$config['dbPrefix'].'bot_state`';
+$q=$pdo->prepare('SELECT value FROM '.$stateTable.' WHERE bot_name=? AND state=?');$q->execute([$botName,$markerState]);$completed=json_decode((string)$q->fetchColumn(),true);
+if(($apply||$requireResults)&&!$force&&is_array($completed)&&(int)($completed['backfill_schema']??0)>=$backfillSchema){echo "backfill=already_completed\n";exit(0);}
 $basenameIndex = $repository->buildManagedImageBasenameIndex();
 
 $files = glob(\kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/log_*.txt') ?: [];
@@ -44,7 +40,7 @@ $missing = 0;
 $stored = 0;
 
 foreach ($files as $file) {
-    foreach (OriginalMediaLogBackfill::extractFile($file) as $mapping) {
+    foreach (OriginalMediaLogBackfill::extractFile($file,$botName) as $mapping) {
         $found++;
         $key = (string)$mapping['chat_id'] . ':' . $mapping['message_id'];
         if (isset($seen[$key])) {
@@ -97,12 +93,10 @@ if (($apply || $requireResults) && !$safetyPassed) {
     throw new RuntimeException('Backfill safety check failed; completion marker was not written.');
 }
 
-if ($apply) {
-    $directory = dirname($marker);
-    if (!is_dir($directory) && !mkdir($directory, 0770, true) && !is_dir($directory)) {
-        throw new RuntimeException('Unable to create backfill marker directory.');
-    }
-    if (file_put_contents($marker, json_encode($summary, JSON_PRETTY_PRINT) . "\n", LOCK_EX) === false) {
-        throw new RuntimeException('Unable to write backfill completion marker.');
-    }
+if($apply){
+    $pdo->beginTransaction();
+    try{$q=$pdo->prepare('SELECT id FROM '.$stateTable.' WHERE bot_name=? AND state=? FOR UPDATE');$q->execute([$botName,$markerState]);
+        if($q->fetchColumn()===false){$q=$pdo->prepare('INSERT INTO '.$stateTable.' (bot_name,state,value) VALUES (?,?,?)');$q->execute([$botName,$markerState,json_encode($summary,JSON_THROW_ON_ERROR)]);}
+        else{$q=$pdo->prepare('UPDATE '.$stateTable.' SET value=? WHERE bot_name=? AND state=?');$q->execute([json_encode($summary,JSON_THROW_ON_ERROR),$botName,$markerState]);}$pdo->commit();
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 }

@@ -46,11 +46,13 @@ final class BabymetalFeed
     private string $telegramBase;
     private PDO $database;
     private string $seenTable;
+    private string $storageBotName;
     private float $lastTelegramSendAt = 0.0;
 
     public function __construct(array $config, ?string $statePath = null)
     {
         $this->config = $config;
+        $this->storageBotName=Helpers\RuntimeConfig::botName($config);
         $this->legacyStatePath = $statePath
             ?? (string)($config['babymetalFeedState'] ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed-state.json');
         $this->chatId = (string)($config['babymetalFeedChatId'] ?? '');
@@ -702,7 +704,7 @@ final class BabymetalFeed
 
     private function loadSeenKeys(): array
     {
-        $statement = $this->database->query("SELECT `dedupe_key` FROM {$this->seenTable}");
+        $statement = $this->database->prepare("SELECT `dedupe_key` FROM {$this->seenTable} WHERE bot_name=?");$statement->execute([$this->storageBotName]);
         return $statement->fetchAll(PDO::FETCH_COLUMN);
     }
 
@@ -712,12 +714,12 @@ final class BabymetalFeed
             return;
         }
         $insert = $this->database->prepare(
-            "INSERT IGNORE INTO {$this->seenTable} (`dedupe_key`) VALUES (?)"
+            "INSERT IGNORE INTO {$this->seenTable} (`bot_name`,`dedupe_key`) VALUES (?,?)"
         );
         $this->database->beginTransaction();
         try {
             foreach ($keys as $key) {
-                $insert->execute([(string)$key]);
+                $insert->execute([$this->storageBotName,(string)$key]);
             }
             $this->database->commit();
         } catch (\Throwable $error) {
@@ -728,14 +730,17 @@ final class BabymetalFeed
 
     private function importLegacyState(): void
     {
+        if(($this->config['_platformVersion']??1)===2)return;
         if (!is_file($this->legacyStatePath)) {
             return;
         }
-        if ((int)$this->database->query("SELECT COUNT(*) FROM {$this->seenTable}")->fetchColumn() > 0) {
+        $check=$this->database->prepare("SELECT COUNT(*) FROM {$this->seenTable} WHERE bot_name=?");$check->execute([$this->storageBotName]);
+        if ((int)$check->fetchColumn() > 0) {
             return;
         }
         $state = json_decode((string)file_get_contents($this->legacyStatePath), true);
-        $keys = is_array($state) && is_array($state['seen'] ?? null) ? $state['seen'] : [];
+        if(!is_array($state)||($state['bot_name']??null)!==$this->storageBotName)return;
+        $keys = is_array($state['seen'] ?? null) ? $state['seen'] : [];
         $this->saveSeenKeys($keys);
     }
 

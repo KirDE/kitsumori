@@ -5,11 +5,13 @@ namespace kirde\KobametalBot\Helpers;
 class CacheHelper
 {
     private $cacheDir;
+    private string $scope='';
 
     public function __construct()
     {
         // Use system temp dir or a specific cache dir
         require_once __DIR__.'/RuntimeConfig.php';
+        if(is_file(RuntimeConfig::configFile())){$c=RuntimeConfig::load();$this->scope=RuntimeConfig::botName($c);}
         $this->cacheDir = RuntimeConfig::path('cache',sys_get_temp_dir() . '/kobametal_cache');
         if (!is_dir($this->cacheDir)) {
             mkdir($this->cacheDir, 0700, true);
@@ -96,6 +98,6 @@ class CacheHelper
 
     private function getFilename(string $key): string
     {
-        return $this->cacheDir . '/' . md5($key) . '.cache';
+        return $this->cacheDir . '/' . hash('sha256',$this->scope).'-'.md5($key) . '.cache';
     }
 }

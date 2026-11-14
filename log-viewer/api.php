@@ -13,7 +13,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 // The viewer shares the application's immutable instance configuration.
 require_once dirname(__DIR__).'/Helpers/RuntimeConfig.php';
-$config=\kirde\KobametalBot\Helpers\RuntimeConfig::load();
+$config=\kirde\KobametalBot\Helpers\RuntimeConfig::shared();
 $savedPassword=$config['logViewerPassword']??null;
 $authKey=isset($config['instanceId'])?'log_viewer_auth_'.hash('sha256',$config['instanceId']):'log_viewer_auth';
 
@@ -76,7 +76,7 @@ if ($action === 'logout') {
 
 // Action: init - scan log directory
 if ($action === 'init') {
-    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',dirname(__DIR__).'/logs');
+    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs');
     $logTypes = [];
     $availableLogs = [];
     
@@ -138,7 +138,7 @@ if ($action === 'get_entries') {
         sendError('Invalid log type or month format');
     }
     
-    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',dirname(__DIR__).'/logs')."/{$type}_{$month}.txt";
+    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs')."/{$type}_{$month}.txt";
     
     if (!file_exists($logFilePath)) {
         sendError('Log file not found', 404);

@@ -1,9 +1,13 @@
 <?php
 namespace kirde\KobametalBot;
 require __DIR__.'/vendor/autoload.php';
-$config=Helpers\RuntimeConfig::load();
-if (PHP_SAPI!=='cli' && isset($config['webhookSecret'])
-    && !hash_equals($config['webhookSecret'],$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??'')) {
-    http_response_code(403); exit;
+try{$platform=Helpers\PlatformConfig::readFile(Helpers\RuntimeConfig::registryFile());}catch(\Throwable){http_response_code(503);exit;}
+if(PHP_SAPI!=='cli' && ($platform['version']??null)===2){
+    try{Helpers\RuntimeConfig::selectBot(Helpers\PlatformConfig::webhookIdentity($platform,$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??''));}
+    catch(\InvalidArgumentException){http_response_code(403);exit;}
+    catch(\Throwable){http_response_code(503);exit;}
 }
+$config=Helpers\RuntimeConfig::load();
+if(PHP_SAPI!=='cli' && isset($config['webhookSecret']) && !hash_equals($config['webhookSecret'],$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??'')){http_response_code(403);exit;}
+Helpers\PlatformGate::enter($config);
 new Bot();

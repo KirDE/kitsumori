@@ -1,159 +1,129 @@
-# Registry-driven universal bot engine
+# One invoker, one configuration, shared storage
 
 ## Contract
 
-The repository contains engine code, optional feature modules, generic interface
-text, and synthetic tests. It is **not an inventory of deployed bots**. Never add
-instance IDs, usernames, endpoint directories, administrator/chat IDs, personas,
-prompts or deployment-specific appearance to engine source or CI.
+The repository is a universal engine. A deployment has exactly one code installation,
+one HTTP invoker URL, one operator-owned configuration file outside the repository,
+one common runtime directory, and one original family of database tables. Adding
+an identity does not create directories, adapters, configuration files, tables,
+prefixes, stores, cron entries or engine deployments.
 
-All installed instances are declared in a private PHP registry outside the
-repository/document root. It owns shared credentials, individual tokens/secrets,
-database namespaces, runtime roots, profiles, public identity and deployment
-routes. The existing PHP package namespace is a compatibility API name, not an
-instance selector or a registered bot identity.
-
-Adding twenty bots means adding twenty registry records and routes (plus their
-external profile packages when needed), then invoking the same generic route
-provisioner. It requires **zero PHP or CI changes and no new engine deployment**.
-There is no enum, switch, directory-name inference or default production bot list.
-
-## External registry schema
-
-The location is supplied through `BOT_PLATFORM_CONFIG_FILE` in the operator's
-environment / CI configuration store. Never commit the actual file. Schematic
-example (all values below are placeholders):
-
-```php
-return [
-    'version' => 1,
-    'shared' => [
-        // Shared database/provider credentials, loaded privately.
-        'profileRoot' => '/private/operator/profiles',
-        'translationRoot' => '/private/operator/translations',
-    ],
-    'bots' => [
-        'tenant-alpha' => [
-            'botName' => 'ExampleAssistant',
-            'botApiToken' => '<private>',
-            'webhookSecret' => '<private>',
-            'botHost' => 'https://example.invalid/bots/alpha/',
-            'dbPrefix' => 'tenant_alpha_',
-            'runtimeRoot' => '/private/operator/runtime/alpha',
-            'botProfile' => 'example-profile',
-            'allowedProfiles' => ['example-profile'],
-            'superAdminIds' => [],
-        ],
-    ],
-    'deployment' => [
-        'engineRoot' => '/srv/engine',
-        'backupRoot' => '/private/operator/rollback',
-        'routes' => ['tenant-alpha' => '/srv/public/bots/alpha'],
-        // Optional data-dependent checks explicitly enabled for each instance.
-        'checks' => ['tenant-alpha' => ['cli_babymetal_feed.php']],
-    ],
-];
+```
+Telegram bots ──same HTTPS URL──> index.php
+                                  │ unique secret header -> external registry
+                                  │ immutable request identity
+                                  ├─ common tables (bot_name)
+                                  ├─ common runtime (scoped keys/queue records)
+                                  └─ inline profile, prompts, translations
+one minute cron ──> cli_platform.php --tick ──> shared jobs table / worker
 ```
 
-Profile packages contain trusted `profile.php` and prompt/onboarding text assets.
-They define title, mention/alias patterns, module capabilities, feature defaults,
-activation behavior, optional keyword replies/reaction prompts and locale-key
-mapping. They live outside version control. Generic neutral behavior is available
-without a persona package. Unknown profile IDs fail closed; profiles are discovered
-from the configured external root, never from a source-code allowlist.
+The header `X-Telegram-Bot-Api-Secret-Token` is matched in constant time against
+unique configured secrets. A username, update body, query parameter or untrusted
+message cannot choose a bot. Missing/unknown secrets return 403. Invalid or
+ambiguous configuration returns 503. Requests never switch identities mid-process.
 
-Locale catalogues in the configured external root override generic engine text.
-Registration/developer notice recipients, discovery/profanity/unrestricted chat
-scopes, alert destinations and optional live-smoke destinations are config fields,
-not hardcoded account IDs. Runtime policy tables remain the operational authority
-where already enabled; this transition must not reset them.
+## Single external configuration
 
-## Request and worker routing
+Use `BOT_PLATFORM_CONFIG_FILE` in the web-server environment and global cron.
+Never commit the file, put it in the public document root, or print its contents.
+Restrict it to the service account. Version 2 contains:
 
-One canonical engine and dependency tree serve every route. Generated adapters
-select their external config shim, change to the canonical working directory and
-execute its script. Compatibility class/resource paths reference the same physical
-files through symlinks, never independent installed copies.
+- `shared`: service credentials, one `dbPrefix`, one `runtimeRoot`, migration
+  gate/marker paths, and default jobs.
+- `profiles`: arbitrary named profile records; prompt file contents are inline
+  under `prompts`, keyed by their logical filename.
+- `translations`: locale -> domain -> message catalogue, all inline.
+- `bots`: arbitrary IDs with tokens, unique webhook secrets, immutable
+  `storageBotName`, profile reference, model/policy defaults, destinations and
+  optional job overrides. No per-bot path/prefix/host/resource roots.
+- `deployment`: one `engineRoot`, private `backupRoot`, one `webhookUrl`.
 
-Selection is trusted deployment input, never message text, usernames, query
-parameters or update JSON. Existing webhook URLs and secret validation remain.
-CLI can select any registered identity via `BOT_ID` with the external registry:
+Keep `storageBotName` stable: it is the data partition key, not a display name.
+The original installation-wide table prefix may remain; it is not multiplied by
+the number of bots. Runtime policy overrides remain in common tables by bot_name.
+Profiles and translations are reusable entries in the same file, not extra files.
 
-```sh
-BOT_PLATFORM_CONFIG_FILE=/private/operator/registry.php BOT_ID=tenant-alpha php cli_bot_guard.php
-BOT_PLATFORM_CONFIG_FILE=/private/operator/registry.php php cli_platform.php --all cli_migrate.php
-BOT_PLATFORM_CONFIG_FILE=/private/operator/registry.php php cli_platform.php --check cli_social_claim_smoke.php
-```
+To add a bot, atomically edit this one file: add its record (and an inline profile
+if required). The existing minute tick seeds its initial runtime policy, registers
+the same webhook URL with its unique secret without dropping pending updates,
+and schedules the shared default jobs. Supply `initialRuntimePolicy` explicitly
+when defaults must not be derived from the configured profile. No manual schema,
+filesystem, cron, provisioner or code step is needed. Validate configuration before
+atomic replacement; duplicate identities or secrets are rejected.
 
-`--all` enumerates registry records. `--check` runs only for identities whose
-external check list enables that task; a new empty bot need not contain historical
-social claims. Unknown IDs, duplicate routes/database namespaces and ambiguous
-BOT_ID plus BOT_CONFIG_FILE fail closed. One PHP process owns one immutable bot
-configuration. Cron explicitly pins that config; detached cleanup workers retain
-it and clear BOT_ID to avoid ambiguous inherited selection.
+## Data and background jobs
 
-Every bot owns its runtime directory, logs, queues/locks, media and database
-namespace. Shared code never implies shared tenant state. Do not infer identity
-from a current working directory or a class's canonical filesystem location.
+All bots use the original shared table family. Repository queries scope mutable
+state, users, history, wallets, AI memory and moderation by `bot_name`. The feed
+seen table uses `(bot_name, dedupe_key)`. Alerts have bot ownership as well as their
+user reference. The platform job primary key is `(bot_name, job_key, slot)`.
 
-## Transition and verification
+The common runtime contains `images/`, `cache/`, `logs/`, `data/`, `temp/`.
+Media filenames are allocated atomically, never overwritten on collisions.
+Cache filenames include a bot_name hash. Cleanup JSON contains bot_name and each
+worker processes only its own tasks. Worker mutexes have scoped filenames in the
+same directory. Monthly application logs tag each entry with bot_name.
 
-1. Snapshot existing effective identities, tokens/webhook fingerprints, policies,
-   settings, rules, runtime locations and cron. Stage external profiles/catalogues
-   and the registry privately before deleting in-repository persona packages.
-2. Run candidate lint/regression tests. The topology test creates **20 arbitrary
-   registry-only instances**, provisions routes, checks distinct selectors and
-   worker identity, media preservation, idempotence and one physical code tree.
-3. Wait for source CI, then deploy through the normal pipeline. Its registry
-   path and production URL are external CI variables; its target list is dynamic.
-   Dependencies publish once. Schema migrations and readiness checks enumerate
-   all instances, with source helpers published before dependent code.
-4. The installed `cli_single_deployment.php` defaults to a read-only plan.
-   `--apply` generates secondary adapters, privately archives old source and
-   installs canonical compatibility links. It is lock-protected and restart-safe.
-   It does not change Telegram webhook registrations or publish messages. Existing
-   runtime/media directories remain untouched. The external backup path must be
-   private, outside the document root and all public routes.
-5. Inspect the actual topology and private backup. Run installed regressions once
-   against shared code plus per-instance identity/policy/database/HTTP checks.
-   Wrong webhook secrets must fail. Compare settings, rules, private notification
-   recipient, model/activation policy and unrelated cron entries with baseline.
-   Remove retired canonical persona assets only after verifying private copies.
+One global cron runs `cli_platform.php --tick`. Configuration defines schedules.
+The tick reconciles webhooks and enqueues jobs. A common worker launches each task
+in a separate PHP process with `BOT_ID` and the same configuration file; there are
+no per-bot launcher files. Interrupted jobs are retryable, not an exactly-once
+external-delivery guarantee. The maintenance lease fences HTTP and CLI writers.
 
-Adapters publish first; directory-to-link conversion has a short filesystem gap.
-This is not a whole-platform atomic release. Use low traffic, inspect errors, and
-rerun the provisioner after a recoverable interruption. No old source is destroyed.
+## Transition from separate namespaces
 
-## Onboarding and later deployments
+1. Inventory all columns, keys, duplicate natural keys, auto-ID references, runtime
+   files, policies, schedules and webhook settings. Preserve unconfigured historic
+   bot identities already present in the original tables.
+2. Take and verify a complete private SQL backup. Install writer leases on legacy
+   entrypoints and stage an independent engine. Do not overwrite a legacy symlink.
+3. Prepare the single version-2 configuration, keeping identities, tokens, policy,
+   prompts, text and schedules unchanged. Precopy media into one runtime with a
+   verified SHA-256 manifest and deterministic collision handling.
+4. Pass exact-head tests/CI and deploy the new engine in staged mode while the
+   old version-1 registry is active. Staging does not alter data or webhooks.
+5. Enable maintenance, acquire the exclusive writer lease and drain pre-lease
+   requests/workers. Take a fresh, verified, frozen backup before mutation.
+6. Run shared schema migration once. Tag legacy unscoped feed/alert rows. Import
+   source namespaces in a transaction using `SharedTableMerger`; never blindly
+   `INSERT IGNORE`, renumber original IDs or sum cloned credit balances.
+7. Source records are authoritative for natural-key overlaps; identical history
+   and immutable ledger events are deduplicated. Conflicting ledger events abort.
+   Remap user references, AI summary watermarks and known internal message
+   references. Verify every imported non-ID column. Repeat-import must be stable.
+8. Finish file deltas, tag cleanup/cache/log records, remap relative original-media
+   paths and verify previously available files by hash. Preserve missing-file
+   history without inventing replacements. Migrate completion markers to bot_state.
+9. Activate the single config/environment, reconcile every real webhook to the
+   identical URL with `drop_pending_updates=false`, and confirm Telegram settings.
+   Replace only owned old cron lines with one platform tick; retain unrelated jobs.
+10. Verify installed source hashes, database rows/references/policies, media,
+    authentication and all configured identities. Release maintenance. After
+    successful checks, retire old public folders, per-bot runtime/config assets and
+    side-prefix tables. Retain recoverable private backups, not active stores.
 
-Create an external registry record with unique database prefix/runtime directory,
-a route and optional external profile. Provision with the same generic command;
-apply migrations to that identity and verify its endpoint. Token registration is
-an explicit separate operational action, never a synthetic test publication.
-
-Later engine deployments target the canonical installation only. Per-instance
-checks/migrations are not separate code deployments. Never run old scripts that
-rsync application source into generated secondary endpoints; those paths now
-contain adapters and symlinks. Re-run the generic provisioner when adding new
-executable entrypoints or new external registry records.
+Never replay historical moderation or publish synthetic Telegram test messages.
+A passing source test or staged CI is not proof that production cutover is done.
 
 ## Rollback
 
-Retain the external registry/profile backup, pre-release canonical source and
-printed timestamped legacy-source archives. Stop conflicting deployment work.
-Prefer repairing an interrupted provisioner and rerunning it; correct adapters and
-links are skipped. To restore old independent layouts, replace secondary symlinks
-with their archived originals before copying anything: never copy recursively
-through a canonical symlink. Restore the previous canonical code and config shims,
-without changing runtime data or private credentials. Restore only owned cron
-entries from baseline and preserve unrelated jobs. Verify every endpoint, identity,
-policy and queue. No schema rollback is required for this transition.
+Keep the exclusive gate/maintenance marker while recovering. Before writes resume,
+restore the frozen database backup, original code/config/runtime and exact cron;
+restore every original webhook URL/secret without discarding pending updates.
+Validate before removing maintenance. After new production writes have resumed,
+**do not restore an old SQL dump over them**: first back up current data and
+reconcile post-cutover changes or repair forward under the same writer fence.
+Private retired files and the file manifest support recovery; they are not live
+per-bot stores. Never expose a backup under the public document root.
 
-### Nested public endpoints
+## Verification
 
-`public-entrypoints.json` is the engine's generic web API manifest, not a bot list.
-Every declared nested PHP endpoint receives a fixed-identity route adapter too;
-its non-executable assets remain canonical symlink references. In particular,
-administrative log APIs must never select an instance from their canonical
-`__DIR__`, which would bind all secondary URLs to the primary config. The
-20-instance integration regression exercises both root and nested endpoints.
+CI runs the complete engine suite. `scratch/test_single_deployment.php` creates
+20 arbitrary identities in one file and exercises header routing, common table
+keys, one URL, auto-registration, one scheduler and cleanup isolation.
+`scratch/test_shared_table_merger.php` exercises overlapping IDs/natural keys,
+ledger deduplication, reference/summary remapping, rollback and repeat imports.
+Use temporary MySQL tables to rehearse actual source data without live writes.
+Operational acceptance must also inspect installed artifact hashes, actual webhook
+responses and frozen-backup/media verification receipts.

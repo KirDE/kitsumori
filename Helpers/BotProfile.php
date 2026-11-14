@@ -26,6 +26,7 @@ final class BotProfile
     }
     public static function names(array $config=[]): array
     {
+        if(isset($config['profiles'])&&is_array($config['profiles']))return array_keys($config['profiles'])?:['default'];
         $root=self::root($config);
         if ($root===null) { return ['default']; }
         return array_values(array_map('basename',array_filter(glob($root.'/*',GLOB_ONLYDIR)?:[],
@@ -44,7 +45,8 @@ final class BotProfile
         $selected=$chatTheme??$default;
         if (!in_array($selected,$allowed,true)) { throw new \InvalidArgumentException('Profile is not installed for this instance'); }
         $root=self::root($config);
-        if ($root!==null) { $profile=require $root.'/'.$selected.'/profile.php'; }
+        if(isset($config['profiles'][$selected])){$profile=$config['profiles'][$selected];$root=null;}
+        elseif ($root!==null) { $profile=require $root.'/'.$selected.'/profile.php'; }
         else {
             $profile=['title'=>'Assistant','translations'=>[],'passive_private'=>false,'mention_pattern'=>null,
                 'modules'=>['ai','chat','chat_settings','help','question','settings','spam','summary','translate'],
@@ -96,6 +98,7 @@ final class BotProfile
     public static function asset(array $profile,string $file): string
     {
         if (!preg_match('/^[a-z0-9_-]+\.txt$/D',$file)) { throw new \InvalidArgumentException('Invalid profile asset'); }
+        if(isset($profile['prompts'][$file]))return trim((string)$profile['prompts'][$file]);
         if (empty($profile['resourceRoot'])) { return ''; }
         $path=$profile['resourceRoot'].'/'.$file;
         if (!is_file($path)) { throw new \RuntimeException('External profile asset unavailable'); }
