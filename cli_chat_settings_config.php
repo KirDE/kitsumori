@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+if (getenv('BOT_ID') || getenv('BOT_CONFIG_FILE')) { throw new \RuntimeException('Legacy flat-config mutation is disabled for selected bots; use cli_runtime_settings.php'); }
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require __DIR__ . '/vendor/autoload.php';

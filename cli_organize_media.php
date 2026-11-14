@@ -6,7 +6,7 @@ require __DIR__ . '/vendor/autoload.php';
 
 use kirde\KobametalBot\Helpers\MediaStorage;
 
-$root = __DIR__ . '/images';
+$root = \kirde\KobametalBot\Helpers\RuntimeConfig::path('images',__DIR__.'/images');
 $moved = ['videos' => 0, 'downloaded_images' => 0, 'generated_images' => 0];
 
 foreach (new DirectoryIterator($root) as $entry) {

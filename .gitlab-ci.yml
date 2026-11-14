@@ -65,6 +65,7 @@ feed_tests:
     - php scratch/test_unsupported_downloads.php
     - php scratch/test_social_media_v3.php
     - php scratch/test_platform_config.php
+    - php scratch/test_single_deployment.php
     - php scratch/test_extended_downloads.php
     - php scratch/test_download_retry_details.php
     - php scratch/test_instagram_post_recovery.php
@@ -127,7 +128,7 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_migrate.php"
+        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_migrate.php || exit 1; done"
     # Helpers can depend on the new schema; publish them only after migrations succeed.
     - |
       rsync -az --delay-updates \
@@ -138,7 +139,7 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_social_context_smoke.php"
+        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_social_context_smoke.php || exit 1; done"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -166,7 +167,7 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_install_bot_guard_cron.php && /opt/plesk/php/8.3/bin/php cli_bot_guard.php --discover"
+        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_install_bot_guard_cron.php && BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_bot_guard.php --discover || exit 1; done"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
@@ -174,11 +175,11 @@ deploy_production:
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_openai_smoke.php"
+        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_openai_smoke.php || exit 1; done"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php cli_social_claim_smoke.php"
+        "cd '$DEPLOY_PATH' && for bot in kobametal pmni2-core prolosos; do BOT_ID=\"\$bot\" /opt/plesk/php/8.3/bin/php cli_social_claim_smoke.php || exit 1; done"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
         "$DEPLOY_USER@$DEPLOY_HOST" \

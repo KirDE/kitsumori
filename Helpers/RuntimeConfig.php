@@ -8,10 +8,25 @@ require_once __DIR__.'/BotProfile.php';
 final class RuntimeConfig
 {
     private static ?array $config=null;
+    /** Identity comes only from deployment environment, never request input. */
+    public static function configFile(): string
+    {
+        $id=getenv('BOT_ID');
+        if ($id!==false && $id!=='') {
+            if (!in_array($id,['kobametal','pmni2-core','prolosos'],true)) {
+                throw new \InvalidArgumentException('Unknown deployment bot');
+            }
+            if (getenv('BOT_CONFIG_FILE')) {
+                throw new \InvalidArgumentException('Ambiguous bot selection');
+            }
+            return dirname(__DIR__,2).'/'.$id.'/config.php';
+        }
+        return getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php';
+    }
     public static function load(): array
     {
         if (self::$config!==null) { return self::$config; }
-        $path=getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php';
+        $path=self::configFile();
         $config=require $path;
         if (!is_array($config)) { throw new \RuntimeException('Invalid runtime configuration'); }
         if (($config['runtimeSettingsSource']??null)==='database') {
@@ -27,7 +42,7 @@ final class RuntimeConfig
     }
     public static function path(string $kind, string $legacy): string
     {
-        $file=getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php';
+        $file=self::configFile();
         if (self::$config===null && !is_file($file)) { return $legacy; }
         $config=self::load();
         if (empty($config['runtimeRoot'])) { return $legacy; }

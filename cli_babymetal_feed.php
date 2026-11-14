@@ -11,7 +11,7 @@ $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
 if (!in_array('koba',$config['allowedProfiles']??[$config['botProfile']??'koba'],true)) { echo "profile_job=disabled\n"; exit; }
 $dryRun = in_array('--dry-run', $argv, true);
 $prime = in_array('--prime', $argv, true);
-$lockPath = (string)($config['babymetalFeedLock'] ?? __DIR__ . '/data/babymetal-feed.lock');
+$lockPath = (string)($config['babymetalFeedLock'] ?? \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed.lock');
 $lock = fopen($lockPath, 'c');
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     fwrite(STDOUT, "already_running=1\n");

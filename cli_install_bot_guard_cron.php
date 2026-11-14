@@ -13,7 +13,7 @@ $instance=(string)($config['instanceId']??'kobametal');
 if (!preg_match('/^[a-z0-9_-]+$/D',$instance)) { throw new RuntimeException('Invalid instance ID'); }
 $marker='# '.$instance.'-bot-guard';
 $command = '* * * * * cd ' . escapeshellarg(__DIR__) . ' && '
-    . escapeshellarg(PHP_BINARY) . ' cli_bot_guard.php >> logs/bot-guard.log 2>&1 ' . $marker;
+    . 'env -u BOT_ID BOT_CONFIG_FILE=' . escapeshellarg(\kirde\KobametalBot\Helpers\RuntimeConfig::configFile()) . ' ' . escapeshellarg(PHP_BINARY) . ' cli_bot_guard.php >> ' . escapeshellarg(\kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs').'/bot-guard.log') . ' 2>&1 ' . $marker;
 exec('crontab -l 2>/dev/null', $lines, $status);
 if (!in_array($status, [0, 1], true)) {
     throw new RuntimeException('Cannot read crontab');
@@ -22,7 +22,7 @@ $entries = array_values(array_filter($lines, fn($line) => !str_ends_with(trim($l
 $entries[] = $command;
 $expected = implode(PHP_EOL, $entries) . PHP_EOL;
 if (implode(PHP_EOL, $lines) . PHP_EOL !== $expected) {
-    $backup = __DIR__ . '/data/bot-guard-crontab.before';
+    $backup = \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/bot-guard-crontab.before';
     if (!file_exists($backup)) {
         if (file_put_contents($backup, implode(PHP_EOL, $lines) . PHP_EOL) === false || !chmod($backup, 0600)) {
             throw new RuntimeException('Cannot back up crontab');

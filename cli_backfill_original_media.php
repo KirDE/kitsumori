@@ -11,7 +11,7 @@ require __DIR__ . '/vendor/autoload.php';
 $apply = in_array('--apply', $argv, true);
 $force = in_array('--force', $argv, true);
 $requireResults = in_array('--require-results', $argv, true);
-$marker = __DIR__ . '/data/original-media-backfill.done.json';
+$marker = \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/original-media-backfill.done.json';
 $backfillSchema = 2;
 
 if (($apply || $requireResults) && !$force && is_file($marker)) {
@@ -33,7 +33,7 @@ $repository = new OriginalMediaRepository($pdo, (string)($config['dbPrefix'] ?? 
 $botName = '@' . (string)($config['botName'] ?? '');
 $basenameIndex = $repository->buildManagedImageBasenameIndex();
 
-$files = glob(__DIR__ . '/logs/log_*.txt') ?: [];
+$files = glob(\kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/log_*.txt') ?: [];
 sort($files, SORT_STRING);
 $seen = [];
 $found = 0;
