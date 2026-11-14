@@ -11,7 +11,8 @@ if($unified){
  $lock=fopen($p['shared']['migrationGate'],'c');if(!$lock||!flock($lock,LOCK_EX))throw new RuntimeException('Deployment lock failed');
 }
 if(!is_dir($root)&&!mkdir($root,0755,true))throw new RuntimeException('Engine directory unavailable');
-exec('tar -xzf '.escapeshellarg($package).' -C '.escapeshellarg($root),$out,$rc);if($rc!==0)throw new RuntimeException('Package extraction failed');
+chmod($root,0755);
+exec('tar -xzpf '.escapeshellarg($package).' -C '.escapeshellarg($root),$out,$rc);if($rc!==0)throw new RuntimeException('Package extraction failed');
 // Environment points at the ONE operator-owned file; no identity appears here.
 file_put_contents($root.'/.htaccess',"SetEnv BOT_PLATFORM_CONFIG_FILE ".$configFile."\n<FilesMatch \"^(cli_.*|register|retro_import|alerts)\\.php$\">\nRequire all denied\n</FilesMatch>\n");chmod($root.'/.htaccess',0644);
 if($unified){
