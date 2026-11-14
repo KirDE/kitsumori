@@ -13,11 +13,12 @@ if (PHP_SAPI !== 'cli') {
 }
 require __DIR__ . '/vendor/autoload.php';
 $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+\kirde\KobametalBot\Helpers\PlatformGate::enter($config);
 $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix');
 }
-$lock = fopen(\kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data').'/bot-guard-worker.lock', 'c');
+$lock = fopen(\kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data').'/bot-guard-worker-'.hash('sha256',\kirde\KobametalBot\Helpers\RuntimeConfig::botName($config)).'.lock', 'c');
 if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     echo "already_running=1\n";
     exit;

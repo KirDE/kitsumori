@@ -51,3 +51,11 @@ foreach (new DirectoryIterator($directory) as $entry) {
 rmdir($directory);
 
 echo "media_storage_tests=ok\n";
+
+$first=MediaStorage::storeDownloadedImage('shared-collision-'.getmypid().'.jpg','first');
+$second=MediaStorage::storeDownloadedImage(basename($first),'second');
+$assert($first!==$second&&file_get_contents($first)==='first'&&file_get_contents($second)==='second','Shared filenames must never overwrite another original.');
+$copy=MediaStorage::storeDownloadedVideoFile('managed-copy-'.getmypid().'.mp4',$first);
+$assert(is_file($first)&&file_get_contents($copy)==='first','An already managed original must be copied rather than removed.');
+unlink($first);unlink($second);unlink($copy);
+echo "shared_media_collision_tests=ok\n";

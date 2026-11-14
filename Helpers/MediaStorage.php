@@ -30,9 +30,11 @@ final class MediaStorage
             throw new RuntimeException('Invalid media filename.');
         }
 
-        $path = $directory . '/' . $safeFilename;
-        if (!rename($sourcePath, $path)) {
-            if (!copy($sourcePath, $path) || !unlink($sourcePath)) {
+        $path = self::reservePath($directory,$safeFilename);
+        $managed=realpath(RuntimeConfig::path('images',dirname(__DIR__).'/images'));
+        $copyOnly=$managed!==false&&str_starts_with((string)realpath($sourcePath),$managed.'/');
+        if ($copyOnly || !rename($sourcePath, $path)) {
+            if (!copy($sourcePath, $path) || (!$copyOnly && !unlink($sourcePath))) {
                 throw new RuntimeException('Unable to move downloaded video into storage.');
             }
         }
@@ -159,11 +161,23 @@ final class MediaStorage
         if ($safeFilename === '' || $safeFilename === '.' || $safeFilename === '..') {
             throw new RuntimeException('Invalid media filename.');
         }
-        $path = $directory . '/' . $safeFilename;
+        $path = self::reservePath($directory,$safeFilename);
         if (file_put_contents($path, $bytes, LOCK_EX) === false) {
             throw new RuntimeException('Unable to store media file: ' . $path);
         }
         return $path;
+    }
+
+    private static function reservePath(string $directory,string $filename):string
+    {
+        $candidate=$directory.'/'.$filename;
+        while(true){
+            $handle=@fopen($candidate,'x');
+            if(is_resource($handle)){fclose($handle);chmod($candidate,0600);return $candidate;}
+            if(!file_exists($candidate))throw new RuntimeException('Cannot reserve shared media path');
+            $extension=pathinfo($filename,PATHINFO_EXTENSION);$stem=pathinfo($filename,PATHINFO_FILENAME);
+            $candidate=$directory.'/'.$stem.'-'.bin2hex(random_bytes(12)).($extension!==''?'.'.$extension:'');
+        }
     }
 
     private static function ensureDirectory(string $directory): void

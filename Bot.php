@@ -1622,7 +1622,7 @@ class Bot
                 $responses[] = $this->send($url, $post_string);
 			}
 		} else {
-			$filename = "dumps/dump_".date("YmdHis").".txt";
+			$filename = Helpers\RuntimeConfig::path('temp',__DIR__.'/temp') . "/dump_".bin2hex(random_bytes(8)).".txt";
 			$fp = fopen($filename, "w");
 			fwrite($fp, str_replace(",{", ",\n{", $text));
 			fclose($fp);
@@ -1991,7 +1991,7 @@ class Bot
         $this->originalMediaRepository = new OriginalMediaRepository(
             $this->db->pdo,
             $this->getDbPrefix(),
-            __DIR__
+            $this->config['runtimeRoot']??__DIR__
         );
         return $this->originalMediaRepository;
     }
@@ -2099,7 +2099,7 @@ class Bot
 		} else {
 			$text = (string)$text;
 		}
-		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ";\n" . $text . "\n";
+		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ";bot_name=".$this->botName.";\n" . $text . "\n";
 		
 		$dir = dirname($filename);
 		if (!is_dir($dir)) {

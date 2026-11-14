@@ -41,6 +41,11 @@ final class Localization
                 }
             }
               }
+            if(is_file($file)){
+                foreach(RuntimeConfig::load()['translationCatalogues']??[] as $language=>$catalogues){
+                    foreach($catalogues as $domain=>$messages)$translator->addResource('array',$messages,$language,$domain.'+intl-icu');
+                }
+            }
             self::$translator = $translator;
         }
         $locale = self::locale($locale);

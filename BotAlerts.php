@@ -175,7 +175,7 @@ class BotAlerts
         $this->bot->sendMessage($text, $sendParams);
 
         // Log the message
-        $logFile = "logs/alerts_log_" . date("Y-m") . ".txt";
+        $logFile = Helpers\RuntimeConfig::path('logs',__DIR__.'/logs').'/alerts_log_' . date("Y-m") . ".txt";
         $logMessage = date("Y-m-d H:i:s") . "; Alert: " . ($_GET['alert'] ?? 'unknown') . "; Chat: " . ($param['chat_id'] ?? 'N/A') . "; " . $text . "\n";
         file_put_contents($logFile, $logMessage, FILE_APPEND);
     }

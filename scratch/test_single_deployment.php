@@ -1,67 +1,36 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__.'/../Helpers/RuntimeConfig.php';
-use kirde\KobametalBot\Helpers\RuntimeConfig;
-$n=0;
-function check(bool $ok,string $why):void {global $n;if(!$ok)throw new RuntimeException($why);$n++;}
-function reject(callable $f,string $why):void {try{$f();}catch(Throwable){check(true,$why);return;}check(false,$why);}
-putenv('BOT_CONFIG_FILE');putenv('BOT_ID');putenv('BOT_PLATFORM_CONFIG_FILE');
-$profileEnv=getenv('BOT_PROFILE_ROOT');putenv('BOT_PROFILE_ROOT');
-$neutral=\kirde\KobametalBot\Helpers\BotProfile::resolve([]);
-check(!$neutral['legacy_reactions']&&!$neutral['activation_required'],'neutral engine defaults');
-check(!array_intersect(['game','wallet','song','eva'], $neutral['modules']),'no domain persona modules by default');
-if($profileEnv!==false)putenv('BOT_PROFILE_ROOT='.$profileEnv);
-$root=dirname(__DIR__);check(RuntimeConfig::configFile()===$root.'/config.php','unselected config compatibility');
-$base=sys_get_temp_dir().'/engine-topology-'.bin2hex(random_bytes(5));mkdir($base,0700);
-$engine=$base.'/engine';mkdir($engine);mkdir($engine.'/Helpers');mkdir($base.'/private');
-foreach(['cli_single_deployment.php','cli_platform.php'] as $f)copy($root.'/'.$f,$engine.'/'.$f);
-file_put_contents($engine.'/public-entrypoints.json',json_encode(['index.php','log-viewer/api.php']));
-mkdir($engine.'/log-viewer');file_put_contents($engine.'/log-viewer/api.php',"<?php echo getenv('BOT_CONFIG_FILE');");file_put_contents($engine.'/log-viewer/static.txt','asset');
-copy($root.'/Helpers/PlatformDeployment.php',$engine.'/Helpers/PlatformDeployment.php');
-file_put_contents($engine.'/Helpers/code.php','canonical');
-file_put_contents($engine.'/index.php',"<?php echo getenv('BOT_CONFIG_FILE');");
-file_put_contents($engine.'/cli_fixture.php',"<?php echo 'worker='.getenv('BOT_ID').PHP_EOL;");
-$p=['version'=>1,'shared'=>[],'bots'=>[],'deployment'=>['engineRoot'=>$engine,'backupRoot'=>$base.'/private/backups','routes'=>[]]];
-// Twenty arbitrary identities exist only in this generated external registry.
-for($i=1;$i<=20;$i++){
- $id='tenant-'.$i;$target=$base.'/routes/'.$id;
- $p['bots'][$id]=['dbPrefix'=>'tenant_'.$i.'_','runtimeRoot'=>$base.'/runtime/'.$id];$p['deployment']['routes'][$id]=$target;
- mkdir($target,0700,true);mkdir($target.'/Helpers');file_put_contents($target.'/Helpers/code.php','old');
- file_put_contents($target.'/config.php','old-config');file_put_contents($target.'/index.php','old-entry');
- mkdir($target.'/images');file_put_contents($target.'/images/keep','media');
+require dirname(__DIR__).'/vendor/autoload.php';
+use kirde\KobametalBot\Helpers\{PlatformConfig,RuntimeConfig,BotProfile,SharedPlatform,MessageCleanup};
+$n=0;function check(bool $b,string $s):void{global $n;if(!$b)throw new RuntimeException($s);$n++;}
+function reject(callable $f,string $s):void{$ok=false;try{$f();}catch(Throwable){$ok=true;}check($ok,$s);}
+$root=sys_get_temp_dir().'/one-config-'.bin2hex(random_bytes(5));mkdir($root,0700,true);
+$p=['version'=>2,'shared'=>['dbPrefix'=>'u_','runtimeRoot'=>$root.'/runtime','jobs'=>['guard'=>['script'=>'cli_bot_guard.php','args'=>[],'schedule'=>'* * * * *']]],'profiles'=>[],'translations'=>[],
+ 'deployment'=>['engineRoot'=>dirname(__DIR__),'backupRoot'=>$root.'/backup','webhookUrl'=>'https://example.invalid/one-invoker/'],'bots'=>[]];
+for($i=1;$i<=20;$i++)$p['bots']['tenant-'.$i]=['botName'=>'Fixture_'.$i,'botApiToken'=>'fixture-token-'.$i,'webhookSecret'=>'fixture-secret-'.$i];
+$file=$root.'/config.php';file_put_contents($file,'<?php return '.var_export($p,true).';');
+$db=new PDO('sqlite::memory:');$db->exec('CREATE TABLE u_bot_messages(bot_name TEXT,chat_id INTEGER,message_id INTEGER,message TEXT,PRIMARY KEY(bot_name,chat_id,message_id))');
+$inspect=$root.'/inspect.php';file_put_contents($inspect,'<?php require '.var_export(dirname(__DIR__).'/vendor/autoload.php',true).';echo json_encode(\\kirde\\KobametalBot\\Helpers\\RuntimeConfig::raw());');
+foreach($p['bots'] as $id=>$b){
+ $c=PlatformConfig::forBot($p,$id);check($c['dbPrefix']==='u_','one table namespace');check($c['runtimeRoot']===$root.'/runtime','one filesystem root');check($c['botHost']===$p['deployment']['webhookUrl'],'exact same invoker URL');
+ check(PlatformConfig::webhookIdentity($p,$b['webhookSecret'])===$id,'secret selects correct identity');
+ $cmd='env -u BOT_CONFIG_FILE BOT_PLATFORM_CONFIG_FILE='.escapeshellarg($file).' BOT_ID='.escapeshellarg($id).' '.escapeshellarg(PHP_BINARY).' '.escapeshellarg($inspect);exec($cmd,$out,$rc);check($rc===0,'real config loader executes');$got=json_decode(end($out),true);check($got['botName']===$b['botName']&&$got['dbPrefix']==='u_','same config file selects correct record');
+ $q=$db->prepare('INSERT INTO u_bot_messages VALUES(?,?,?,?)');$q->execute([RuntimeConfig::botName($c),5,42,$id]);
 }
-$registry=$base.'/registry.php';$write=static function(array $v)use($registry){file_put_contents($registry,'<?php return '.var_export($v,true).';');};
-// Parent config selector validates registry for this actual engine installation.
-$selector=$p;$selector['deployment']['engineRoot']=$root;$write($selector);putenv('BOT_PLATFORM_CONFIG_FILE='.$registry);
-foreach(array_keys($p['bots']) as $id){putenv('BOT_ID='.$id);check(RuntimeConfig::configFile()===$p['deployment']['routes'][$id].'/config.php','dynamic identity '.$id);}
-putenv('BOT_ID=not-registered');reject(fn()=>RuntimeConfig::configFile(),'unknown identity');
-putenv('BOT_ID=../../escape');reject(fn()=>RuntimeConfig::configFile(),'path traversal identity');
-putenv('BOT_ID=tenant-1');putenv('BOT_CONFIG_FILE=/tmp/fixture');reject(fn()=>RuntimeConfig::configFile(),'ambiguous selectors');
-putenv('BOT_ID');check(RuntimeConfig::configFile()==='/tmp/fixture','worker config override');putenv('BOT_CONFIG_FILE');
-$bad=$selector;$bad['deployment']['routes']['tenant-2']=$bad['deployment']['routes']['tenant-1'];$write($bad);putenv('BOT_ID=tenant-1');reject(fn()=>RuntimeConfig::configFile(),'duplicate endpoint root');
-$bad=$selector;$bad['bots']['tenant-2']['dbPrefix']=$bad['bots']['tenant-1']['dbPrefix'];$write($bad);reject(fn()=>RuntimeConfig::configFile(),'duplicate database namespace');putenv('BOT_ID');
-$write($p);
-$run=static function(string $script,string $args='')use($engine):string{
- exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($engine.'/'.$script).' '.$args.' 2>&1',$out,$rc);
- check($rc===0,'execution '.implode("\n",$out));return implode("\n",$out);
-};
-$run('cli_single_deployment.php');check(!is_link($base.'/routes/tenant-1/Helpers'),'dry run leaves code intact');
-$run('cli_single_deployment.php','--apply');$run('cli_single_deployment.php','--apply');clearstatcache(true);
-foreach(array_keys($p['bots']) as $id){
- $d=$p['deployment']['routes'][$id];
- check(realpath($d.'/Helpers')===$engine.'/Helpers','single physical code source');
- check(file_get_contents($d.'/images/keep')==='media','media preserved');
- $out=[];exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($d.'/index.php'),$out,$rc);
- check($rc===0&&end($out)===$d.'/config.php','entrypoint identity');
- check(count(glob($base.'/private/backups/*/'.$id.'/Helpers/code.php'))===1,'source archived once');
- $nested=[];exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($d.'/log-viewer/api.php'),$nested,$nestedRc);
- check($nestedRc===0&&end($nested)===$d.'/config.php','nested web endpoint identity');
- check(realpath($d.'/log-viewer/static.txt')===$engine.'/log-viewer/static.txt','nested resource shared');
-}
-$output=$run('cli_platform.php','--all cli_fixture.php');
-foreach(array_keys($p['bots']) as $id)check(str_contains($output,'worker='.$id."\n"),'worker selected '.$id);
-reject(fn()=>$run('cli_platform.php','--all ../escape.php'),'task traversal rejected');
-putenv('BOT_PLATFORM_CONFIG_FILE');
-function removeTree(string $p):void{if(is_link($p)||!is_dir($p)){unlink($p);return;}foreach(scandir($p) as $n)if($n!=='.'&&$n!=='..')removeTree($p.'/'.$n);rmdir($p);}
-removeTree($base);
-echo 'single_deployment='.$n." passed (20 arbitrary registry-only identities)\n";
+check($db->query('SELECT COUNT(*) FROM u_bot_messages')->fetchColumn()==20,'20 bots coexist in ONE physical table with identical Telegram IDs');
+foreach(array_keys($p['bots']) as $id){$c=PlatformConfig::forBot($p,$id);$q=$db->prepare('SELECT message FROM u_bot_messages WHERE bot_name=? AND chat_id=5 AND message_id=42');$q->execute([RuntimeConfig::botName($c)]);check($q->fetchColumn()===$id,'read scope remains bot_name');}
+reject(fn()=>PlatformConfig::webhookIdentity($p,''),'missing secret rejected');reject(fn()=>PlatformConfig::webhookIdentity($p,'unknown'),'unknown secret rejected');
+$bad=$p;$bad['bots']['tenant-2']['webhookSecret']=$bad['bots']['tenant-1']['webhookSecret'];reject(fn()=>PlatformConfig::webhookIdentity($bad,'fixture-secret-1'),'ambiguous secrets rejected');
+$bad=$p;$bad['bots']['tenant-1']['dbPrefix']='extra_';reject(fn()=>PlatformConfig::forBot($bad,'tenant-1'),'per-bot table sets forbidden');
+$bad=$p;$bad['bots']['tenant-1']['runtimeRoot']=$root.'/separate';reject(fn()=>PlatformConfig::forBot($bad,'tenant-1'),'per-bot stores forbidden');
+check(count(scandir($root))===4,'adding 20 records created only one config and test script, no bot directories');
+// One cleanup directory must not let an instance use its token for another instance's task.
+$callsA=[];$callsB=[];$a=new MessageCleanup($root.'/queue',function($m,$v)use(&$callsA){$callsA[]=$v;return ['ok'=>true];},'@A');$b=new MessageCleanup($root.'/queue',function($m,$v)use(&$callsB){$callsB[]=$v;return ['ok'=>true];},'@B');
+$a->schedule(5,42,1);$b->schedule(5,42,1);$a->tick(2);check(count($callsA)===1&&count(glob($root.'/queue/*.json'))===1,'shared cleanup queue filters bot identity');$b->tick(2);check(count($callsB)===1&&!glob($root.'/queue/*.json'),'other identity processes only own task');
+check(SharedPlatform::scheduled('*/10 * * * *',new DateTimeImmutable('2026-11-14 19:20:00')),'cron interval');check(!SharedPlatform::scheduled('*/10 * * * *',new DateTimeImmutable('2026-11-14 19:21:00')),'cron nonmatch');reject(fn()=>SharedPlatform::scheduled('99 * * * *',new DateTimeImmutable()),'invalid schedule rejected');
+$db->exec('CREATE TABLE u_bot_state(id INTEGER PRIMARY KEY,bot_name TEXT,state TEXT,value TEXT)');$db->exec("CREATE TABLE u_bot_platform_jobs(bot_name TEXT,job_key TEXT,slot INTEGER,script TEXT,args_json TEXT,state TEXT DEFAULT 'pending',attempts INTEGER DEFAULT 0,retry_at INTEGER DEFAULT 0,finished_at INTEGER,PRIMARY KEY(bot_name,job_key,slot))");
+$urls=[];$sets=0;$api=function($c,$method,$args)use(&$urls,&$sets){$id=$c['botName'];if($method==='getWebhookInfo')return ['ok'=>true,'result'=>['url'=>$urls[$id]??'']];check($args['drop_pending_updates']===false,'pending updates preserved');$urls[$id]=$args['url'];$sets++;return ['ok'=>true];};
+$service=new SharedPlatform($p,$db,$api);$service->reconcile();check($sets===20&&count(array_unique($urls))===1,'all 20 tokens register the ONE exact URL');$service->reconcile();check($sets===20,'unchanged config does not reregister');
+$now=1794679200;check($service->enqueue($now)===20,'new records automatically receive configured jobs');check($service->enqueue($now)===0,'same minute does not duplicate jobs');$executed=[];$service->work(function($id,$script,$args)use(&$executed){$executed[]=$id;return 0;},$now);check(count(array_unique($executed))===20,'one scheduler handles all identities');
+function clean(string $d):void{foreach(scandir($d) as $n){if($n==='.'||$n==='..')continue;$f=$d.'/'.$n;if(is_dir($f))clean($f);else unlink($f);}rmdir($d);}clean($root);
+echo 'single_invoker_shared_storage='.$n." passed (20 records, 1 config, 1 invoker, 1 table set)\n";

@@ -68,6 +68,7 @@ feed_tests:
     - php scratch/test_social_media_v3.php
     - php scratch/test_platform_config.php
     - php scratch/test_single_deployment.php
+    - php scratch/test_shared_table_merger.php
     - php scratch/test_extended_downloads.php
     - php scratch/test_download_retry_details.php
     - php scratch/test_instagram_post_recovery.php
@@ -78,6 +79,11 @@ feed_tests:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
+  artifacts:
+    paths:
+      - vendor/
+    expire_in: 1 day
+
 deploy_production:
   stage: deploy
   image: alpine:3.22
@@ -85,114 +91,28 @@ deploy_production:
     name: production
     url: $PRODUCTION_URL
   before_script:
-    - apk add --no-cache openssh-client rsync
+    - apk add --no-cache openssh-client rsync tar
     - chmod 600 "$DEPLOY_SSH_KEY"
     - install -d -m 700 ~/.ssh
     - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
     - chmod 600 ~/.ssh/known_hosts
   script:
+    - test -s vendor/autoload.php
     - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null"
-    - test -s "$YOUTUBE_API_KEY_FILE"
+      tar -czf /tmp/engine-package.tar.gz --exclude='./.git' --exclude='./config.php' --exclude='./.env' \
+        --exclude='./.youtube-api-key' --exclude='./.htaccess' --exclude='./images' --exclude='./songs' \
+        --exclude='./logs' --exclude='./data' --exclude='./dumps' --exclude='./insta' .
     - |
-      rsync -az --chmod=F600 --delay-updates \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        "$YOUTUBE_API_KEY_FILE" \
-        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.youtube-api-key"
-    # Resolve dependencies and verify intl before publishing any dependent application code.
+      rsync -az --chmod=F600 -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        /tmp/engine-package.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/engine-package-$CI_PIPELINE_ID.tar.gz"
     - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") ? 0 : 1);' && mkdir -p data/deploy-dependencies"
+      rsync -az --chmod=F600 -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
+        cli_deploy_package.php "$DEPLOY_USER@$DEPLOY_HOST:/tmp/engine-deploy-$CI_PIPELINE_ID.php"
     - |
-      rsync -az --delay-updates \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        composer.json composer.lock "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/data/deploy-dependencies/"
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php /tmp/engine-deploy-$CI_PIPELINE_ID.php --package=/tmp/engine-package-$CI_PIPELINE_ID.tar.gz --root='$DEPLOY_PATH'"
     - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH/data/deploy-dependencies' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --no-scripts && rsync -a vendor/ '$DEPLOY_PATH/vendor/'"
-    # Bootstrap helpers and profile resources are schema-independent. The new
-    # migration CLI needs them even on a host that has never seen profiles.
-    - |
-      rsync -azR --delay-updates \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers/RuntimeConfig.php Helpers/BotProfile.php Helpers/PlatformConfig.php Helpers/PlatformDeployment.php cli_platform.php cli_single_deployment.php public-entrypoints.json Helpers/ChatSettings.php Helpers/RuntimePolicy.php \
-        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_single_deployment.php --apply"
-    # Publish and apply schema migrations before the application code that uses them.
-    - |
-      rsync -az --delay-updates \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        cli_migrate.php cli_chat_settings_config.php cli_backfill_original_media.php cli_social_context_smoke.php cli_social_claim_smoke.php cli_message_cleanup.php migrations \
-        "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_migrate.php"
-    # Helpers can depend on the new schema; publish them only after migrations succeed.
-    - |
-      rsync -az --delay-updates \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        Helpers translations "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-    # Platform configuration explicitly owns admin identities. Never mutate
-    # credentials or insert legacy administrators during a code deployment.
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_social_context_smoke.php"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_backfill_original_media.php --require-results"
-    - |
-      rsync -az --delay-updates \
-        --exclude='/.git/' \
-        --exclude='/.gitlab-ci.yml' \
-        --exclude='/config.php' \
-        --exclude='/.youtube-api-key' \
-        --exclude='/.env' \
-        --exclude='/vendor/' \
-        --exclude='/images/' \
-        --exclude='/logs/' \
-        --exclude='/dumps/' \
-        --exclude='/songs/' \
-        --exclude='/insta/' \
-        --exclude='/data/' \
-        -e "ssh -i $DEPLOY_SSH_KEY -p $DEPLOY_PORT -o IdentitiesOnly=yes" \
-        ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && /opt/plesk/php/8.3/bin/php /opt/psa/var/modules/composer/composer.phar install --no-dev --no-interaction --prefer-dist --optimize-autoloader"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_install_bot_guard_cron.php && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_bot_guard.php --discover"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_backfill_original_media.php --apply"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --all cli_openai_smoke.php"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_social_claim_smoke.php"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "test -s '$DEPLOY_PATH/.youtube-api-key' && test \"\$(stat -c %a '$DEPLOY_PATH/.youtube-api-key')\" = 600"
-    - |
-      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes \
-        "$DEPLOY_USER@$DEPLOY_HOST" \
-        "cd '$DEPLOY_PATH' && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php cli_platform.php --check cli_babymetal_feed.php --dry-run | awk '/^youtube_api=(success|skipped)/ { api=1; print } /^source_done=youtube/ { youtube=1; print } /^posted=/ { posted=1; print } END { exit !(api && youtube && posted) }'"
+      ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+        "rm /tmp/engine-deploy-$CI_PIPELINE_ID.php && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

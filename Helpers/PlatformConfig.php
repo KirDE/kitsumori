@@ -10,27 +10,57 @@ final class PlatformConfig
     public const SHARED_CREDENTIAL_FIELDS = [
         'dbUser', 'dbPass', 'dbPort', 'chatGptApiKey', 'geminiApiKey',
         'perplexApiKey', 'qwenApiKey', 'instaDownloaderRapidApiKeys',
-        'instaDownloaderRapidApiKey', 'rapidApiSpotifyKey', 'logViewerPassword',
+        'instaDownloaderRapidApiKey', 'rapidApiSpotifyKey', 'logViewerPassword', 'youtubeApiKey',
     ];
+
+    public static function readFile(string $file):array
+    {
+        try{$raw=(static fn($path)=>require $path)($file);}catch(\Throwable){throw new \RuntimeException('Cannot load platform configuration');}
+        if(!is_array($raw))throw new \RuntimeException('Invalid configuration');return $raw;
+    }
 
     public static function load(string $file, string $botId): array
     {
         if (!str_starts_with($file, '/') || !is_file($file)) {
             throw new \RuntimeException('Private platform configuration unavailable');
         }
-        $platform = (static function (string $path) { return require $path; })($file);
+        $platform = self::readFile($file);
         return self::forBot($platform, $botId);
+    }
+
+    public static function webhookIdentity(array $platform,string $secret): string
+    {
+        if($secret==='')throw new \InvalidArgumentException('Webhook secret is required');
+        $match=null;$seen=[];
+        foreach($platform['bots']??[] as $id=>$bot){
+            $known=$bot['webhookSecret']??'';
+            if(!is_string($known)||$known===''||isset($seen[hash('sha256',$known)]))throw new \RuntimeException('Webhook secrets must be present and unique');
+            $seen[hash('sha256',$known)]=true;
+            if(hash_equals($known,$secret))$match=$id;
+        }
+        if($match===null)throw new \InvalidArgumentException('Unknown webhook identity');
+        return $match;
     }
 
     public static function forBot(mixed $platform, string $botId): array
     {
-        if (!is_array($platform) || ($platform['version'] ?? null) !== 1
+        if (!is_array($platform) || !in_array($platform['version'] ?? null,[1,2],true)
             || !is_array($platform['shared'] ?? null) || !is_array($platform['bots'] ?? null)
             || !preg_match('/^[a-z0-9][a-z0-9_-]*$/D', $botId)
             || !is_array($platform['bots'][$botId] ?? null)) {
             throw new \RuntimeException('Invalid platform configuration or unknown bot');
         }
         $shared = $platform['shared']; $bot = $platform['bots'][$botId];
+        $unified=$platform['version']===2;
+        if($unified){
+            foreach(['profileRoot','translationRoot'] as $field)if(array_key_exists($field,$shared))throw new \RuntimeException('Version 2 resources must be inline in the one configuration');
+            if(!isset($shared['dbPrefix'],$shared['runtimeRoot'],$platform['deployment']['webhookUrl']))throw new \RuntimeException('Shared storage and invoker must be configured');
+            foreach(['dbPrefix','runtimeRoot','botHost','profileRoot','translationRoot','babymetalFeedState','babymetalFeedLock','babymetalYouTubeApiState','youtubeApiKeyFile'] as $field)if(array_key_exists($field,$bot))throw new \RuntimeException('Per-instance stores/routes are not supported');
+            $shared['botHost']=$platform['deployment']['webhookUrl'];
+            $shared['profiles']=$platform['profiles']??[];
+            $shared['translationCatalogues']=$platform['translations']??[];
+            $shared['_platformVersion']=2;
+        }
         if (array_key_exists('botApiHost', $bot)) {
             throw new \RuntimeException('Telegram transport must be platform-owned');
         }
@@ -39,12 +69,12 @@ final class PlatformConfig
                 throw new \RuntimeException('Service credentials must be platform-owned');
             }
         }
-        foreach (['botApiToken', 'webhookSecret', 'botName', 'storageBotName', 'dbPrefix', 'runtimeRoot'] as $field) {
+        foreach (array_merge(['botApiToken','webhookSecret','botName','storageBotName'],$unified?[]:['dbPrefix','runtimeRoot']) as $field) {
             if (array_key_exists($field, $shared)) {
                 throw new \RuntimeException('Bot identity and private state must be bot-scoped');
             }
         }
-        if (empty($bot['botApiToken']) || empty($bot['botName']) || !isset($bot['dbPrefix'])) {
+        if (empty($bot['botApiToken']) || empty($bot['botName']) || !isset(($unified?$shared:$bot)['dbPrefix'])) {
             throw new \RuntimeException('Incomplete bot identity');
         }
         // Shallow merge: each bot's complete operational settings are preserved.

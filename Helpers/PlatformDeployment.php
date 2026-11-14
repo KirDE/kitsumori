@@ -9,12 +9,25 @@ final class PlatformDeployment
     {
         $file??=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
         if (!str_starts_with($file,'/')||!is_file($file)) { throw new \RuntimeException('External platform registry unavailable'); }
-        $p=(static fn($f)=>require $f)($file);
-        if (!is_array($p)||($p['version']??null)!==1||!is_array($p['bots']??null)||!$p['bots']||!is_array($p['deployment']??null)) {
+        require_once __DIR__.'/PlatformConfig.php';$p=PlatformConfig::readFile($file);
+        if (!is_array($p)||!in_array($p['version']??null,[1,2],true)||!is_array($p['bots']??null)||!$p['bots']||!is_array($p['deployment']??null)) {
             throw new \RuntimeException('Invalid external platform registry');
         }
         foreach (['engineRoot','backupRoot'] as $key) { self::absolute($p['deployment'][$key]??null); }
         if (realpath($p['deployment']['engineRoot'])!==realpath(dirname(__DIR__))) { throw new \RuntimeException('Registry engine root does not match this installation'); }
+        if($p['version']===2){
+            require_once __DIR__.'/PlatformConfig.php';
+            self::absolute($p['shared']['runtimeRoot']??null);
+            if(!preg_match('/^[A-Za-z0-9_]*$/D',$p['shared']['dbPrefix']??''))throw new \RuntimeException('Invalid common table prefix');
+            if(!str_starts_with($p['deployment']['webhookUrl']??'','https://')||isset($p['deployment']['routes']))throw new \RuntimeException('Exactly one invoker URL is required');
+            $secrets=[];$names=[];
+            foreach($p['bots'] as $id=>$record){
+                $c=PlatformConfig::forBot($p,$id);$secret=$c['webhookSecret']??'';$name=$c['storageBotName']??('@'.$c['botName']);
+                if($secret===''||isset($secrets[hash('sha256',$secret)])||isset($names[$name]))throw new \RuntimeException('Duplicate or missing identity');
+                $secrets[hash('sha256',$secret)]=true;$names[$name]=true;
+            }
+            $p['_registryFile']=$file;return $p;
+        }
         $paths=[];$prefixes=[];$runtimeRoots=[];
         foreach ($p['bots'] as $id=>$bot) {
             if (!is_string($id)||!preg_match('/^[a-z0-9][a-z0-9_-]*$/D',$id)||!is_array($bot)) { throw new \RuntimeException('Invalid registered identity'); }
@@ -39,7 +52,8 @@ final class PlatformDeployment
     }
     public static function configFile(array $platform,string $id): string
     {
-        if (!isset($platform['bots'][$id],$platform['deployment']['routes'][$id])) { throw new \InvalidArgumentException('Unknown registered bot'); }
+        if (!isset($platform['bots'][$id])||(($platform['version']??1)===1&&!isset($platform['deployment']['routes'][$id]))) { throw new \InvalidArgumentException('Unknown registered bot'); }
+        if(($platform['version']??1)===2)return $platform['_registryFile'];
         return $platform['deployment']['routes'][$id].'/config.php';
     }
 }
