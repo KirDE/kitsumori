@@ -126,7 +126,7 @@ checkProfile($b->chatSettingsRepository()->get(-77)['features']['antispam'],'PMN
 checkProfile(str_contains($keyboard,'media_instagram')&&str_contains($keyboard,'media_youtube'),'PMN panel exposes shared Instagram and YouTube controls');
 checkProfile($b->telegramUsername()==='Example_Assistant_Bot'&&$b->botName==='@LegacyPMN','Telegram username separated from legacy storage identity');
 $b->input('/q Hello','private');$b->stored=['access_code'=>'legacy-activation'];$q->handle($b->incomingMessage,['Hello']);
-checkProfile(str_contains(end($b->fixtureAi->calls)[1],'ATEX-N4'),'activated private /q retains device persona');
+checkProfile(str_contains(end($b->fixtureAi->calls)[1],'FixtureDevice'),'activated private /q retains device persona');
 // Exercise the actual registry and shared dispatcher without a network transport.
 $cfgFile=tempnam(sys_get_temp_dir(),'profile-config-');
 file_put_contents($cfgFile,"<?php return ['botProfile'=>'assistant','chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]]];");
