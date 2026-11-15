@@ -32,9 +32,15 @@ try{
   $repo=new MemoryRepository($db,$prefix,$name,$chat);$worker=new MemoryWorker($repo,$model->extract(...),$model->embeddings(...),$model->embeddingModel(),fn()=>$model->embeddingUsage);
   echo json_encode(['audit'=>$repo->auditVectors()]).PHP_EOL;
   $sync($repo);
-  foreach(['live','backfill'] as $lane)echo json_encode(['chat_id'=>(string)$chat]+$worker->run($lane),JSON_UNESCAPED_SLASHES).PHP_EOL;
+  $productive=false;
+  foreach(['live','backfill'] as $lane){
+   $result=$worker->run($lane);
+   if(empty($result['idle'])){$productive=true;echo json_encode(['chat_id'=>(string)$chat]+$result,JSON_UNESCAPED_SLASHES).PHP_EOL;}
+  }
   $sync($repo);
-  $done++;
+  // Completed small chats must not starve a large archive for an entire rotation.
+  // They are still checked for new live messages and vector maintenance.
+  if($productive)$done++;
  }
  $tmp=$state.'.tmp';file_put_contents($tmp,json_encode(['turn'=>$turn+max(1,$i)]));chmod($tmp,0600);rename($tmp,$state);
  echo 'memory_worker=complete model='.$model->model().' chats='.$done.' vector_failures='.$vectorFailures.PHP_EOL;
