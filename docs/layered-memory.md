@@ -99,3 +99,24 @@ Evaluate the actual historical prompts, old promises, first mentions, the bot's 
 recommendations, paraphrase-only search and ordinary zero-archive-call requests.
 Record returned source IDs/periods, tool trace, latency and actual provider usage;
 a longer answer or additional calls alone do not establish better quality.
+
+
+## Archive throughput
+
+The shared operator-owned `memory` settings accept `workers` (1–8, default 1)
+and `run_seconds` (1–300, default 50). Each common dispatch starts deterministic
+chat shards. A shard processes live messages first and archive batches second,
+then immediately revisits remaining chats until its run budget expires. The
+100-row/36K-character batch limits, extraction model and cursor transaction stay
+unchanged. No new scheduler or per-instance configuration is needed.
+
+Shard locks prevent overlapping invocations. Chat locks prevent duplicate batches
+while an operator changes the worker count. A shared compatibility lock excludes
+older exclusive-lock workers during a rolling deployment. A batch already in
+flight may finish after the run budget; future dispatches cannot overlap it.
+Provider failures stop only that shard until the next dispatch, retaining cursors.
+The API request timeout and extraction/output bounds still apply. Empty shards or
+an entirely idle pass exit without polling. Start with a small worker count and
+measure successful cursor advances, API errors, SQL/Qdrant consistency and webhook
+health before increasing it. More workers improve independent-chat throughput;
+one chat is deliberately serialized and can now consume consecutive batches.
