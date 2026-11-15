@@ -97,7 +97,7 @@ foreach ([array_replace($args, ['chat_id' => '-1002']), array_replace($args, ['d
 check($denied === 3, 'schema, date and author validation prevent scope/SQL overrides');
 $stored = json_decode(StringsHelper::buildStoredMediaMessage('vid', ['caption' => 'caption', 'video' => ['file_id' => 'vid', 'duration' => 42, 'file_size' => 500, 'mime_type' => 'video/mp4', 'private_extra' => 'drop']]), true);
 check($stored['media']['video']['duration'] === 42 && !isset($stored['media']['video']['private_extra']), 'new stored media preserves bounded descriptor metadata for later retrieval');
-check(count(HistoryTools::definitions()) === 6, 'six strict read-only capabilities');
+check(count(HistoryTools::definitions()) === 12, 'twelve strict read-only/research capabilities');
 $put(99, 'Соседнее сообщение участника', chat: '-1003');
 $put(100, 'Может коунтер — бот?', author: '2', chat: '-1003');
 $put(101, 'Соседнее фото', type: 'photo', chat: '-1003');
@@ -129,3 +129,13 @@ $first=$paged->execute('search_messages',$arg);
 $second=$paged->execute('search_messages',array_replace($arg,['cursor'=>$first['next_cursor']]));
 check($first['messages']===[] && $first['has_more'] && !$first['complete'] && $second['messages'][0]['message_id']==='100', 'empty bounded page advances to older match without false absence');
 check(!array_filter(array_slice($db->queries,$queryStart), static fn(array $q): bool => str_contains($q[0], 'LOWER(m.message) LIKE')), 'archive text matching never precedes indexed window LIMIT');
+
+$overview=$tools->execute('history_overview',['author_id'=>'1','date_from'=>null,'date_to'=>null]);
+check((int)$overview['overview']['messages']===8 && $overview['periods_complete'], 'overview counts full scoped author archive, not search sample');
+$person=$tools->execute('participant_overview',['participant_id'=>'1']);
+check(count($person['samples'])===2 && $person['samples'][0]['message_id']==='1' && $person['samples'][1]['message_id']==='9', 'participant overview spans chronological endpoints with explicit incomplete sampling');
+$listing=$tools->execute('search_messages',array_replace($searchArgs,['query'=>'','author_id'=>'1','date_from'=>null,'date_to'=>null,'limit'=>20]));
+check(count($listing['messages'])===8, 'author-only listing requires no filler search word');
+$contexts=$tools->execute('get_context_batch',['message_ids'=>['1','2']]);
+check(count($contexts['contexts'])===2 && $contexts['contexts'][0]['message']['message_id']==='1', 'batch context retains scoped source identity');
+$tools->execute('begin_research',[]);check($tools->researchMode(),'model-selected research activates distinct budget');

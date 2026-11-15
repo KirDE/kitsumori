@@ -450,6 +450,31 @@ class StringsHelper
         return trim((string)$converter->convert($markdown));
     }
 
+    /** Render CommonMark into the ordinary Bot API's smaller HTML subset. */
+    public static function ordinaryMarkdownToHtml(string $markdown):string
+    {
+        $doc=new \DOMDocument('1.0','UTF-8');$old=libxml_use_internal_errors(true);
+        try{$doc->loadHTML('<?xml encoding="UTF-8">'.self::markdownToHtml($markdown),LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
+        finally{libxml_clear_errors();libxml_use_internal_errors($old);}
+        $render=static function(\DOMNode $node)use(&$render):string{
+            if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+            if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
+            $tag=strtolower($node->tagName);$body='';foreach($node->childNodes as $child)$body.=$render($child);
+            if(in_array($tag,['strong','b'],true))return '<b>'.$body.'</b>';
+            if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
+            if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
+            if(in_array($tag,['code','pre','blockquote'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
+            if($tag==='a'){$href=$node->getAttribute('href');return preg_match('~^(?:https?://|tg://)~i',$href)?'<a href="'.htmlspecialchars($href,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">'.$body.'</a>':$body;}
+            if($tag==='br')return "\n";
+            if($tag==='li')return '• '.$body."\n";
+            if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";
+            if(in_array($tag,['p','div','tr','ul','ol'],true))return $body."\n";
+            if(in_array($tag,['td','th'],true))return $body.' | ';
+            return $body;
+        };
+        return trim($render($doc));
+    }
+
     public static function wrapExpandableHtml(
         string $html,
         int $partNumber = 1,

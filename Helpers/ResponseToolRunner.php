@@ -7,7 +7,7 @@ namespace kirde\KobametalBot\Helpers;
 /** Stateless Responses loop; transport and executor are injectable for deterministic tests. */
 final class ResponseToolRunner
 {
-    public static function run(array $request, callable $transport, callable $execute, ?callable $observe = null): array
+    public static function run(array $request, callable $transport, callable $execute, ?callable $observe = null, ?callable $research = null, ?callable $requiredResearchTool = null): array
     {
         $request['store'] = false;
         $request['include'] = array_values(array_unique(array_merge($request['include'] ?? [], ['reasoning.encrypted_content'])));
@@ -16,11 +16,18 @@ final class ResponseToolRunner
         $mediaBytes = 0;
         $started = microtime(true);
         $usage = ['input_tokens' => 0, 'output_tokens' => 0, 'cached_tokens' => 0];
-        for ($round = 0; $round <= 5; $round++) {
-            $finalRound = $round === 5 || $calls >= 10 || $resultBytes >= 32000 || microtime(true) - $started > 120;
+        for ($round = 0; $round <= 14; $round++) {
+            $deep=$research!==null&&$research();
+            $maxRounds=$deep?14:5;$maxCalls=$deep?32:10;$maxBytes=$deep?120000:32000;$maxTime=$deep?240:120;
+            $finalRound = $round >= $maxRounds || $calls >= $maxCalls || $resultBytes >= $maxBytes || microtime(true) - $started > $maxTime;
             if ($finalRound) {
                 $request['tool_choice'] = 'none';
                 $request['input'][] = ['role' => 'user', 'content' => 'Tool budget exhausted. Answer using only evidence already returned; label incomplete results.'];
+            }
+            if(!$finalRound&&$deep&&$requiredResearchTool!==null){
+                $required=$requiredResearchTool();
+                if($required!==null&&($round>=$maxRounds-3||is_array($request['tool_choice']??null)))$request['tool_choice']=['type'=>'function','name'=>$required];
+                elseif($required===null&&is_array($request['tool_choice']??null))unset($request['tool_choice']);
             }
             $response = $transport($request);
             if (!is_array($response)) { return ['error' => 'Invalid Responses result']; }
@@ -28,7 +35,13 @@ final class ResponseToolRunner
             $usage['cached_tokens'] += (int)($response['usage']['input_tokens_details']['cached_tokens'] ?? 0);
             $functionCalls = array_values(array_filter($response['output'] ?? [], static fn(array $item): bool => ($item['type'] ?? '') === 'function_call'));
             if ($functionCalls === []) {
-                if ($observe !== null) { $observe(['rounds' => $round + 1, 'tool_calls' => $calls, 'result_bytes' => $resultBytes, 'usage' => $usage]); }
+                if(!$finalRound&&$deep&&$requiredResearchTool!==null&&($required=$requiredResearchTool())!==null){
+                    array_push($request['input'],...($response['output']??[]));
+                    $request['input'][]=['role'=>'user','content'=>'Evidence check before final reply: call '.$required.' to verify chronology/source context. Do not invent context or claim exhaustive coverage.'];
+                    $request['tool_choice']=['type'=>'function','name'=>$required];
+                    continue;
+                }
+                if ($observe !== null) { $observe(['rounds' => $round + 1, 'tool_calls' => $calls, 'result_bytes' => $resultBytes, 'research' => $deep, 'usage' => $usage]); }
                 return $response;
             }
             if ($finalRound) { return ['error' => 'Model ignored exhausted tool budget']; }
@@ -36,7 +49,7 @@ final class ResponseToolRunner
             array_push($request['input'], ...$response['output']);
             $attachments = [];
             foreach ($functionCalls as $call) {
-                if ($calls >= 10 || $resultBytes >= 32000 || microtime(true) - $started > 120) {
+                if ($calls >= $maxCalls || $resultBytes >= $maxBytes || microtime(true) - $started > $maxTime) {
                     $result = ['error' => 'tool_budget_exhausted', 'complete' => false];
                 } else {
                     $calls++;
@@ -67,9 +80,9 @@ final class ResponseToolRunner
                     }
                 }
                 $encoded = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
-                if (strlen($encoded) > 32000 - $resultBytes) {
+                if (strlen($encoded) > $maxBytes - $resultBytes) {
                     $encoded = '{"error":"tool_result_budget_exhausted","complete":false}';
-                    $resultBytes = 32000;
+                    $resultBytes = $maxBytes;
                 } else {
                     $resultBytes += strlen($encoded);
                     if ($attachment !== null) { $attachments[] = $attachment; $mediaBytes += $attachmentBytes; }

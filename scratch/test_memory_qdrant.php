@@ -1,0 +1,22 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/../vendor/autoload.php';
+use kirde\KobametalBot\Helpers\MemoryVectorIndex;
+$url=getenv('TEST_QDRANT_URL');if(!$url)throw new RuntimeException('Explicit isolated test service required');
+$collection='fixture_'.bin2hex(random_bytes(6));$index=new MemoryVectorIndex($url,'',$collection);$index->provision();
+$vector=array_fill(0,256,0.0);$vector[0]=1.0;
+$entry=['entry_key'=>str_repeat('a',64),'embedding'=>$vector,'participants'=>['7'],'kind'=>'episode','source_max_id'=>10,'occurred_at'=>'2026-01-01 00:00:00'];
+$index->upsert('fixture','-1001',[$entry]);
+$index->upsert('other','-1001',[array_replace($entry,['entry_key'=>str_repeat('b',64)])]);
+$index->upsert('fixture','-1002',[array_replace($entry,['entry_key'=>str_repeat('c',64)])]);
+$index->upsert('fixture','-1001',[array_replace($entry,['entry_key'=>str_repeat('d',64),'source_max_id'=>500])]);
+$index->upsert('fixture','-1001',[array_replace($entry,['entry_key'=>str_repeat('e',64),'participants'=>['8']])]);
+$hits=$index->search('fixture','-1001',100,$vector,'7','episode','2025-01-01','2027-01-01');
+if(count($hits)!==1||$hits[0]['payload']['entry_key']!==str_repeat('a',64))throw new RuntimeException('Scope filtering failed');
+echo "PASS real Qdrant scoped semantic search excludes other bot/chat/participant/future\n";
+$index->upsert('fixture','-1001',[$entry]);$hits=$index->search('fixture','-1001',100,$vector,'7');
+if(count($hits)!==1)throw new RuntimeException('Non-idempotent vector upsert');echo "PASS repeated vector upsert is idempotent\n";
+$index->delete('fixture','-1001',[$entry['entry_key']]);$hits=$index->search('fixture','-1001',100,$vector,'7');
+if($hits!==[])throw new RuntimeException('Physical deletion failed');echo "PASS real Qdrant deletion confirmed\n";
+$ch=curl_init(rtrim($url,'/').'/collections/'.$collection);curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>'DELETE',CURLOPT_RETURNTRANSFER=>true]);curl_exec($ch);curl_close($ch);
+echo "qdrant_checks=3 passed\n";

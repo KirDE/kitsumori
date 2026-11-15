@@ -12,6 +12,11 @@ php_lint:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
 
 feed_tests:
+  services:
+    - name: qdrant/qdrant:v1.16.2
+      alias: memory-vectors
+  variables:
+    TEST_QDRANT_URL: http://memory-vectors:6333
   stage: validate
   image: php:8.3-cli-alpine
   before_script:
@@ -48,6 +53,8 @@ feed_tests:
     - php scratch/test_earliest_social_context.php
     - php scratch/test_q_duration_counters.php
     - php scratch/test_history_tools.php
+    - php scratch/test_layered_memory.php
+    - php scratch/test_memory_qdrant.php
     - php scratch/test_archived_media.php
     - php scratch/test_response_tool_runner.php
     - php scratch/test_c_history_tools.php
