@@ -32,6 +32,7 @@ final class MemoryModel
     }
     public function embeddings(array $texts): array
     {
+        $this->embeddingUsage=[];
         if($texts===[])return [];
         $r=$this->request('embeddings',['model'=>$this->embeddingModel(),'input'=>array_map(static fn($s)=>mb_substr($s,0,6000),$texts),'dimensions'=>256]);
         $this->embeddingUsage=$r['usage']??[];
