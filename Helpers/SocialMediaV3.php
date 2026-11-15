@@ -19,6 +19,11 @@ final class SocialMediaV3
         if ($is('instagram.com') && preg_match('~^/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)/?$~', $path, $m)) {
             $endpoint = '/instagram/v3/media/post/details';
             $params = ['shortcode' => $m[1], 'renderableFormats' => 'highres'];
+        } elseif ($is('instagram.com') && preg_match('~^/stories/[A-Za-z0-9_.]+/([0-9]{1,20})/?$~', $path, $m) && trim($m[1], '0') !== '') {
+            // Instagram media IDs use the same base-64 shortcode for stories.
+            // Resolve this single media, never the author's complete story reel.
+            $endpoint = '/instagram/v3/media/post/details';
+            $params = ['shortcode' => self::mediaShortcode($m[1]), 'renderableFormats' => 'highres'];
         } elseif ($is('youtube.com') || $is('youtu.be')) {
             $id = $is('youtu.be') ? trim($path, '/') : ($query['v'] ?? '');
             if (preg_match('~^/(?:shorts|embed|live)/([^/]+)/?$~', $path, $m)) { $id = $m[1]; }
@@ -43,6 +48,24 @@ final class SocialMediaV3
         return 'https://'.self::HOST.$endpoint.'?'.http_build_query($params, '', '&', PHP_QUERY_RFC3986);
     }
 
+    /** Decimal string division avoids floating-point loss and native integer overflow. */
+    private static function mediaShortcode(string $decimal): string
+    {
+        $alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+        $code = '';
+        do {
+            $quotient = ''; $remainder = 0;
+            foreach (str_split($decimal) as $digit) {
+                $value = $remainder * 10 + (int)$digit;
+                $quotient .= (string)intdiv($value, 64);
+                $remainder = $value % 64;
+            }
+            $code = $alphabet[$remainder].$code;
+            $decimal = ltrim($quotient, '0');
+        } while ($decimal !== '');
+        return $code;
+    }
+
     public static function normalize(?array $data, int $http, int $curlError = 0, string $sourceUrl = ''): array
     {
         $error = $data['error'] ?? null;
@@ -60,6 +83,13 @@ final class SocialMediaV3
         }
         if (!empty($data['metadata']['post']['isTextOnly'])) {
             return ['success' => false, 'unsupported' => true, 'message' => 'No media found'];
+        }
+        if (preg_match('~^/stories/[^/]+/([0-9]+)/?$~', (string)parse_url($sourceUrl, PHP_URL_PATH), $story)) {
+            $returnedId = $data['metadata']['additionalData']['pk'] ?? null;
+            if (!is_string($returnedId) && !is_int($returnedId)) { $returnedId = ''; }
+            if ((string)$returnedId !== ltrim($story[1], '0') || count($data['contents']) !== 1) {
+                return ['success' => false, 'message' => 'Story response did not match the requested media ID'];
+            }
         }
         $result = ['success' => true, 'title' => $data['metadata']['title'] ?? '',
             'r_id' => uniqid('v3_', true), 'links' => [], 'images' => [], 'image_slides' => []];

@@ -16,11 +16,29 @@ foreach(['https://youtu.be/jNQXAC9IVRw','https://www.youtube.com/shorts/jNQXAC9I
 v3check(str_contains(V3::requestUrl('https://instagram.com/p/Ab_c-1/'),'/instagram/v3/media/post/details?shortcode=Ab_c-1'),'instagram shortcode routing');
 v3check(str_contains(V3::requestUrl('https://facebook.com/share/r/abc/'),'/facebook/v3/post/details?url='),'facebook share links retained');
 v3check(str_contains(V3::requestUrl('https://vm.tiktok.com/abc/'),'/tiktok/v3/post/details?url='),'tiktok short links retained');
-foreach(['https://youtube.com.evil.test/watch?v=jNQXAC9IVRw','https://instagram.com/stories/user/123/','https://youtube.com/watch?v=bad'] as $url)v3check(V3::requestUrl($url)===null,'unsupported URL rejected locally');
+foreach(['https://youtube.com.evil.test/watch?v=jNQXAC9IVRw','https://instagram.com/stories/user/0/','https://instagram.com/stories/user/not-an-id/','https://instagram.com/stories/user/123456789012345678901/','https://youtube.com/watch?v=bad'] as $url)v3check(V3::requestUrl($url)===null,'unsupported URL rejected locally');
+// Exact base-64 ID routing, including values beyond signed 64-bit integers.
+foreach (['123'=>'B7','9007199254740993'=>'gAAAAAAAB','18446744073709551615'=>'P__________'] as $id=>$shortcode) {
+    $route=V3::requestUrl('https://www.instagram.com/stories/fixture.user/'.$id.'/?utm_source=share');
+    parse_str((string)parse_url($route,PHP_URL_QUERY),$params);
+    v3check(($params['shortcode']??null)===$shortcode && !isset($params['username']),'story uses exact ID without numeric precision loss or author feed');
+}
 $video=['label'=>'1080p','url'=>'https://media.example/video','metadata'=>['mime_type'=>'video/mp4; codecs="avc1.640028"','width'=>1920,'height'=>1080,'has_audio'=>false,'content_length'=>2000]];
 $audio=['label'=>'high','url'=>'https://media.example/audio','metadata'=>['mime_type'=>'audio/mp4','has_audio'=>true,'bitrate'=>128000]];
 $photo=fn($size)=>['label'=>'photo','url'=>'https://media.example/photo'.$size,'metadata'=>['width'=>$size,'height'=>$size]];
 $fixture=['error'=>null,'contents'=>[['images'=>[$photo(100),$photo(1000)]],['videos'=>[$video],'audios'=>[$audio],'images'=>[$photo(500)]]],'metadata'=>['title'=>'caption']];
+$storyFixture=$fixture;$storyFixture['contents']=[$fixture['contents'][1]];
+$storyFixture['metadata']['additionalData']['pk']='123';
+$storyUrl='https://instagram.com/stories/fixture.user/123/';
+v3check(V3::normalize($storyFixture,200,0,$storyUrl)['success'],'exact single story is accepted');
+$wrong=$storyFixture;$wrong['metadata']['additionalData']['pk']='124';
+v3check(!V3::normalize($wrong,200,0,$storyUrl)['success'],'different story ID cannot be published');
+$wrong=$storyFixture;unset($wrong['metadata']['additionalData']['pk']);
+v3check(!V3::normalize($wrong,200,0,$storyUrl)['success'],'unverified story ID cannot be published');
+$wrong=$storyFixture;$wrong['contents'][]=$wrong['contents'][0];
+v3check(!V3::normalize($wrong,200,0,$storyUrl)['success'],'whole story reel cannot be published');
+$photoStory=$storyFixture;$photoStory['contents']=[$fixture['contents'][0]];
+v3check(count(V3::normalize($photoStory,200,0,$storyUrl)['images'])===1,'single photo story retained');
 $m=V3::normalize($fixture,200);
 v3check($m['success']&&$m['title']==='caption'&&count($m['links'])===2,'v3 envelope adapted');
 v3check($m['images']===['https://media.example/photo1000']&&$m['image_slides']===[0],'best photo only and video covers suppressed');
