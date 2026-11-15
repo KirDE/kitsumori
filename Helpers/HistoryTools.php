@@ -17,6 +17,16 @@ final class HistoryTools
     private ?\Closure $mediaLoader;
     private array $loadedMedia = [];
     private array $profiles = [];
+    private bool $research = false;
+    private array $researchEvidence=[];
+    public function requiredResearchTool(): ?string {
+        if(!$this->research)return null;
+        if(!isset($this->researchEvidence['history_overview'])&&!isset($this->researchEvidence['participant_overview']))return 'history_overview';
+        if(!isset($this->researchEvidence['context']))return 'get_context_batch';
+        return null;
+    }
+    public function researchMode(): bool { return $this->research; }
+    public function enableResearch(): void { $this->research=true; }
 
     public function __construct(
         private object $db,
@@ -25,7 +35,8 @@ final class HistoryTools
         private int|string $chatId,
         private int $beforeMessageId,
         private int $scanLimit = 20000,
-        ?callable $mediaLoader = null
+        ?callable $mediaLoader = null,
+        private ?MemoryResearch $memory = null
     ) {
         if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || $beforeMessageId < 1) {
             throw new InvalidArgumentException('Invalid archive scope');
@@ -79,17 +90,26 @@ final class HistoryTools
                 ['message_id' => $text, 'analyze_music' => ['type' => 'boolean', 'description' => 'True only for an explicit song/music identification request.']],
             ],
         ];
+        $specs += [
+            'begin_research' => ['Enable deeper investigation for broad history/portrait/promises requests; first inspect overview, then search multiple periods/themes and verify contexts. Ordinary requests do not need this.', []],
+            'history_overview' => ['Get authoritative saved-archive chronology and monthly counts. Null author = whole chat. Coverage is stored history, never full Telegram history.', $filters],
+            'participant_overview' => ['Get author chronology plus temporally diversified authored messages. Includes old/middle/recent periods, not only latest matches. For messages ABOUT participant use search_messages participant_id separately.', ['participant_id'=>$text]],
+            'get_context_batch' => ['Read contexts of up to six source IDs in one call. Each still enforces current-chat, bot and question cutoff.', ['message_ids'=>['type'=>'array','items'=>$text,'minItems'=>1,'maxItems'=>6]]],
+            'search_episodes' => ['Hybrid semantic and lexical search over source-backed facts and episodes. Query may be empty for a diverse participant history. Index may be incomplete: inspect coverage and fall back to raw archive. Never treat a joke as fact.', ['query'=>$text,'participant_id'=>$nullableText,'kind'=>['type'=>'string','enum'=>['all','fact','episode']],'date_from'=>$nullableText,'date_to'=>$nullableText,'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>16]]],
+            'get_memory_map' => ['Get source-backed weekly/monthly evidence maps, not definitive biography. Reflects current forgetting/deleted/edited sources. Consult raw history for unindexed periods.', ['participant_id'=>$nullableText,'period'=>['type'=>'string','enum'=>['week','month']]]],
+        ];
         $tools = [];
         foreach ($specs as $name => [$description, $properties]) {
             $tools[] = ['type' => 'function', 'name' => $name, 'description' => $description, 'strict' => true,
-                'parameters' => ['type' => 'object', 'properties' => $properties, 'required' => array_keys($properties), 'additionalProperties' => false]];
+                'parameters' => ['type' => 'object', 'properties' => $properties ?: new \stdClass(), 'required' => array_keys($properties), 'additionalProperties' => false]];
         }
         return $tools;
     }
 
     public static function instructions(): string
     {
-        return "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
+        return 'Для широкого портрета, компромата, всех обещаний или историй включи begin_research: history_overview/participant_overview → get_memory_map → search_episodes по разным темам/периодам → get_context_batch. Не заканчивай на первой свежей странице; проверь старые и средние периоды. author_id означает автора, participant_id также ответы/упоминания. Пустой query разрешён для листинга автора/участника. Различай охват сырого архива и готовность индекса. Показывай самостоятельные эпизоды с датами и ссылками, объединяй дубли; при ограниченном охвате скажи об этом. Для обычных вопросов исследование не нужно. ' .
+            "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
             'Для проверки прежних рекомендаций используй search_messages без author_id/participant_id: он включает сохранённые ответы бота. Пустая страница с has_more=true не доказывает отсутствие: продолжай next_cursor; при исчерпании бюджета назови проверку неполной, не ошибкой. Об ошибке говори только при error в результате инструмента. ' .
             'Для количества упоминаний используй count_mentions, не считай выборку search_messages или видимую цепочку. Различай число сообщений и вхождений; указывай период и включены ли вопросы с этой фразой. complete=false запрещает выдавать нижнюю границу за полный итог. ' .
             'Для «сегодня» задай полуоткрытый интервал от 00:00 даты Current question time до 00:00 следующего дня в часах хранилища. ' .
@@ -112,12 +132,14 @@ final class HistoryTools
         foreach ($definition['properties'] as $key => $schema) {
             $value = $arguments[$key];
             $types = (array)$schema['type'];
-            if (!(is_string($value) && in_array('string', $types, true)) &&
+            if (!(is_array($value) && in_array('array', $types, true)) &&
+                !(is_string($value) && in_array('string', $types, true)) &&
                 !(is_int($value) && in_array('integer', $types, true)) &&
                 !(is_bool($value) && in_array('boolean', $types, true)) &&
                 !($value === null && in_array('null', $types, true))) {
                 throw new InvalidArgumentException('Invalid argument type: ' . $key);
             }
+            if (is_array($value) && (!array_is_list($value) || count($value)<($schema['minItems']??0) || count($value)>($schema['maxItems']??100) || array_filter($value,static fn($v)=>!is_string($v)))) { throw new InvalidArgumentException('Invalid source list'); }
             if (isset($schema['enum']) && !in_array($value, $schema['enum'], true)) { throw new InvalidArgumentException('Invalid mode'); }
             if (is_int($value) && ($value < ($schema['minimum'] ?? PHP_INT_MIN) || $value > ($schema['maximum'] ?? PHP_INT_MAX))) {
                 throw new InvalidArgumentException('Argument outside limits');
@@ -130,10 +152,55 @@ final class HistoryTools
             'count_mentions' => $this->count($arguments),
             'list_recent_media' => $this->recentMedia($arguments),
             'get_media' => $this->media($arguments),
+            'begin_research' => $this->beginResearch(),
+            'history_overview' => $this->overview($arguments),
+            'participant_overview' => $this->participantOverview($arguments),
+            'get_context_batch' => ['contexts'=>array_map(fn($id)=>$this->context(['message_id'=>$this->id($id),'before'=>2,'after'=>2]),array_unique($arguments['message_ids']))],
+            'search_episodes' => $this->memorySearch($arguments),
+            'get_memory_map' => $this->memoryMap($arguments),
         };
+        $this->researchEvidence[$name]=true;
+        if($name==='get_message_context'&&!empty($result['found']))$this->researchEvidence['context']=true;
+        if($name==='get_context_batch'&&array_filter($result['contexts'],static fn($c)=>!empty($c['found'])))$this->researchEvidence['context']=true;
         return ['scope' => ['chat_id' => (string)$this->chatId, 'before_message_id' => $this->beforeMessageId,
             'archive' => 'search_messages includes stored incoming messages/captions and saved assistant replies; count_mentions counts incoming only',
             'current_question_included' => false, 'dates' => 'stored chat clock; date_from inclusive, date_to exclusive']] + $result;
+    }
+
+    private function beginResearch():array { $this->research=true;return ['research'=>true,'workflow'=>'overview → temporal/thematic discovery → context verification → independent episodes with sources and honest coverage']; }
+    private function overview(array $a):array
+    {
+        $where=$this->scopeWhere();$p=$this->scopeParams();
+        if($a['author_id']!==null){$where.=' AND m.user_id=:author';$p[':author']=$this->id($a['author_id']);}
+        foreach(['date_from'=>'>=','date_to'=>'<'] as $k=>$op)if($a[$k]!==null){$where.=" AND m.date $op :$k";$p[":$k"]=$this->date($a[$k]);}
+        $total=$this->rows("SELECT COUNT(*) AS messages,MIN(m.date) AS first_date,MAX(m.date) AS last_date,MIN(m.message_id) AS first_id,MAX(m.message_id) AS last_id FROM {$this->messages} m WHERE $where",$p)[0];
+        $periods=$this->rows("SELECT SUBSTR(m.date,1,7) AS period,COUNT(*) AS messages,MIN(m.message_id) AS first_id,MAX(m.message_id) AS last_id FROM {$this->messages} m WHERE $where GROUP BY SUBSTR(m.date,1,7) ORDER BY period LIMIT 121",$p);
+        return ['overview'=>$total,'monthly'=>array_slice($periods,0,120),'periods_complete'=>count($periods)<=120,'coverage'=>'Saved incoming archive only; Telegram gaps/deleted/unreceived history are unknown. For mentions/replies about someone use participant_id search, not this author-only count.'];
+    }
+    private function participantOverview(array $a):array
+    {
+        $id=$this->id($a['participant_id']);$out=$this->overview(['author_id'=>$id,'date_from'=>null,'date_to'=>null]);$samples=[];
+        $periods=$out['monthly'];if(count($periods)>18){$picked=[];for($i=0;$i<18;$i++)$picked[]=$periods[(int)round($i*(count($periods)-1)/17)];$periods=$picked;}
+        foreach($periods as $period){
+            $start=$period['period'].'-01 00:00:00';$end=(new DateTimeImmutable($start))->modify('+1 month')->format('Y-m-d H:i:s');
+            // Two chronological endpoints per period, never a claim of exhaustive selection.
+            foreach(['ASC','DESC'] as $order){$r=$this->messageRows($this->scopeWhere().' AND m.user_id=:author AND m.date>=:start AND m.date<:end',$this->scopeParams()+[':author'=>$id,':start'=>$start,':end'=>$end],$order,1);if($r)$samples[(string)$r[0]['message_id']]=$this->message($r[0],500);}
+        }
+        $out['samples']=array_values($samples);$out['sample_complete']=false;$out['participant_id']=$id;return $out;
+    }
+    private function memorySearch(array $a):array
+    {
+        if($a['participant_id']!==null)$a['participant_id']=$this->id($a['participant_id']);
+        foreach(['date_from','date_to'] as $k)if($a[$k]!==null)$a[$k]=$this->date($a[$k]);
+        if(mb_strlen($a['query'])>500)throw new InvalidArgumentException('Query too long');
+        if($this->memory===null)return ['entries'=>[],'available'=>false,'complete'=>false,'reason'=>'memory_not_configured_use_raw_archive'];
+        return $this->memory->search($a,$this->beforeMessageId);
+    }
+    private function memoryMap(array $a):array
+    {
+        $id=$a['participant_id']===null?null:$this->id($a['participant_id']);
+        if($this->memory===null)return ['periods'=>[],'available'=>false,'complete'=>false,'reason'=>'memory_not_configured_use_raw_archive'];
+        return $this->memory->map($id,$this->beforeMessageId,$a['period']);
     }
 
     private function resolve(array $args): array
@@ -348,7 +415,9 @@ final class HistoryTools
 
     private function filter(array $args, string $key): array
     {
-        $text = $this->text($args[$key]);
+        $text = trim($args[$key]);
+        if($text===''&&$key==='query'&&($args['author_id']!==null||($args['participant_id']??null)!==null)) { $text=''; }
+        else { $text=$this->text($text); }
         $mode = $args['match_mode'];
         $terms = preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY);
         if (count($terms) > 12) { throw new InvalidArgumentException('Use at most 12 search terms'); }
@@ -365,8 +434,8 @@ final class HistoryTools
         }
         $patterns = array_map(static fn(string $term): string => '~' . preg_quote($term, '~') . '~iu', $terms);
         $literal = implode('\\s+', array_map(static fn(string $term): string => preg_quote($term, '~'), $terms));
-        $pattern = in_array($mode, ['any_terms', 'all_terms'], true) ? $patterns
-            : ($mode === 'substring' ? '~' . preg_quote($text, '~') . '~iu' : '~(?<![\p{L}\p{N}_])' . $literal . '(?![\p{L}\p{N}_])~iu');
+        $pattern = $text==='' ? '~.*~us' : (in_array($mode, ['any_terms', 'all_terms'], true) ? $patterns
+            : ($mode === 'substring' ? '~' . preg_quote($text, '~') . '~iu' : '~(?<![\p{L}\p{N}_])' . $literal . '(?![\p{L}\p{N}_])~iu'));
         return [$where, $params, $pattern];
     }
 

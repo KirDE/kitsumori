@@ -75,3 +75,16 @@ foreach ($bot->requests as $request) {
 }
 check($normalize($joined)===$normalize($stats),'every statistics line remains visible in order');
 check(substr_count($joined,'tg://user?id=')===100,'every user mention survives splitting');
+
+$bot=new LongRichBot();
+$research="# Evidence\n\n".str_repeat("- A < B & C [source](https://example.test/message)\n",120);
+$bot->sendMessage($research,['expand'=>true,'parse_mode'=>'markdown','reply'=>true]);
+$joined='';foreach($bot->requests as $request){
+ check(!isset($request['rich_message'])&&!isset($request['reply_markup']),'research answer is fully visible ordinary transport');
+ check(!preg_match('~</?(?:p|ul|ol|li|h[1-6]|details)\b~i',$request['text']),'ordinary research delivery contains only Bot API supported HTML');
+ $joined.=$request['text'];
+}
+check(str_contains($joined,'&lt;')&&str_contains($joined,'&amp;'),'research delivery preserves escaped literal angle brackets and ampersands');
+
+$bot=new LongRichBot();$bot->sendMessage("```\n".str_repeat("multiline code block \n",500)."```",['expand'=>true,'parse_mode'=>'markdown']);
+foreach($bot->requests as $r)check(substr_count($r['text'],'<pre>')===substr_count($r['text'],'</pre>'),'research code blocks remain balanced in every visible chunk');

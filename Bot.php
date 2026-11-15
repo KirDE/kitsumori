@@ -349,6 +349,12 @@ class Bot
         return (string)($this->config['botUsername'] ?? $this->config['botName'] ?? ltrim((string)$this->botName,'@'));
     }
 
+    public function memoryResearch(int|string $chatId): ?Helpers\MemoryResearch
+    {
+        require_once __DIR__.'/Helpers/MemoryResearch.php';
+        return Helpers\MemoryResearch::configured($this,$chatId,$this->config??[]);
+    }
+
     public function privateActivationHashes(): array { return $this->config['activationCodeHashes'] ?? []; }
 
     public function aiAccessAllowed(): bool
@@ -1516,9 +1522,12 @@ class Bot
     /** Full visible HTML via the ordinary Telegram transport, including mention entities. */
     private function sendExpandedMessage(string $text, array $param): mixed
     {
+        $markdown=strtolower($param['parse_mode']??'')==='markdown';
+        if ($markdown) { $text=StringsHelper::ordinaryMarkdownToHtml($text); }
         // Statistics entries are complete HTML lines: keep a mention and its href together.
         $parts=[]; $current='';
-        foreach (explode("\n",StringsHelper::sanitizeTelegramHtml($text)) as $line) {
+        if($markdown){$parts=StringsHelper::splitTelegramHtmlMessage($text,3500);}
+        else foreach (explode("\n",StringsHelper::sanitizeTelegramHtml($text)) as $line) {
             if ($current!=='' && mb_strlen($current."\n".$line,'UTF-8')>3500) { $parts[]=$current; $current=''; }
             if (mb_strlen($line,'UTF-8')>3500) {
                 foreach (StringsHelper::splitTelegramHtmlMessage($line,3500) as $piece) { $parts[]=$piece; }

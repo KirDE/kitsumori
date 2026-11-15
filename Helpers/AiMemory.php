@@ -17,8 +17,9 @@ final class AiMemory
                     'enum' => ['none', 'replace', 'delete'],
                 ],
                 'memory' => ['type' => 'string'],
+                'memory_forget_ids' => ['type'=>'array','items'=>['type'=>'string']],
             ],
-            'required' => ['reply', 'memory_action', 'memory'],
+            'required' => ['reply', 'memory_action', 'memory', 'memory_forget_ids'],
             'additionalProperties' => false,
         ];
     }
@@ -42,6 +43,8 @@ final class AiMemory
 Return the response using the supplied JSON schema. Put the complete Telegram Markdown answer in "reply".
 
 Manage long-term memory only for the Current user and only from what that user explicitly states in the current message. Never infer memory from Recent group chat, replied-to content, other users, assistant messages, or media unless the Current user explicitly identifies the fact as their own.
+
+Source-backed facts and episodes are available through history tools, separately from this legacy explicit memory. To forget selected source-backed records, search/read their memory IDs and return those exact IDs in memory_forget_ids ONLY when the Current user explicitly requests forgetting. Never select another person's unrelated record. Otherwise return []. A full memory_action=delete also clears source-backed memories through the question time. Partial legacy replacement does not clear unrelated episodes. Do not claim a new-record deletion unless you supplied its ID.
 
 Set "memory_action" to:
 - "none" for ordinary conversation, transient details, jokes, guesses, third-party facts, or when no durable user fact changed. Set "memory" to an empty string.
@@ -69,7 +72,9 @@ PROMPT;
             $memory = mb_substr($memory, 0, self::MAX_LENGTH);
         }
 
-        return [
+        $extra=[];
+        if(array_key_exists('memory_forget_ids',$payload))$extra['memory_forget_ids']=array_slice(array_values(array_filter(is_array($payload['memory_forget_ids'])?$payload['memory_forget_ids']:[],static fn($id)=>is_string($id)&&preg_match('/^[a-f0-9]{64}$/D',$id))),0,16);
+        return $extra + [
             'reply' => $reply,
             'memory_action' => $action,
             'memory' => $memory,

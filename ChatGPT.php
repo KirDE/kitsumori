@@ -270,7 +270,9 @@ class ChatGPT
             $data,
             static fn(array $request): mixed => static::call(self::$apiURL, self::applyModelPolicy($request), 150),
             $historyTools->execute(...),
-            static fn(array $metrics) => self::log(['history_tools' => $metrics])
+            static fn(array $metrics) => self::log(['history_tools' => $metrics]),
+            $historyTools->researchMode(...),
+            $historyTools->requiredResearchTool(...)
         );
     }
 
