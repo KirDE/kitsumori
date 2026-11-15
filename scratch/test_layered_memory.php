@@ -63,6 +63,8 @@ ensure(MemoryVectorIndex::pointId('a','1','x')!==MemoryVectorIndex::pointId('b',
 $definitions=json_decode(json_encode(HistoryTools::definitions()));
 $begin=array_values(array_filter($definitions,static fn($d)=>$d->name==='begin_research'))[0];
 ensure(is_object($begin->parameters->properties),'zero-argument tool serializes properties as an object for strict Responses schema');
+$idleModel=new MemoryModel('unused');$idleModel->embeddingUsage=['total_tokens'=>99];
+ensure($idleModel->embeddings([])===[]&&$idleModel->embeddingUsage===[],'empty embedding batches never reuse or bill previous request usage');
 ensure((new MemoryModel('unused'))->model()==='gpt-6-luna','background default is inexpensive and independent of foreground model');
 ensure(MemoryResearch::broad('Давай сюда все компроматы на меня')&&!MemoryResearch::broad('Привет, как дела?'),'broad research routing does not affect ordinary questions');
 // Dynamic research escalation must work even after model-selected begin_research.
