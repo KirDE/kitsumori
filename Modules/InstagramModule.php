@@ -434,6 +434,15 @@ class InstagramModule extends Module
     public function processPendingDownloads(): void
     {
         $cache = new CacheHelper();
+        // The cooldown is not a lease: rotating a key or concurrent webhooks can
+        // both enter it. Hold a bot-scoped worker lease through download + upload.
+        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY . '_worker', function () use ($cache): void {
+            $this->processPendingDownloadsLocked($cache);
+        }, false);
+    }
+
+    private function processPendingDownloadsLocked(CacheHelper $cache): void
+    {
         $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY);
         if (empty($pending)) {
             return;
@@ -456,21 +465,31 @@ class InstagramModule extends Module
         $cache->set('last_tried_api_key', $currentApiKey, self::PENDING_DOWNLOADS_TTL);
         $cache->set('last_quota_retry_time', time(), self::PENDING_DOWNLOADS_TTL);
 
-        // Deduplicate: keep only the latest entry for each (chat_id, url)
-        $uniquePending = [];
-        foreach ($pending as $item) {
-            $key = $item['chat_id'] . '_' . md5($item['url']);
-            $uniquePending[$key] = $item;
-        }
-        $pending = array_values($uniquePending);
+        // Normalize under the short queue-mutation lock. New arrivals remain
+        // writable while a worker is downloading or uploading a large file.
+        $pending = $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache): array {
+            $unique = [];
+            foreach ($cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [] as $item) {
+                $unique[$item['chat_id'] . '_' . md5($item['url'])] = $item;
+            }
+            $items = array_values($unique);
+            $this->updatePendingCache($cache, $items);
+            return $items;
+        });
 
-        $remaining = $pending;
-        foreach ($pending as $idx => $item) {
+        foreach ($pending as $item) {
             $success = $this->retryPendingItem($item);
             if ($success) {
-                // Remove from local remaining list and update cache immediately
-                unset($remaining[$idx]);
-                $this->updatePendingCache($cache, array_values($remaining));
+                // Acknowledge only this source against the latest queue, never
+                // overwrite new arrivals with the worker's stale snapshot.
+                $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item): void {
+                    $latest = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
+                    $latest = array_filter($latest, static fn(array $queued): bool =>
+                        (string)$queued['chat_id'] !== (string)$item['chat_id']
+                        || (string)$queued['message_id'] !== (string)$item['message_id']
+                        || $queued['url'] !== $item['url']);
+                    $this->updatePendingCache($cache, array_values($latest));
+                });
             } else {
                 // If it failed due to quota (returned false), stop processing the rest
                 break;
@@ -592,23 +611,25 @@ class InstagramModule extends Module
     private function queuePendingDownload(string $url): void
     {
         $cache = new CacheHelper();
-        $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
+        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $url): void {
+            $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
 
-        foreach ($pending as $item) {
-            if ($item['chat_id'] == $this->bot->chatId && $item['message_id'] == $this->bot->messageId && $item['url'] === $url) {
-                return;
+            foreach ($pending as $item) {
+                if ($item['chat_id'] == $this->bot->chatId && $item['message_id'] == $this->bot->messageId && $item['url'] === $url) {
+                    return;
+                }
             }
-        }
 
-        $pending[] = [
-            'chat_id' => $this->bot->chatId,
-            'message_id' => $this->bot->messageId,
-            'url' => $url,
-            'time' => time(),
-            'download_source' => array_intersect_key($this->bot->incomingMessage->data['message'] ?? [], array_flip(['chat','sender_chat','is_automatic_forward'])),
-        ];
+            $pending[] = [
+                'chat_id' => $this->bot->chatId,
+                'message_id' => $this->bot->messageId,
+                'url' => $url,
+                'time' => time(),
+                'download_source' => array_intersect_key($this->bot->incomingMessage->data['message'] ?? [], array_flip(['chat','sender_chat','is_automatic_forward'])),
+            ];
 
-        $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
+            $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
+        });
     }
 
     private function sendRetryMessage(string $message): void

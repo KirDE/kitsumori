@@ -32,7 +32,28 @@ class CacheHelper
             'expires_at' => time() + $ttlSeconds,
             'value' => $value
         ];
-        file_put_contents($filename, serialize($data));
+        $temporary = tempnam($this->cacheDir, '.cache-write-');
+        if ($temporary === false) { throw new \RuntimeException('Cache staging failed'); }
+        try {
+            chmod($temporary, 0600);
+            if (file_put_contents($temporary, serialize($data)) === false || !rename($temporary, $filename)) {
+                throw new \RuntimeException('Cache publish failed');
+            }
+        } finally {
+            if (is_file($temporary)) { unlink($temporary); }
+        }
+    }
+
+    /** Serialize cooperating consumers within this bot scope; never unlink a live lock inode. */
+    public function withLock(string $key, callable $callback, bool $blocking = true): mixed
+    {
+        $handle = fopen($this->getFilename($key) . '.lock', 'c');
+        if (!$handle) { throw new \RuntimeException('Cache lock unavailable'); }
+        try {
+            if (!flock($handle, LOCK_EX | ($blocking ? 0 : LOCK_NB))) { return null; }
+            try { return $callback(); }
+            finally { flock($handle, LOCK_UN); }
+        } finally { fclose($handle); }
     }
 
     /**
