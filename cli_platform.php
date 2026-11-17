@@ -15,13 +15,16 @@ if(in_array($mode,['--tick','--work','--reconcile'],true)){
  $data=$p['shared']['runtimeRoot'].'/data';if(!is_dir($data)&&!mkdir($data,0700,true))throw new RuntimeException('Shared data unavailable');
  if($mode==='--work'){
   $lock=fopen($data.'/platform-worker.lock','c');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit;
-  echo json_encode($service->work($execute)).PHP_EOL;exit;
+  try{echo json_encode($service->work($execute)).PHP_EOL;}finally{flock($lock,LOCK_UN);fclose($lock);}exit;
  }
  $lock=fopen($data.'/platform-tick.lock','c');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit;
  echo json_encode(['webhooks'=>$service->reconcile()]).PHP_EOL;
  if($mode==='--reconcile')exit;
  echo 'enqueued='.$service->enqueue().PHP_EOL;
  $log=$p['shared']['runtimeRoot'].'/logs/platform-worker.log';if(!is_dir(dirname($log)))mkdir(dirname($log),0700,true);
+ // Detached workers inherit open descriptors. Release the tick lease explicitly
+ // before spawning: descendants must never suppress the next scheduled minute.
+ flock($lock,LOCK_UN);fclose($lock);
  $cmd='env -u BOT_ID -u BOT_CONFIG_FILE BOT_PLATFORM_CONFIG_FILE='.escapeshellarg($p['_registryFile']).' '.escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' --work >> '.escapeshellarg($log).' 2>&1 < /dev/null &';exec($cmd);exit;
 }
 if(!in_array($mode,['--all','--check','--schema'],true))throw new InvalidArgumentException('Unknown platform operation');
