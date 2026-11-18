@@ -50,3 +50,25 @@ membership when previous gaps or rejoins are possible. Missing legacy metadata
 may only be restored from independently matching original Telegram event evidence,
 not guessed from an empty first row. Never replay webhook, welcomes or moderation
 when repairing archived metadata.
+
+## Membership counts and transliterated handles
+
+Use `count_membership_events` for numeric entry/leave questions. It scans compact
+indexed metadata pages, hydrates only recognized service records, filters stable
+event-subject IDs (not inviters), and deduplicates source IDs. Exact totals require
+a completed backend scan with readable service payloads. Scan/time limits or
+unreadable service records yield explicit lower bounds, never an exact count.
+`legacy_rows_without_type` and unknown Telegram gaps are separate evidence limits;
+complete scanning of confirmed typed records does not assert lifetime completeness.
+
+Shared question configuration activates membership investigation for `/q`, `/c`
+and aliases. After unique complete identity resolution, a premature final cannot
+bypass the event counter; ordinary questions still do no eager archive work.
+
+If a Cyrillic nickname does not match current profile text, resolve deterministic
+Latin-username spelling hypotheses against bounded current-profile candidates,
+then verify their current-chat, pre-question authorship through indexed metadata
+windows. Never use a global DISTINCT/unindexed-author join before LIMIT. Keep
+multiple matching stable IDs separate; transliteration is not proof of historical
+aliases. Identity and count queries must pass real MariaDB execution, not just
+SQLite fixtures or a plausible generated answer.

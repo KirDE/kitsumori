@@ -24,9 +24,20 @@ class ChatHistoryTransport extends ChatGPT {
     public static array $requests = [];
     public static bool $count = false;
     public static bool $fail = false;
+    public static bool $membership = false;
     public static function call($url, $data, int $timeoutSeconds = 0) {
         self::$requests[] = $data;
         if (self::$fail) { return ['error' => 'transport unavailable']; }
+        if (self::$membership) {
+            if (count(self::$requests) === 1) return ['output'=>[['type'=>'function_call','call_id'=>'resolve-member','name'=>'resolve_participant','arguments'=>json_encode(['query'=>'фаблеляндия'])]]];
+            if (($data['tool_choice']['name'] ?? '') === 'count_membership_events') return ['output'=>[['type'=>'function_call','call_id'=>'member-count','name'=>'count_membership_events','arguments'=>json_encode(['participant_id'=>'7'])]]];
+            if (count(self::$requests) > 2) {
+                $outputs = array_values(array_filter($data['input'],static fn($i)=>($i['type']??'')==='function_call_output'));
+                $result = json_decode(end($outputs)['output'],true);
+                check($result['complete'] && $result['join_count']===3, 'actual /c pipeline counts three service events, not textual mentions');
+            }
+            return ['output'=>[['type'=>'message','role'=>'assistant','content'=>[['type'=>'output_text','text'=>'Verified membership count']]]]];
+        }
         if (self::$count && count(self::$requests) === 1) {
             return ['output' => [
                 ['type' => 'reasoning', 'encrypted_content' => 'opaque'],
@@ -125,7 +136,7 @@ try {
     $first = ChatHistoryTransport::$requests[0];
     check(count(ChatHistoryTransport::$requests) === 2 && $db->archiveReads > 0, '/c can request evidence and receive a final plain-text answer');
     check($first['model'] === 'gpt-6.1-sol' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
-    check(count($first['tools']) === 15 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all fourteen archive/media/research tools and web search share the bounded loop');
+    check(count($first['tools']) === 16 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all fifteen archive/media/research tools and web search share the bounded loop');
     $prompt = $first['input'][0]['content'][0]['text'];
     check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-23 22:00:00 (same stored-chat clock'), 'first-person identity and stored-chat question clock reach the model');
     check(!str_contains($first['instructions'], 'Ты одна из участниц') && str_contains($bot->sent[0][0], '**Verified**'), '/c keeps its non-Koba persona and Markdown output');
@@ -143,6 +154,13 @@ try {
     ChatHistoryTransport::$requests = [];
     $module->handle($message, ['Explain']);
     check(str_contains(ChatHistoryTransport::$requests[0]['input'][0]['content'][0]['text'], "Context:\nQuoted prompt\n\nQuery:\nExplain"), 'explicit /c prompt retains direct reply context');
+
+    $pdo->exec("INSERT INTO test_bot_users VALUES('@default','7','fablelyandia','別名','')");
+    foreach ([10,11,12] as $eventId) $insert->execute(['@default','-1001',$eventId,'8','new_chat_members',json_encode([['id'=>7,'first_name'=>'Historical name']]),'2026-10-23 22:00:00',null,null]);
+    ChatHistoryTransport::$requests=[]; ChatHistoryTransport::$membership=true;
+    $module->handle($message,['Сколько раз фаблеляндия входила в чат?']);
+    check(count(ChatHistoryTransport::$requests)===4 && ChatHistoryTransport::$requests[2]['tool_choice']['name']==='count_membership_events','actual /c configures shared membership intent and rejects premature final before event count');
+    ChatHistoryTransport::$membership=false;
 
     ChatHistoryTransport::$requests = []; $bot->allowed = false;
     $module->handle($message, ['Blocked']);
