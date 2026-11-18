@@ -19,8 +19,64 @@ final class HistoryTools
     private array $profiles = [];
     private bool $research = false;
     private array $researchEvidence=[];
+    private bool $completeSearchRequired = false;
+    private array $searchStreams = [];
+
+    public static function requiresCompleteSearch(string $question): bool
+    {
+        return preg_match('/(?:\b(?:all|every|full|complete|exhaustive)\b.{0,60}\b(?:messages?|replies|mentions?|history|archive|search)\b|(?<!\p{L})(?:все|всё|всю|всех|полны[йхе]|полную|исчерпывающ\p{L}*)\s+(?:\p{L}+\s+){0,5}(?:реплик\p{L}*|сообщени\p{L}*|упоминани\p{L}*|истори\p{L}*|архив\p{L}*|обещани\p{L}*|случа\p{L}*)|ничего\s+не\s+пропус\p{L}*)/iu', $question) === 1;
+    }
+
+    public function requireCompleteSearch(): void { $this->completeSearchRequired = true; $this->research = true; }
+
+    public function searchStatus(): array
+    {
+        $pending = count(array_filter($this->searchStreams, static fn($s) => $s['next_cursor'] !== null));
+        return ['completeness_requested' => $this->completeSearchRequired,
+            'raw_search_streams' => count($this->searchStreams), 'pending_streams' => $pending,
+            'status' => !$this->searchStreams ? 'not_searched' : ($pending ? 'pages_remaining' : 'queried_streams_exhausted'),
+            'scope_note' => 'Only the exact queried filters/terms; never proof that all thematic/implicit references were found. This is search progress, not archive ingestion status.'];
+    }
+
+    private function continueSearch(): array
+    {
+        foreach ($this->searchStreams as $stream) {
+            if ($stream['next_cursor'] === null) continue;
+            $messages = []; $scanned = 0; $pages = 0; $started = microtime(true);
+            do {
+                $result = $this->search(array_replace($stream['arguments'], [
+                    'cursor' => $stream['next_cursor'], 'limit' => min($stream['arguments']['limit'], 20 - count($messages))]));
+                $messages = array_merge($messages, $result['messages']);
+                $scanned += $result['candidates_scanned']; $pages++;
+                $stream['next_cursor'] = $result['next_cursor'];
+            } while ($result['has_more'] && $pages < 8 && count($messages) < 20 && microtime(true) - $started < 2);
+            return array_replace($result, ['messages' => $messages, 'candidates_scanned' => $scanned, 'pages_scanned' => $pages]);
+        }
+        return ['has_more' => false, 'reason' => 'no_pending_search_stream'];
+    }
+
+    private function recordSearchPage(array $args, array $result): array
+    {
+        $filters = $args; unset($filters['cursor'], $filters['limit']); ksort($filters);
+        $key = hash('sha256', json_encode($filters, JSON_THROW_ON_ERROR));
+        // Only a contiguous traversal starting at the boundary establishes coverage.
+        // A jump to another cursor/order must not close an earlier unfinished stream.
+        if (!isset($this->searchStreams[$key]) && $args['cursor'] === null) {
+            $this->searchStreams[$key] = ['arguments' => $args, 'next_cursor' => null, 'expected_cursor' => null];
+        }
+        if (isset($this->searchStreams[$key]) && $args['cursor'] === $this->searchStreams[$key]['expected_cursor']) {
+            $this->searchStreams[$key]['next_cursor'] = $result['next_cursor'];
+            $this->searchStreams[$key]['expected_cursor'] = $result['next_cursor'];
+        }
+        return $result + ['page_exhausted' => !$result['has_more'], 'search_progress' => $this->searchStatus()];
+    }
     public function requiredResearchTool(): ?string {
         if(!$this->research)return null;
+        if ($this->completeSearchRequired) {
+            $status = $this->searchStatus();
+            if ($status['pending_streams'] > 0) return 'continue_search';
+            if ($status['raw_search_streams'] === 0) return 'search_messages';
+        }
         if(!isset($this->researchEvidence['history_overview'])&&!isset($this->researchEvidence['participant_overview']))return 'history_overview';
         if(!isset($this->researchEvidence['context']))return 'get_context_batch';
         return null;
@@ -91,11 +147,13 @@ final class HistoryTools
             ],
         ];
         $specs += [
+            'get_membership_history' => ['Find typed Telegram join/leave service events ABOUT a participant, even when another person invited/removed them. Source date confirms that recorded join/leave, not first-ever membership. Returns bounded service-event pages; continue next_cursor when has_more. Ordinary first authored message is not proof of joining.', ['participant_id'=>$text,'order'=>['type'=>'string','enum'=>['asc','desc']],'cursor'=>$nullableText,'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>20]]],
+            'continue_search' => ['Continue the next unfinished raw search with its exact server-held filters and cursor; batches up to eight bounded pages and twenty messages, checking a two-second continuation budget between pages. Required for an exhaustive request while pages remain. Does not broaden chat, bot, dates or author scope.', []],
             'begin_research' => ['Enable deeper investigation for broad history/portrait/promises requests; first inspect overview, then search multiple periods/themes and verify contexts. Ordinary requests do not need this.', []],
             'history_overview' => ['Get authoritative saved-archive chronology and monthly counts. Null author = whole chat. Coverage is stored history, never full Telegram history.', $filters],
             'participant_overview' => ['Get author chronology plus temporally diversified authored messages. Includes old/middle/recent periods, not only latest matches. For messages ABOUT participant use search_messages participant_id separately.', ['participant_id'=>$text]],
             'get_context_batch' => ['Read contexts of up to six source IDs in one call. Each still enforces current-chat, bot and question cutoff.', ['message_ids'=>['type'=>'array','items'=>$text,'minItems'=>1,'maxItems'=>6]]],
-            'search_episodes' => ['Hybrid semantic and lexical search over source-backed facts and episodes. Query may be empty for a diverse participant history. Index may be incomplete: inspect coverage and fall back to raw archive. Never treat a joke as fact.', ['query'=>$text,'participant_id'=>$nullableText,'kind'=>['type'=>'string','enum'=>['all','fact','episode']],'date_from'=>$nullableText,'date_to'=>$nullableText,'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>16]]],
+            'search_episodes' => ['Hybrid semantic and lexical search over source-backed facts and episodes. Query may be empty for a diverse participant history. Results are a ranked selection, even after historical ingestion completes. Inspect archive_processing separately; selection complete=false does NOT mean ingestion is unfinished. Fall back to raw archive. Never treat a joke as fact.', ['query'=>$text,'participant_id'=>$nullableText,'kind'=>['type'=>'string','enum'=>['all','fact','episode']],'date_from'=>$nullableText,'date_to'=>$nullableText,'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>16]]],
             'get_memory_map' => ['Get source-backed weekly/monthly evidence maps, not definitive biography. Reflects current forgetting/deleted/edited sources. Consult raw history for unindexed periods.', ['participant_id'=>$nullableText,'period'=>['type'=>'string','enum'=>['week','month']]]],
         ];
         $tools = [];
@@ -108,7 +166,9 @@ final class HistoryTools
 
     public static function instructions(): string
     {
-        return 'Для широкого портрета, компромата, всех обещаний или историй включи begin_research: history_overview/participant_overview → get_memory_map → search_episodes по разным темам/периодам → get_context_batch. Не заканчивай на первой свежей странице; проверь старые и средние периоды. author_id означает автора, participant_id также ответы/упоминания. Пустой query разрешён для листинга автора/участника. Различай охват сырого архива и готовность индекса. Показывай самостоятельные эпизоды с датами и ссылками, объединяй дубли; при ограниченном охвате скажи об этом. Для обычных вопросов исследование не нужно. ' .
+        return 'Для даты входа/вступления в чат используй get_membership_history или membership в participant_overview; проверь event.kind=members_joined и subject user_id. Это прямое свидетельство входа на дату источника: не говори, что оно лишь показывает раннее присутствие. Автор события может быть пригласившим, не вошедшим. Повторный вход не доказывает первое вступление; отсутствие события и первая обычная реплика не доказывают дату вступления. ' .
+            'Различай: archive_processing — обработка сохранённого архива; search_progress — просмотр страниц конкретного запроса; coverage.complete=false у search_episodes — ранжированная подборка, не признак недообработанного архива. Не говори «поиск по архиву пока неполный» или «архив ещё обрабатывается» только из-за неполной выдачи. Если нужна оговорка, скажи «это подтверждённая подборка; могли остаться другие примеры». При запросе всех реплик/упоминаний продолжай незавершённые страницы через continue_search; не выдавай подборку за полный список. Исчерпание страниц доказывает полноту лишь указанных фильтров/слов, не всех неявных смысловых отсылок. При реально исчерпанном бюджете скажи «проверка остановлена по лимиту; часть результатов могла остаться непроверенной», а не что архив недоступен. ' .
+            'Для широкого портрета, компромата, всех обещаний или историй включи begin_research: history_overview/participant_overview → get_memory_map → search_episodes по разным темам/периодам → get_context_batch. Не заканчивай на первой свежей странице; проверь старые и средние периоды. author_id означает автора, participant_id также ответы/упоминания. Пустой query разрешён для листинга автора/участника. Различай охват сырого архива и готовность индекса. Показывай самостоятельные эпизоды с датами и ссылками, объединяй дубли; при ограниченном охвате скажи об этом. Для обычных вопросов исследование не нужно. ' .
             "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
             'Для проверки прежних рекомендаций используй search_messages без author_id/participant_id: он включает сохранённые ответы бота. Пустая страница с has_more=true не доказывает отсутствие: продолжай next_cursor; при исчерпании бюджета назови проверку неполной, не ошибкой. Об ошибке говори только при error в результате инструмента. ' .
             'Для количества упоминаний используй count_mentions, не считай выборку search_messages или видимую цепочку. Различай число сообщений и вхождений; указывай период и включены ли вопросы с этой фразой. complete=false запрещает выдавать нижнюю границу за полный итог. ' .
@@ -148,6 +208,7 @@ final class HistoryTools
         $result = match ($name) {
             'resolve_participant' => $this->resolve($arguments),
             'search_messages' => $this->search($arguments),
+            'continue_search' => $this->continueSearch(),
             'get_message_context' => $this->context($arguments),
             'count_mentions' => $this->count($arguments),
             'list_recent_media' => $this->recentMedia($arguments),
@@ -155,6 +216,7 @@ final class HistoryTools
             'begin_research' => $this->beginResearch(),
             'history_overview' => $this->overview($arguments),
             'participant_overview' => $this->participantOverview($arguments),
+            'get_membership_history' => $this->membershipHistory($arguments),
             'get_context_batch' => ['contexts'=>array_map(fn($id)=>$this->context(['message_id'=>$this->id($id),'before'=>2,'after'=>2]),array_unique($arguments['message_ids']))],
             'search_episodes' => $this->memorySearch($arguments),
             'get_memory_map' => $this->memoryMap($arguments),
@@ -186,8 +248,30 @@ final class HistoryTools
             // Two chronological endpoints per period, never a claim of exhaustive selection.
             foreach(['ASC','DESC'] as $order){$r=$this->messageRows($this->scopeWhere().' AND m.user_id=:author AND m.date>=:start AND m.date<:end',$this->scopeParams()+[':author'=>$id,':start'=>$start,':end'=>$end],$order,1);if($r)$samples[(string)$r[0]['message_id']]=$this->message($r[0],500);}
         }
+        $out['membership']=$this->membershipHistory(['participant_id'=>$id,'order'=>'asc','cursor'=>null,'limit'=>5]);
         $out['samples']=array_values($samples);$out['sample_complete']=false;$out['participant_id']=$id;return $out;
     }
+    private function membershipHistory(array $a): array
+    {
+        $id = $this->id($a['participant_id']); $ascending = $a['order'] === 'asc';
+        $where = $this->scopeWhere() . " AND m.type IN ('new_chat_members','new_chat_member','new_chat_participant','left_chat_member')";
+        $params = $this->scopeParams();
+        if ($a['cursor'] !== null) { $where .= ' AND m.message_id ' . ($ascending ? '>' : '<') . ' :cursor'; $params[':cursor'] = $this->id($a['cursor']); }
+        $rows = $this->messageRows($where, $params, $ascending ? 'ASC' : 'DESC', 1001);
+        $events = []; $scanned = 0; $last = null;
+        foreach (array_slice($rows, 0, 1000) as $row) {
+            $scanned++; $last = (string)$row['message_id'];
+            $event = StringsHelper::membershipEvent((string)$row['message'], (string)$row['type']);
+            if ($event === null || !in_array($id, array_column($event['subjects'], 'user_id'), true)) continue;
+            $events[] = $this->message($row, 1200);
+            if (count($events) >= $a['limit']) break;
+        }
+        $more = $scanned < count($rows);
+        return ['participant_id'=>$id, 'events'=>$events, 'candidates_scanned'=>$scanned,
+            'has_more'=>$more, 'next_cursor'=>$more?$last:null, 'page_exhausted'=>!$more,
+            'coverage'=>'Typed saved service messages only. Missing/legacy untyped records are unknown. A join is direct evidence of that entry, not necessarily the first ever.'];
+    }
+
     private function memorySearch(array $a):array
     {
         if($a['participant_id']!==null)$a['participant_id']=$this->id($a['participant_id']);
@@ -264,10 +348,10 @@ final class HistoryTools
             if (count($matches) >= $args['limit']) { break; }
         }
         $hasMore = $processed < count($rows);
-        return ['messages' => $matches, 'candidates_scanned' => $processed, 'has_more' => $hasMore,
+        return $this->recordSearchPage($args, ['messages' => $matches, 'candidates_scanned' => $processed, 'has_more' => $hasMore,
             'next_cursor' => $hasMore ? $lastId : null, 'complete' => !$hasMore && $args['cursor'] === null,
             'participant_filter' => $participant === null ? null : ['user_id' => $args['participant_id'], 'alias_hypotheses' => $participant['terms'],
-                'note' => 'Author/reply identity is stable; name-only references are hypotheses. Read surrounding messages to verify; mentions/questions are not necessarily assertions.']];
+                'note' => 'Author/reply identity is stable; name-only references are hypotheses. Read surrounding messages to verify; mentions/questions are not necessarily assertions.']]);
     }
 
     private function participant(string $id): ?array
@@ -482,7 +566,8 @@ final class HistoryTools
             }
             $profile = $this->profiles[$userId];
         }
-        return ['message_id' => $id, 'date' => $row['date'], 'author' => $this->profile($profile),
+        $event = StringsHelper::membershipEvent((string)$row['message'], $row['type'] ?? null);
+        return ($event === null ? [] : ['event'=>$event]) + ['type'=>$row['type'] ?? 'unknown', 'message_id' => $id, 'date' => $row['date'], 'author' => $this->profile($profile),
             'source_role' => $row['source_role'] ?? 'incoming', 'text' => mb_substr($text, 0, $limit), 'text_truncated' => mb_strlen($text) > $limit,
             'reply_to_message_id' => isset($row['reply_to_message_id']) ? (string)$row['reply_to_message_id'] : null,
             'url' => str_starts_with((string)$this->chatId, '-100') ? 'https://t.me/c/' . substr((string)$this->chatId, 4) . '/' . $id : null];

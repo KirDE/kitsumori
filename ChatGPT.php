@@ -272,7 +272,8 @@ class ChatGPT
             $historyTools->execute(...),
             static fn(array $metrics) => self::log(['history_tools' => $metrics]),
             $historyTools->researchMode(...),
-            $historyTools->requiredResearchTool(...)
+            $historyTools->requiredResearchTool(...),
+            $historyTools->searchStatus(...)
         );
     }
 

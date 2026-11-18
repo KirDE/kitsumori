@@ -17,6 +17,16 @@ final class MemoryResearch
         $vector=empty($settings['qdrant_url'])?null:new MemoryVectorIndex($settings['qdrant_url'],$settings['qdrant_api_key']??'',$settings['collection']??'community_memory_v1');
         return new self(new MemoryRepository($bot->db->pdo,$bot->getDbPrefix(),$bot->botName,$chat),$bot->botName,$chat,$vector,$model->embeddings(...));
     }
+    public function archiveProcessing(): array
+    {
+        $backfill = array_values(array_filter($this->repo->cursors(), static fn($c) => $c['lane'] === 'backfill'));
+        if (!$backfill) return ['historical_complete' => null, 'status' => 'unknown'];
+        $c = $backfill[0];
+        $complete = (int)$c['cursor_id'] >= (int)$c['ceiling_id'];
+        return ['historical_complete' => $complete, 'status' => $complete ? 'historical_complete' : 'historical_in_progress',
+            'historical_ceiling_id' => (string)$c['ceiling_id'], 'processed_through_id' => (string)$c['cursor_id'],
+            'note' => 'Captured saved-archive ceiling only; live processing is separate and Telegram gaps are unknown.'];
+    }
     public static function broad(string $query):bool
     {return preg_match('/(?:компромат|(?:все|всё|всю|полную|подробн\p{L}*|all|full|comprehensive)\s+(?:истори\p{L}*|обо?\s+мн\p{L}*|обещани\p{L}*|(?:chat\s+)?history|about\s+me|stories|promises)|(?:портрет|досье|dossier)\b)/iu',$query)===1;}
     public function search(array $args,int $cutoff):array
@@ -61,7 +71,7 @@ final class MemoryResearch
         }
         return ['entries'=>array_values($chosen),'semantic_index'=>$semanticStatus,
             'coverage'=>['candidate_complete'=>$candidate['candidate_complete'],'indexed_candidates'=>$candidate['candidate_count'],'returned_periods'=>array_keys($periods),'backfill'=>$this->repo->cursors(),
-                'complete'=>false,'note'=>'Ranked, diversified selection, NOT all events. Index coverage is independent of archive coverage. Read original message context before presenting claims. Newer explicit corrections override older conflicting facts; jokes/reported claims are not biography.']];
+                'complete'=>false,'selection_complete'=>false,'archive_processing'=>$this->archiveProcessing(),'note'=>'Selection completeness is NOT historical ingestion completeness. Ranked, diversified selection, NOT all events. Index coverage is independent of archive coverage. Read original message context before presenting claims. Newer explicit corrections override older conflicting facts; jokes/reported claims are not biography.']];
     }
     public function map(?string $participant,int $cutoff,string $period):array
     {
@@ -74,7 +84,7 @@ final class MemoryResearch
             $maps[$key]['entry_count']=($maps[$key]['entry_count']??0)+1;
             if(count($maps[$key]['highlights']??[])<4)$maps[$key]['highlights'][]=['title'=>$e['title'],'kind'=>$e['kind'],'modality'=>$e['modality'],'source_ids'=>array_column($e['sources'],'message_id')];
         }
-        ksort($maps);return ['periods'=>$maps,'candidate_complete'=>$data['candidate_complete'],'backfill'=>$this->repo->cursors(),'summary_basis'=>'Evidence map, not an exhaustive narrative. Expand highlighted source IDs; originals outrank derived memory.'];
+        ksort($maps);return ['periods'=>$maps,'candidate_complete'=>$data['candidate_complete'],'backfill'=>$this->repo->cursors(),'archive_processing'=>$this->archiveProcessing(),'summary_basis'=>'Evidence map, not an exhaustive narrative. Expand highlighted source IDs; originals outrank derived memory.'];
     }
     public function forgetEntry(string $user,string $key,int $cutoff):bool {return $this->repo->forgetEntry($user,$key,$cutoff);}
     public function personal(string $user,int $cutoff):string

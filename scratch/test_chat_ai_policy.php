@@ -64,7 +64,7 @@ try{
     demand(($result['reply']??'')==='Fixture answer'&&$r['model']==='gpt-6-luna'&&$r['tools']===[],'structured replies preserve schema without web search');
     $history=new HistoryTools($bot->db,'test_','@fixture',-999,20);
     $ai->queryWithHistory('Hello','',$history);$r=end(PolicyTransport::$requests);
-    demand($r['model']==='gpt-6-luna'&&count($r['tools'])===12&&array_unique(array_column($r['tools'],'type'))===['function'],'Luna history exposes only local functions, never web search');
+    demand($r['model']==='gpt-6-luna'&&count($r['tools'])===14&&array_unique(array_column($r['tools'],'type'))===['function'],'Luna history exposes only local functions, never web search');
     $before=count(PolicyTransport::$requests);
     $ai->imageCreate('test','gemini');$ai->imageEdit(['fake'],'test','qwen');
     demand(count(PolicyTransport::$requests)===$before,'generation and editing denied before provider transport');
