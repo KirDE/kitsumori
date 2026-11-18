@@ -210,3 +210,23 @@ $bot->registerModules();
 checkProfile(count($bot->getModules())===12,'actual community registry constructs shared modules including both downloaders');
 checkProfile($bot->getModule('code')===null&&$bot->getModule('bottle')===null&&$bot->getModule('song')===null,'actual community registry cannot invoke unrelated theme modules');
 echo 'bot_profile_checks='.$n.' passed'.PHP_EOL;
+
+// Explicit names/mentions share /q semantics, not optional-comment / passive-reply SKIP.
+foreach (['@EXAMPLECOMMUNITYBOT explain', 'Сообщество, объясни'] as $mention) {
+ $bot->input($mention); $before=count($bot->fixtureAi->calls);
+ checkProfile($question->shouldHandle($bot->incomingMessage), 'explicit mention routes to question');
+ $question->handleChatComment($bot->incomingMessage);
+ checkProfile(count($bot->fixtureAi->calls)===$before+1, 'mention uses same structured question pipeline');
+ $prompt=end($bot->fixtureAi->calls)[1];
+ checkProfile(!str_contains($prompt,'при желании присоединиться')&&!str_contains($prompt,'reply сам по себе ещё не гарантирует'), 'mention cannot be downgraded to optional comment or passive reply');
+}
+foreach (['@examplecommunitybot_extra help', '@OtherBot help', '/c @examplecommunitybot help', 'random conversation'] as $unrelated) {
+ $bot->input($unrelated);checkProfile(!$question->explicitlyMentioned($bot->incomingMessage), 'no foreign/substr/command mention hijacking');
+}
+$bot->input('');unset($bot->incomingMessage->data['message']['text']);$bot->incomingMessage->data['message']['caption']='@examplecommunitybot explain';
+checkProfile($question->explicitlyMentioned($bot->incomingMessage), 'caption mention recognized');
+// Exact username remains addressable even with no configured natural-language aliases.
+$cfg=$communityConfig;$cfg['profiles']['community']=$community;$cfg['profiles']['community']['mention_pattern']=null;
+(new ReflectionProperty(Bot::class,'config'))->setValue($bot,$cfg);
+$bot->input('@examplecommunitybot help');checkProfile($question->shouldHandle($bot->incomingMessage), 'username works without alias pattern');
+echo "explicit_mention_checks passed\n";

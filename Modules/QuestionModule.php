@@ -697,6 +697,18 @@ class QuestionModule extends Module
         $this->upsertConversation($chatId, $conversationId, []);
     }
 
+    /** Configured name or exact runtime username is an explicit /q invocation. */
+    public function explicitlyMentioned(IncomingMessage $message): bool
+    {
+        $text = trim((string)($message->data['message']['text'] ?? $message->data['message']['caption'] ?? ''));
+        if ($text === '' || str_starts_with($text, '/')) return false;
+        $profile = $this->bot->themeProfile();
+        $username = ltrim($this->bot->telegramUsername(), '@');
+        return ($username !== '' && preg_match('/(?<![\p{L}\p{N}_@])@'.preg_quote($username, '/').'(?![\p{L}\p{N}_])/iu', $text) === 1)
+            || \kirde\KobametalBot\Helpers\BotProfile::mentioned($profile, $text, $username)
+            || \kirde\KobametalBot\ChatActions::containsAlias($text, $profile['alias_pattern'] ?? null);
+    }
+
     public function shouldHandle(IncomingMessage $message): bool
     {
         $text = trim($message->data['message']['text'] ?? $message->data['message']['caption'] ?? '');
@@ -704,6 +716,7 @@ class QuestionModule extends Module
             return false;
         }
 
+        if ($this->explicitlyMentioned($message)) return true;
         $profile=$this->bot->themeProfile();
         if ($profile['passive_private'] && $this->bot->aiAccessAllowed()) {
             if (($message->data['message']['chat']['type']??'')==='private' && $text!=='') { return true; }
@@ -730,12 +743,7 @@ class QuestionModule extends Module
      */
     public function handleChatComment(IncomingMessage $message): void
     {
-        $this->chatCommentRequest = true;
-        try {
-            $this->handle($message, []);
-        } finally {
-            $this->chatCommentRequest = false;
-        }
+        $this->handle($message, []);
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -749,7 +757,8 @@ class QuestionModule extends Module
         $incomingText = trim((string)($message->data['message']['text'] ?? $message->data['message']['caption'] ?? ''));
         $commandText=\kirde\KobametalBot\Helpers\CommandRouter::forBot($incomingText,$this->bot->telegramUsername()) ?? '';
         $firstToken = strtolower((string)(preg_split('/\s+/', $commandText, 2)[0] ?? ''));
-        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true);
+        $isMentionQuestion = $this->explicitlyMentioned($message);
+        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion;
 
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($this->bot->chatAiPolicy($chatId)['active'] && !$this->bot->chatAiPolicy($chatId)['enabled'])) {
             if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
@@ -841,7 +850,9 @@ class QuestionModule extends Module
         if (empty($params)) {
              $text = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
              $parts = explode(' ', \kirde\KobametalBot\Helpers\CommandRouter::forBot($text,$this->bot->telegramUsername()) ?? '');
-             if ($isChatCommentRequest) {
+             if ($isMentionQuestion) {
+                 $params = [$text];
+             } elseif ($isChatCommentRequest) {
                  $params = [$text];
              } elseif (!empty($parts[0]) && in_array(strtolower($parts[0]), $this->getCommands())) {
                  array_shift($parts);
