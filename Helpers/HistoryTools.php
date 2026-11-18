@@ -254,7 +254,9 @@ final class HistoryTools
     private function membershipHistory(array $a): array
     {
         $id = $this->id($a['participant_id']); $ascending = $a['order'] === 'asc';
-        $where = $this->scopeWhere() . " AND m.type IN ('new_chat_members','new_chat_member','new_chat_participant','left_chat_member')";
+        // Bound the indexed message window BEFORE filtering service types. An
+        // unindexed type predicate may scan/sort the full archive before LIMIT.
+        $where = $this->scopeWhere();
         $params = $this->scopeParams();
         if ($a['cursor'] !== null) { $where .= ' AND m.message_id ' . ($ascending ? '>' : '<') . ' :cursor'; $params[':cursor'] = $this->id($a['cursor']); }
         $rows = $this->messageRows($where, $params, $ascending ? 'ASC' : 'DESC', 1001);
