@@ -21,6 +21,29 @@ final class HistoryTools
     private array $researchEvidence=[];
     private bool $completeSearchRequired = false;
     private array $searchStreams = [];
+    private bool $membershipCountRequested = false;
+    private bool $membershipIdentityResolved = false;
+
+    public static function membershipCountQuestion(string $question): bool
+    {
+        return preg_match('/(?:сколько|число|количество|how many|number of)/iu', $question) === 1
+            && preg_match('/(?:вход|выход|вош(?:[её]л|л)|выш(?:[её]л|л)|заход|вступ|присоедин|join|entr|leav|left)/iu', $question) === 1
+            && preg_match('/(?:чат|групп|chat|group)/iu', $question) === 1;
+    }
+
+    public function configureQuestion(string $question): void
+    {
+        if (self::requiresCompleteSearch($question)) $this->requireCompleteSearch();
+        if (self::membershipCountQuestion($question)) { $this->membershipCountRequested = true; $this->research = true; }
+    }
+
+    private static function identityKey(string $name): string
+    {
+        $latin = function_exists('transliterator_transliterate') ? transliterator_transliterate('Any-Latin; Latin-ASCII; Lower()', $name) : mb_strtolower($name);
+        // Compare deterministic current-profile spelling hypotheses, never merge IDs.
+        $key = preg_replace('/[^a-z0-9]/', '', (string)$latin);
+        return str_replace(['ya','ja','ia','yu','ju','iu'], ['a','a','a','u','u','u'], $key);
+    }
 
     public static function requiresCompleteSearch(string $question): bool
     {
@@ -72,6 +95,9 @@ final class HistoryTools
     }
     public function requiredResearchTool(): ?string {
         if(!$this->research)return null;
+        if ($this->membershipCountRequested) {
+            return !isset($this->researchEvidence['count_membership_events']) && $this->membershipIdentityResolved ? 'count_membership_events' : null;
+        }
         if ($this->completeSearchRequired) {
             $status = $this->searchStatus();
             if ($status['pending_streams'] > 0) return 'continue_search';
@@ -92,7 +118,8 @@ final class HistoryTools
         private int $beforeMessageId,
         private int $scanLimit = 20000,
         ?callable $mediaLoader = null,
-        private ?MemoryResearch $memory = null
+        private ?MemoryResearch $memory = null,
+        private int $membershipScanLimit = 1000000
     ) {
         if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || $beforeMessageId < 1) {
             throw new InvalidArgumentException('Invalid archive scope');
@@ -101,6 +128,7 @@ final class HistoryTools
         $this->users = '`' . $prefix . 'bot_users`';
         $this->dialogs = '`' . $prefix . 'bot_ai_dialogs`';
         $this->scanLimit = max(1, min(50000, $scanLimit));
+        $this->membershipScanLimit = max(1, min(1000000, $membershipScanLimit));
         $this->mediaLoader = $mediaLoader === null ? null : \Closure::fromCallable($mediaLoader);
     }
 
@@ -147,6 +175,7 @@ final class HistoryTools
             ],
         ];
         $specs += [
+            'count_membership_events' => ['Count confirmed Telegram joins/leaves for a stable participant ID across the saved current-chat archive on the server. Use for how many times someone entered/left, NOT text mentions or a paged sample. Distinguishes subjects from inviter/remover, counts each source once, returns exact counts when complete, otherwise explicit lower bounds. Unknown legacy rows and Telegram gaps are separate evidence limits.', ['participant_id'=>$text]],
             'get_membership_history' => ['Find typed Telegram join/leave service events ABOUT a participant, even when another person invited/removed them. Source date confirms that recorded join/leave, not first-ever membership. Returns bounded service-event pages; continue next_cursor when has_more. Ordinary first authored message is not proof of joining.', ['participant_id'=>$text,'order'=>['type'=>'string','enum'=>['asc','desc']],'cursor'=>$nullableText,'limit'=>['type'=>'integer','minimum'=>1,'maximum'=>20]]],
             'continue_search' => ['Continue the next unfinished raw search with its exact server-held filters and cursor; batches up to eight bounded pages and twenty messages, checking a two-second continuation budget between pages. Required for an exhaustive request while pages remain. Does not broaden chat, bot, dates or author scope.', []],
             'begin_research' => ['Enable deeper investigation for broad history/portrait/promises requests; first inspect overview, then search multiple periods/themes and verify contexts. Ordinary requests do not need this.', []],
@@ -166,7 +195,8 @@ final class HistoryTools
 
     public static function instructions(): string
     {
-        return 'Для даты входа/вступления в чат используй get_membership_history или membership в participant_overview; проверь event.kind=members_joined и subject user_id. Это прямое свидетельство входа на дату источника: не говори, что оно лишь показывает раннее присутствие. Автор события может быть пригласившим, не вошедшим. Повторный вход не доказывает первое вступление; отсутствие события и первая обычная реплика не доказывают дату вступления. ' .
+        return 'Для «сколько раз входил/выходил из чата» сначала resolve_participant, затем count_membership_events по стабильному ID: это серверный подсчёт событий, не перебор упоминаний и не сумма видимой страницы. Если текущий ник написан кириллицей, проверь возвращённые варианты латинского username; совпадения транслитерации — гипотезы, разные ID не объединяй. При неоднозначности уточни участника. При complete=true сообщи подтверждённое число и ссылки, даже если исторические пробелы неизвестны; оговори область сохранённых системных событий, а не отказывайся от подтверждённого числа. При complete=false укажи нижнюю границу и причину. ' .
+            'Для даты входа/вступления в чат используй get_membership_history или membership в participant_overview; проверь event.kind=members_joined и subject user_id. Это прямое свидетельство входа на дату источника: не говори, что оно лишь показывает раннее присутствие. Автор события может быть пригласившим, не вошедшим. Повторный вход не доказывает первое вступление; отсутствие события и первая обычная реплика не доказывают дату вступления. ' .
             'Различай: archive_processing — обработка сохранённого архива; search_progress — просмотр страниц конкретного запроса; coverage.complete=false у search_episodes — ранжированная подборка, не признак недообработанного архива. Не говори «поиск по архиву пока неполный» или «архив ещё обрабатывается» только из-за неполной выдачи. Если нужна оговорка, скажи «это подтверждённая подборка; могли остаться другие примеры». При запросе всех реплик/упоминаний продолжай незавершённые страницы через continue_search; не выдавай подборку за полный список. Исчерпание страниц доказывает полноту лишь указанных фильтров/слов, не всех неявных смысловых отсылок. При реально исчерпанном бюджете скажи «проверка остановлена по лимиту; часть результатов могла остаться непроверенной», а не что архив недоступен. ' .
             'Для широкого портрета, компромата, всех обещаний или историй включи begin_research: history_overview/participant_overview → get_memory_map → search_episodes по разным темам/периодам → get_context_batch. Не заканчивай на первой свежей странице; проверь старые и средние периоды. author_id означает автора, participant_id также ответы/упоминания. Пустой query разрешён для листинга автора/участника. Различай охват сырого архива и готовность индекса. Показывай самостоятельные эпизоды с датами и ссылками, объединяй дубли; при ограниченном охвате скажи об этом. Для обычных вопросов исследование не нужно. ' .
             "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
@@ -217,11 +247,13 @@ final class HistoryTools
             'history_overview' => $this->overview($arguments),
             'participant_overview' => $this->participantOverview($arguments),
             'get_membership_history' => $this->membershipHistory($arguments),
+            'count_membership_events' => $this->countMembership($arguments),
             'get_context_batch' => ['contexts'=>array_map(fn($id)=>$this->context(['message_id'=>$this->id($id),'before'=>2,'after'=>2]),array_unique($arguments['message_ids']))],
             'search_episodes' => $this->memorySearch($arguments),
             'get_memory_map' => $this->memoryMap($arguments),
         };
         $this->researchEvidence[$name]=true;
+        if ($name === 'resolve_participant') $this->membershipIdentityResolved = count($result['participants']) === 1 && !empty($result['complete']);
         if($name==='get_message_context'&&!empty($result['found']))$this->researchEvidence['context']=true;
         if($name==='get_context_batch'&&array_filter($result['contexts'],static fn($c)=>!empty($c['found'])))$this->researchEvidence['context']=true;
         return ['scope' => ['chat_id' => (string)$this->chatId, 'before_message_id' => $this->beforeMessageId,
@@ -251,6 +283,46 @@ final class HistoryTools
         $out['membership']=$this->membershipHistory(['participant_id'=>$id,'order'=>'asc','cursor'=>null,'limit'=>5]);
         $out['samples']=array_values($samples);$out['sample_complete']=false;$out['participant_id']=$id;return $out;
     }
+    private function countMembership(array $a): array
+    {
+        $id = $this->id($a['participant_id']); $cursor = 0; $scanned = 0; $joins = 0; $leaves = 0;
+        $unknown = 0; $unreadable = 0; $examples = []; $seenSources = []; $finished = false; $started = microtime(true);
+        do {
+            $limit = min(10000, $this->membershipScanLimit - $scanned + 1);
+            $params = $this->scopeParams() + [':cursor' => $cursor];
+            // Read compact metadata first; never transfer every text/media payload
+            // or put an unindexed service-type predicate ahead of the indexed LIMIT.
+            $page = $this->rows("SELECT m.message_id,m.type FROM {$this->messages} m WHERE " . $this->scopeWhere() . " AND m.message_id>:cursor ORDER BY m.message_id ASC LIMIT $limit", $params);
+            $candidates = [];
+            foreach (array_slice($page, 0, $this->membershipScanLimit - $scanned) as $row) {
+                $cursor = (int)$row['message_id']; $scanned++;
+                if ($row['type'] === null || $row['type'] === '') $unknown++;
+                if (in_array($row['type'], ['new_chat_members','new_chat_member','new_chat_participant','left_chat_member'], true)) $candidates[] = $cursor;
+            }
+            foreach (array_chunk($candidates, 300) as $chunk) {
+                $p = $this->scopeParams(); $holders = [];
+                foreach ($chunk as $n => $source) { $holders[] = ':e'.$n; $p[':e'.$n] = $source; }
+                foreach ($this->messageRows($this->scopeWhere() . ' AND m.message_id IN (' . implode(',', $holders) . ')', $p, 'ASC', count($chunk)) as $row) {
+                    if (isset($seenSources[(string)$row['message_id']])) continue;
+                    $seenSources[(string)$row['message_id']] = true;
+                    $event = StringsHelper::membershipEvent((string)$row['message'], $row['type']);
+                    if ($event === null) { $unreadable++; continue; }
+                    if (!in_array($id, array_column($event['subjects'], 'user_id'), true)) continue;
+                    if ($event['kind'] === 'members_joined') $joins++; else $leaves++;
+                    if (count($examples) < 20) $examples[] = $this->message($row, 800);
+                }
+            }
+            $finished = count($page) < $limit;
+        } while (!$finished && $scanned < $this->membershipScanLimit && microtime(true) - $started < 12);
+        $complete = $finished && $unreadable === 0;
+        return ['participant_id'=>$id,'complete'=>$complete,'join_count'=>$complete?$joins:null,'leave_count'=>$complete?$leaves:null,
+            'join_count_lower_bound'=>$joins,'leave_count_lower_bound'=>$leaves,'rows_scanned'=>$scanned,
+            'legacy_rows_without_type'=>$unknown,'unreadable_service_rows'=>$unreadable,'examples'=>$examples,
+            'examples_truncated'=>$joins+$leaves>count($examples),'elapsed_seconds'=>round(microtime(true)-$started,3),
+            'incomplete_reason'=>$complete?null:($unreadable?'unreadable_service_payload':($scanned >= $this->membershipScanLimit?'scan_limit':'time_budget')),
+            'count_scope'=>'Confirmed typed Telegram service events only. complete describes this scan, not all real-world entries. Unknown legacy rows or unreceived/deleted Telegram history may hide earlier events. Report confirmed counts with this scope, not an unqualified lifetime total.'];
+    }
+
     private function membershipHistory(array $a): array
     {
         $id = $this->id($a['participant_id']); $ascending = $a['order'] === 'asc';
@@ -299,8 +371,34 @@ final class HistoryTools
             OR LOWER(u.user_last_name) LIKE :last_name ESCAPE '!') AND EXISTS
             (SELECT 1 FROM {$this->messages} m WHERE m.bot_name = u.bot_name AND m.user_id = u.user_id AND m.chat_id = :chat AND m.message_id < :cutoff)
             ORDER BY u.user_id ASC LIMIT 9", $params);
+        $basis = 'current profile; historical alias not established'; $profileScanComplete = true;
+        if ($rows === [] && mb_strlen($query) >= 4) {
+            // Narrow current-profile spelling candidates before checking chat
+            // membership. DISTINCT over the entire unindexed author column can
+            // exceed MariaDB's statement deadline on a large saved archive.
+            $key = self::identityKey($query); $exact = []; $prefix = [];
+            $folded = 'LOWER(u.user_username)';
+            foreach (['_' => '', 'ya'=>'a','ja'=>'a','ia'=>'a','yu'=>'u','ju'=>'u','iu'=>'u'] as $from=>$to) $folded = "REPLACE($folded, '$from', '$to')";
+            $profiles = $key === '' ? [] : $this->rows("SELECT u.user_id,u.user_username,u.user_first_name,u.user_last_name FROM {$this->users} u WHERE u.bot_name=:profile_bot AND $folded LIKE :profile_prefix ESCAPE '!' ORDER BY u.user_id ASC LIMIT 101",
+                [':profile_bot'=>$this->botName, ':profile_prefix'=>$this->like(substr($key,0,4))]);
+            $profileScanComplete = count($profiles) <= 100;
+            foreach (array_slice($profiles,0,100) as $row) {
+                $candidate = self::identityKey((string)($row['user_username'] ?? ''));
+                if ($key !== '' && $candidate === $key) $exact[(string)$row['user_id']] = $row;
+                elseif (strlen($key)>=4 && str_starts_with($candidate,$key)) $prefix[(string)$row['user_id']] = $row;
+            }
+            $matches = $exact ?: $prefix; $seen = []; $cursor = 0; $finished = false; $started = microtime(true);
+            while ($matches && count($seen)<count($matches) && microtime(true)-$started<12) {
+                $page = $this->rows("SELECT m.message_id,m.user_id FROM {$this->messages} m WHERE " . $this->scopeWhere() . " AND m.message_id>:profile_cursor ORDER BY m.message_id ASC LIMIT 10000", $this->scopeParams()+[':profile_cursor'=>$cursor]);
+                foreach ($page as $m) { $cursor=(int)$m['message_id']; if(isset($matches[(string)$m['user_id']])) $seen[(string)$m['user_id']]=true; }
+                if (count($page)<10000) { $finished=true; break; }
+            }
+            if ($matches && !$finished && count($seen)<count($matches)) $profileScanComplete=false;
+            $rows = array_values(array_intersect_key($matches,$seen));
+            $basis = 'transliterated current-profile spelling hypothesis, not a historical alias; confirm username and stable ID, never merge ambiguous candidates';
+        }
         return ['participants' => array_map(fn(array $row): array => $this->profile($row) + ['search_alias_hypotheses' => SocialContextRetriever::profileNameVariants((string)$row['user_first_name'], (string)$row['user_last_name'])], array_slice($rows, 0, 8)),
-            'complete' => count($rows) <= 8, 'identity_basis' => 'current profile; historical alias not established'];
+            'complete' => $profileScanComplete && count($rows) <= 8, 'identity_basis' => $basis];
     }
 
     private function search(array $args): array
