@@ -125,7 +125,7 @@ try {
     $first = ChatHistoryTransport::$requests[0];
     check(count(ChatHistoryTransport::$requests) === 2 && $db->archiveReads > 0, '/c can request evidence and receive a final plain-text answer');
     check($first['model'] === 'gpt-6.1-sol' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
-    check(count($first['tools']) === 13 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all twelve archive/media/research tools and web search share the bounded loop');
+    check(count($first['tools']) === 15 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all fourteen archive/media/research tools and web search share the bounded loop');
     $prompt = $first['input'][0]['content'][0]['text'];
     check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-23 22:00:00 (same stored-chat clock'), 'first-person identity and stored-chat question clock reach the model');
     check(!str_contains($first['instructions'], 'Ты одна из участниц') && str_contains($bot->sent[0][0], '**Verified**'), '/c keeps its non-Koba persona and Markdown output');

@@ -7,7 +7,7 @@ namespace kirde\KobametalBot\Helpers;
 /** Stateless Responses loop; transport and executor are injectable for deterministic tests. */
 final class ResponseToolRunner
 {
-    public static function run(array $request, callable $transport, callable $execute, ?callable $observe = null, ?callable $research = null, ?callable $requiredResearchTool = null): array
+    public static function run(array $request, callable $transport, callable $execute, ?callable $observe = null, ?callable $research = null, ?callable $requiredResearchTool = null, ?callable $searchStatus = null): array
     {
         $request['store'] = false;
         $request['include'] = array_values(array_unique(array_merge($request['include'] ?? [], ['reasoning.encrypted_content'])));
@@ -22,7 +22,7 @@ final class ResponseToolRunner
             $finalRound = $round >= $maxRounds || $calls >= $maxCalls || $resultBytes >= $maxBytes || microtime(true) - $started > $maxTime;
             if ($finalRound) {
                 $request['tool_choice'] = 'none';
-                $request['input'][] = ['role' => 'user', 'content' => 'Tool budget exhausted. Answer using only evidence already returned; label incomplete results.'];
+                $request['input'][] = ['role' => 'user', 'content' => 'Tool budget exhausted for this request. Answer using only evidence already returned; explicitly label verification as stopped by the request limit. This does NOT mean the saved archive is missing, unprocessed or still being indexed.'];
             }
             if(!$finalRound&&$deep&&$requiredResearchTool!==null){
                 $required=$requiredResearchTool();
@@ -37,11 +37,11 @@ final class ResponseToolRunner
             if ($functionCalls === []) {
                 if(!$finalRound&&$deep&&$requiredResearchTool!==null&&($required=$requiredResearchTool())!==null){
                     array_push($request['input'],...($response['output']??[]));
-                    $request['input'][]=['role'=>'user','content'=>'Evidence check before final reply: call '.$required.' to verify chronology/source context. Do not invent context or claim exhaustive coverage.'];
+                    $request['input'][]=['role'=>'user','content'=>'Evidence check before final reply: call '.$required.'. Unfinished raw search pages must be continued with continue_search using server-held filters/cursors. Otherwise verify chronology/source context. Do not invent context or claim exhaustive thematic coverage.'];
                     $request['tool_choice']=['type'=>'function','name'=>$required];
                     continue;
                 }
-                if ($observe !== null) { $observe(['rounds' => $round + 1, 'tool_calls' => $calls, 'result_bytes' => $resultBytes, 'research' => $deep, 'usage' => $usage]); }
+                if ($observe !== null) { $observe(['rounds' => $round + 1, 'tool_calls' => $calls, 'result_bytes' => $resultBytes, 'research' => $deep, 'usage' => $usage, 'stop_reason' => $finalRound ? 'budget_exhausted' : 'model_final', 'search_progress' => $searchStatus === null ? null : $searchStatus()]); }
                 return $response;
             }
             if ($finalRound) { return ['error' => 'Model ignored exhausted tool budget']; }

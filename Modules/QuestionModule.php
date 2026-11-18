@@ -973,6 +973,8 @@ class QuestionModule extends Module
             mediaLoader: fn(array $media, bool $music): array => ArchivedMedia::load($this->bot, $media, $music),
             memory: $this->bot->memoryResearch($chatId));
 
+        if (HistoryTools::requiresCompleteSearch($rawQuery)) $historyTools->requireCompleteSearch();
+
         // User query insert is deferred until after SKIP check for passive dialogs
 
         $profile=$this->bot->themeProfile();

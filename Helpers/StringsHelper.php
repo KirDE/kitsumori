@@ -647,8 +647,33 @@ class StringsHelper
         return implode("\n", $texts);
     }
 
+    /** Decode only typed Telegram service records, never user-authored JSON/text. */
+    public static function membershipEvent(string $message, ?string $type): ?array
+    {
+        if (!in_array($type, ['new_chat_members', 'new_chat_member', 'new_chat_participant', 'left_chat_member'], true)) return null;
+        $data = json_decode($message, true);
+        if (!is_array($data)) return null;
+        if (!array_is_list($data)) $data = [$data];
+        $members = [];
+        foreach ($data as $user) {
+            if (!is_array($user) || !isset($user['id']) || !preg_match('/^[1-9][0-9]*$/D', (string)$user['id'])) continue;
+            $members[(string)$user['id']] = ['user_id' => (string)$user['id'],
+                'username' => is_string($user['username'] ?? null) ? mb_substr($user['username'], 0, 64) : null,
+                'name' => mb_substr(trim((string)($user['first_name'] ?? '') . ' ' . (string)($user['last_name'] ?? '')), 0, 256)];
+        }
+        if (!$members) return null;
+        return ['kind' => $type === 'left_chat_member' ? 'member_left' : 'members_joined',
+            'subjects' => array_values($members), 'evidence' => 'telegram_service_message',
+            'meaning' => 'Subjects joined/left at this message date. Message author is the actor, not necessarily a subject. A recorded join may be a rejoin, not first-ever membership.'];
+    }
+
     public static function getPlainMessageText(string $message, ?string $type = null): string
     {
+        $event = self::membershipEvent($message, $type);
+        if ($event !== null) {
+            return 'Telegram service event: ' . $event['kind'] . '; subjects: ' .
+                implode(', ', array_map(static fn($u) => $u['name'] . ($u['username'] ? ' @' . $u['username'] : '') . ' [user_id=' . $u['user_id'] . ']', $event['subjects']));
+        }
         if ($type === 'rich_message') {
             $decoded = json_decode($message, true);
             if (is_array($decoded)) {

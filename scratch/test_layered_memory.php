@@ -46,6 +46,7 @@ $live=$repo->batch('live');ensure($live['cursor']===4&&$live['next']===7,'new me
 $research=new MemoryResearch($repo,'@fixture','-1001');
 $args=['query'=>'','participant_id'=>'7','kind'=>'all','date_from'=>null,'date_to'=>null,'limit'=>16];
 $found=$research->search($args,20);ensure(count($found['entries'])===3&&count($found['coverage']['returned_periods'])===2,'broad retrieval covers older and newer periods');
+ensure($found['coverage']['archive_processing']['historical_complete']===true&&!$found['coverage']['selection_complete'],'finished historical ingestion is independent of incomplete ranked selection');
 $early=$research->search($args,3);ensure(count($early['entries'])===1,'memory lookup respects current-question cutoff');
 $filtered=$research->search(array_replace($args,['date_from'=>'2026-01-01 00:00:00']),20);ensure(count($filtered['entries'])===1&&$filtered['entries'][0]['modality']==='planned','date filters preserve plan modality');
 $map=$research->map('7',20,'month');ensure(count($map['periods'])===2,'source-backed monthly maps expose multiple historical periods');
