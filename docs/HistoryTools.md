@@ -79,3 +79,24 @@ reasoning retention, errors and real multimodal input placement.
 `scratch/test_archived_media.php` uses actual downloaded fixture bytes and
 ffmpeg/ffprobe, including a legacy silent video without metadata.
 CI runs these together with the existing regression suite on PHP 8.3.
+
+## Explicit day counters
+
+`find_day_counters(query, author_id, cursor)` traverses bounded indexed raw-message
+windows, decoding text and attachment captions before matching subject stems and
+explicit day numbers. It returns source dates, stable authors, counters, links,
+and a continuation cursor. Empty results with `has_more=true` are not absence.
+Counter candidates are untrusted self-reports: verify subject, quotes, negation
+and resets; extrapolate the latest relevant author's counter using the stored
+question clock, without asserting continuous emotions or state.
+Duration questions enable the research budget and require this focused lookup
+before a final answer. Ordinary message-count questions remain ordinary searches.
+
+## Explicit bot mentions
+
+Exact runtime usernames and externally configured bot aliases invoke the normal
+`/q` dialogue handler, including permissions, activation, media, reply context,
+memory schema and provider fallback. They do not use the optional-comment SKIP
+policy. Incoming text preserves mentions; only a leading command target is
+normalized by CommandRouter. Other bots' commands are never rerouted by mentions
+inside arguments.

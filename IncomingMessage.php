@@ -40,9 +40,8 @@ class IncomingMessage
 
         $this->type = $this->detectType();
 
-        if (isset($this->data['message']['text'])) {
-            $this->data['message']['text'] = str_ireplace('@'.$this->botName, '', $this->data['message']['text']);
-        }
+        // Preserve exact mentions: routing and prompt intent depend on them.
+        // CommandRouter normalizes only the leading /command@target.
         if(!empty($this->data['message']['entities'])) {
             foreach ($this->data['message']['entities'] as $entity) {
                 if(!empty($entity['custom_emoji_id'])) {
