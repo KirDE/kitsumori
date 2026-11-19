@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\MediaStorage;
 use kirde\KobametalBot\Helpers\QuestionMedia;
+use kirde\KobametalBot\Helpers\ImageError;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
@@ -163,8 +164,9 @@ class ImageModule extends Module
                 $this->bot->log("ImageModule: image generation succeeded with {$provider}");
                 break;
             }
-            $error = mb_strimwidth((string)($image['error'] ?? $this->bot->t('common.unknown_error')), 0, 500, '...');
-            $this->bot->log("ImageModule: {$provider} failed, trying next provider if available: {$error}");
+            ImageError::log($this->bot, $image, $provider);
+            // A safety refusal is terminal, not a transport outage to route around.
+            if (ImageError::classify($image) === 'safety') { break; }
         }
 
         if (!empty($image['data'])) {
@@ -188,10 +190,8 @@ class ImageModule extends Module
             );
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_generated']);
-        } else if (!empty($image['error'])) {
-            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
         } else {
-            $this->bot->sendMessage($this->bot->t('common.unknown_error'), ['reply' => true]);
+            $this->bot->sendMessage(ImageError::notice($this->bot, $image, $usedProvider), ['reply' => true]);
         }
     }
 }
