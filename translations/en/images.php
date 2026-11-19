@@ -13,4 +13,12 @@ return [
     'wallet_missing' => 'You do not have a wallet yet. Write something in the chat to earn your first FoxCoins!',
     'insufficient' => 'Not enough FoxCoins. {emoji} Cost: <b>{cost}</b> FoxCoins.
 Balance: <b>{balance}</b>',
+    'error_safety' => '{provider} rejected this request through its safety filter{reason}. No image was created and no FoxCoins were charged.',
+    'error_quota' => '{provider} has exhausted its API quota or balance. No image was created or FoxCoins charged. An administrator must check billing and limits.',
+    'error_authentication' => '{provider} rejected API authentication. No image was created or FoxCoins charged. An administrator must check the API key and permissions.',
+    'error_rate_limit' => '{provider} temporarily limited the request rate. Try again later. No FoxCoins were charged.',
+    'error_transport' => 'The connection to {provider} failed or timed out. No image was received or FoxCoins charged. Try again later.',
+    'error_temporary' => '{provider} encountered a temporary service error. No image was created or FoxCoins charged. Try again later.',
+    'error_input' => '{provider} rejected the input image or request parameters. Check the file format and size. No FoxCoins were charged.',
+    'error_provider' => '{provider} did not return an image in the expected format. No FoxCoins were charged. The failure was recorded for diagnosis.',
 ];
