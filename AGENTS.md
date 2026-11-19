@@ -19,3 +19,8 @@
   personas/prompts/translations), ONE common runtime and the original shared
   table family isolated by bot_name. No per-instance adapters, directories,
   configuration files, table prefixes, stores, provisioning or deploy steps.
+
+- Shared capabilities (including dialogue routing and replies to bot output) must
+  behave identically across all bots. Any intentional behavioral difference must
+  come from explicit configuration, not a hardcoded bot identity or implicit
+  persona/theme exception. Private-chat defaults must not gate group reply routing.

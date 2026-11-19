@@ -709,6 +709,30 @@ class QuestionModule extends Module
             || \kirde\KobametalBot\ChatActions::containsAlias($text, $profile['alias_pattern'] ?? null);
     }
 
+    /** Direct replies to any of this bot's output are explicit dialogue, not
+     * a profile-specific private-chat feature or an AI-dialog-table-only anchor. */
+    public function isDirectReplyToBot(IncomingMessage $message): bool
+    {
+        if (!empty($message->data['message']['from']['is_bot'])) { return false; }
+        $reply = $message->data['message']['reply_to_message'] ?? null;
+        if (!is_array($reply) || empty($reply['message_id'])) { return false; }
+        $author = $reply['from'] ?? [];
+        $ownId = explode(':', (string)$this->bot->botApiToken, 2)[0];
+        if (ctype_digit($ownId) && isset($author['id'])) {
+            return (string)$author['id'] === $ownId;
+        }
+        $username = ltrim($this->bot->telegramUsername(), '@');
+        if (isset($author['username']) && $username !== '') {
+            return strcasecmp((string)$author['username'], $username) === 0;
+        }
+        // Legacy archived anchors can omit Telegram author identity.
+        return $this->bot->db->has('bot_ai_dialogs', ['AND' => [
+            'bot_name' => $this->bot->botName,
+            'chat_id' => $message->data['message']['chat']['id'],
+            'message_id' => $reply['message_id'], 'role' => 'assistant'
+        ]]);
+    }
+
     public function shouldHandle(IncomingMessage $message): bool
     {
         $text = trim($message->data['message']['text'] ?? $message->data['message']['caption'] ?? '');
@@ -717,23 +741,10 @@ class QuestionModule extends Module
         }
 
         if ($this->explicitlyMentioned($message)) return true;
+        if ($this->isDirectReplyToBot($message)) return true;
         $profile=$this->bot->themeProfile();
         if ($profile['passive_private'] && $this->bot->aiAccessAllowed()) {
             if (($message->data['message']['chat']['type']??'')==='private' && $text!=='') { return true; }
-            $username=$this->bot->telegramUsername();
-            if (\kirde\KobametalBot\Helpers\BotProfile::mentioned($profile,$text,$username)) { return true; }
-            if (strcasecmp((string)($message->data['message']['reply_to_message']['from']['username']??''),$username)===0) { return true; }
-        }
-        $replyToId = $message->data['message']['reply_to_message']['message_id'] ?? null;
-        if ($replyToId) {
-            return $this->bot->db->has('bot_ai_dialogs', [
-                'AND' => [
-                    'bot_name' => $this->bot->botName,
-                    'chat_id' => $message->data['message']['chat']['id'],
-                    'message_id' => $replyToId,
-                    'role' => 'assistant'
-                ]
-            ]);
         }
         return false;
     }
@@ -758,7 +769,8 @@ class QuestionModule extends Module
         $commandText=\kirde\KobametalBot\Helpers\CommandRouter::forBot($incomingText,$this->bot->telegramUsername()) ?? '';
         $firstToken = strtolower((string)(preg_split('/\s+/', $commandText, 2)[0] ?? ''));
         $isMentionQuestion = $this->explicitlyMentioned($message);
-        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion;
+        $isDirectBotReply = $this->isDirectReplyToBot($message);
+        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion || $isDirectBotReply;
 
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($this->bot->chatAiPolicy($chatId)['active'] && !$this->bot->chatAiPolicy($chatId)['enabled'])) {
             if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
@@ -857,6 +869,8 @@ class QuestionModule extends Module
              } elseif (!empty($parts[0]) && in_array(strtolower($parts[0]), $this->getCommands())) {
                  array_shift($parts);
                  $params = $parts;
+             } elseif ($isDirectBotReply) {
+                 $params = [$text];
              } elseif ($this->shouldHandle($message)) {
                  $params = $parts;
                  $isPassiveDialog = true;
@@ -1000,7 +1014,9 @@ class QuestionModule extends Module
         }
         $fixed .= HistoryTools::instructions();
         $fixed .= "\nНе называй человека участником события только потому, что он обсуждал событие: отличай самосвидетельства, отрицания, планы, условности и шутки. Дата сообщения не обязательно дата описанного события.";
-        if ($isChatCommentRequest) {
+        if ($isDirectBotReply) {
+            $fixed .= "\nThe current user directly replies to your own message or attachment. Treat this as an explicit invitation to dialogue, regardless of the replied-to media type or whether it was an AI answer, download, generated image or service message. Always give an appropriate response, including to short remarks or emoji. Do not output [SKIP]. Use the supplied reply context and media; never invent unavailable contents.";
+        } elseif ($isChatCommentRequest) {
             $fixed .= "\nТекущее сообщение содержит настроенный для этого помощника псевдоним. Это упоминание приглашает тебя посмотреть на само сообщение и недавнее обсуждение и при желании присоединиться к нему.
             Ответь коротким уместным комментарием участника беседы, только если по контексту действительно есть что добавить: конкретная мысль, полезное уточнение, существенная поправка или естественная остроумная реплика.
             Если текущее сообщение является reply на содержательный источник — статью, длинный текст, изображение или видео с контекстом — связывай комментарий с основной мыслью этого источника, а не только со случайной заметной деталью. Длину ответа выбирай сама: уместная короткая реплика по-прежнему допустима.

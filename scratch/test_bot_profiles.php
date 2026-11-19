@@ -230,3 +230,42 @@ $cfg=$communityConfig;$cfg['profiles']['community']=$community;$cfg['profiles'][
 (new ReflectionProperty(Bot::class,'config'))->setValue($bot,$cfg);
 $bot->input('@examplecommunitybot help');checkProfile($question->shouldHandle($bot->incomingMessage), 'username works without alias pattern');
 echo "explicit_mention_checks passed\n";
+
+// All own-output replies share one rule, independent of persona/private-chat defaults.
+$replyCheckStart=$n;
+$replyCases=['text'=>['text'=>'An earlier answer'], 'video'=>['video'=>['duration'=>1]],
+ 'photo'=>['photo'=>[['width'=>1,'height'=>1]]], 'animation'=>['animation'=>['duration'=>1]],
+ 'document'=>['document'=>['mime_type'=>'application/pdf']], 'audio'=>['audio'=>['duration'=>1]],
+ 'voice'=>['voice'=>['duration'=>1]], 'video_note'=>['video_note'=>['duration'=>1]],
+ 'sticker'=>['sticker'=>[]], 'dice'=>['dice'=>['emoji'=>'🎲','value'=>3]],
+ 'poll'=>['poll'=>['question'=>'Earlier poll']], 'location'=>['location'=>['latitude'=>0,'longitude'=>0]]];
+foreach(BotProfile::names() as $theme){
+ $replyBot=new ProfileBot($pdo);$replyBot->botName='@ReplyFixture_'.$theme;$replyBot->botApiToken='123456:fixture';
+ $cfg=['botProfile'=>$theme,'dbPrefix'=>'mb_','botUsername'=>'ReplyFixture_'.$theme,
+  'chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>[]]];
+ (new ReflectionProperty(Bot::class,'config'))->setValue($replyBot,$cfg);
+ $replyQuestion=new QuestionModule($replyBot);
+ foreach($replyCases as $kind=>$body){
+  foreach(['Explain this','👍'] as $text){
+   $replyBot->input($text);$replyBot->incomingMessage->data['message']['reply_to_message']=array_merge(['message_id'=>19,'from'=>['id'=>123456,'is_bot'=>true,'username'=>'OLD_USERNAME']],$body);
+   $before=count($replyBot->fixtureAi->calls);
+   checkProfile($replyQuestion->shouldHandle($replyBot->incomingMessage),'all own reply types route: '.$theme.'/'.$kind.'/'.$text);
+   $replyQuestion->handle($replyBot->incomingMessage,[]);
+   checkProfile(count($replyBot->fixtureAi->calls)===$before+1,'all own replies use structured dialogue: '.$theme.'/'.$kind);
+   $fixed=end($replyBot->fixtureAi->calls)[1];
+   checkProfile(str_contains($fixed,'explicit invitation to dialogue')&&!str_contains($fixed,'reply сам по себе ещё не гарантирует'),'no optional silence for own replies: '.$theme.'/'.$kind);
+  }
+ }
+ $replyBot->input('Explain');$replyBot->incomingMessage->data['message']['reply_to_message']=['message_id'=>19,'from'=>['id'=>999999,'username'=>$replyBot->telegramUsername()],'video'=>[]];
+ checkProfile(!$replyQuestion->shouldHandle($replyBot->incomingMessage),'author ID overrides matching stale username: '.$theme);
+ $replyBot->input('/c@OtherBot hello');$replyBot->incomingMessage->data['message']['reply_to_message']=['message_id'=>19,'from'=>['id'=>123456]];
+ checkProfile(!$replyQuestion->shouldHandle($replyBot->incomingMessage),'commands retain dispatcher ownership: '.$theme);
+ $replyBot->input('Everyday conversation');checkProfile(!$replyQuestion->shouldHandle($replyBot->incomingMessage),'no unsolicited other-user conversation: '.$theme);
+ // Captionless attachments replying to the bot must also reach the same pipeline.
+ $replyBot->input('');unset($replyBot->incomingMessage->data['message']['text']);
+ $replyBot->incomingMessage->data['message']['sticker']=['file_id'=>''];
+ $replyBot->incomingMessage->data['message']['reply_to_message']=['message_id'=>19,'from'=>['id'=>123456],'text'=>'Earlier answer'];
+ $before=count($replyBot->fixtureAi->calls);checkProfile($replyQuestion->shouldHandle($replyBot->incomingMessage),'media-only own reply routes: '.$theme);
+ $replyQuestion->handle($replyBot->incomingMessage,[]);checkProfile(count($replyBot->fixtureAi->calls)===$before+1,'media-only own reply answers: '.$theme);
+}
+echo "all_profile_own_reply_checks=".($n-$replyCheckStart)." passed\n";
