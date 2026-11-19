@@ -239,6 +239,17 @@ class Instagram
             }
         }
 
+        // Never silently replace an available original with an automatic dub,
+        // even when its bitrate is a few bits higher or a transfer fails.
+        $originalAudio = array_values(array_filter($audioOnly, static fn($link) => self::isOriginalAudio($link)));
+        $originalReady = array_values(array_filter($ready, static fn($link) => self::isOriginalAudio($link)));
+        $hasOriginalTrack = $originalAudio !== [] || $originalReady !== [];
+        if ($hasOriginalTrack) {
+            $audioOnly = $originalAudio;
+            // Unknown/default ready tracks can be dubbed. They remain video
+            // inputs for explicit remuxing, but not standalone fallbacks.
+        } else { $originalReady = $ready; }
+
         usort($audioOnly, static function (array $a, array $b): int {
             return self::linkAudioScore($b) <=> self::linkAudioScore($a);
         });
@@ -269,7 +280,7 @@ class Instagram
 
         // With no separate audio anywhere in this slide, video-only may be an
         // originally silent clip. Keep the existing ffprobe final validation.
-        $standalone = $audioOnly === [] ? array_merge($ready, $videoOnly) : $ready;
+        $standalone = $hasOriginalTrack ? $originalReady : ($audioOnly === [] ? array_merge($ready, $videoOnly) : $ready);
         foreach ($standalone as $link) {
             $plans[] = [
                 'kind' => 'ready',
@@ -294,6 +305,13 @@ class Instagram
         });
 
         return $plans;
+    }
+
+    private static function isOriginalAudio(array $link): bool
+    {
+        return ($link['is_original'] ?? false) === true
+            && empty($link['is_auto_dubbed']) && empty($link['is_dubbed'])
+            && empty($link['is_descriptive']) && empty($link['is_secondary']);
     }
 
     private static function linkStreamKind(array $link): string

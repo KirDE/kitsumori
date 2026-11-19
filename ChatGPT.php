@@ -304,32 +304,48 @@ class ChatGPT
         @unlink($tempBase);
         file_put_contents($tempPath, $audio);
 
+        try {
+            for ($attempt = 1; $attempt <= 3; $attempt++) {
+                [$response, $http, $errno] = static::transcriptionRequest($tempPath, $mimeType, $fileName);
+                $decoded = is_string($response) ? json_decode($response, true) : null;
+                if ($http >= 200 && $http < 300 && is_array($decoded) && is_string($decoded['text'] ?? null)) {
+                    return trim($decoded['text']);
+                }
+                // Transport failures and server errors are transient. Authentication,
+                // malformed media, quota/billing and empty speech are not retryable.
+                $retry = in_array($errno, [6, 7, 18, 28, 35, 52, 55, 56, 92], true)
+                    || in_array($http, [408, 500, 502, 503, 504], true);
+                self::log(['audio_transcription_failure' => ['attempt' => $attempt,
+                    'http_status' => $http, 'curl_errno' => $errno, 'retry' => $retry && $attempt < 3]]);
+                if (!$retry || $attempt === 3) { return ''; }
+                static::transcriptionRetryDelay($attempt);
+            }
+            return '';
+        } finally {
+            @unlink($tempPath);
+        }
+    }
+
+    protected static function transcriptionRetryDelay(int $attempt): void
+    {
+        usleep($attempt * 250000);
+    }
+
+    /** Isolated transport seam keeps retry regressions offline. No payloads/keys in logs. */
+    protected static function transcriptionRequest(string $path, string $mime, string $name): array
+    {
         $ch = curl_init('https://api.openai.com/v1/audio/transcriptions');
         curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => [
-                'model' => 'gpt-4o-mini-transcribe',
-                'file' => new \CURLFile($tempPath, $mimeType, basename($fileName)),
-            ],
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => ['model' => 'gpt-4o-mini-transcribe',
+                'file' => new \CURLFile($path, $mime, basename($name))],
             CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . self::$apiKey],
-            CURLOPT_TIMEOUT => 90,
+            CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 90,
         ]);
-        $response = curl_exec($ch);
-        $error = $response === false ? curl_error($ch) : '';
-        curl_close($ch);
-        @unlink($tempPath);
-
-        if ($response === false) {
-            self::log('Audio transcription CURL error: ' . $error);
-            return '';
-        }
-        $decoded = json_decode($response, true);
-        if (!is_array($decoded) || empty($decoded['text'])) {
-            self::log(['audio_transcription_error' => $decoded['error']['message'] ?? 'No transcript returned']);
-            return '';
-        }
-        return trim((string)$decoded['text']);
+        try {
+            $response = curl_exec($ch);
+            return [$response, (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), curl_errno($ch)];
+        } finally { curl_close($ch); }
     }
 
     /**

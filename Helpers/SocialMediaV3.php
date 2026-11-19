@@ -112,6 +112,10 @@ final class SocialMediaV3
                     foreach (['content_length' => 'contentLength', 'bitrate' => 'bitrate', 'codecs' => 'codec'] as $from => $to) {
                         if (isset($metadata[$from])) { $link[$to] = $metadata[$from]; }
                     }
+                    // Preserve track identity: bitrate is quality, not language preference.
+                    foreach (['is_original', 'is_auto_dubbed', 'is_dubbed', 'is_descriptive', 'is_secondary', 'language', 'audio_track'] as $field) {
+                        if (array_key_exists($field, $metadata)) { $link[$field] = $metadata[$field]; }
+                    }
                     if ($render) { $link['renderConfig'] = $item['renderConfig']; }
                     $result['links'][] = $link;
                 }
