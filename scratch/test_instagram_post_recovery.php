@@ -32,7 +32,7 @@ class RecoveryModule extends InstagramModule {
  protected function createInstagram($url):Instagram{return new RecoveryDownloader($this->fixture,$this->media);}
 }
 $b=new RecoveryBot();$m=new RecoveryModule($b);$url='https://www.instagram.com/p/DfTpQCKIaR0/?rpxt=fixture';
-$m->instaDownload($url);recoveryCheck($b->claims===[]&&$b->sent===[],'silent missing response does not permanently claim a post');
+$m->instaDownload($url);recoveryCheck($b->claims===[]&&count($b->sent)===1&&str_contains($b->sent[0],'not found'),'missing response reports failure and does not permanently claim a post');
 $m->fixture=['success'=>true,'title'=>'','links'=>[]];$b->reply=['ok'=>false,'description'=>'Bad Request: PHOTO_INVALID'];$m->instaDownload($url);
 recoveryCheck($b->claims===[]&&count($b->photos)===1&&str_contains(end($b->sent),'PHOTO_INVALID'),'photo rejection releases claim and reports real Telegram error');
 $b->reply=['ok'=>true];$m->instaDownload($url);recoveryCheck(count($b->photos)===2&&count($b->claims)===1,'same source can recover and success is retained');

@@ -548,6 +548,12 @@ class InstagramModule extends Module
 
     private function downloadMediaForUrl(string $url): array
     {
+        // Ignore only URL shapes for which no downloader endpoint exists. A
+        // provider's missing/private/empty result for a supported URL is still
+        // a failed attempt and must retain the error plus explicit Retry UI.
+        if (\kirde\KobametalBot\Helpers\SocialMediaV3::requestUrl($url) === null) {
+            return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
+        }
         try {
             $instagram = $this->createInstagram($url);
             $meta = $instagram->getMeta();
@@ -563,7 +569,7 @@ class InstagramModule extends Module
                 $message = DownloadError::metadata($meta, $this->bot->t('downloads.failed'));
 
                 return [
-                    'status' => $this->isQuotaError($message) ? 'quota' : ($this->unsupportedContent($meta) ? 'unsupported' : 'error'),
+                    'status' => $this->isQuotaError($message) ? 'quota' : 'error',
                     'message' => $message,
                 ];
             }
@@ -585,16 +591,6 @@ class InstagramModule extends Module
         } catch (\Throwable $error) {
             return ['status' => 'error', 'message' => DownloadError::text($error, $this->bot->t('downloads.unknown_error'))];
         }
-    }
-
-    private function unsupportedContent(array $meta): bool
-    {
-        // A successful API transport can explicitly reject content. This is not
-        // a failed download worth notifying the chat about. Quota/auth/network
-        // failures must remain distinguishable and recoverable.
-        return !empty($meta['unsupported']) || (isset($meta['success']) && !$meta['success']
-            && empty($meta['links']) && empty($meta['images']) && empty($meta['picture'])
-            && preg_match('/failed to get content|unsupported|not supported|content (?:is )?(?:unavailable|not found)|(?:private|deleted) (?:video|post)|no (?:video|media|content) found/i', (string)($meta['message']??''))===1);
     }
 
     private function hasDownloadError(array $meta): bool

@@ -92,7 +92,11 @@ class Instagram
         }
         // Never log provider payloads, signed media/render URLs or key fragments.
         $this->log(['api_version' => 3, 'success' => !empty($last['success']),
-            'http_status' => $last['http_status'] ?? 200, 'media_links' => count($last['links'] ?? [])]);
+            'http_status' => $last['http_status'] ?? 200, 'media_links' => count($last['links'] ?? []),
+            'image_count' => count($last['images'] ?? []),
+            'error_code' => in_array($last['error_code'] ?? '', ['not_found', 'unavailable', 'signin_required',
+                'age_restricted', 'invalid_url', 'invalid_platform_url', 'invalid_user_details'], true)
+                ? $last['error_code'] : (empty($last['success']) ? 'other' : '')]);
         return $this->meta = $last;
     }
 
