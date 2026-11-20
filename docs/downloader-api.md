@@ -43,10 +43,10 @@ two provider credits per details call under the documented current contract).
 Returned signed render execution/SSE URLs are opaque, never logged, and watched
 with bounded timeouts. Failed direct streams can fall back to a server render.
 
-Documented `not_found`, `unavailable`, `signin_required` and `age_restricted`
-content errors are silently skipped. Route/auth/transport errors remain visible
-and recoverable. Instagram stories have no supported endpoint in the documented
-v3 API; these are skipped rather than sent to the retired endpoint.
+For a supported media URL, documented `not_found`, `unavailable`,
+`signin_required` and `age_restricted` failures retain an error notice and Retry,
+just like route/auth/transport errors. HTTP 200 without media is not success.
+Instagram stories have no supported endpoint in the documented v3 API; these are skipped rather than sent to the retired endpoint.
 
 References:
 - https://docs.smvd.xyz/api/
@@ -72,17 +72,18 @@ migration, then publish the handlers.
 Photos, ordered mixed attachments, H.264 videos and silent MP4 GIFs are supported.
 Raw HLS playlists are not uploaded as video; choose a compatible ready MP4 or
 provider render, then validate the actual file. A failed render preparation must
-not hide a legitimate photo pin. Text-only tweets and documented invalid/non-media
-short-link destinations are silently ignored; auth/quota/transient errors retain
-normal recovery. Profiles, boards and search pages are not download triggers.
+not hide a legitimate photo pin. A supported post/short-link request that produces
+no downloadable media keeps the error and Retry UI; auth/quota/transient errors
+retain normal recovery. Profiles, boards and search pages are not download triggers.
 
 ## Error details and Spotify duration
 
 First failure, every retry and exhausted-attempt notices include the current
 concrete provider/HTTP/download/processing error, alongside the existing retry
 count. Spotify upload rejections are retained as errors rather than treated as
-success. Unknown causes have an explicit fallback; unsupported content stays
-quiet. Error text is bounded, localized at the presentation boundary, HTML-escaped
+success. Unknown causes have an explicit fallback. Only URL shapes without
+a supported endpoint are ignored without API work. Error text is bounded,
+localized at the presentation boundary, HTML-escaped
 and stripped of credentials, signed URLs and private filesystem paths.
 
 Spotify audio duration must be measured from the downloaded file (ffprobe, then
@@ -96,7 +97,7 @@ credential-bearing cURL logs.
 ## Recoverable Instagram post processing
 
 A missing/unavailable extraction response must not leave a permanent successful
-source-message claim. Keep unsupported content quiet, but release its reservation
+source-message claim. Release its reservation and expose an error plus Retry
 so a later edit/retry can recover when the provider becomes able to extract it.
 For Instagram only, a `not_found`/`unavailable` error inside HTTP 200 receives one
 bounded recheck on the **same verified key** through the existing rate limiter.
