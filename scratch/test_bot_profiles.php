@@ -64,15 +64,16 @@ checkProfile($row['old_value']==='default'&&$row['new_value']==='assistant','the
 try {$r->change(-55,'theme','../../config',10,1);checkProfile(false,'invalid theme persisted');}catch(InvalidArgumentException){checkProfile(true,'invalid theme cannot be persisted');}
 
 class ProfileDb {
+ public array $writes=[];
  public function __construct(public PDO $pdo){}
  public function get(...$x){return null;} public function has(...$x){return false;}
- public function select(...$x){return [];} public function insert(...$x){} public function update(...$x){}
+ public function select(...$x){return [];} public function insert(...$x){$this->writes[]=['insert',$x];} public function update(...$x){$this->writes[]=['update',$x];}
 }
 class ProfileAi extends AiModule {
- public array $calls=[];
+ public array $calls=[]; public string $reply='Fixture answer'; public string $memoryAction='none';
  public function __construct(Bot $b){Module::__construct($b);}
  public function queryStructured($prompt,$fixedPrompt,array $schema,string $schemaName,?string $forcedProvider=null,?string $model=null,?\kirde\KobametalBot\Helpers\HistoryTools $historyTools=null):array {
-  $this->calls[]=[$prompt,$fixedPrompt];return ['reply'=>'Fixture answer','memory_action'=>'none','memory'=>''];
+  $this->calls[]=[$prompt,$fixedPrompt];return ['reply'=>$this->reply,'memory_action'=>$this->memoryAction,'memory'=>'Unexpected memory'];
  }
  public function queryWithHistory($prompt,$fixedPrompt,\kirde\KobametalBot\Helpers\HistoryTools $historyTools):string {$this->calls[]=[$prompt,$fixedPrompt];return 'Fixture answer';}
 }
@@ -253,8 +254,20 @@ foreach(BotProfile::names() as $theme){
    $replyQuestion->handle($replyBot->incomingMessage,[]);
    checkProfile(count($replyBot->fixtureAi->calls)===$before+1,'all own replies use structured dialogue: '.$theme.'/'.$kind);
    $fixed=end($replyBot->fixtureAi->calls)[1];
-   checkProfile(str_contains($fixed,'explicit invitation to dialogue')&&!str_contains($fixed,'reply сам по себе ещё не гарантирует'),'no optional silence for own replies: '.$theme.'/'.$kind);
+   checkProfile(str_contains($fixed,'reply сам по себе ещё не гарантирует')&&str_contains($fixed,'[SKIP]')&&!str_contains($fixed,'Always give an appropriate response'),'semantic assessment for own replies: '.$theme.'/'.$kind);
+   $sent=count($replyBot->sent);$stored=$replyBot->stored;$writes=$replyBot->db->writes;
+   $replyBot->fixtureAi->reply='[SKIP]';$replyBot->fixtureAi->memoryAction='replace';
+   $replyQuestion->handle($replyBot->incomingMessage,[]);
+   checkProfile(count($replyBot->sent)===$sent && $replyBot->stored===$stored && $replyBot->db->writes===$writes,'non-addressed reply skips send and memory: '.$theme.'/'.$kind);
+   $replyBot->fixtureAi->reply='Fixture answer';$replyBot->fixtureAi->memoryAction='none';
+
   }
+ }
+
+ foreach(['/q Explain','@ReplyFixture_'.$theme.' explain'] as $explicit){
+  $replyBot->input($explicit);$replyBot->incomingMessage->data['message']['reply_to_message']=['message_id'=>19,'from'=>['id'=>123456],'video'=>[]];
+  $replyQuestion->handle($replyBot->incomingMessage,[]);$fixed=end($replyBot->fixtureAi->calls)[1];
+  checkProfile(!str_contains($fixed,'reply сам по себе ещё не гарантирует'),'explicit request overrides passive own reply: '.$theme);
  }
  $replyBot->input('Explain');$replyBot->incomingMessage->data['message']['reply_to_message']=['message_id'=>19,'from'=>['id'=>999999,'username'=>$replyBot->telegramUsername()],'video'=>[]];
  checkProfile(!$replyQuestion->shouldHandle($replyBot->incomingMessage),'author ID overrides matching stale username: '.$theme);
