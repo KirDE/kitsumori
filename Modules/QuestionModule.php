@@ -709,7 +709,7 @@ class QuestionModule extends Module
             || \kirde\KobametalBot\ChatActions::containsAlias($text, $profile['alias_pattern'] ?? null);
     }
 
-    /** Direct replies to any of this bot's output are explicit dialogue, not
+    /** Direct replies to any of this bot's output are dialogue candidates, not
      * a profile-specific private-chat feature or an AI-dialog-table-only anchor. */
     public function isDirectReplyToBot(IncomingMessage $message): bool
     {
@@ -770,7 +770,7 @@ class QuestionModule extends Module
         $firstToken = strtolower((string)(preg_split('/\s+/', $commandText, 2)[0] ?? ''));
         $isMentionQuestion = $this->explicitlyMentioned($message);
         $isDirectBotReply = $this->isDirectReplyToBot($message);
-        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion || $isDirectBotReply;
+        $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion;
 
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($this->bot->chatAiPolicy($chatId)['active'] && !$this->bot->chatAiPolicy($chatId)['enabled'])) {
             if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
@@ -833,7 +833,7 @@ class QuestionModule extends Module
         $replyMedia = null;
         $currentMedia = QuestionMedia::detect($message->data['message']);
         $replyTarget = $myMessageId;
-        $isPassiveDialog = false;
+        $isPassiveDialog = $isDirectBotReply && !$isExplicitQuestionCommand;
         $conversationId = $myMessageId;
 
         if ($replyToMessageId) {
@@ -1014,20 +1014,18 @@ class QuestionModule extends Module
         }
         $fixed .= HistoryTools::instructions();
         $fixed .= "\nНе называй человека участником события только потому, что он обсуждал событие: отличай самосвидетельства, отрицания, планы, условности и шутки. Дата сообщения не обязательно дата описанного события.";
-        if ($isDirectBotReply) {
-            $fixed .= "\nThe current user directly replies to your own message or attachment. Treat this as an explicit invitation to dialogue, regardless of the replied-to media type or whether it was an AI answer, download, generated image or service message. Always give an appropriate response, including to short remarks or emoji. Do not output [SKIP]. Use the supplied reply context and media; never invent unavailable contents.";
-        } elseif ($isChatCommentRequest) {
+        if ($isChatCommentRequest) {
             $fixed .= "\nТекущее сообщение содержит настроенный для этого помощника псевдоним. Это упоминание приглашает тебя посмотреть на само сообщение и недавнее обсуждение и при желании присоединиться к нему.
             Ответь коротким уместным комментарием участника беседы, только если по контексту действительно есть что добавить: конкретная мысль, полезное уточнение, существенная поправка или естественная остроумная реплика.
             Если текущее сообщение является reply на содержательный источник — статью, длинный текст, изображение или видео с контекстом — связывай комментарий с основной мыслью этого источника, а не только со случайной заметной деталью. Длину ответа выбирай сама: уместная короткая реплика по-прежнему допустима.
             Автор Current user и автор Directly replied-to message — разные роли. Местоимения во вложенной reply-цепочке соотноси с явно подписанными авторами; не подставляй профиль Current user вместо профиля автора сообщения, на которое он отвечает.
             Учитывай остальной текст текущего сообщения: он может быть прямым обращением к тебе. Не пересказывай обсуждение, не выдумывай тему и не пиши дежурную реакцию. Если содержательного и естественного комментария нет или контекст непонятен — ответь ровно [SKIP].";
         } elseif ($isPassiveDialog) {
-            $fixed .= "\nЭто прямой reply на твоё предыдущее сообщение в /q-цепочке, но групповой reply сам по себе ещё не гарантирует, что реплика адресована тебе.
+            $fixed .= "\nЭто прямой reply на твоё сообщение или вложение любого типа (текст, видео, фото, стикер, документ, служебное сообщение). Групповой reply сам по себе ещё не гарантирует, что реплика адресована тебе.
             Оцени смысл текущей реплики вместе с твоим сообщением, на которое она отвечает.
             Ответь персонажем, если пользователь непосредственно продолжает разговор с тобой: отвечает на твой вопрос или утверждение, возражает тебе, уточняет свои слова, сообщает относящийся к твоей реплике факт от первого лица, выполняет твою просьбу или явно ожидает твоей реакции. Вопросительный знак и обращение по имени для этого не обязательны. Например, после твоих слов о яблоке реплика «Но яблоко у меня, вот: 🍏» — содержательный ответ тебе, её нельзя пропускать.
             Ответь ровно [SKIP], если reply используется лишь как точка привязки для разговора с другим участником: пользователь обсуждает третье лицо между собой, оставляет побочную ремарку не для персонажа, тегает другого человека, либо отправляет только бессодержательную реакцию/эмодзи без ожидания ответа.
-            Решай по адресату и смысловой связи, а не по длине сообщения.";
+            Если пользователь спрашивает о содержимом твоего видео или другого вложения, это запрос к тебе: ответь с учётом доступного медиаконтекста. Короткий текст, эмодзи и вложение без подписи тоже оценивай по адресату и смысловой связи, а не по длине или типу сообщения.";
         }
 
         $structuredFixed = $fixed . AiMemory::responseInstructions();
@@ -1196,17 +1194,17 @@ class QuestionModule extends Module
             return;
         }
 
-        if (is_array($memoryDecision)) {
-            $this->applyMemoryDecision($chatId, $userId, $memoryDecision);
-        }
-
         // Optional mentions and replies used only as a group-chat anchor may be
         // skipped. The semantic instruction above distinguishes those from an
         // actual continuation addressed to the persona.
         if (($isPassiveDialog || $isChatCommentRequest) && preg_match('/^\[SKIP\][.!]?$/iu', trim($response))) {
-            $skipKind = $isPassiveDialog ? 'non-addressed q-chain reply' : 'optional alias chat comment';
+            $skipKind = $isPassiveDialog ? 'non-addressed own-output reply' : 'optional alias chat comment';
             $this->bot->log('QuestionModule: skipped ' . $skipKind . ' for message ' . $myMessageId);
             return;
+        }
+
+        if (is_array($memoryDecision)) {
+            $this->applyMemoryDecision($chatId, $userId, $memoryDecision);
         }
 
         // Insert user query only after confirming we will actually respond

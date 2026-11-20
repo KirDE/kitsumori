@@ -24,3 +24,8 @@
   behave identically across all bots. Any intentional behavioral difference must
   come from explicit configuration, not a hardcoded bot identity or implicit
   persona/theme exception. Private-chat defaults must not gate group reply routing.
+
+- Recognizing replies to any own output only admits a dialogue candidate. Preserve
+  semantic addressedness/relevance assessment: a group reply anchor alone is not
+  an explicit request. Commands and explicit mentions take precedence; skipped
+  replies must not publish, append dialogue, or mutate user memory.
