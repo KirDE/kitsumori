@@ -5,7 +5,7 @@ return [
 Refine: /lyrics Artist | Title | Album | Seconds
 Select a record: /lyrics id:123
 Without arguments, reply to audio containing artist and title.',
-    'choose' => 'Several versions match. Select a record using its command below:',
+    'choose' => 'Candidate records found. Select one using its command below:',
     'refine' => 'More versions exist. Specify an album or duration.',
     'not_found' => 'No matching LRCLIB record found. Check artist/title or refine the version.',
     'needs_query' => 'Artist and song title are required.',

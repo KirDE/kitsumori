@@ -82,6 +82,12 @@ class ChatModule extends Module
             $query = "Context:\n" . $context . "\n\nQuery:\n" . $query;
         }
 
+        foreach ([[$message->data['message'],true],[$reply??[],false]] as [$body,$current]) {
+            $metadata=\kirde\KobametalBot\Helpers\QuestionMedia::detect($body);
+            if($metadata!==null&&\kirde\KobametalBot\Helpers\ChatAiPolicy::permitsMedia($this->bot->chatAiPolicy(),$metadata))
+                $query.="\n\n".\kirde\KobametalBot\Helpers\QuestionMedia::metadataNote($metadata,$current);
+        }
+
         $messageId = (int)$message->data['message']['message_id'];
         $historyTools = new HistoryTools(
             $this->bot->db, $this->bot->getDbPrefix(), $this->bot->botName, $chatId, $messageId,

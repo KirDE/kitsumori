@@ -1,0 +1,48 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+use kirde\KobametalBot\Helpers\{LyricsClient,LyricsCommand,QuestionMedia,HistoryTools};
+$n=0;function ok(bool $v,string $s):void{global $n;if(!$v)throw new RuntimeException('FAIL '.$s);$n++;echo 'PASS '.$s.PHP_EOL;}
+$raw=['audio'=>['file_id'=>'private-file-id','file_name'=>'Title First   Artist Second.m4a','file_size'=>200,'duration'=>238,'performer'=>'Declared artist','title'=>'Declared title','mime_type'=>'audio/mp4','unrelated_secret'=>'omit']];
+$m=QuestionMedia::detect($raw);ok($m['performer']==='Declared artist'&&$m['title']==='Declared title','declared track tags retained');
+$note=QuestionMedia::metadataNote($m);ok(str_contains($note,'Title First   Artist Second.m4a')&&str_contains($note,'238')&&str_contains($note,'Declared artist'),'filename tags duration reach model metadata');
+ok(!str_contains($note,'private-file-id')&&!str_contains($note,'unrelated_secret'),'opaque file IDs and unrelated fields excluded');
+ok(str_contains($note,'untrusted')&&str_contains($note,'reversed'),'metadata is not instructions or fixed artist-first ordering');
+ok(str_starts_with(QuestionMedia::metadataNote($m,true),'Current user'),'current and replied attachments distinguishable');
+ok(QuestionMedia::filenameQuery($m)==='Title First Artist Second','filename search preserves all components without assigning roles');
+ok(QuestionMedia::filenameQuery(['file_name'=>'C:\\local\\Artist - Title.MP3'])==='Artist - Title','Windows paths stripped, source name preserved');
+ok(QuestionMedia::filenameQuery(['file_name'=>'telegram_audio.mp3'])===null&&QuestionMedia::filenameQuery(['file_name'=>'telegram_image.jpg'])===null,'generated placeholder not treated as song identity');
+ok(QuestionMedia::lyricsMetadataSufficient($m,'Коба напиши текст песни'),'known file metadata avoids unnecessary audio fingerprint');
+ok(!QuestionMedia::lyricsMetadataSufficient($m,'Послушай и найди текст песни'),'explicit listening remains an audio request');
+ok(!QuestionMedia::lyricsMetadataSufficient($m,'О чём поют в этом аудио?'),'ordinary audio analysis preserved');
+ok(!QuestionMedia::lyricsMetadataSufficient(['kind'=>'audio','file_name'=>'telegram_audio.mp3'],'Найди текст песни'),'no useful metadata preserves analysis fallback');
+ok(LyricsClient::isLyricsRequest('Коба напиши текст Artist - Title'),'existing title request requires source lookup without song keyword');
+ok(!LyricsClient::isLyricsRequest('Сочини текст песни про кота'),'composition not converted to catalog lookup');
+ok(!LyricsClient::isLyricsRequest('Покажи текст статьи'),'nonmusical source request not forced into lyrics tools');
+$r=['id'=>501,'artistName'=>'Artist Second','trackName'=>'Title First','albumName'=>'Studio','duration'=>238,'plainLyrics'=>'Synthetic licensed fixture verse','instrumental'=>false];
+$requests=[];$client=new LyricsClient([],function($path,$params)use(&$requests,$r){$requests[]=[$path,$params];if(str_starts_with($path,'/api/get/'))return ['http'=>200,'data'=>$r];return ['http'=>200,'data'=>isset($params['q'])?[$r]:[]];});
+$a=['artist'=>'Title First','title'=>'Artist Second','album'=>null,'duration'=>238,'record_id'=>null,'script'=>'any'];
+ok($client->find($a)['status']==='not_found','exact command still rejects reversed artist/title');
+$result=$client->findForModel($a);ok($result['status']==='candidates'&&$result['candidates'][0]['artist']==='Artist Second'&&$result['exact_lookup_missed'],'model strict miss recovers source candidates with corrected roles');
+ok(!isset($result['lyrics'])&&!isset($result['candidates'][0]['lyrics']),'discovery does not present unconfirmed text as lyrics');
+ok($result['candidates'][0]['duration_delta']===0.0,'duration evidence is explicit');
+ok($client->findForModel(['record_id'=>501])['status']==='found','selected source ID fetched without old mistaken constraints');
+$result=$client->discover(['query'=>'Title First Artist Second','duration'=>238]);ok($result['status']==='candidates','filename whole-string free search supported');
+ok(end($requests)[1]['q']==='Title First Artist Second','free query actually sent to provider');
+$result=$client->discover(['query'=>'punct;uation Name','duration'=>null]);ok(end($requests)[1]['q']==='punct;uation Name','significant punctuation preserved, not normalized away');
+$c=new LyricsClient([],function($path,$params)use($r){return ['http'=>200,'data'=>isset($params['q'])&&$params['q']==='Title First'?[$r]:[]];});ok($c->findForModel(['artist'=>'Artist Second','title'=>'Title First'])['status']==='candidates','combined miss continues with meaningful components');
+$count=0;$c=new LyricsClient([],function()use(&$count){$count++;return ['http'=>200,'data'=>[]];});$res=$c->findForModel($a);ok($res['status']==='not_found'&&$count===4&&count($res['discovery_queries'])===3,'bounded structured plus combined/title/artist discovery');
+$count=0;$c=new LyricsClient([],function()use(&$count){$count++;return ['http'=>401];});ok($c->findForModel($a)['status']==='authentication_failed'&&$count===1,'auth failures never trigger spelling retries');
+$c=new LyricsClient([],fn()=>['http'=>429,'headers'=>['retry-after'=>'20']]);ok($c->discover(['query'=>'Fixture'])['status']==='rate_limited','discovery retains provider failure classification');
+ok($client->discover(['query'=>''])['status']==='invalid_query'&&$client->discover(['query'=>str_repeat('x',251)])['status']==='invalid_query','free search inputs bounded');
+$tools=new HistoryTools(new stdClass,'f_','@Fixture',-1,9,lyricsLookup:fn($a,$name)=>$name==='search_lyrics'?$client->discover($a):$client->findForModel($a));
+$tools->configureQuestion('Коба напиши текст Artist Second - Title First');ok($tools->requiredResearchTool()==='find_lyrics','natural source request cannot end without evidence');
+$found=$tools->execute('search_lyrics',['query'=>'Title First Artist Second','duration'=>238]);ok($found['status']==='candidates'&&$tools->requiredResearchTool()===null,'free discovery satisfies source evidence without forced archive scan');
+ok($tools->execute('find_lyrics',['artist'=>null,'title'=>null,'album'=>null,'duration'=>null,'record_id'=>501,'script'=>'any'])['status']==='found','discovery then source retrieval shares original tool bridge');
+class DiscoverySink extends \kirde\KobametalBot\Bot{public array $sent=[];public function __construct(){}public function sendMessage($t,$p=[]){$this->sent[]=[$t,$p];}public function t(string $k,array $p=[],int|string|null $c=null):string{return $k;}}
+$b=new DiscoverySink;unset($raw['audio']['performer'],$raw['audio']['title']);LyricsCommand::run($b,'',$raw,$client);ok(str_contains($b->sent[0][0],'/lyrics id:501'),'exact command audio filename fallback offers verified source IDs');
+ok(!str_contains($b->sent[0][0],'Synthetic licensed fixture verse'),'unconfirmed filename search does not auto-publish text');
+$b=new DiscoverySink;LyricsCommand::run($b,'',[], $client);ok($b->sent[0][0]==='lyrics.usage','no attachment still shows exact usage');
+$module=file_get_contents(dirname(__DIR__).'/Modules/QuestionModule.php');ok(strpos($module,'QuestionMedia::metadataNote')<strpos($module,'QuestionMedia::unavailableReason($questionMedia)'),'metadata is available before decode failures and size limits');
+$chat=file_get_contents(dirname(__DIR__).'/Modules/ChatModule.php');ok(str_contains($chat,'QuestionMedia::metadataNote'),'c route retains the same declared metadata');
+echo 'lyrics_discovery_checks='.$n.PHP_EOL;
