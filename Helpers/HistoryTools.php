@@ -30,6 +30,8 @@ final class HistoryTools
     private ?int $lyricsLastVerifiedId = null;
     private ?array $lyricsSelection = null;
     private array $lyricsChoices = [];
+    private array $lyricsResolvedChoices = [];
+    private array $lyricsResolvedIds = [];
     private bool $lyricsMiss = false;
     private bool $lyricsPresentationConsumed = false;
     private bool $lyricsWebAvailable = false;
@@ -176,6 +178,10 @@ final class HistoryTools
     public function takeLyricsSelection(?array $nominatedIds=null): ?array
     {
         $selected=$this->lyricsSelection;$this->lyricsSelection=null;
+        if($selected===null&&$this->lyricsDisplayRequested&&!$this->lyricsPresentationConsumed&&count($this->lyricsResolvedChoices)===1){
+            $record=$this->lyricsResolvedChoices[0];$id=$record['record_id'];
+            if(($record['status']??'')==='found'&&!empty($record['has_lyrics'])&&(!$nominatedIds||array_values(array_unique($nominatedIds))===[$id]))$selected=$record;
+        }
         // An explicit ID lookup already chooses a record. A sole, last verified
         // ID is sufficient for the requested application display; broad candidates
         // or comparisons of multiple verified IDs are never auto-selected.
@@ -192,6 +198,7 @@ final class HistoryTools
         $this->lyricsPresentationConsumed=true;
         $choices=$this->lyricsChoices;
         if($recordIds!==null){
+            if($this->lyricsResolvedChoices){$recordIds=array_values(array_intersect($recordIds,$this->lyricsResolvedIds));if(!$recordIds)$recordIds=$this->lyricsResolvedIds;}
             $choices=[];
             foreach(array_slice(array_unique($recordIds),0,8) as $id)if(isset($this->lyricsRecords[$id]))$choices[]=$this->lyricsRecords[$id];
         }
@@ -202,6 +209,7 @@ final class HistoryTools
     private function selectLyricsRecord(int $id): array
     {
         if(!$this->lyricsDisplayRequested)return ['status'=>'selection_not_requested'];
+        if($this->lyricsResolvedIds&&!in_array($id,$this->lyricsResolvedIds,true))return ['status'=>'outside_resolved_identity','hint'=>'Choose a strictly verified resolved identity/version, not unrelated broad search hits.'];
         if(!isset($this->lyricsRecords[$id]))return ['status'=>'unknown_record','hint'=>'First discover or verify metadata for this ID in the current request.'];
         $record=$this->lyricsRecords[$id];
         if(empty($record['has_lyrics'])||!empty($record['instrumental']))return ['status'=>'record_has_no_text'];
@@ -326,7 +334,9 @@ final class HistoryTools
             $this->lyricsWebCompleted=true;$this->lyricsMiss=false;
             $this->lyricsChoices=in_array($metadata['status']??'',['candidates','ambiguous'],true)?($metadata['candidates']??[]):[];
             foreach(array_merge(isset($metadata['record_id'])?[$metadata]:[],$metadata['candidates']??[]) as $record)if(is_int($record['record_id']??null))$this->lyricsRecords[$record['record_id']]=$record;
-            $this->lyricsLastVerifiedId=null;
+            $this->lyricsLastVerifiedId=null;$this->lyricsVerifiedRecords=[];
+            $this->lyricsResolvedChoices=isset($metadata['record_id'])?[$metadata]:(($metadata['status']??'')==='candidates'?($metadata['candidates']??[]):[]);
+            $this->lyricsResolvedIds=array_values(array_unique(array_column(isset($metadata['record_id'])?[$metadata]:$this->lyricsResolvedChoices,'record_id')));
             if(($metadata['status']??'')==='found'&&!empty($metadata['has_lyrics'])&&empty($metadata['instrumental'])){
                 $id=$metadata['record_id'];$this->lyricsVerifiedRecords[$id]=$metadata;$this->lyricsLastVerifiedId=$id;
             }
@@ -339,7 +349,7 @@ final class HistoryTools
             else{$client=new LyricsClient(RuntimeConfig::load());$result=$name==='search_lyrics'?$client->discover($arguments):$client->findForModel($arguments);}
             $metadata=LyricsClient::modelMetadata($result);
             $this->lyricsLastVerifiedId=null;
-            if($name==='find_lyrics'&&($metadata['status']??'')==='found'&&($arguments['record_id']??null)===($metadata['record_id']??null)&&!empty($metadata['has_lyrics'])&&empty($metadata['instrumental'])){
+            if($name==='find_lyrics'&&(!$this->lyricsResolvedIds||in_array($metadata['record_id']??null,$this->lyricsResolvedIds,true))&&($metadata['status']??'')==='found'&&($arguments['record_id']??null)===($metadata['record_id']??null)&&!empty($metadata['has_lyrics'])&&empty($metadata['instrumental'])){
                 $id=$metadata['record_id'];$this->lyricsVerifiedRecords[$id]=$metadata;$this->lyricsLastVerifiedId=$id;
             }
             if($this->lyricsWebCompleted)$this->lyricsRechecked=true;

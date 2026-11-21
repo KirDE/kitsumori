@@ -161,3 +161,8 @@ not the persona/chat tier. This keeps alias research reliable when the chat mode
 is a smaller model. The main answer model is not switched, existing API credentials
 are reused, and destination web/activation/access restrictions still apply before
 either search stage. No production configuration edit is required for the default.
+
+Strictly resolved identities/versions are authoritative request metadata. Later
+broad searches cannot replace them with unrelated records. If the model omits
+choice commands, the application still presents those verified versions as rich
+choices; explicit access/SKIP and consume-once checks remain in force.
