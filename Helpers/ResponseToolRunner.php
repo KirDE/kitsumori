@@ -26,7 +26,7 @@ final class ResponseToolRunner
             }
             if(!$finalRound&&$deep&&$requiredResearchTool!==null){
                 $required=$requiredResearchTool();
-                if($required!==null&&($round>=$maxRounds-3||is_array($request['tool_choice']??null)))$request['tool_choice']=['type'=>'function','name'=>$required];
+                if($required!==null&&($required==='resolve_song_identity'||$round>=$maxRounds-3||is_array($request['tool_choice']??null)))$request['tool_choice']=['type'=>'function','name'=>$required];
                 elseif($required===null&&is_array($request['tool_choice']??null))unset($request['tool_choice']);
             }
             $response = $transport($request);
@@ -37,7 +37,7 @@ final class ResponseToolRunner
             if ($functionCalls === []) {
                 if(!$finalRound&&$deep&&$requiredResearchTool!==null&&($required=$requiredResearchTool())!==null){
                     array_push($request['input'],...($response['output']??[]));
-                    $request['input'][]=['role'=>'user','content'=>'Evidence check before final reply: call '.$required.'. Unfinished raw search pages must be continued with continue_search using server-held filters/cursors. Otherwise verify chronology/source context. Do not invent context or claim exhaustive thematic coverage.'];
+                    $request['input'][]=['role'=>'user','content'=>'Evidence check before final reply: call '.$required.'. For song identity recovery this resolves the ORIGINAL user request in isolation and verifies source-record metadata. For archive research continue unfinished server-held cursors and verify source context; do not invent evidence.'];
                     $request['tool_choice']=['type'=>'function','name'=>$required];
                     continue;
                 }

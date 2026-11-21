@@ -31,11 +31,15 @@ final class LyricsCommand
         self::send($bot,$result);
     }
     /** Commit one request-local metadata selection through the existing sender. */
-    public static function deliverSelection(\kirde\KobametalBot\Bot $bot,HistoryTools $tools,?LyricsClient $client=null): bool
+    public static function deliverSelection(\kirde\KobametalBot\Bot $bot,HistoryTools $tools,?LyricsClient $client=null,?string $modelReply=null): bool
     {
-        $selection=$tools->takeLyricsSelection();
+        $ids=null;
+        if($modelReply!==null){preg_match_all('~(?<![a-z0-9_])/lyrics_id_([1-9][0-9]{0,9})(?![0-9])~i',$modelReply,$matches);$ids=array_map('intval',$matches[1]);}
+        $selection=$tools->takeLyricsSelection($ids);
         if($selection===null){
-            $choices=$tools->takeLyricsChoices();if(!$choices)return false;
+            // Normalize only model-nominated, server-observed metadata choices, not
+            // every broad search hit. Never inspect refusal wording or use prose as verses.
+            $choices=$tools->takeLyricsChoices($ids);if(!$choices)return false;
             $policy=$bot->chatAiPolicy();if(!$bot->aiAccessAllowed()||!$bot->chatFeatureEnabled('ai_chat')||($policy['active']&&!$policy['enabled']))return true;
             self::send($bot,['status'=>'candidates','candidates'=>$choices]);return true;
         }
@@ -101,15 +105,23 @@ final class LyricsCommand
             ]);
         }
     }
+    private static function sendChoices(\kirde\KobametalBot\Bot $bot,array $r): void
+    {
+        $heading='<b>'.self::escape($bot->t('lyrics.choose')).'</b><br><br>';
+        $text=$heading;$first=true;
+        foreach($r['candidates'] as $c){
+            $choice='<b>'.self::label($c['artist']).' — '.self::label($c['title']).'</b><br><i>'.self::edition($c).(!empty($c['script'])?' · '.self::label($c['script']):'').'</i><br>/lyrics_id_'.(int)$c['record_id'].'<br><br>';
+            if(strlen($text.$choice)>11000&&$text!==$heading){$bot->sendMessage($text,['reply'=>$first,'literal_rich_html'=>true]);$first=false;$text=$heading;}
+            $text.=$choice;
+        }
+        if(!empty($r['more_candidates']))$text.=self::escape($bot->t('lyrics.refine'));
+        $bot->sendMessage($text,['reply'=>$first,'literal_rich_html'=>true]);
+    }
     public static function send(\kirde\KobametalBot\Bot $bot,array $r):void
     {
         $status=$r['status']??'unavailable';
         if(in_array($status,['ambiguous','candidates'],true)){
-            $text=$bot->t('lyrics.choose')."\n";
-            foreach($r['candidates'] as $c){
-                $text.="\n".$c['artist'].' — '.$c['title'].' | '.$c['album'].' | '.round($c['duration']).'s | '.$c['script']."\n/lyrics_id_".$c['record_id']."\n";
-            }
-            if(!empty($r['more_candidates']))$text.="\n".$bot->t('lyrics.refine');
+            self::sendChoices($bot,$r);return;
         }elseif(in_array($status,['found','instrumental','lyrics_missing'],true)){
             self::sendRecord($bot,$r,$status);
             return;

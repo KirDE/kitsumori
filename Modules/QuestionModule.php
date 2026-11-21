@@ -1004,11 +1004,10 @@ class QuestionModule extends Module
             mediaLoader: fn(array $media, bool $music): array => ArchivedMedia::load($this->bot, $media, $music),
             memory: $this->bot->memoryResearch($chatId));
 
-        $historyTools->configureQuestion($rawQuery);
+        $profile=$this->bot->themeProfile();
+        $historyTools->configureQuestion($rawQuery,$profile['alias_pattern']??$profile['mention_pattern']??null,$this->bot->telegramUsername());
 
         // User query insert is deferred until after SKIP check for passive dialogs
-
-        $profile=$this->bot->themeProfile();
         $fixed = \kirde\KobametalBot\Helpers\BotProfile::prompt($profile, 'question',
             \kirde\KobametalBot\Helpers\ActivationAccess::isPrivate($message->data['message']??[]));
 
@@ -1217,7 +1216,7 @@ class QuestionModule extends Module
             return;
         }
 
-        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) return;
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools, null, $response)) return;
 
         if (is_array($memoryDecision)) {
             $this->applyMemoryDecision($chatId, $userId, $memoryDecision);

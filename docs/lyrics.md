@@ -1,7 +1,7 @@
 # Lyrics lookup
 
 The shared question capability provides an exact command and a model-selected
-`find_lyrics` metadata lookup, `search_lyrics` discovery and `select_lyrics_record` selection tools backed by LRCLIB. There are no bot/persona-specific
+`find_lyrics` metadata lookup, `search_lyrics` discovery, `resolve_song_identity` web/canonical resolution and `select_lyrics_record` selection tools backed by LRCLIB. There are no bot/persona-specific
 exceptions, extra Telegram invokers, or new database settings. Existing question
 module enablement, activation and chat AI policy still apply.
 
@@ -26,8 +26,8 @@ absent. Selected records are displayed as rich HTML cards: heading, artist, albu
 metadata, literal source verses and a plain LRCLIB attribution without an API link.
 All provider fields are escaped once; line/stanza boundaries remain intact.
 Long records are packed into bounded, numbered rich parts. The shared sender
-retains edit deduplication, first-part reply and plain-text fallback. Candidate
-selection commands remain plain unformatted Telegram commands.
+retains edit deduplication, first-part reply and plain-text fallback. Candidate choices are rendered by the application as separate rich blocks, with each
+selection command on its own line as literal text, not code or a Markdown link.
 
 ## Model queries
 
@@ -108,3 +108,61 @@ the application renders the verified metadata choices itself with plain compact
 commands, rather than depending on model Markdown formatting. This is not an
 automatic text publication; an explicit user command selects the record. Both
 the selected-record and candidate-list presentations are consumed only once.
+
+## Keyword identity recovery
+
+A catalog miss or missing artist/title in a natural-language lyrics request is not
+a catalog-wide absence. If hosted web search is allowed by the effective destination
+policy, the request must attempt keyword/phonetic/transliteration identity research
+before asking for an artist or stopping. Only provider `web_search_call` output
+is accepted as evidence of that attempt. The isolated resolver strictly checks canonical names and aliases against the
+catalog before returning record IDs; web pages never become lyrics sources.
+An unavailable/failed web tool, service auth/rate/outage errors and explicit disabled
+web-search policies remain distinct and do not create retry loops or bypass policy.
+The isolated tool call uses a separately configurable identity model and the effective web policy, without
+chat history or persona. It runs once per user request; the bounded main Responses
+loop and metadata-only body boundary remain intact.
+
+Bare requests such as `Bot, текст unravel` enter the same evidence and candidate
+presentation path as explicit verbs. Composition and non-musical document requests
+remain excluded. Exact `/lyrics` and `/l` commands keep their strict semantics.
+
+Hard identity recovery uses medium reasoning in the isolated identity-service subrequest;
+artist-anchored follow-up searches establish canonical aliases rather than repeatedly
+querying an informal phrase. The conversation model, destination policy and stored configuration are unchanged.
+The application formats only command IDs nominated by the model and observed in this
+request's metadata results. Broad unrelated search hits are not auto-published as choices.
+This reads metadata IDs only, never refusal wording or model prose as song content.
+
+For an explicit display request, a sole last `find_lyrics(record_id=...)` success
+also identifies the selected metadata record: the application need not wait for a
+redundant selection call. This only applies to a positive text-bearing ID, never
+broad discovery, multiple verified versions, a different nominated choice or
+metadata-only requests. Source fetching, once-only delivery and access checks
+remain in the existing independent application path. No refusal text is inspected.
+
+Identity input strips only a configured leading bot alias or runtime username;
+an address to the assistant must not become a speculative artist query.
+Unconfigured artist prefixes and significant title punctuation remain untouched.
+
+When web listings use an informal title that fails strict catalog matching, the
+resolver supplies at most 60 exact-artist catalog metadata entries to a second,
+different web-evidence alignment stage. It may choose observed IDs with source URLs, or propose web-evidenced canonical
+titles outside the partial catalog sample. IDs are fetched/rechecked, and new titles
+are strictly matched with the web-identified artist. A partial inventory is never
+treated as the entire catalog. This is not a generation
+retry or nearest-title guess: unverified IDs and other artists are rejected,
+lyric fields never enter either identity request, and at most two isolated
+identity stages run per user request.
+
+`shared.lyricsIdentityModel` optionally selects the independent semantic-search
+service model. Its default is the engine general model (`ChatGPT::CURRENT_MODEL`),
+not the persona/chat tier. This keeps alias research reliable when the chat model
+is a smaller model. The main answer model is not switched, existing API credentials
+are reused, and destination web/activation/access restrictions still apply before
+either search stage. No production configuration edit is required for the default.
+
+Strictly resolved identities/versions are authoritative request metadata. Later
+broad searches cannot replace them with unrelated records. If the model omits
+choice commands, the application still presents those verified versions as rich
+choices; explicit access/SKIP and consume-once checks remain in force.

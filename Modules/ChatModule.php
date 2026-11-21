@@ -95,7 +95,7 @@ class ChatModule extends Module
             mediaLoader: fn(array $media, bool $music): array => ArchivedMedia::load($this->bot, $media, $music),
             memory: $this->bot->memoryResearch($chatId)
         );
-        $historyTools->configureQuestion(implode(' ', $params));
+        $historyTools->configureQuestion(implode(' ', $params),$profile['alias_pattern']??$profile['mention_pattern']??null,$this->bot->telegramUsername());
         if (\kirde\KobametalBot\Helpers\MemoryResearch::broad($query)) {
             $historyTools->enableResearch();
             $fixed .= "\nThis is a broad archive investigation. Before answering, inspect history_overview and the relevant participant_overview; then cover old/middle/recent periods and verify independent episodes. If only a sample was examined, explicitly state that. Do not claim completeness from recent chat.";
@@ -122,7 +122,7 @@ class ChatModule extends Module
         $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
         
-        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) {
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools, null, $response)) {
             if($replyToMessageId){try{$this->bot->deleteMessage($this->bot->chatId,$this->bot->messageId);}catch(\Throwable){$this->bot->log('Chat command cleanup failed after catalog selection.');}}
             return;
         }
