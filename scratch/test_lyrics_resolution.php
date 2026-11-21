@@ -3,6 +3,11 @@ declare(strict_types=1);
 require dirname(__DIR__).'/vendor/autoload.php';
 use kirde\KobametalBot\Helpers\{HistoryTools,LyricsClient,ResponseToolRunner};
 $n=0;function resolutionCheck(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException('FAIL '.$label);$n++;echo 'PASS '.$label.PHP_EOL;}
+function strictSchemaShape(array $schema):bool{
+ if(($schema['type']??'')==='object'&&array_keys((array)($schema['properties']??[]))!==($schema['required']??[]))return false;
+ foreach($schema['properties']??[] as $child)if(!strictSchemaShape($child))return false;
+ return !isset($schema['items'])||strictSchemaShape($schema['items']);
+}
 $missing=fn()=>['status'=>'not_found'];
 $make=static function(bool $web=true,$lookup=null,$resolver=null):HistoryTools{global $missing;$t=new HistoryTools(new stdClass,'f_','@Fixture',-1,9,lyricsLookup:$lookup??$missing);$t->configureQuestion('Коба, найди текст песни фраза из названия');$t->configureWebSearch($web,$resolver??fn()=>['status'=>'not_found','resolved_from_keywords'=>true]);return $t;};
 $find=['artist'=>null,'title'=>'Uncertain Title','album'=>null,'duration'=>null,'record_id'=>null,'script'=>'any'];
@@ -28,7 +33,7 @@ $t=$make(true,fn()=>['status'=>'candidates','candidates'=>[$candidate]]);$t->exe
 $verified=array_replace($candidate,['status'=>'found','lyrics_in_model_context'=>false]);$t=$make(true,fn()=> $verified);$t->execute('find_lyrics',array_replace($find,['record_id'=>501]));resolutionCheck($t->takeLyricsSelection()['record_id']===501&&$t->takeLyricsSelection()===null,'sole last explicitly verified ID commits display once without redundant selection');
 $t=$make(true,fn()=> $verified);$t->execute('search_lyrics',['query'=>'Fixture','duration'=>null]);resolutionCheck($t->takeLyricsSelection()===null,'unverified broad discovery never auto-selects an ID');
 $t=$make(true,fn($a)=>array_replace($verified,['record_id'=>$a['record_id']]));$t->execute('find_lyrics',array_replace($find,['record_id'=>501]));$t->execute('find_lyrics',array_replace($find,['record_id'=>502]));resolutionCheck($t->takeLyricsSelection()===null,'multiple verified versions still require a semantic or user choice');
-class FixtureIdentityApi extends \kirde\KobametalBot\ChatGPT{public static array $answer=[],$request=[];public static function call($url,$data,int $timeoutSeconds=0){self::$request=$data;return self::$answer;}}
+class FixtureIdentityApi extends \kirde\KobametalBot\ChatGPT{public static array $answer=[],$request=[],$queue=[];public static function call($url,$data,int $timeoutSeconds=0){self::$request=$data;return self::$queue?array_shift(self::$queue):self::$answer;}}
 $identity=['artist'=>'Fixture Artist','title'=>'Informal Title','aliases'=>['Canonical Title'],'sources'=>['https://fixture.invalid/song']];
 $apiResponse=static fn($i)=>['output'=>[['type'=>'web_search_call','status'=>'completed'],['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode(['identities'=>[$i]])]]]]];
 FixtureIdentityApi::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>true]);FixtureIdentityApi::$answer=$apiResponse($identity);
@@ -36,9 +41,23 @@ $raw=['id'=>501,'artistName'=>'Fixture Artist','trackName'=>'Canonical Title','a
 $r=FixtureIdentityApi::resolveLyricsMetadata('Original phonetic keywords','fixture-selected',$client);
 resolutionCheck($r['status']==='found'&&$r['record_id']===501&&count($queries)===2,'isolated canonical alias is strictly verified against catalog');
 resolutionCheck(!str_contains(json_encode($r),'SELF_AUTHORED_SOURCE_NOT_FOR_MODEL')&&$r['identity_sources']===['https://fixture.invalid/song'],'resolver emits metadata/provenance only, never source verses');
+$schemaSent=FixtureIdentityApi::$request['text']['format']['schema'];resolutionCheck(strictSchemaShape($schemaSent),'isolated strict schema requires every declared field');
 resolutionCheck(FixtureIdentityApi::$request['model']==='fixture-selected'&&FixtureIdentityApi::$request['reasoning']['effort']==='medium','isolated research keeps selected model with focused reasoning');
 resolutionCheck(count(FixtureIdentityApi::$request['input'])===1&&str_contains(FixtureIdentityApi::$request['input'][0]['content'][0]['text'],'Original phonetic keywords')&&!str_contains(json_encode(FixtureIdentityApi::$request['input']),'persona'),'isolated API input contains only original question, no persona/history');
 FixtureIdentityApi::$answer=['output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode(['identities'=>[$identity]])]]]]];resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='identity_unavailable','model assertion without provider web evidence is rejected');
 FixtureIdentityApi::$answer=$apiResponse(array_replace($identity,['sources'=>['javascript:bad']]));resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='not_found','identity without valid source URLs is not accepted');
 FixtureIdentityApi::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>false]);FixtureIdentityApi::$request=[];resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='web_disabled'&&FixtureIdentityApi::$request===[],'direct resolver also enforces effective web policy before transport');FixtureIdentityApi::setOperationalPolicy(null);
+resolutionCheck(LyricsClient::identityQuestion('Helper, текст Fiction','Helper|Assistant','ExampleBot')==='текст Fiction','configured leading address is not searched as an artist');
+resolutionCheck(LyricsClient::identityQuestion('@ExampleBot текст Fiction',null,'ExampleBot')==='текст Fiction','runtime username address is stripped without hardcoding');
+resolutionCheck(LyricsClient::identityQuestion('Actual Artist, текст Fiction','Helper','ExampleBot')==='Actual Artist, текст Fiction','unconfigured artist prefix is preserved');
+FixtureIdentityApi::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>true]);$informal=array_replace($identity,['aliases'=>[]]);FixtureIdentityApi::$queue=[$apiResponse($informal),['output'=>[['type'=>'web_search_call','status'=>'completed'],['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode(['record_ids'=>[501,999],'titles'=>[],'sources'=>['https://fixture.invalid/release']])]]]]]];
+$client=new LyricsClient([],fn($path,$args)=>['http'=>200,'data'=>str_starts_with($path,'/api/get/')?$raw:[$raw]]);$aligned=FixtureIdentityApi::resolveLyricsMetadata('Informal remembered phrase','fixture-selected',$client);
+$schemaSent=FixtureIdentityApi::$request['text']['format']['schema'];resolutionCheck(strictSchemaShape($schemaSent),'alignment strict schema requires every declared field');
+resolutionCheck($aligned['status']==='found'&&$aligned['record_id']===501,'catalog-informed web alignment selects only an observed verified ID');
+resolutionCheck(!str_contains(json_encode(FixtureIdentityApi::$request),'SELF_AUTHORED_SOURCE_NOT_FOR_MODEL')&&str_contains(FixtureIdentityApi::$request['input'][0]['content'][0]['text'],'Canonical Title'),'alignment request contains real metadata but never verse fields');
+$inventory=$client->artistMetadata('Fixture Artist');resolutionCheck(count($inventory['candidates'])===1&&!str_contains(json_encode($inventory),'SELF_AUTHORED_SOURCE_NOT_FOR_MODEL'),'artist inventory is metadata-only');
+$other=new LyricsClient([],fn()=>['http'=>200,'data'=>[array_replace($raw,['artistName'=>'Different Artist'])]]);resolutionCheck($other->artistMetadata('Fixture Artist')['candidates']===[],'artist inventory never substitutes a different artist');FixtureIdentityApi::setOperationalPolicy(null);
+resolutionCheck(\kirde\KobametalBot\ChatGPT::lyricsIdentityModel([])===\kirde\KobametalBot\ChatGPT::CURRENT_MODEL,'semantic identity service defaults to capable general model, independent of persona');
+resolutionCheck(\kirde\KobametalBot\ChatGPT::lyricsIdentityModel(['lyricsIdentityModel'=>'fixture-model'])==='fixture-model','operator can configure the independent identity model');
+try{\kirde\KobametalBot\ChatGPT::lyricsIdentityModel(['lyricsIdentityModel'=>'']);resolutionCheck(false,'empty identity model');}catch(InvalidArgumentException){resolutionCheck(true,'invalid identity model is rejected explicitly');}
 echo 'lyrics_resolution_checks='.$n.PHP_EOL;

@@ -55,9 +55,9 @@ final class HistoryTools
             && preg_match('/(?<!\p{L})(?:дн(?:ей|я|и)(?!\p{L})|день(?!\p{L})|долго|груст|скуч|жд[её]|ждать|длит|days?\b|waiting|miss)/iu', $question) === 1;
     }
 
-    public function configureQuestion(string $question): void
+    public function configureQuestion(string $question,?string $addressPattern=null,?string $username=null): void
     {
-        $this->lyricsQuestion=mb_substr($question,0,3000);
+        $this->lyricsQuestion=mb_substr(LyricsClient::identityQuestion($question,$addressPattern,$username),0,3000);
         $this->lyricsDisplayRequested = LyricsClient::wantsDisplay($question);
         if (LyricsClient::isLyricsRequest($question)) { $this->lyricsRequested = true; $this->research = true; }
         if (self::dayCounterQuestion($question)) { $this->dayCounterRequested = true; $this->research = true; }

@@ -110,7 +110,7 @@ final class LyricsCommand
         $heading='<b>'.self::escape($bot->t('lyrics.choose')).'</b><br><br>';
         $text=$heading;$first=true;
         foreach($r['candidates'] as $c){
-            $choice='<b>'.self::label($c['artist']).' — '.self::label($c['title']).'</b><br><i>'.self::edition($c).'</i><br>/lyrics_id_'.(int)$c['record_id'].'<br><br>';
+            $choice='<b>'.self::label($c['artist']).' — '.self::label($c['title']).'</b><br><i>'.self::edition($c).(!empty($c['script'])?' · '.self::label($c['script']):'').'</i><br>/lyrics_id_'.(int)$c['record_id'].'<br><br>';
             if(strlen($text.$choice)>11000&&$text!==$heading){$bot->sendMessage($text,['reply'=>$first,'literal_rich_html'=>true]);$first=false;$text=$heading;}
             $text.=$choice;
         }

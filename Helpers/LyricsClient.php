@@ -29,6 +29,14 @@ final class LyricsClient
             'description'=>'Discover LRCLIB candidate records with free text: filename, uncertain artist/title order, partial name, punctuation, romanization or alias. Returns metadata only, not verified lyrics. Preserve punctuation initially; try meaningful components if empty. Compare candidate artist/title, edition and duration with the attachment/request, then fetch a supported record_id using find_lyrics. Never claim absence after only one strict failed lookup.',
             'parameters'=>['type'=>'object','properties'=>['query'=>['type'=>'string','minLength'=>1,'maxLength'=>250],'duration'=>['type'=>['integer','null'],'minimum'=>1,'maximum'=>3600]],'required'=>['query','duration'],'additionalProperties'=>false]];
     }
+    /** Strip only configured leading bot addresses, never an inferred artist name. */
+    public static function identityQuestion(string $question,?string $addressPattern=null,?string $username=null): string
+    {
+        $patterns=[];if($addressPattern!==null&&$addressPattern!=='')$patterns[]=$addressPattern;
+        if($username!==null&&$username!=='')$patterns[]='@'.preg_quote(ltrim($username,'@'),'/');
+        if(!$patterns)return $question;
+        return preg_replace('/^\s*(?:'.implode('|',$patterns).')(?![\p{L}\p{N}_])[,!:]?\s+/iu','',$question,1)??$question;
+    }
     public static function identityDefinition(): array
     {
         return ['type'=>'function','name'=>'resolve_song_identity','strict'=>true,
@@ -55,6 +63,22 @@ final class LyricsClient
         }
         return ['status'=>'candidates','source'=>'LRCLIB','query'=>$q,'candidates'=>array_slice($candidates,0,8),'more_candidates'=>count($candidates)>8,
             'hint'=>'Discovery candidates, not verified identities. Check both artist and title (filename order may be reversed), edition and duration; fetch the supported record_id with corrected or null artist/title. If ambiguous ask for a version, not for information already present.'];
+    }
+    /** Bounded artist catalog for isolated identity alignment; never expose verse fields. */
+    public function artistMetadata(string $artist): array
+    {
+        if(trim($artist)===''||mb_strlen($artist)>250)return ['status'=>'invalid_query'];
+        $queries=[$artist];$words=preg_split('/\s+/u',trim($artist));$last=end($words);
+        if(is_string($last)&&mb_strlen($last)>=3&&$last!==$artist)$queries[]=$last;
+        $records=[];
+        foreach($queries as $query){
+            $r=$this->request('/api/search',['q'=>$query]);if(($r['status']??'')!=='ok')return $r;
+            foreach($r['data'] as $record){
+                if(self::matches($record['artistName'],$artist))$records[$record['id']]=self::summary($record);
+                if(count($records)>=60)break 2;
+            }
+        }
+        return ['status'=>'candidates','candidates'=>array_values($records)];
     }
     /** Model discovery can recover uncertain spelling/order; exact commands still use find(). */
     public function findForModel(array $args): array
