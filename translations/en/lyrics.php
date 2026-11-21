@@ -1,5 +1,6 @@
 <?php
 return [
+    'part' => 'Part {current}/{total}',
     'help' => 'LRCLIB lyrics: /lyrics (/l) Artist | Title [| Album | Seconds], /lyrics_id_123, or reply to audio.',
     'usage' => 'Exact search: /lyrics Artist | Title
 Refine: /lyrics Artist | Title | Album | Seconds

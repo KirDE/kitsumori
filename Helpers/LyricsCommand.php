@@ -59,6 +59,48 @@ final class LyricsCommand
         if($text!=='')$parts[]=$text;
         return $parts;
     }
+    private static function escape(string $text): string
+    {
+        return htmlspecialchars($text,ENT_NOQUOTES|ENT_SUBSTITUTE,'UTF-8');
+    }
+    /** Bound display metadata, never the source verses. */
+    private static function label(string $text): string
+    {
+        return self::escape(mb_strlen($text)>160?mb_substr($text,0,159).'…':$text);
+    }
+    private static function edition(array $r): string
+    {
+        $seconds=max(0,(int)round($r['duration']??0));
+        $time=intdiv($seconds,60).':'.str_pad((string)($seconds%60),2,'0',STR_PAD_LEFT);
+        return (($r['album']??'')!==''?self::label($r['album']).' · ':'').$time;
+    }
+    /** Pack already bounded raw fragments by escaped byte cost, without losing a character. */
+    private static function richBodyParts(string $text): array
+    {
+        $parts=[];$current='';
+        foreach(self::parts($text) as $raw){
+            $escaped=str_replace("\n",'<br>',self::escape($raw));
+            if($current!==''&&strlen($current.$escaped)>11000){$parts[]=$current;$current='';}
+            $current.=$escaped;
+        }
+        if($current!=='')$parts[]=$current;
+        return $parts?:[''];
+    }
+    private static function sendRecord(\kirde\KobametalBot\Bot $bot,array $r,string $status): void
+    {
+        $body=$status==='found'?$r['lyrics']:$bot->t('lyrics.'.$status);
+        $parts=self::richBodyParts($body);$count=count($parts);
+        $heading='<h3>🎵 '.self::label($r['title'])."</h3>\n<b>".self::label($r['artist'])."</b>\n<i>".self::edition($r)."</i>\n<hr>\n";
+        foreach($parts as $i=>$part){
+            $footer=self::label((string)($r['source']??'LRCLIB'));
+            if($count>1)$footer.=' · '.self::escape($bot->t('lyrics.part',['current'=>$i+1,'total'=>$count]));
+            // Every source field is a literal escaped text node. Do not decode it through
+            // the legacy model-HTML sanitizer: source '<b>' must remain literal '<b>'.
+            $bot->sendMessage($heading.$part."\n<footer>".$footer.'</footer>',[
+                'reply'=>$i===0,'parse_mode'=>'html','literal_rich_html'=>true,'nopreview'=>true
+            ]);
+        }
+    }
     public static function send(\kirde\KobametalBot\Bot $bot,array $r):void
     {
         $status=$r['status']??'unavailable';
@@ -69,8 +111,8 @@ final class LyricsCommand
             }
             if(!empty($r['more_candidates']))$text.="\n".$bot->t('lyrics.refine');
         }elseif(in_array($status,['found','instrumental','lyrics_missing'],true)){
-            $text=$r['artist'].' — '.$r['title']."\n".$r['album'].' | '.round($r['duration']).'s | '.$r['script']."\n".$r['source'].': '.$r['source_url']."\n\n";
-            $text.=$status==='found'?$r['lyrics']:$bot->t('lyrics.'.$status);
+            self::sendRecord($bot,$r,$status);
+            return;
         }else{
             $allowed=['not_found','needs_query','invalid_query','unavailable','authentication_failed','rate_limited','invalid_response'];
             $text=$bot->t('lyrics.'.(in_array($status,$allowed,true)?$status:'unavailable'));
