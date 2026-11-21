@@ -115,17 +115,19 @@ A catalog miss or missing artist/title in a natural-language lyrics request is n
 a catalog-wide absence. If hosted web search is allowed by the effective destination
 policy, the request must attempt keyword/phonetic/transliteration identity research
 before asking for an artist or stopping. Only provider `web_search_call` output
-is accepted as evidence of that attempt. After a completed search, another catalog
-query is required to verify the resolved names; web pages never become lyrics sources.
+is accepted as evidence of that attempt. The isolated resolver strictly checks canonical names and aliases against the
+catalog before returning record IDs; web pages never become lyrics sources.
 An unavailable/failed web tool, service auth/rate/outage errors and explicit disabled
 web-search policies remain distinct and do not create retry loops or bypass policy.
-The bounded Responses loop and existing metadata-only body boundary remain intact.
+The isolated call uses the same selected model and effective web policy, without
+chat history or persona. It runs once per user request; the bounded main Responses
+loop and metadata-only body boundary remain intact.
 
 Bare requests such as `Bot, текст unravel` enter the same evidence and candidate
 presentation path as explicit verbs. Composition and non-musical document requests
 remain excluded. Exact `/lyrics` and `/l` commands keep their strict semantics.
 
-Hard identity recovery uses medium reasoning within the same selected model/request;
+Hard identity recovery uses medium reasoning in the isolated, same-model subrequest;
 artist-anchored follow-up searches establish canonical aliases rather than repeatedly
 querying an informal phrase. No model, destination policy or stored configuration is changed.
 The application formats only command IDs nominated by the model and observed in this

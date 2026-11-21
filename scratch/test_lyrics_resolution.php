@@ -4,40 +4,41 @@ require dirname(__DIR__).'/vendor/autoload.php';
 use kirde\KobametalBot\Helpers\{HistoryTools,LyricsClient,ResponseToolRunner};
 $n=0;function resolutionCheck(bool $ok,string $label):void{global $n;if(!$ok)throw new RuntimeException('FAIL '.$label);$n++;echo 'PASS '.$label.PHP_EOL;}
 $missing=fn()=>['status'=>'not_found'];
-$make=static function(bool $web=true,$lookup=null):HistoryTools{global $missing;$t=new HistoryTools(new stdClass,'f_','@Fixture',-1,9,lyricsLookup:$lookup??$missing);$t->configureQuestion('Коба, найди текст песни фраза из названия');$t->configureWebSearch($web);return $t;};
+$make=static function(bool $web=true,$lookup=null,$resolver=null):HistoryTools{global $missing;$t=new HistoryTools(new stdClass,'f_','@Fixture',-1,9,lyricsLookup:$lookup??$missing);$t->configureQuestion('Коба, найди текст песни фраза из названия');$t->configureWebSearch($web,$resolver??fn()=>['status'=>'not_found','resolved_from_keywords'=>true]);return $t;};
 $find=['artist'=>null,'title'=>'Uncertain Title','album'=>null,'duration'=>null,'record_id'=>null,'script'=>'any'];
-$t=$make();resolutionCheck($t->requiredResearchTool()==='find_lyrics','catalog evidence required initially');$r=$t->execute('find_lyrics',$find);resolutionCheck($t->requiredResearchTool()==='web_search'&&str_contains($r['hint'],'original user keywords'),'catalog miss requires web identity recovery, not premature artist question');
-$t->observeBuiltinTools([['type'=>'message','content'=>[['text'=>'I searched the web']]]]);resolutionCheck($t->requiredResearchTool()==='web_search','model prose is not web evidence');
-$t->observeBuiltinTools([['type'=>'web_search_call','status'=>'completed']]);resolutionCheck($t->requiredResearchTool()==='search_lyrics','completed web search must be followed by catalog verification');$t->execute('search_lyrics',['query'=>'Resolved Artist Resolved Song','duration'=>null]);resolutionCheck($t->requiredResearchTool()===null,'one post-web catalog recheck completes bounded recovery even if missing');
-$t=$make(false);$t->execute('find_lyrics',$find);resolutionCheck($t->requiredResearchTool()===null,'disabled web policy is never overridden');
+$t=$make();resolutionCheck($t->requiredResearchTool()==='find_lyrics','catalog evidence required initially');$r=$t->execute('find_lyrics',$find);resolutionCheck($t->requiredResearchTool()==='resolve_song_identity'&&str_contains($r['hint'],'resolve_song_identity'),'miss requires isolated identity research');
+try{$t->execute('resolve_song_identity',['query'=>'speculative theme artist']);resolutionCheck(false,'override accepted');}catch(InvalidArgumentException){resolutionCheck(true,'model cannot replace the original request with a theme-biased query');}
+$t->execute('resolve_song_identity',[]);resolutionCheck($t->requiredResearchTool()===null,'resolver already completes strict catalog recheck');resolutionCheck($t->execute('resolve_song_identity',[])['status']==='identity_already_attempted','isolated resolver runs once per request');
+$t=$make(false);$t->execute('find_lyrics',$find);resolutionCheck($t->requiredResearchTool()===null&&$t->execute('resolve_song_identity',[])['status']==='web_disabled','disabled web policy never overridden');
 foreach(['unavailable','authentication_failed','rate_limited','invalid_query','invalid_response'] as $status){$t=$make(true,fn()=>['status'=>$status]);$t->execute('find_lyrics',$find);resolutionCheck($t->requiredResearchTool()===null,'provider '.$status.' is not a miss/recovery loop');}
-$t=$make();$t->execute('find_lyrics',$find);$t->observeBuiltinTools([['type'=>'web_search_call','status'=>'failed']]);resolutionCheck($t->requiredResearchTool()===null,'failed hosted web attempt does not force indefinite retries');
+$t=$make(true,null,fn()=>throw new RuntimeException('secret'));$t->execute('find_lyrics',$find);resolutionCheck($t->execute('resolve_song_identity',[])===['status'=>'identity_unavailable']&&$t->requiredResearchTool()===null,'failed isolated resolver is sanitized and bounded');
 foreach(['Коба, текст unravel','текст unravel','Коба, слова песни Fixture','Find lyrics Fixture'] as $q)resolutionCheck(LyricsClient::isLyricsRequest($q)&&LyricsClient::wantsDisplay($q),'bare/explicit lyric display intent: '.$q);
 foreach(['Коба, текст статьи','текст ошибки программы','Сочини текст песни','Привет'] as $q)resolutionCheck(!LyricsClient::isLyricsRequest($q),'nonmusical/composition excluded: '.$q);
-$t=$make();$turn=0;$requests=[];$candidate=['record_id'=>501,'artist'=>'Fixture Artist','title'=>'Resolved Song','album'=>'Fixture Album','duration'=>200,'has_lyrics'=>true,'source_url'=>'https://fixture.invalid/source'];
-$lookup=static fn($a,$name)=>($a['query']??'')==='Resolved Artist Resolved Song'?['status'=>'candidates','candidates'=>[$candidate]]:['status'=>'not_found'];
-$t=$make(true,$lookup);
+$turn=0;$requests=[];$resolvedQuestion='';$candidate=['record_id'=>501,'artist'=>'Fixture Artist','title'=>'Resolved Song','album'=>'Fixture Album','duration'=>200,'has_lyrics'=>true,'source_url'=>'https://fixture.invalid/source'];
+$t=$make(true,null,function($q)use(&$resolvedQuestion,$candidate){$resolvedQuestion=$q;return ['status'=>'candidates','candidates'=>[$candidate],'resolved_from_keywords'=>true];});
 $function=static fn(string $name,array $a,string $id)=>['type'=>'function_call','name'=>$name,'call_id'=>$id,'arguments'=>json_encode($a)];
-$response=ResponseToolRunner::run(['model'=>'fixture','input'=>[],'tools'=>array_merge([['type'=>'web_search']],HistoryTools::definitions())],function($request)use(&$turn,&$requests,$function,$find){
- $requests[]=$request;$turn++;
- $output=match($turn){
-  1=>[$function('find_lyrics',$find,'find')],
-  2=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'Premature artist question']]]],
-  3=>[['type'=>'web_search_call','status'=>'completed','id'=>'ws_fixture','action'=>['type'=>'search','query'=>'original keywords song identity']],['type'=>'message','content'=>[['type'=>'output_text','text'=>'Resolved Artist — Resolved Song']]]],
-  4=>[$function('search_lyrics',['query'=>'Resolved Artist Resolved Song','duration'=>null],'verify')],
-  default=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'Verified catalog choices']]]]
- };return ['output'=>$output];
-},$t->execute(...),null,$t->researchMode(...),$t->requiredResearchTool(...),null,$t->observeBuiltinTools(...));
-resolutionCheck(($requests[1]['tool_choice']??null)===['type'=>'web_search'],'hosted web search uses built-in tool choice, not a function name');
-resolutionCheck(($requests[3]['tool_choice']??null)===['type'=>'function','name'=>'search_lyrics'],'premature final after web is gated by fresh catalog evidence');
-resolutionCheck($turn===5&&$t->requiredResearchTool()===null,'native loop completes recovery without restarting the question');
-$paired=array_filter($requests[4]['input'],fn($v)=>($v['type']??'')==='function_call_output');resolutionCheck(count($paired)===2,'function call IDs/results retained around hosted web search');
-$seen=array_filter($requests[4]['input'],fn($v)=>($v['type']??'')==='web_search_call');resolutionCheck(count($seen)===1,'web source context survives stateless loop continuation');
-resolutionCheck($t->takeLyricsChoices()[0]['record_id']===501,'verified candidates pass to deterministic display formatter');
+ResponseToolRunner::run(['model'=>'fixture','input'=>[],'tools'=>HistoryTools::definitions()],function($request)use(&$turn,&$requests,$function,$find){$requests[]=$request;$turn++;$output=match($turn){1=>[$function('find_lyrics',$find,'find')],2=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'Premature artist question']]]],3=>[$function('resolve_song_identity',[],'resolve')],default=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>'/lyrics_id_501']]]]};return ['output'=>$output];},$t->execute(...),null,$t->researchMode(...),$t->requiredResearchTool(...));
+resolutionCheck(($requests[1]['tool_choice']??null)===['type'=>'function','name'=>'resolve_song_identity'],'miss immediately forces isolated metadata function');
+resolutionCheck($turn===4&&$t->requiredResearchTool()===null,'premature final cannot skip identity recovery');
+resolutionCheck($resolvedQuestion==='Коба, найди текст песни фраза из названия','resolver receives original semantic request, no persona/history');
+resolutionCheck($t->takeLyricsChoices()[0]['record_id']===501,'verified source candidates pass to application formatter');
 $t=$make(true,fn()=>['status'=>'candidates','candidates'=>[$candidate,array_replace($candidate,['record_id'=>502,'title'=>'Other Song'])]]);$t->execute('search_lyrics',['query'=>'Broad words','duration'=>null]);$chosen=$t->takeLyricsChoices([502,999,501,502]);resolutionCheck(array_column($chosen,'record_id')===[502,501],'only nominated observed candidates are rendered, in model semantic order');resolutionCheck($t->takeLyricsChoices([502])===[],'nominated choice presentation remains consume-once');
 $t=$make(true,fn()=>['status'=>'candidates','candidates'=>[$candidate]]);$t->execute('search_lyrics',['query'=>'Broad words','duration'=>null]);resolutionCheck($t->takeLyricsChoices([])===[],'unrelated broad hits are not auto-presented after a negative answer');
-resolutionCheck(($requests[1]['reasoning']['effort']??'')==='medium','hard identity recovery increases reasoning for this request without changing model');
+
 $verified=array_replace($candidate,['status'=>'found','lyrics_in_model_context'=>false]);$t=$make(true,fn()=> $verified);$t->execute('find_lyrics',array_replace($find,['record_id'=>501]));resolutionCheck($t->takeLyricsSelection()['record_id']===501&&$t->takeLyricsSelection()===null,'sole last explicitly verified ID commits display once without redundant selection');
 $t=$make(true,fn()=> $verified);$t->execute('search_lyrics',['query'=>'Fixture','duration'=>null]);resolutionCheck($t->takeLyricsSelection()===null,'unverified broad discovery never auto-selects an ID');
 $t=$make(true,fn($a)=>array_replace($verified,['record_id'=>$a['record_id']]));$t->execute('find_lyrics',array_replace($find,['record_id'=>501]));$t->execute('find_lyrics',array_replace($find,['record_id'=>502]));resolutionCheck($t->takeLyricsSelection()===null,'multiple verified versions still require a semantic or user choice');
+class FixtureIdentityApi extends \kirde\KobametalBot\ChatGPT{public static array $answer=[],$request=[];public static function call($url,$data,int $timeoutSeconds=0){self::$request=$data;return self::$answer;}}
+$identity=['artist'=>'Fixture Artist','title'=>'Informal Title','aliases'=>['Canonical Title'],'sources'=>['https://fixture.invalid/song']];
+$apiResponse=static fn($i)=>['output'=>[['type'=>'web_search_call','status'=>'completed'],['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode(['identities'=>[$i]])]]]]];
+FixtureIdentityApi::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>true]);FixtureIdentityApi::$answer=$apiResponse($identity);
+$raw=['id'=>501,'artistName'=>'Fixture Artist','trackName'=>'Canonical Title','albumName'=>'Studio','duration'=>200,'plainLyrics'=>'SELF_AUTHORED_SOURCE_NOT_FOR_MODEL','instrumental'=>false];$queries=[];$client=new LyricsClient([],function($path,$args)use(&$queries,$raw){$queries[]=$args;return ['http'=>200,'data'=>[$raw]];});
+$r=FixtureIdentityApi::resolveLyricsMetadata('Original phonetic keywords','fixture-selected',$client);
+resolutionCheck($r['status']==='found'&&$r['record_id']===501&&count($queries)===2,'isolated canonical alias is strictly verified against catalog');
+resolutionCheck(!str_contains(json_encode($r),'SELF_AUTHORED_SOURCE_NOT_FOR_MODEL')&&$r['identity_sources']===['https://fixture.invalid/song'],'resolver emits metadata/provenance only, never source verses');
+resolutionCheck(FixtureIdentityApi::$request['model']==='fixture-selected'&&FixtureIdentityApi::$request['reasoning']['effort']==='medium','isolated research keeps selected model with focused reasoning');
+resolutionCheck(count(FixtureIdentityApi::$request['input'])===1&&str_contains(FixtureIdentityApi::$request['input'][0]['content'][0]['text'],'Original phonetic keywords')&&!str_contains(json_encode(FixtureIdentityApi::$request['input']),'persona'),'isolated API input contains only original question, no persona/history');
+FixtureIdentityApi::$answer=['output'=>[['type'=>'message','content'=>[['type'=>'output_text','text'=>json_encode(['identities'=>[$identity]])]]]]];resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='identity_unavailable','model assertion without provider web evidence is rejected');
+FixtureIdentityApi::$answer=$apiResponse(array_replace($identity,['sources'=>['javascript:bad']]));resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='not_found','identity without valid source URLs is not accepted');
+FixtureIdentityApi::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>false]);FixtureIdentityApi::$request=[];resolutionCheck(FixtureIdentityApi::resolveLyricsMetadata('Fixture','fixture-selected',$client)['status']==='web_disabled'&&FixtureIdentityApi::$request===[],'direct resolver also enforces effective web policy before transport');FixtureIdentityApi::setOperationalPolicy(null);
 echo 'lyrics_resolution_checks='.$n.PHP_EOL;

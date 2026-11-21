@@ -29,6 +29,12 @@ final class LyricsClient
             'description'=>'Discover LRCLIB candidate records with free text: filename, uncertain artist/title order, partial name, punctuation, romanization or alias. Returns metadata only, not verified lyrics. Preserve punctuation initially; try meaningful components if empty. Compare candidate artist/title, edition and duration with the attachment/request, then fetch a supported record_id using find_lyrics. Never claim absence after only one strict failed lookup.',
             'parameters'=>['type'=>'object','properties'=>['query'=>['type'=>'string','minLength'=>1,'maxLength'=>250],'duration'=>['type'=>['integer','null'],'minimum'=>1,'maximum'=>3600]],'required'=>['query','duration'],'additionalProperties'=>false]];
     }
+    public static function identityDefinition(): array
+    {
+        return ['type'=>'function','name'=>'resolve_song_identity','strict'=>true,
+            'description'=>'Resolve the ORIGINAL user song request from keywords, phonetic spelling, informal/translated title or remembered phrase using an isolated metadata-only web search, then strict LRCLIB verification. Use after a catalog miss or unrelated candidates, before asking for an artist. Takes no query override: it must not inherit speculative artist/theme assumptions. Web availability follows destination policy; can run once per request. Returns verified metadata/IDs only, never lyrics.',
+            'parameters'=>['type'=>'object','properties'=>(object)[],'required'=>[],'additionalProperties'=>false]];
+    }
     public static function isLyricsRequest(string $question): bool
     {
         return preg_match('/(?:^|[,!]\s*)(?:текст|слова)\s+[^\s]+|\blyrics\b|(?:текст|слова)\s+(?:песни|трека)|(?:напиши|найди|дай|покажи|пришли)\s+(?:мне\s+)?текст/iu',$question)===1
@@ -80,7 +86,7 @@ final class LyricsClient
     /** Hard model boundary: no provider lyric bodies, attachments or unknown fields. */
     public static function modelMetadata(array $result): array
     {
-        $allowed=['status','source','scope','hint','query','record_id','artist','title','album','duration','script','instrumental','has_lyrics','source_url','duration_delta','more_candidates','exact_lookup_missed','retry_after'];
+        $allowed=['status','source','scope','hint','query','record_id','artist','title','album','duration','script','instrumental','has_lyrics','source_url','duration_delta','more_candidates','exact_lookup_missed','retry_after','identity_sources','resolved_from_keywords'];
         $out=array_intersect_key($result,array_flip($allowed));
         if(isset($result['candidates'])&&is_array($result['candidates']))$out['candidates']=array_map([self::class,'modelMetadata'],$result['candidates']);
         if(isset($out['record_id'])&&is_int($out['record_id']))$out['selection_command']='/lyrics_id_'.$out['record_id'];
