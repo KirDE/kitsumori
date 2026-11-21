@@ -29,6 +29,7 @@ final class HistoryTools
     private ?array $lyricsSelection = null;
     private array $lyricsChoices = [];
     private bool $lyricsMiss = false;
+    private bool $lyricsPresentationConsumed = false;
     private bool $lyricsWebAvailable = false;
     private bool $lyricsWebAttempted = false;
     private bool $lyricsWebCompleted = false;
@@ -176,12 +177,20 @@ final class HistoryTools
 
     public function takeLyricsSelection(): ?array
     {
-        $selected=$this->lyricsSelection;$this->lyricsSelection=null;if($selected!==null)$this->lyricsChoices=[];return $selected;
+        $selected=$this->lyricsSelection;$this->lyricsSelection=null;if($selected!==null){$this->lyricsChoices=[];$this->lyricsPresentationConsumed=true;}return $selected;
     }
 
-    public function takeLyricsChoices(): array
+    public function takeLyricsChoices(?array $recordIds=null): array
     {
-        $choices=$this->lyricsDisplayRequested?$this->lyricsChoices:[];$this->lyricsChoices=[];return $choices;
+        if($this->lyricsPresentationConsumed)return [];
+        $this->lyricsPresentationConsumed=true;
+        $choices=$this->lyricsChoices;
+        if($recordIds!==null){
+            $choices=[];
+            foreach(array_slice(array_unique($recordIds),0,8) as $id)if(isset($this->lyricsRecords[$id]))$choices[]=$this->lyricsRecords[$id];
+        }
+        $this->lyricsChoices=[];
+        return $this->lyricsDisplayRequested?$choices:[];
     }
 
     private function selectLyricsRecord(int $id): array

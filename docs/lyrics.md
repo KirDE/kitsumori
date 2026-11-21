@@ -124,3 +124,10 @@ The bounded Responses loop and existing metadata-only body boundary remain intac
 Bare requests such as `Bot, текст unravel` enter the same evidence and candidate
 presentation path as explicit verbs. Composition and non-musical document requests
 remain excluded. Exact `/lyrics` and `/l` commands keep their strict semantics.
+
+Hard identity recovery uses medium reasoning within the same selected model/request;
+artist-anchored follow-up searches establish canonical aliases rather than repeatedly
+querying an informal phrase. No model, destination policy or stored configuration is changed.
+The application formats only command IDs nominated by the model and observed in this
+request's metadata results. Broad unrelated search hits are not auto-published as choices.
+This reads metadata IDs only, never refusal wording or model prose as song content.

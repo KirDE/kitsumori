@@ -122,7 +122,7 @@ class ChatModule extends Module
         $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
         
-        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) {
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools, null, $response)) {
             if($replyToMessageId){try{$this->bot->deleteMessage($this->bot->chatId,$this->bot->messageId);}catch(\Throwable){$this->bot->log('Chat command cleanup failed after catalog selection.');}}
             return;
         }

@@ -34,4 +34,7 @@ resolutionCheck($turn===5&&$t->requiredResearchTool()===null,'native loop comple
 $paired=array_filter($requests[4]['input'],fn($v)=>($v['type']??'')==='function_call_output');resolutionCheck(count($paired)===2,'function call IDs/results retained around hosted web search');
 $seen=array_filter($requests[4]['input'],fn($v)=>($v['type']??'')==='web_search_call');resolutionCheck(count($seen)===1,'web source context survives stateless loop continuation');
 resolutionCheck($t->takeLyricsChoices()[0]['record_id']===501,'verified candidates pass to deterministic display formatter');
+$t=$make(true,fn()=>['status'=>'candidates','candidates'=>[$candidate,array_replace($candidate,['record_id'=>502,'title'=>'Other Song'])]]);$t->execute('search_lyrics',['query'=>'Broad words','duration'=>null]);$chosen=$t->takeLyricsChoices([502,999,501,502]);resolutionCheck(array_column($chosen,'record_id')===[502,501],'only nominated observed candidates are rendered, in model semantic order');resolutionCheck($t->takeLyricsChoices([502])===[],'nominated choice presentation remains consume-once');
+$t=$make(true,fn()=>['status'=>'candidates','candidates'=>[$candidate]]);$t->execute('search_lyrics',['query'=>'Broad words','duration'=>null]);resolutionCheck($t->takeLyricsChoices([])===[],'unrelated broad hits are not auto-presented after a negative answer');
+resolutionCheck(($requests[1]['reasoning']['effort']??'')==='medium','hard identity recovery increases reasoning for this request without changing model');
 echo 'lyrics_resolution_checks='.$n.PHP_EOL;

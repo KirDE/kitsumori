@@ -1217,7 +1217,7 @@ class QuestionModule extends Module
             return;
         }
 
-        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) return;
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools, null, $response)) return;
 
         if (is_array($memoryDecision)) {
             $this->applyMemoryDecision($chatId, $userId, $memoryDecision);
