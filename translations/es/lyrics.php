@@ -5,7 +5,7 @@ return [
 Precisar: /lyrics Artista | Título | Álbum | Segundos
 Elegir registro: /lyrics id:123
 Sin argumentos, responde a un audio con artista y título.',
-    'choose' => 'Hay varias versiones. Elige un registro con su comando:',
+    'choose' => 'Se encontraron registros posibles. Elige uno con su comando:',
     'refine' => 'Hay más versiones. Especifica el álbum o la duración.',
     'not_found' => 'No se encontró un registro coincidente en LRCLIB. Comprueba artista/título o precisa la versión.',
     'needs_query' => 'Se necesitan el artista y el título.',

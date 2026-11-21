@@ -22,6 +22,10 @@ final class LyricsCommand
     public static function run(\kirde\KobametalBot\Bot $bot,string $query,array $reply=[],?LyricsClient $client=null): void
     {
         $args=self::query(trim($query),$reply);
+        if($args===null && trim($query)===''){
+            $media=QuestionMedia::detect($reply);$hint=$media===null?null:QuestionMedia::filenameQuery($media);
+            if($hint!==null){self::send($bot,($client??new LyricsClient(RuntimeConfig::load()))->discover(['query'=>$hint,'duration'=>($media['duration']??0)>0?(int)$media['duration']:null]));return;}
+        }
         if($args===null){$bot->sendMessage($bot->t('lyrics.usage'),['reply'=>true,'nohtml'=>1]);return;}
         $result=($client??new LyricsClient(RuntimeConfig::load()))->find($args);
         self::send($bot,$result);
@@ -41,7 +45,7 @@ final class LyricsCommand
     public static function send(\kirde\KobametalBot\Bot $bot,array $r):void
     {
         $status=$r['status']??'unavailable';
-        if($status==='ambiguous'){
+        if(in_array($status,['ambiguous','candidates'],true)){
             $text=$bot->t('lyrics.choose')."\n";
             foreach($r['candidates'] as $c){
                 $text.="\n".$c['artist'].' — '.$c['title'].' | '.$c['album'].' | '.round($c['duration']).'s | '.$c['script']."\n/lyrics id:".$c['record_id']."\n";

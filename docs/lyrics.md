@@ -1,7 +1,7 @@
 # Lyrics lookup
 
 The shared question capability provides an exact command and a model-selected
-`find_lyrics` function tool backed by LRCLIB. There are no bot/persona-specific
+`find_lyrics` source-fetch and `search_lyrics` discovery tools backed by LRCLIB. There are no bot/persona-specific
 exceptions, extra Telegram invokers, or new database settings. Existing question
 module enablement, activation and chat AI policy still apply.
 
@@ -14,6 +14,8 @@ module enablement, activation and chat AI policy still apply.
 - `/lyrics Artist | Title | Album | DurationInSeconds`
 - `/lyrics id:123` selects a specific public LRCLIB record.
 - `/lyrics` replying to a Telegram audio attachment uses performer/title/duration.
+
+When an audio reply lacks performer/title tags, the command searches the declared filename without assuming which component is artist/title and offers source-ID choices.
 
 An unknown artist is not silently filled with the bot's theme artist. Different
 editions/scripts return a bounded candidate list with exact selection commands.
@@ -58,3 +60,20 @@ Provider reference: https://lrclib.net/docs.md
 
 Regression: `php scratch/test_lyrics.php`; CI also covers shared dialogue routing,
 locales, tools and platform configuration.
+
+## Attachment metadata and discovery
+
+Filename, performer, title, duration and media kind are passed as explicitly
+untrusted declared metadata for current/replied attachments, even if decoding
+fails. For lyrics requests with useful audio metadata, lookup uses that evidence
+first without downloading/transcribing a fragment. Explicit requests to listen
+or analyze the audio retain the existing audio path. `/c` receives the same
+metadata. Opaque Telegram file IDs are not exposed to the text model.
+
+`search_lyrics` performs free-text discovery and returns only candidate metadata.
+Model `find_lyrics` misses also try at most three combined/component free queries;
+exact artist/title commands do not silently relax their constraints. Provider
+failures never trigger spelling retries. Artist/title order, romanization and
+spelling remain hypotheses until supported by the returned source metadata.
+The model should compare duration/version and fetch a chosen record by ID rather
+than claim catalog-wide absence after one mistaken strict query.

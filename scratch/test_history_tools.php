@@ -97,7 +97,7 @@ foreach ([array_replace($args, ['chat_id' => '-1002']), array_replace($args, ['d
 check($denied === 3, 'schema, date and author validation prevent scope/SQL overrides');
 $stored = json_decode(StringsHelper::buildStoredMediaMessage('vid', ['caption' => 'caption', 'video' => ['file_id' => 'vid', 'duration' => 42, 'file_size' => 500, 'mime_type' => 'video/mp4', 'private_extra' => 'drop']]), true);
 check($stored['media']['video']['duration'] === 42 && !isset($stored['media']['video']['private_extra']), 'new stored media preserves bounded descriptor metadata for later retrieval');
-check(count(HistoryTools::definitions()) === 17 && in_array('find_lyrics', array_column(HistoryTools::definitions(), 'name'), true), 'sixteen archive/research capabilities plus explicit external lyrics tool');
+check(count(HistoryTools::definitions()) === 18 && in_array('search_lyrics', array_column(HistoryTools::definitions(), 'name'), true), 'sixteen archive/research capabilities plus exact and discovery lyrics tools');
 $put(99, 'Соседнее сообщение участника', chat: '-1003');
 $put(100, 'Может коунтер — бот?', author: '2', chat: '-1003');
 $put(101, 'Соседнее фото', type: 'photo', chat: '-1003');

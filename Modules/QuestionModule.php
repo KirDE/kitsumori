@@ -1085,6 +1085,14 @@ class QuestionModule extends Module
             $questionMedia = null;
         }
         if ($questionMedia) {
+            $query .= "\n\n" . QuestionMedia::metadataNote($questionMedia, $isCurrentMessageMedia);
+            // A lyrics lookup with declared track clues needs metadata first, not a guessed audio fingerprint.
+            if (QuestionMedia::lyricsMetadataSufficient($questionMedia, $rawQuery)) {
+                $query .= "\nAttachment audio bytes were not analyzed for this metadata-based lyrics lookup; discover candidate records and verify the declared filename/title/performer first.";
+                $questionMedia = null;
+            }
+        }
+        if ($questionMedia) {
             $reason = QuestionMedia::unavailableReason($questionMedia);
             if ($reason !== null) {
                 $query .= "\n\n" . QuestionMedia::unavailableNote($questionMedia, $reason, $isCurrentMessageMedia);
