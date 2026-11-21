@@ -64,7 +64,7 @@ class LyricsBot extends Bot{
  public function getSettings($chatId=null){return ['q'=>1];}
  public function log($s){}
 }
-$b=new LyricsBot;LyricsCommand::run($b,'Fixture Band | Test Song',[],client([record()]));ck(count($b->sent)===1&&str_contains($b->sent[0][0],'Synthetic fixture line A')&&$b->sent[0][1]['nohtml']===1,'command uses source text without AI or HTML interpretation');
+$b=new LyricsBot;LyricsCommand::run($b,'Fixture Band | Test Song',[],client([record()]));ck(count($b->sent)===1&&str_contains($b->sent[0][0],'Synthetic fixture line A')&&$b->sent[0][1]['literal_rich_html']===true,'command uses escaped rich source text without AI');
 $b=new LyricsBot;LyricsCommand::send($b,['status'=>'found','artist'=>'Fixture','title'=>'Test','album'=>'Studio','duration'=>2,'script'=>'latin','source'=>'LRCLIB','source_url'=>'https://lrclib.net/api/get/1','lyrics'=>$text]);ck(count($b->sent)>1,'long command source delivered in safe parts');
 $b=new LyricsBot;$q=new QuestionModule($b);ck(in_array('/lyrics',$q->getCommands(),true),'command registered in shared question capability');
 $message=new IncomingMessage('Fixture',json_encode(['message'=>['message_id'=>2,'chat'=>['id'=>-91],'from'=>['id'=>7],'text'=>'/lyrics@Fixture']]));$q->handle($message,[]);ck(end($b->sent)[0]==='lyrics.usage','actual module accepts addressed exact command without AI');
@@ -77,5 +77,5 @@ $tools->configureQuestion('найди текст песни Fixture Band Test So
 $ordinary=new HistoryTools(new stdClass,'t_','@Fixture',-91,2);$ordinary->configureQuestion('Привет, как дела?');ck(!$ordinary->researchMode(),'ordinary dialogue stays tool-free');
 $compose=new HistoryTools(new stdClass,'t_','@Fixture',-91,2);$compose->configureQuestion('Сочини текст песни про кота');ck(!$compose->researchMode(),'new song composition not forced through existing-song database');
 try{$tools->execute('find_lyrics',args(['extra'=>'bad']));throw new RuntimeException('accepted');}catch(InvalidArgumentException){ck(true,'tool argument schema rejects injection');}
-foreach(['ru','en','es'] as $l){$t=require dirname(__DIR__).'/translations/'.$l.'/lyrics.php';ck(count($t)===14,'complete lyrics locale '.$l);}
+foreach(['ru','en','es'] as $l){$t=require dirname(__DIR__).'/translations/'.$l.'/lyrics.php';ck(count($t)===15,'complete lyrics locale '.$l);}
 echo 'lyrics_checks='.$checks.PHP_EOL;

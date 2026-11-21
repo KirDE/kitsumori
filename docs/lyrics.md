@@ -22,7 +22,12 @@ editions/scripts return a bounded candidate list with exact selection commands.
 If more candidates exist, narrow the query. Japanese and Latin labels describe
 script only, not verified romanization/translation. Source text remains unmodified
 except line-ending normalization and removing LRC timing tags when plain text is
-absent. Text is sent as plain Unicode in lossless Telegram-sized parts.
+absent. Selected records are displayed as rich HTML cards: heading, artist, album and m:ss
+metadata, literal source verses and a plain LRCLIB attribution without an API link.
+All provider fields are escaped once; line/stanza boundaries remain intact.
+Long records are packed into bounded, numbered rich parts. The shared sender
+retains edit deduplication, first-part reply and plain-text fallback. Candidate
+selection commands remain plain unformatted Telegram commands.
 
 ## Model queries
 

@@ -1563,6 +1563,12 @@ class Bot
             return;
         }
         if (!empty($param['expand'])) { return $this->sendExpandedMessage((string)$text, $param); }
+        // Internally authored, escaped HTML (e.g. source-display cards). The caller
+        // bounds each payload below the rich transport limit. Keep edit deduplication,
+        // line-break conversion, reply routing and the existing failure fallback.
+        if (!empty($param['literal_rich_html'])) {
+            return $this->sendRichTextParts([$text], 'html', $param);
+        }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
