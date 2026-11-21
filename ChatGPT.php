@@ -265,6 +265,7 @@ class ChatGPT
     {
         $data['tools'] = array_merge($data['tools'] ?? [], HistoryTools::definitions());
         $data = self::applyModelPolicy($data);
+        $historyTools->configureWebSearch((bool)array_filter($data['tools'],static fn(array $tool):bool=>in_array($tool['type']??'',['web_search','web_search_preview'],true)));
         $data['parallel_tool_calls'] = false;
         return ResponseToolRunner::run(
             $data,
@@ -273,7 +274,8 @@ class ChatGPT
             static fn(array $metrics) => self::log(['history_tools' => $metrics]),
             $historyTools->researchMode(...),
             $historyTools->requiredResearchTool(...),
-            $historyTools->searchStatus(...)
+            $historyTools->searchStatus(...),
+            $historyTools->observeBuiltinTools(...)
         );
     }
 

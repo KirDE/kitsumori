@@ -31,8 +31,8 @@ final class LyricsClient
     }
     public static function isLyricsRequest(string $question): bool
     {
-        return preg_match('/\blyrics\b|(?:текст|слова)\s+(?:песни|трека)|(?:напиши|найди|дай|покажи|пришли)\s+(?:мне\s+)?текст/iu',$question)===1
-            && preg_match('/сочини|придумай|нов(?:ую|ой)\s+песн|текст\s+(?:статьи|сообщения|документа)/iu',$question)!==1;
+        return preg_match('/(?:^|[,!]\s*)(?:текст|слова)\s+[^\s]+|\blyrics\b|(?:текст|слова)\s+(?:песни|трека)|(?:напиши|найди|дай|покажи|пришли)\s+(?:мне\s+)?текст/iu',$question)===1
+            && preg_match('/сочини|придумай|нов(?:ую|ой)\s+песн|текст\s+(?:статьи|сообщения|документа|ошибки|программы|запроса)/iu',$question)!==1;
     }
     public function discover(array $args): array
     {
@@ -75,7 +75,7 @@ final class LyricsClient
     {
         if(!self::isLyricsRequest($question))return false;
         if(preg_match('/(?:не\s+(?:присылай|отправляй|цитируй|показывай|публикуй)|(?:сам|полный)\s+текст.{0,30}не\s|(?:только|лишь).{0,40}(?:\bid\b|ссылк|метадан)|(?:do not|don.t)\s+(?:send|quote|display)|metadata only|only.{0,20}(?:link|metadata|\bid\b))/iu',$question))return false;
-        return preg_match('/(?:напиши|пришли|покажи|дай|отправь|скинь|выведи|найди)\s+(?:мне\s+)?(?:полный\s+)?(?:текст|слова)|(?:send|show|give|display|print|find).{0,20}\blyrics\b|^\s*lyrics\b/iu',$question)===1;
+        return preg_match('/(?:^|[,!]\s*)(?:текст|слова)\s+[^\s]+|(?:напиши|пришли|покажи|дай|отправь|скинь|выведи|найди)\s+(?:мне\s+)?(?:полный\s+)?(?:текст|слова)|(?:send|show|give|display|print|find).{0,20}\blyrics\b|^\s*lyrics\b/iu',$question)===1;
     }
     /** Hard model boundary: no provider lyric bodies, attachments or unknown fields. */
     public static function modelMetadata(array $result): array

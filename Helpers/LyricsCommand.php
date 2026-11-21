@@ -101,15 +101,23 @@ final class LyricsCommand
             ]);
         }
     }
+    private static function sendChoices(\kirde\KobametalBot\Bot $bot,array $r): void
+    {
+        $heading='<b>'.self::escape($bot->t('lyrics.choose')).'</b><br><br>';
+        $text=$heading;
+        foreach($r['candidates'] as $c){
+            $choice='<b>'.self::label($c['artist']).' — '.self::label($c['title']).'</b><br><i>'.self::edition($c).'</i><br>/lyrics_id_'.(int)$c['record_id'].'<br><br>';
+            if(strlen($text.$choice)>11000&&$text!==$heading){$bot->sendMessage($text,['reply'=>true,'literal_rich_html'=>true]);$text=$heading;}
+            $text.=$choice;
+        }
+        if(!empty($r['more_candidates']))$text.=self::escape($bot->t('lyrics.refine'));
+        $bot->sendMessage($text,['reply'=>true,'literal_rich_html'=>true]);
+    }
     public static function send(\kirde\KobametalBot\Bot $bot,array $r):void
     {
         $status=$r['status']??'unavailable';
         if(in_array($status,['ambiguous','candidates'],true)){
-            $text=$bot->t('lyrics.choose')."\n";
-            foreach($r['candidates'] as $c){
-                $text.="\n".$c['artist'].' — '.$c['title'].' | '.$c['album'].' | '.round($c['duration']).'s | '.$c['script']."\n/lyrics_id_".$c['record_id']."\n";
-            }
-            if(!empty($r['more_candidates']))$text.="\n".$bot->t('lyrics.refine');
+            self::sendChoices($bot,$r);return;
         }elseif(in_array($status,['found','instrumental','lyrics_missing'],true)){
             self::sendRecord($bot,$r,$status);
             return;

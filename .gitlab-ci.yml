@@ -55,6 +55,7 @@ feed_tests:
     - php scratch/test_day_counter_tools.php
     - php scratch/test_lyrics.php
     - php scratch/test_lyrics_discovery.php
+    - php scratch/test_lyrics_resolution.php
     - php scratch/test_lyrics_format.php
     - php scratch/test_lyrics_delivery.php
     - php scratch/test_history_tools.php

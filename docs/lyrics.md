@@ -26,8 +26,8 @@ absent. Selected records are displayed as rich HTML cards: heading, artist, albu
 metadata, literal source verses and a plain LRCLIB attribution without an API link.
 All provider fields are escaped once; line/stanza boundaries remain intact.
 Long records are packed into bounded, numbered rich parts. The shared sender
-retains edit deduplication, first-part reply and plain-text fallback. Candidate
-selection commands remain plain unformatted Telegram commands.
+retains edit deduplication, first-part reply and plain-text fallback. Candidate choices are rendered by the application as separate rich blocks, with each
+selection command on its own line as literal text, not code or a Markdown link.
 
 ## Model queries
 
@@ -108,3 +108,19 @@ the application renders the verified metadata choices itself with plain compact
 commands, rather than depending on model Markdown formatting. This is not an
 automatic text publication; an explicit user command selects the record. Both
 the selected-record and candidate-list presentations are consumed only once.
+
+## Keyword identity recovery
+
+A catalog miss or missing artist/title in a natural-language lyrics request is not
+a catalog-wide absence. If hosted web search is allowed by the effective destination
+policy, the request must attempt keyword/phonetic/transliteration identity research
+before asking for an artist or stopping. Only provider `web_search_call` output
+is accepted as evidence of that attempt. After a completed search, another catalog
+query is required to verify the resolved names; web pages never become lyrics sources.
+An unavailable/failed web tool, service auth/rate/outage errors and explicit disabled
+web-search policies remain distinct and do not create retry loops or bypass policy.
+The bounded Responses loop and existing metadata-only body boundary remain intact.
+
+Bare requests such as `Bot, текст unravel` enter the same evidence and candidate
+presentation path as explicit verbs. Composition and non-musical document requests
+remain excluded. Exact `/lyrics` and `/l` commands keep their strict semantics.
