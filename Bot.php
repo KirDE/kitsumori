@@ -428,6 +428,12 @@ class Bot
         }
     }
 
+    /** Shared service client, independent of any model's generated response. */
+    public function lyricsClient(): Helpers\LyricsClient
+    {
+        return new Helpers\LyricsClient($this->config ?? []);
+    }
+
     public function chatAiPolicy(int|string|null $chatId = null): array
     {
         require_once __DIR__ . '/Helpers/ChatAiPolicy.php';

@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 
 use kirde\KobametalBot\Helpers\AiMemory;
 use kirde\KobametalBot\Helpers\QuestionMedia;
@@ -1215,6 +1216,8 @@ class QuestionModule extends Module
             $this->bot->log('QuestionModule: skipped ' . $skipKind . ' for message ' . $myMessageId);
             return;
         }
+
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) return;
 
         if (is_array($memoryDecision)) {
             $this->applyMemoryDecision($chatId, $userId, $memoryDecision);

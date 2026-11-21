@@ -1,9 +1,9 @@
 <?php
 return [
-    'help' => 'LRCLIB lyrics: /lyrics (/l) Artist | Title [| Album | Seconds], /lyrics id:123, or reply to audio.',
+    'help' => 'LRCLIB lyrics: /lyrics (/l) Artist | Title [| Album | Seconds], /lyrics_id_123, or reply to audio.',
     'usage' => 'Exact search: /lyrics Artist | Title
 Refine: /lyrics Artist | Title | Album | Seconds
-Select a record: /lyrics id:123
+Select a record: /lyrics_id_123
 Without arguments, reply to audio containing artist and title.',
     'choose' => 'Candidate records found. Select one using its command below:',
     'refine' => 'More versions exist. Specify an album or duration.',

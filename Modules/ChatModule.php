@@ -1,6 +1,7 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ArchivedMedia;
@@ -121,6 +122,11 @@ class ChatModule extends Module
         $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
         
+        if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools)) {
+            if($replyToMessageId){try{$this->bot->deleteMessage($this->bot->chatId,$this->bot->messageId);}catch(\Throwable){$this->bot->log('Chat command cleanup failed after catalog selection.');}}
+            return;
+        }
+
         // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {
             $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId, 'parse_mode' => 'markdown', 'expand'=>$historyTools->researchMode()]);

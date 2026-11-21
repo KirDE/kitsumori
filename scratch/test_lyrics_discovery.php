@@ -40,7 +40,7 @@ $tools->configureQuestion('Коба напиши текст Artist Second - Titl
 $found=$tools->execute('search_lyrics',['query'=>'Title First Artist Second','duration'=>238]);ok($found['status']==='candidates'&&$tools->requiredResearchTool()===null,'free discovery satisfies source evidence without forced archive scan');
 ok($tools->execute('find_lyrics',['artist'=>null,'title'=>null,'album'=>null,'duration'=>null,'record_id'=>501,'script'=>'any'])['status']==='found','discovery then source retrieval shares original tool bridge');
 class DiscoverySink extends \kirde\KobametalBot\Bot{public array $sent=[];public function __construct(){}public function sendMessage($t,$p=[]){$this->sent[]=[$t,$p];}public function t(string $k,array $p=[],int|string|null $c=null):string{return $k;}}
-$b=new DiscoverySink;unset($raw['audio']['performer'],$raw['audio']['title']);LyricsCommand::run($b,'',$raw,$client);ok(str_contains($b->sent[0][0],'/lyrics id:501'),'exact command audio filename fallback offers verified source IDs');
+$b=new DiscoverySink;unset($raw['audio']['performer'],$raw['audio']['title']);LyricsCommand::run($b,'',$raw,$client);ok(str_contains($b->sent[0][0],'/lyrics_id_501'),'exact command audio filename fallback offers verified source IDs');
 ok(!str_contains($b->sent[0][0],'Synthetic licensed fixture verse'),'unconfirmed filename search does not auto-publish text');
 $b=new DiscoverySink;LyricsCommand::run($b,'',[], $client);ok($b->sent[0][0]==='lyrics.usage','no attachment still shows exact usage');
 $module=file_get_contents(dirname(__DIR__).'/Modules/QuestionModule.php');ok(strpos($module,'QuestionMedia::metadataNote')<strpos($module,'QuestionMedia::unavailableReason($questionMedia)'),'metadata is available before decode failures and size limits');
