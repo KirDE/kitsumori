@@ -131,3 +131,10 @@ querying an informal phrase. No model, destination policy or stored configuratio
 The application formats only command IDs nominated by the model and observed in this
 request's metadata results. Broad unrelated search hits are not auto-published as choices.
 This reads metadata IDs only, never refusal wording or model prose as song content.
+
+For an explicit display request, a sole last `find_lyrics(record_id=...)` success
+also identifies the selected metadata record: the application need not wait for a
+redundant selection call. This only applies to a positive text-bearing ID, never
+broad discovery, multiple verified versions, a different nominated choice or
+metadata-only requests. Source fetching, once-only delivery and access checks
+remain in the existing independent application path. No refusal text is inspected.

@@ -33,10 +33,10 @@ final class LyricsCommand
     /** Commit one request-local metadata selection through the existing sender. */
     public static function deliverSelection(\kirde\KobametalBot\Bot $bot,HistoryTools $tools,?LyricsClient $client=null,?string $modelReply=null): bool
     {
-        $selection=$tools->takeLyricsSelection();
+        $ids=null;
+        if($modelReply!==null){preg_match_all('~(?<![a-z0-9_])/lyrics_id_([1-9][0-9]{0,9})(?![0-9])~i',$modelReply,$matches);$ids=array_map('intval',$matches[1]);}
+        $selection=$tools->takeLyricsSelection($ids);
         if($selection===null){
-            $ids=null;
-            if($modelReply!==null){preg_match_all('~(?<![a-z0-9_])/lyrics_id_([1-9][0-9]{0,9})(?![0-9])~i',$modelReply,$matches);$ids=array_map('intval',$matches[1]);}
             // Normalize only model-nominated, server-observed metadata choices, not
             // every broad search hit. Never inspect refusal wording or use prose as verses.
             $choices=$tools->takeLyricsChoices($ids);if(!$choices)return false;
