@@ -8,7 +8,7 @@ final class PlatformConfig
     public const DEFAULT_BOT_API_HOST = 'http://127.0.0.1:8081';
 
     public const SHARED_CREDENTIAL_FIELDS = [
-        'dbUser', 'dbPass', 'dbPort', 'chatGptApiKey', 'geminiApiKey',
+        'dbUser', 'dbPass', 'dbPort', 'chatGptApiKey', 'geminiApiKey', 'lrclibApiKey',
         'perplexApiKey', 'qwenApiKey', 'instaDownloaderRapidApiKeys',
         'instaDownloaderRapidApiKey', 'rapidApiSpotifyKey', 'logViewerPassword', 'youtubeApiKey',
     ];

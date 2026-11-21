@@ -53,6 +53,7 @@ feed_tests:
     - php scratch/test_earliest_social_context.php
     - php scratch/test_q_duration_counters.php
     - php scratch/test_day_counter_tools.php
+    - php scratch/test_lyrics.php
     - php scratch/test_history_tools.php
     - php scratch/test_history_search_completeness.php
     - php scratch/test_membership_history.php

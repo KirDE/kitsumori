@@ -628,12 +628,12 @@ class QuestionModule extends Module
 
     public function getCommands(): array
     {
-        return ['/question', '/q'];
+        return ['/question', '/q', '/lyrics', '/l'];
     }
 
     public function getDescription(): string
     {
-        return $this->bot->t('help.question');
+        return $this->bot->t('help.question').' '.$this->bot->t('lyrics.help');
     }
 
     /**
@@ -794,6 +794,11 @@ class QuestionModule extends Module
                     'reply_to_message_id' => $message->data['message']['message_id']
                 ]);
             }
+            return;
+        }
+
+        if (in_array($firstToken, ['/lyrics','/l'], true)) {
+            \kirde\KobametalBot\Helpers\LyricsCommand::run($this->bot, trim(substr($commandText, strlen($firstToken))), $message->data['message']['reply_to_message'] ?? []);
             return;
         }
 
