@@ -24,12 +24,29 @@ final class LyricsCommand
         $args=self::query(trim($query),$reply);
         if($args===null && trim($query)===''){
             $media=QuestionMedia::detect($reply);$hint=$media===null?null:QuestionMedia::filenameQuery($media);
-            if($hint!==null){self::send($bot,($client??new LyricsClient(RuntimeConfig::load()))->discover(['query'=>$hint,'duration'=>($media['duration']??0)>0?(int)$media['duration']:null]));return;}
+            if($hint!==null){self::send($bot,($client??$bot->lyricsClient())->discover(['query'=>$hint,'duration'=>($media['duration']??0)>0?(int)$media['duration']:null]));return;}
         }
         if($args===null){$bot->sendMessage($bot->t('lyrics.usage'),['reply'=>true,'nohtml'=>1]);return;}
-        $result=($client??new LyricsClient(RuntimeConfig::load()))->find($args);
+        $result=($client??$bot->lyricsClient())->find($args);
         self::send($bot,$result);
     }
+    /** Commit one request-local metadata selection through the existing sender. */
+    public static function deliverSelection(\kirde\KobametalBot\Bot $bot,HistoryTools $tools,?LyricsClient $client=null): bool
+    {
+        $selection=$tools->takeLyricsSelection();
+        if($selection===null){
+            $choices=$tools->takeLyricsChoices();if(!$choices)return false;
+            $policy=$bot->chatAiPolicy();if(!$bot->aiAccessAllowed()||!$bot->chatFeatureEnabled('ai_chat')||($policy['active']&&!$policy['enabled']))return true;
+            self::send($bot,['status'=>'candidates','candidates'=>$choices]);return true;
+        }
+        $result=($client??$bot->lyricsClient())->find(['record_id'=>$selection['record_id']]);
+        // Access may have changed while model/API requests were running.
+        $policy=$bot->chatAiPolicy();
+        if(!$bot->aiAccessAllowed()||!$bot->chatFeatureEnabled('ai_chat')||($policy['active']&&!$policy['enabled']))return true;
+        self::send($bot,$result);
+        return true;
+    }
+
     public static function parts(string $text): array
     {
         $parts=[];
@@ -48,7 +65,7 @@ final class LyricsCommand
         if(in_array($status,['ambiguous','candidates'],true)){
             $text=$bot->t('lyrics.choose')."\n";
             foreach($r['candidates'] as $c){
-                $text.="\n".$c['artist'].' — '.$c['title'].' | '.$c['album'].' | '.round($c['duration']).'s | '.$c['script']."\n/lyrics id:".$c['record_id']."\n";
+                $text.="\n".$c['artist'].' — '.$c['title'].' | '.$c['album'].' | '.round($c['duration']).'s | '.$c['script']."\n/lyrics_id_".$c['record_id']."\n";
             }
             if(!empty($r['more_candidates']))$text.="\n".$bot->t('lyrics.refine');
         }elseif(in_array($status,['found','instrumental','lyrics_missing'],true)){

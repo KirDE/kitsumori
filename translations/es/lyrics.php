@@ -1,9 +1,9 @@
 <?php
 return [
-    'help' => 'Letras de LRCLIB: /lyrics (/l) Artista | Título [| Álbum | Segundos], /lyrics id:123 o responde a un audio.',
+    'help' => 'Letras de LRCLIB: /lyrics (/l) Artista | Título [| Álbum | Segundos], /lyrics_id_123 o responde a un audio.',
     'usage' => 'Búsqueda exacta: /lyrics Artista | Título
 Precisar: /lyrics Artista | Título | Álbum | Segundos
-Elegir registro: /lyrics id:123
+Elegir registro: /lyrics_id_123
 Sin argumentos, responde a un audio con artista y título.',
     'choose' => 'Se encontraron registros posibles. Elige uno con su comando:',
     'refine' => 'Hay más versiones. Especifica el álbum o la duración.',

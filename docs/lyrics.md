@@ -1,7 +1,7 @@
 # Lyrics lookup
 
 The shared question capability provides an exact command and a model-selected
-`find_lyrics` source-fetch and `search_lyrics` discovery tools backed by LRCLIB. There are no bot/persona-specific
+`find_lyrics` metadata lookup, `search_lyrics` discovery and `select_lyrics_record` selection tools backed by LRCLIB. There are no bot/persona-specific
 exceptions, extra Telegram invokers, or new database settings. Existing question
 module enablement, activation and chat AI policy still apply.
 
@@ -12,7 +12,7 @@ module enablement, activation and chat AI policy still apply.
 - `/lyrics Artist | Title`
 - `/lyrics Artist | Title | Album`
 - `/lyrics Artist | Title | Album | DurationInSeconds`
-- `/lyrics id:123` selects a specific public LRCLIB record.
+- `/lyrics_id_123` selects a specific public LRCLIB record as one Telegram command. The old `/lyrics id:123` syntax remains supported.
 - `/lyrics` replying to a Telegram audio attachment uses performer/title/duration.
 
 When an audio reply lacks performer/title tags, the command searches the declared filename without assuming which component is artist/title and offers source-ID choices.
@@ -77,3 +77,29 @@ failures never trigger spelling retries. Artist/title order, romanization and
 spelling remain hypotheses until supported by the returned source metadata.
 The model should compare duration/version and fetch a chosen record by ID rather
 than claim catalog-wide absence after one mistaken strict query.
+
+## Model/application boundary
+
+Every lyrics tool result is centrally reduced to an allowlisted metadata shape.
+No `lyrics`, `plainLyrics`, `syncedLyrics`, attachment payload or unknown field
+can reach the model through that boundary, including injected/test clients.
+Candidate metadata contains `/lyrics_id_<ID>` as its selection command.
+
+For an explicit request to use the lyrics-display function, the model can call
+`select_lyrics_record` with an ID seen in this request's lookup results. This is
+a request-local metadata selection, not a Telegram send. Link/metadata-only
+questions and unknown IDs cannot enqueue display. The final application path
+consumes the selection once, rechecks access, and invokes the existing lyrics
+client/sender independently of model text. No refusal-text inspection, policy
+override prompt, model-generated verse or persisted full-lyrics dialogue entry
+is involved. Passive `[SKIP]` and disabled access still prevent delivery.
+
+The operator's source/usage obligations remain unchanged. This change separates
+metadata reasoning from the application's existing content-display function; it
+does not change provider permissions or a model provider's policies.
+
+If a display request ends with source candidates but no explicit model selection,
+the application renders the verified metadata choices itself with plain compact
+commands, rather than depending on model Markdown formatting. This is not an
+automatic text publication; an explicit user command selects the record. Both
+the selected-record and candidate-list presentations are consumed only once.

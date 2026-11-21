@@ -7,9 +7,14 @@ final class CommandRouter
     /** Only the leading command target is protocol; never replace mentions in arguments. */
     public static function forBot(string $text, string $username): ?string
     {
-        if (!preg_match('/^\/(\p{L}[\p{L}\p{N}_]*)@([a-zA-Z0-9_]+)/u',$text,$m)) { return $text; }
-        if (strcasecmp($m[2],ltrim($username,'@'))!==0) { return null; }
-        return '/'.$m[1].substr($text,strlen($m[0]));
+        if (preg_match('/^\/(\p{L}[\p{L}\p{N}_]*)@([a-zA-Z0-9_]+)/u',$text,$m)) {
+            if (strcasecmp($m[2],ltrim($username,'@'))!==0) { return null; }
+            $text='/'.$m[1].substr($text,strlen($m[0]));
+        }
+        // Telegram treats the whole underscore form as one clickable bot_command.
+        // Normalize before the legacy underscore dispatcher splits command parameters.
+        return preg_replace('/^\/lyrics_id_([^\s@]+)(?=\s|$)/i','/lyrics id:$1',$text);
+
     }
 
     public static function redact(mixed $value): mixed
