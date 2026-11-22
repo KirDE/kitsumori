@@ -6,8 +6,8 @@ return [
     'ai_chat' => '🤖 Chat con IA (/q, /c, Bot)',
     'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
 
-    'delete_join_messages' => '🧹 Borrar mensajes de entrada',
-    'join_missing_rights' => '⚠️ Para borrar mensajes de entrada, Bot necesita ser administrador con permiso para borrar mensajes.',
+    'delete_join_messages' => '🧹 Borrar mensajes de entrada y salida',
+    'join_missing_rights' => '⚠️ Para borrar mensajes de entrada y salida, Bot necesita ser administrador con permiso para borrar mensajes.',
     'welcome_enabled' => '👋 Dar la bienvenida',
     'welcome_editor' => '✏️ Texto de bienvenida',
     'welcome_usage' => 'Usa /setwelcome TEXTO (hasta 1000 caracteres). Inserta <code>{placeholder}</code> para el nombre. /setwelcome default restaura el texto original. Activa o desactiva la bienvenida en /chatsettings.',
