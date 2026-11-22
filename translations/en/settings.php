@@ -6,8 +6,8 @@ return [
     'ai_chat' => '🤖 AI chat (/q, /c, Bot)',
     'profanity_filter' => '🤬 Profanity filter',
 
-    'delete_join_messages' => '🧹 Delete join messages',
-    'join_missing_rights' => '⚠️ Deleting join messages requires Bot to be an administrator with permission to delete messages.',
+    'delete_join_messages' => '🧹 Delete join and leave messages',
+    'join_missing_rights' => '⚠️ Deleting join and leave messages requires Bot to be an administrator with permission to delete messages.',
     'welcome_enabled' => '👋 Welcome new members',
     'welcome_editor' => '✏️ Welcome message text',
     'welcome_usage' => 'Use /setwelcome TEXT (up to 1000 characters). Insert <code>{placeholder}</code> for the member’s name. /setwelcome default restores the default text. Enable or disable it in /chatsettings.',

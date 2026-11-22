@@ -3,7 +3,7 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
-/** Opt-in cleanup of Telegram join service messages only; never consumes greetings. */
+/** Opt-in cleanup of Telegram join/leave service messages only; never consumes greetings. */
 final class JoinMessageCleaner
 {
     private \Closure $api;
@@ -15,7 +15,7 @@ final class JoinMessageCleaner
     {
         if(isset($update['edited_message'])) { return false; }
         $message=$update['message']??[];$chat=(int)($message['chat']['id']??0);$mid=(int)($message['message_id']??0);
-        if($chat>=0 || $mid<=0 || empty($message['new_chat_members'])
+        if($chat>=0 || $mid<=0 || (empty($message['new_chat_members']) && empty($message['left_chat_member']))
             || !in_array($message['chat']['type']??'', ['group','supergroup'],true)) { return false; }
         $config=$this->settings->get($chat);
         if(!$config['features']['delete_join_messages']) { return false; }
@@ -34,6 +34,6 @@ final class JoinMessageCleaner
     {
         $code=(int)($result['error_code']??0);
         // Before archive deduplication: let Telegram redeliver transient failures.
-        if($code===0 || $code===429 || $code>=500) { throw new \RuntimeException('Join cleanup temporarily unavailable'); }
+        if($code===0 || $code===429 || $code>=500) { throw new \RuntimeException('Membership message cleanup temporarily unavailable'); }
     }
 }

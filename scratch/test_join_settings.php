@@ -31,7 +31,19 @@ jcheck($r->enabled(J_CHAT,'welcome_enabled') && $r->get(J_CHAT)['welcome_templat
 jcheck(!$clean->handle($u,J_TIME) && !$api->calls,'off means no Telegram API calls');
 change($r,'delete_join_messages',true);jcheck($clean->handle($u,J_TIME),'enabled join cleanup succeeds');
 jcheck($api->calls[1]===['deleteMessage',['chat_id'=>J_CHAT,'message_id'=>12]],'only the join service message is deleted');
-foreach(['left_chat_member','text','pinned_message'] as $kind){$x=$u;unset($x['message']['new_chat_members']);$x['message'][$kind]='hello';$n=count($api->calls);jcheck(!$clean->handle($x,J_TIME)&&count($api->calls)===$n,'does not clean '.$kind);}
+foreach(['text','pinned_message'] as $kind){$x=$u;unset($x['message']['new_chat_members']);$x['message'][$kind]='hello';$n=count($api->calls);jcheck(!$clean->handle($x,J_TIME)&&count($api->calls)===$n,'does not clean '.$kind);}
+// Telegram emits the same left_chat_member service field for exits and removals.
+foreach([false,true] as $kicked){
+ $x=$u;unset($x['message']['new_chat_members']);$x['message']['left_chat_member']=['id'=>11,'is_bot'=>false];$x['message']['from']['id']=$kicked?10:11;
+ $n=count($api->calls);jcheck($clean->handle($x,J_TIME),'cleans '.($kicked?'admin removal':'voluntary exit'));
+ jcheck($api->calls[$n+1]===['deleteMessage',['chat_id'=>J_CHAT,'message_id'=>12]],'deletes only exit/removal service message');
+ $leave=$x;$bad=$x;$bad['message']['date']=J_TIME-2;$n=count($api->calls);jcheck(!$clean->handle($bad,J_TIME)&&count($api->calls)===$n,'old leave is not replayed');
+ $bad=$x;$bad['message']['chat']['id']=J_CHAT-1;jcheck(!$clean->handle($bad,J_TIME),'leave chat setting isolation');
+ $bad=$x;$bad['edited_message']=$bad['message'];jcheck(!$clean->handle($bad,J_TIME),'edited leave excluded');
+ $api->role['can_delete_messages']=false;$n=count($api->calls);jcheck(!$clean->handle($x,J_TIME)&&count($api->calls)===$n+1,'leave requires deletion permission');$api->role['can_delete_messages']=true;
+ $api->delete=['ok'=>false,'error_code'=>400,'description'=>'Bad Request: message to delete not found'];jcheck($clean->handle($x,J_TIME),'already deleted leave is idempotent');
+ $api->delete=['ok'=>false,'error_code'=>429];$thrown=false;try{$clean->handle($x,J_TIME);}catch(RuntimeException){$thrown=true;}jcheck($thrown,'leave rate limit requests redelivery');$api->delete=['ok'=>true,'result'=>true];
+}
 $x=$u;$x['edited_message']=$x['message'];jcheck(!$clean->handle($x,J_TIME),'edits are not cleaned');
 $x=$u;$x['message']['chat']['type']='private';jcheck(!$clean->handle($x,J_TIME),'private messages excluded');
 $x=$u;$x['message']['chat']['id']=J_CHAT-1;jcheck(!$clean->handle($x,J_TIME),'chat setting isolation');
@@ -43,7 +55,7 @@ $api->delete=['ok'=>false,'error_code'=>400,'description'=>'Bad Request: message
 $api->delete=['ok'=>false,'error_code'=>403];jcheck(!$clean->handle($u,J_TIME),'permanent API rejection does not break normal greeting flow');
 foreach([429,500,0] as $code){$api->delete=['ok'=>false,'error_code'=>$code];$thrown=false;try{$clean->handle($u,J_TIME);}catch(RuntimeException){$thrown=true;}jcheck($thrown,'transient deletion failure requests webhook redelivery '.$code);}
 $api->unknown=true;$thrown=false;try{$clean->handle($u,J_TIME);}catch(RuntimeException){$thrown=true;}jcheck($thrown,'unknown bot role is retryable');$api->unknown=false;
-change($r,'delete_join_messages',false);jcheck(!$clean->handle($u,J_TIME),'disabled again stops cleanup');
+change($r,'delete_join_messages',false);jcheck(!$clean->handle($u,J_TIME),'disabled again stops cleanup');$n=count($api->calls);jcheck(!$clean->handle($leave,J_TIME)&&count($api->calls)===$n,'disabled leave cleanup makes no API calls');
 $user=['id'=>11,'first_name'=>'Alice <script>','is_bot'=>false];$base=WelcomeMessage::render($r->get(J_CHAT),$user);
 jcheck($base!==null && str_contains($base,'tg://user?id=11'),'standard welcome retained');
 change($r,'welcome_template','Hello {name}! <b>literal HTML</b>');$text=WelcomeMessage::render($r->get(J_CHAT),$user);
