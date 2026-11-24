@@ -224,17 +224,19 @@ final class AntiSpam
         $member=$this->member($chat,$user);
         if($member===null){$this->retry($event,['error_code'=>0],$now,'profile_role');return;}
         if($this->protected($user,$member)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'protected']);return;}
-        $response=$this->call('getChat',['chat_id'=>$user]);$data=$response['result']??null;
+        $response=$this->call('getChat',['chat_id'=>$user]);$data=$response['result']??null;$profileSource='getChat';
         if(empty($response['ok']) && in_array((int)($response['error_code']??0),[400,403],true)){
             // Bot API may not expose a private chat/bio for a group-only user.
             // The authenticated update still supplies the visible name/username.
-            $d=json_decode($event['details_json'],true);$data=$d['from']??[];
+            $d=json_decode($event['details_json'],true);$data=$d['from']??[];$profileSource='update_fallback';
         }elseif(empty($response['ok']) || !is_array($data) || (int)($data['id']??0)!==$user || ($data['type']??'')!=='private'){
             $this->retry($event,['error_code'=>(int)($response['error_code']??0),'parameters'=>$response['parameters']??[]],$now,'profile_fetch');return;
         }
         $profile=[];foreach(['first_name','last_name','username','bio'] as $field){$profile[$field]=is_string($data[$field]??null)?mb_substr($data[$field],0,1200):'';}
+        $profile['personal_channel_title']=is_string($data['personal_chat']['title']??null)?mb_substr($data['personal_chat']['title'],0,1200):'';
+        $profileMetadata=['source'=>$profileSource,'bio_status'=>$profileSource==='update_fallback'?'unavailable':(array_key_exists('bio',$data)?'present':'absent'),'fields_present'=>array_keys(array_filter($profile,fn($value)=>$value!==''))];
         try{$answer=($this->profileMatcher)($profile);}catch(\Throwable){$answer=['available'=>false,'error_code'=>0];}
-        $this->repo->locked($chat,function()use($key,$event,$answer,$profile,$chat,$user,$now){
+        $this->repo->locked($chat,function()use($key,$event,$answer,$profile,$profileMetadata,$chat,$user,$now){
             $current=$this->repo->event($key);$config=$this->settings->get($chat);
             if(!$current || $current['state']!=='pending' || $current['kind']!=='profile_check'){return;}
             if(!$config['features']['antispam'] || (int)$event['event_at']<(int)($config['active_since']['antispam']??0)
@@ -242,12 +244,14 @@ final class AntiSpam
                 $this->repo->update($key,['state'=>'cancelled','result_code'=>'profile_disabled']);return;
             }
             if(empty($answer['available'])){$this->retry($current,$answer,$now,'profile_model');return;}
+            $details=json_decode($current['details_json'],true);unset($details['from']);$details['profile_fetch']=$profileMetadata;
+            $details['decision']=['spam'=>($answer['spam']??false)===true,'score'=>$answer['score']??null,'reason'=>mb_substr((string)($answer['reason']??''),0,400),'model'=>(string)($answer['model']??''),'policy'=>(string)($answer['policy']??'')];
             $evidence=$answer['evidence']??'';$grounded=false;
             foreach($profile as $value){if(is_string($evidence) && mb_strlen($evidence)>=12 && str_contains($value,$evidence)){$grounded=true;}}
             if(($answer['spam']??false)!==true || !is_numeric($answer['score']??null) || $answer['score']<0.98 || $answer['score']>1 || !$grounded){
-                $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'profile_clear']);return;
+                $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'profile_clear','details_json'=>json_encode($details,JSON_THROW_ON_ERROR)]);return;
             }
-            $details=json_decode($current['details_json'],true);unset($details['from']);$details['method']='profile';$details['score']=$answer['score'];
+            $details['method']='profile';$details['score']=$answer['score'];
             $details['profile_evidence']=mb_substr($evidence,0,500);$details['reason']=mb_substr((string)($answer['reason']??''),0,400);
             $this->repo->update($key,['kind'=>'profile','details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'retry_at'=>0,'attempts'=>0]);
             $this->apply($this->repo->event($key),$now);
