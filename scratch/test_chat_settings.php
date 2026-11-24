@@ -40,7 +40,9 @@ function database(?string $file=null): PDO {
 }
 final class SettingsBot extends Bot {
     public array $sent=[],$edits=[],$answers=[],$roles=[],$photos=[],$cleanups=[];
-    public bool $rights=true;
+    public bool $rights=true,$cleanupFails=false;
+    public ?array $sendResult=null;
+    public array $cleanupErrors=[];
     public function __construct(PDO $pdo){
         $this->db=(object)['pdo'=>$pdo];$this->botName='@SettingsTest';$this->chatId=CS_CHAT;$this->messageId=2;
         $config=['dbPrefix'=>'','superAdminIds'=>[800]];
@@ -48,15 +50,15 @@ final class SettingsBot extends Bot {
     }
     public function checkMemberStatus($chatId,$userId,?array &$memberUser=null){return $this->roles[$chatId.':'.$userId]??'member';}
     public function chatSettingsCapabilities(int $chatId):array{return ['can_restrict'=>$this->rights];}
-    public function sendMessage($text,$param=[]){$this->sent[]=[$text,$param];return ['result'=>['message_id'=>40]];}
+    public function sendMessage($text,$param=[]){$this->sent[]=[$text,$param];return $this->sendResult??['result'=>['message_id'=>40]];}
     public function editMessageText($chatId,$messageId,string $text,array $params=[]){$this->edits[]=[$chatId,$messageId,$text,$params];}
     public function answerCallbackQuery($id,$text=null,$showAlert=false){$this->answers[]=[$id,$text,$showAlert];}
     public function claimSourceMessageAction(string $actionType,string $payload):bool{return true;}
     public function releaseSourceMessageAction(string $actionType,string $payload):void{}
     public function sendChatAction($action='typing',$param=[]){}
     public function sendPhoto($path,$param=[]){$this->photos[]=[$path,$param];return ['ok'=>true];}
-    public function log($text){}
-    public function scheduleMessageCleanup(int $chat,int $message,int $due):void{$this->cleanups[]=[$chat,$message,$due];}
+    public function log($text){$this->cleanupErrors[]=$text;}
+    public function scheduleMessageCleanup(int $chat,int $message,int $due):void{if($this->cleanupFails)throw new RuntimeException('fixture queue failure');$this->cleanups[]=[$chat,$message,$due];}
 }
 function incoming(int $actor=10,int $chat=CS_CHAT,string $text='/chatsettings'):IncomingMessage {
     return new IncomingMessage('test',json_encode(['message'=>['message_id'=>2,'date'=>CS_TIME,'from'=>['id'=>$actor,'is_bot'=>false],
@@ -96,7 +98,7 @@ foreach([['-1'],['x'],[true],['0008'],'800'] as $ids){$bad=false;try{ChatSetting
 
 $db=database();$bot=new SettingsBot($db);$module=new ChatSettingsModule($bot);
 $module->handle(incoming(),[]);check(count($bot->sent)===1 && !isset($bot->sent[0][1]['reply_markup']),'ordinary user cannot open admin panel');
-check(!$bot->cleanups,'access-denied notice is not treated as an expiring settings panel');
+check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->cleanups[0][1]===40 && abs($bot->cleanups[0][2]-time()-120)<=1,'access-denied reply expires after two minutes');
 check(!$bot->canManageChatSettings(CS_CHAT,810000036),'legacy hardcoded administrator not configured has no special access');
 $bot->settings=['admin'=>1];check(!$bot->canManageChatSettings(CS_CHAT,10),'legacy global permission is not chat-admin authority');
 check($bot->canManageChatSettings(CS_CHAT,800),'configured super administrator may manage current chat');
@@ -104,7 +106,27 @@ check(!$bot->canManageChatSettings(500,10),'ordinary user cannot administer priv
 $bot->roles[CS_CHAT.':10']='administrator';check($bot->canManageChatSettings(CS_CHAT,10),'actual Telegram chat admin accepted');
 check(!$bot->canManageChatSettings(CS_CHAT-1,10),'admin of one chat cannot administer another');
 $bot->roles[CS_CHAT.':11']='creator';check($bot->canManageChatSettings(CS_CHAT,11),'Telegram owner accepted');
-$bot->sent=[];$bot->rights=false;$opened=time();$module->handle(incoming(),['-999999']);
+// Rejection expiry uses the actual send destination, never a mismatched input chat.
+$denied=new SettingsBot(database());$mod=new ChatSettingsModule($denied);$mod->handle(incoming(10,CS_CHAT-9),[]);
+check(count($denied->cleanups)===1 && $denied->cleanups[0][0]===CS_CHAT,'mismatched command cannot target cleanup in another chat');
+$denied=new SettingsBot(database());$denied->chatId=500;(new ChatSettingsModule($denied))->handle(incoming(10,500),[]);
+check(count($denied->cleanups)===1 && $denied->cleanups[0][0]===500,'private access-denied reply also expires');
+$denied=new SettingsBot(database());$denied->sendResult=['ok'=>false];(new ChatSettingsModule($denied))->handle(incoming(),[]);
+check(!$denied->cleanups,'failed reply without returned message ID is never scheduled');
+$denied=new SettingsBot(database());$denied->cleanupFails=true;(new ChatSettingsModule($denied))->handle(incoming(),[]);
+check(count($denied->sent)===1 && count($denied->cleanupErrors)===1,'cleanup queue error is logged without duplicate denial reply');
+// Actual module -> durable queue -> recreated worker, with no Telegram publication.
+$dir=sys_get_temp_dir().'/settings-denial-'.bin2hex(random_bytes(6));$deleted=[];
+try{
+ $queue=new kirde\KobametalBot\Helpers\MessageCleanup($dir,static fn()=>['ok'=>true]);
+ $denied=new SettingsBot(database());(new ChatSettingsModule($denied))->handle(incoming(),[]);
+ [$destination,$replyId,$due]=$denied->cleanups[0];$queue->schedule($destination,$replyId,$due);
+ $restarted=new kirde\KobametalBot\Helpers\MessageCleanup($dir,function($method,$args)use(&$deleted){$deleted[]=[$method,$args];return ['ok'=>true];});
+ check($restarted->tick($due-1)===0 && !$deleted,'denial survives until its actual two-minute deadline');
+ check($restarted->tick($due)===1 && count($deleted)===1 && $deleted[0][1]===['chat_id'=>CS_CHAT,'message_id'=>40],'recreated worker deletes only denial reply at deadline');
+ check($restarted->tick($due+1)===0 && count($deleted)===1,'denial cleanup is idempotent after restart');
+}finally{foreach(glob($dir.'/*')?:[] as $f)unlink($f);if(is_file($dir.'/.lock'))unlink($dir.'/.lock');rmdir($dir);}
+$bot->sent=[];$bot->cleanups=[];$bot->rights=false;$opened=time();$module->handle(incoming(),['-999999']);
 check(count($bot->sent)===1,'one settings panel message');
 check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->cleanups[0][1]===40
     && $bot->cleanups[0][2]>=$opened+120 && $bot->cleanups[0][2]<=time()+120,'only the settings reply is scheduled for cleanup after two minutes');
