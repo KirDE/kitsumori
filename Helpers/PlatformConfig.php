@@ -77,9 +77,13 @@ final class PlatformConfig
         if (empty($bot['botApiToken']) || empty($bot['botName']) || !isset(($unified?$shared:$bot)['dbPrefix'])) {
             throw new \RuntimeException('Incomplete bot identity');
         }
-        // Shallow merge: each bot's complete operational settings are preserved.
-        // Explicit empty admin lists prevent the obsolete bootstrap migration from
-        // inventing administrators when the platform intentionally has none.
-        return array_replace(['superAdminIds' => [], 'botApiHost' => self::DEFAULT_BOT_API_HOST], $shared, $bot);
+        // Operational policies stay shallow-merged, but superadmins are additive:
+        // the platform roster applies to every bot; a local roster cannot revoke it.
+        require_once __DIR__.'/ChatSettings.php';
+        $global=ChatSettings::superAdmins(['superAdminIds'=>$shared['superAdminIds']??[]]);
+        $local=ChatSettings::superAdmins(['superAdminIds'=>$bot['superAdminIds']??[]]);
+        $resolved=array_replace(['superAdminIds'=>[], 'botApiHost'=>self::DEFAULT_BOT_API_HOST],$shared,$bot);
+        $resolved['superAdminIds']=array_values(array_unique(array_merge($global,$local)));
+        return $resolved;
     }
 }
