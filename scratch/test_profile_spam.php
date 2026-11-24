@@ -58,6 +58,33 @@ $other=new kirde\KobametalBot\Helpers\SpamRepository($db,'','@OtherFixture');pc(
 $g->handle(msg(535,'hi'),535,false,SP_TIME+1);pc(count($a->calls('getChat'))===1,'new messages do not bypass user cooldown');
 [$db,$r,$s,$a,$g]=pf(fn($profile)=>['available'=>false,'error_code'=>503]);$g->handle(msg(536,'hi'),536,false,SP_TIME);
 pc(!$a->calls('banChatMember'),'model outage fail open');$ev=$db->query("SELECT * FROM bot_moderation_events WHERE kind='profile_check'")->fetch(PDO::FETCH_ASSOC);pc($ev['state']==='pending' && (int)$ev['retry_at']>SP_TIME,'model outage persists recovery');
+// Explicit education advertising surname policy does not depend on a model or bio.
+foreach(['Образование Высшее','ВЫСШЕЕ ОБРАЗОВАНИЕ','🎓 Среднее, Высшее Образование','Образование'."\u{00A0}".'Высшее','Образова'."\u{200B}".'ние Высшее'] as $surname){
+ $m=new ProfileSpamMatcher('',function(){throw new RuntimeException('No model must be called for explicit policy');});
+ $decision=$m(['first_name'=>'Fixture','last_name'=>$surname]);
+ pc($decision['available'] && $decision['spam'] && $decision['score']===1.0 && $decision['evidence']===$surname,'deterministic surname rule');
+ pc(($decision['policy']??'')==='education_advertising_surname','explicit policy identified');
+}
+[$db,$r,$s,$a]=fixture();$a->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>20,'type'=>'private','last_name'=>'Образование Высшее','personal_chat'=>['title'=>'Fixture channel']]]];
+$g=new AntiSpam($r,$s,$a,99,[800],'@SpamTest',null,null,null,'PublicFixtureBot',new ProfileSpamMatcher(''));
+pc($g->handle(msg(540,'Привет'),540,false,SP_TIME) && count($a->calls('banChatMember'))===1,'explicit policy bans with ordinary message and no model key');
+$ev=$db->query("SELECT details_json FROM bot_moderation_events WHERE kind='profile'")->fetchColumn();$details=json_decode($ev,true);
+pc($details['profile_fetch']['bio_status']==='absent' && $details['decision']['policy']==='education_advertising_surname','positive decision retains bio availability and exact policy');
+$seenProfile=[];
+[$db,$r,$s,$a,$g]=pf(function($profile)use(&$seenProfile){$seenProfile=$profile;return ['available'=>true,'spam'=>false,'score'=>0.99,'reason'=>'Ordinary fixture biography','model'=>'fixture-model'];});
+$a->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>20,'type'=>'private','first_name'=>'Fixture','bio'=>'Высшее образование, инженер','personal_chat'=>['title'=>'Fixture personal channel']]]];
+$g->handle(msg(541,'hi'),541,false,SP_TIME);
+pc($seenProfile['personal_channel_title']==='Fixture personal channel','linked personal channel title reaches classifier');
+$ev=$db->query("SELECT details_json FROM bot_moderation_events WHERE kind='profile_check'")->fetchColumn();$details=json_decode($ev,true);
+pc($details['profile_fetch']['bio_status']==='present' && in_array('personal_channel_title',$details['profile_fetch']['fields_present'],true),'field availability retained for clear profile');
+pc($details['decision']['reason']==='Ordinary fixture biography' && $details['decision']['model']==='fixture-model','negative model reason retained for diagnosis');
+pc(!str_contains($ev,'Высшее образование, инженер'),'full biography is not copied to persistent decision metadata');
+[$db,$r,$s,$a]=fixture();$a->responses['getChat:0']=[['ok'=>false,'error_code'=>403]];
+$g=new AntiSpam($r,$s,$a,99,[800],'@SpamTest',null,null,null,'PublicFixtureBot',new ProfileSpamMatcher(''));
+$input=msg(542,'hi');$input['from']['last_name']='Образование Высшее';$g->handle($input,542,false,SP_TIME);
+pc(count($a->calls('banChatMember'))===1,'surname policy also works when private profile is inaccessible');
+$ev=json_decode($db->query("SELECT details_json FROM bot_moderation_events WHERE kind='profile'")->fetchColumn(),true);
+pc($ev['profile_fetch']['bio_status']==='unavailable','inaccessible bio distinguished from absent bio');
 // Real classifier transport contract and conservative output validation.
 foreach([
  [true,0.99,PROFILE_PITCH,true], [true,0.97,PROFILE_PITCH,false], [true,1,'invented quote',false], [false,1,'',false]
