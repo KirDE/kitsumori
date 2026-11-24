@@ -583,4 +583,27 @@ $firstAttempts=array_filter($api->calls('sendMessage'),fn($call)=>$call[1]['text
 spCheck(count($firstAttempts)===1,'confirmed private part is not resent after a later-part failure');
 spCheck(count($api->calls('banChatMember'))===2,'multipart notification retry never replays ban');
 foreach($payload['parts'] as $part){spCheck(mb_strlen(mb_convert_encoding($part,'UTF-16LE','UTF-8'),'UTF-16LE')<=4096,'debug part respects Telegram UTF16 length');}
+// Exercise actual bot-to-service wiring without network calls.
+$factoryBot=new SpamPanelBot(spDatabase());$factoryBot->botApiToken='99:fixture';$factoryBot->urlBase='http://127.0.0.1:1';
+(new ReflectionProperty(Bot::class,'config'))->setValue($factoryBot,['superAdminIds'=>[800],'dbPrefix'=>'','botName'=>'PublicFixtureBot']);
+$factoryService=$factoryBot->antiSpamService();
+spCheck((new ReflectionProperty(AntiSpam::class,'botUsername'))->getValue($factoryService)==='PublicFixtureBot','factory supplies protocol identity');
+spCheck((new ReflectionProperty(AntiSpam::class,'botName'))->getValue($factoryService)==='@SpamTest','factory preserves storage identity');
+// Telegram username and persisted bot identity are intentionally independent.
+foreach (['/spam@PublicFixtureBot','/spam@publicfixturebot','/spam','/spam@SpamTest','/spam@OtherFixtureBot'] as $index=>$text) {
+ [$pdo,$repo,$settings,$api]=fixture();
+ $service=new AntiSpam($repo,$settings,$api,99,[800],'@SpamTest',null,null,null,'PublicFixtureBot');
+ $input=command(900+$index);$input['text']=$text;
+ $handled=$service->handle($input,9000+$index,false,SP_TIME);
+ $expected=$index<3;
+ spCheck($handled===$expected,'username routing '.$index);
+ spCheck(count($api->calls('banChatMember'))===($expected?1:0),'username moderation '.$index);
+ if($expected){
+  $key=hash('sha256','@SpamTest:'.SP_CHAT.':manual:'.(900+$index));
+  spCheck($repo->event($key)!==null,'persisted identity unchanged '.$index);
+  $un=msg(1000+$index,'/unspam@PublicFixtureBot '.$repo->event($key)['rule_id'],10);
+  spCheck($service->handle($un,10000+$index,false,SP_TIME+1),'unspam public username '.$index);
+  spCheck(!$repo->rule(SP_CHAT,$repo->event($key)['rule_id'])['enabled'],'unspam persisted rule '.$index);
+ }
+}
 echo 'antispam_checks='.$checks." status=passed\n";
