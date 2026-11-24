@@ -30,4 +30,31 @@ try{file_put_contents($temp,'<?php return '.var_export($p,true).';');platformChe
 $p['shared']['instaDownloaderRapidApiKeys']=['fixture-new-key'];file_put_contents($temp,'<?php return '.var_export($p,true).';');clearstatcache();platformCheck(PlatformConfig::load($temp,'two')['instaDownloaderRapidApiKeys']===['fixture-new-key'],'fresh request reads changed shared credentials');
 }finally{unlink($temp);}
 platformReject(fn()=>PlatformConfig::load('relative.php','one'),'absolute private source required');
+// Platform-wide and per-bot superadmins are independent additive scopes.
+$roles=$p;$roles['shared']['superAdminIds']=['800',800];$roles['bots']['one']['superAdminIds']=[900,800];$roles['bots']['two']['superAdminIds']=[];
+platformCheck(PlatformConfig::forBot($roles,'one')['superAdminIds']===[800,900],'global and local admins union with validated deduplication');
+platformCheck(PlatformConfig::forBot($roles,'two')['superAdminIds']===[800],'empty local roster cannot revoke global role');
+platformCheck(PlatformConfig::forBot($roles,'new-bot')['superAdminIds']===[800],'new bot inherits platform superadmins');
+$roles['bots']['two']['superAdminIds']=[901];
+platformCheck(PlatformConfig::forBot($roles,'two')['superAdminIds']===[800,901],'local admin does not leak across bots');
+platformCheck(PlatformConfig::forBot($roles,'one')['superAdminIds']===[800,900],'other bot local scope preserved');
+unset($roles['shared']['superAdminIds']);platformCheck(PlatformConfig::forBot($roles,'two')['superAdminIds']===[901],'legacy bot-only roster remains valid');
+foreach([['superAdminIds'=>'800'],['superAdminIds'=>['000800']]] as $badGlobal){
+ $bad=$roles;$bad['shared']=array_replace($bad['shared'],$badGlobal);$bad['bots']['one']['superAdminIds']=[];$rejected=false;
+ try{PlatformConfig::forBot($bad,'one');}catch(InvalidArgumentException){$rejected=true;}
+ platformCheck($rejected,'local list cannot mask malformed global role configuration');
+}
+// Real authorization function sees the union, not just a test-only utility.
+foreach(['one'=>[900],'two'=>[901]] as $id=>$expected){
+ $config=PlatformConfig::forBot($roles,$id);$bot=(new ReflectionClass(kirde\KobametalBot\Bot::class))->newInstanceWithoutConstructor();
+ (new ReflectionProperty(kirde\KobametalBot\Bot::class,'config'))->setValue($bot,$config);
+ foreach($expected as $actor)platformCheck($bot->canManageChatSettings($actor,$actor),'bot-specific admin grants actual private-chat settings authority');
+}
+$roles['shared']['superAdminIds']=[800];
+foreach(['one','two','new-bot'] as $id){
+ $bot=(new ReflectionClass(kirde\KobametalBot\Bot::class))->newInstanceWithoutConstructor();
+ (new ReflectionProperty(kirde\KobametalBot\Bot::class,'config'))->setValue($bot,PlatformConfig::forBot($roles,$id));
+ platformCheck($bot->canManageChatSettings(800,800),'global admin actual settings access on every bot');
+ platformCheck(!$bot->canManageChatSettings(999,999),'unlisted user remains denied');
+}
 echo 'platform_config_checks='.$n.' passed'.PHP_EOL;
