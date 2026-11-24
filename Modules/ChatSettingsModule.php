@@ -21,7 +21,7 @@ class ChatSettingsModule extends Module
         $chatId = (int)($chat['id'] ?? 0);
         $actorId = (int)($message->data['message']['from']['id'] ?? 0);
         if ($chatId !== (int)$this->bot->chatId || !$this->bot->canManageChatSettings($chatId, $actorId)) {
-            $this->bot->sendMessage($this->bot->t('settings.access_denied'), ['reply' => true]);
+            $this->sendExpiringReply($this->bot->t('settings.access_denied'));
             return;
         }
         try { $panel = $this->panel($chatId); }
@@ -30,10 +30,15 @@ class ChatSettingsModule extends Module
             $this->bot->sendMessage($this->bot->t('settings.load_failed'), ['reply' => true]);
             return;
         }
-        $result=$this->bot->sendMessage($panel['text'], ['reply' => true, 'reply_markup' => $panel['keyboard']]);
+        $this->sendExpiringReply($panel['text'],['reply_markup'=>$panel['keyboard']]);
+    }
+
+    private function sendExpiringReply(string $text,array $params=[]):void
+    {
+        $result=$this->bot->sendMessage($text,['reply'=>true]+$params);
         $messageId=(int)($result['result']['message_id']??0);
         if($messageId>0){
-            try{$this->bot->scheduleMessageCleanup($chatId,$messageId,time()+120);}
+            try{$this->bot->scheduleMessageCleanup((int)$this->bot->chatId,$messageId,time()+120);}
             catch(\Throwable $error){$this->bot->log('settings_cleanup_error='.$error::class);}
         }
     }
