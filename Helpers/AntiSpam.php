@@ -15,8 +15,9 @@ final class AntiSpam
     private ?\Closure $diagnostic;
     private ?\Closure $cleanup;
     private ?\Closure $semantic;
+    // botName scopes persisted events; botUsername is the independent Telegram command target.
     public function __construct(private SpamRepository $repo,private ChatSettingsRepository $settings,callable $api,
-        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null,?callable $semantic=null) {
+        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null,?callable $semantic=null,private ?string $botUsername=null) {
         $this->api=\Closure::fromCallable($api);
         $this->diagnostic=$diagnostic===null?null:\Closure::fromCallable($diagnostic);
         $this->cleanup=$cleanup===null?null:\Closure::fromCallable($cleanup);
@@ -83,7 +84,7 @@ final class AntiSpam
         $this->repo->observe((int)($message['from']['id']??0),$now);
         $text=(string)($message['text']??'');
         if(preg_match('/^\/(spam|unspam)(?:@([A-Za-z0-9_]+))?(?:\s+(.*))?\s*$/isuD',$text,$command)
-            && (empty($command[2]) || strcasecmp($command[2],ltrim($this->botName,'@'))===0)){
+            && (empty($command[2]) || strcasecmp($command[2],ltrim($this->botUsername??$this->botName,'@'))===0)){
             if($edited){$this->scan($message,$updateId,true,$now);return true;}
             $actor=(int)($message['from']['id']??0);
             if(!empty($message['sender_chat'])){$this->notice($chat,$mid,'anonymous_admin');return true;}
