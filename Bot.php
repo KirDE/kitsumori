@@ -408,7 +408,7 @@ class Bot
             (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName,
             fn(string $event)=>$this->log($event),
             fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due),
-            new Helpers\SemanticSpamMatcher((string)($this->config['chatGptApiKey']??'')),$this->telegramUsername());
+            new Helpers\SemanticSpamMatcher((string)($this->config['chatGptApiKey']??'')),$this->telegramUsername(),new Helpers\ProfileSpamMatcher((string)($this->config['chatGptApiKey']??'')));
     }
 
     public function scheduleMessageCleanup(int $chat,int $message,int $due): void

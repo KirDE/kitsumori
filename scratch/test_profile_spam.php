@@ -1,0 +1,72 @@
+<?php
+declare(strict_types=1);
+require __DIR__.'/test_antispam.php';
+use kirde\KobametalBot\Helpers\{AntiSpam,ProfileSpamMatcher};
+const PROFILE_PITCH='Купи диплом без обучения, пиши @fixture_sales';
+$profileChecks=0;
+function pc(bool $ok,string $label):void{global $profileChecks;if(!$ok)throw new RuntimeException('PROFILE FAILED '.$label);$profileChecks++;}
+function pf(?callable $matcher=null):array{
+ [$db,$repo,$settings,$api]=fixture();
+ $api->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>20,'type'=>'private','first_name'=>'Fixture','bio'=>PROFILE_PITCH]]];
+ $matcher??=fn($profile)=>['available'=>true,'spam'=>true,'score'=>0.99,'evidence'=>PROFILE_PITCH,'reason'=>'explicit ad'];
+ $service=new AntiSpam($repo,$settings,$api,99,[800],'@SpamTest',null,null,null,'PublicFixtureBot',$matcher);
+ return [$db,$repo,$settings,$api,$service];
+}
+[$db,$repo,$settings,$api,$service]=pf();
+pc($service->handle(msg(500,'Привет!'),500,false,SP_TIME),'ordinary message explicit profile ad consumed');
+pc(count($api->calls('getChat'))===1 && count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1,'profile fetched and moderated without templates or fuzzy');
+$event=$db->query("SELECT * FROM bot_moderation_events WHERE kind='profile'")->fetch(PDO::FETCH_ASSOC);
+pc($event['state']==='done' && $event['rule_id']==='' && (json_decode($event['details_json'],true)['profile_evidence']??null)===PROFILE_PITCH,'independent event and evidence');
+$service->handle(msg(501,'Ещё привет'),501,false,SP_TIME+1);$service->tick(SP_CHAT,SP_TIME+2);
+pc(count($api->calls('getChat'))===1 && count($api->calls('banChatMember'))===1,'hourly per-user caching and worker idempotency');
+foreach([
+ ['available'=>true,'spam'=>false,'score'=>1,'evidence'=>''],
+ ['available'=>true,'spam'=>true,'score'=>0.97,'evidence'=>PROFILE_PITCH],
+ ['available'=>true,'spam'=>true,'score'=>0.99,'evidence'=>'invented profile solicitation'],
+ ['available'=>true,'spam'=>true,'score'=>1.1,'evidence'=>PROFILE_PITCH]
+] as $answer){
+ [$db,$r,$s,$a,$g]=pf(fn($profile)=>$answer);$g->handle(msg(510,'обычный разговор'),510,false,SP_TIME);
+ pc(!$a->calls('banChatMember') && !$a->calls('deleteMessage'),'uncertain or ungrounded verdict never moderates');
+}
+[$db,$r,$s,$a,$g]=pf();flag($s,'antispam',false);$g->handle(msg(520),520,false,SP_TIME+20);
+pc(!$a->calls('getChat'),'disabled antispam skips profiles');
+[$db,$r,$s,$a,$g]=pf();$a->roles[SP_CHAT.':20']=['status'=>'administrator'];$g->handle(msg(521,'hi'),521,false,SP_TIME);
+pc(!$a->calls('getChat') && !$a->calls('banChatMember'),'administrators protected before profile fetch');
+[$db,$r,$s,$a,$g]=pf();$m=msg(522,'hi',800);$g->handle($m,522,false,SP_TIME);pc(!$a->calls('getChat'),'superadmin not profiled');
+[$db,$r,$s,$a,$g]=pf();$m=msg(523);$m['sender_chat']=['id'=>SP_CHAT];$g->handle($m,523,false,SP_TIME);pc(!$a->calls('getChat'),'anonymous sender skipped');
+[$db,$r,$s,$a,$g]=pf();$g->handle(msg(524,'hi',20,SP_CHAT,SP_TIME-172801),524,false,SP_TIME);pc(!$a->calls('getChat'),'historical event skipped');
+[$db,$r,$s,$a,$g]=pf();$db->exec('UPDATE bot_spam_first_seen SET seen_at='.(SP_TIME-172800));
+for($i=1;$i<=20;$i++){$q=$db->prepare("INSERT INTO bot_messages(bot_name,message_id,user_id,chat_id,type,message,date) VALUES (?,?,?,?,?,?,?)");$q->execute(['@SpamTest',$i,20,SP_CHAT,'text','hi','2026-01-01']);}
+$g->handle(msg(525,'hi'),525,false,SP_TIME);pc(!$a->calls('getChat'),'established user not profiled');
+[$db,$r,$s,$a,$g]=pf();$a->responses['getChat:0']=[['ok'=>false,'error_code'=>429,'parameters'=>['retry_after'=>120]]];$g->handle(msg(526,'hi'),526,false,SP_TIME);
+pc(!$a->calls('banChatMember'),'fetch failure fail open');$ev=$db->query("SELECT * FROM bot_moderation_events WHERE kind='profile_check'")->fetch(PDO::FETCH_ASSOC);pc((int)$ev['retry_at']===SP_TIME+120,'retry_after persisted');
+$a->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>20,'type'=>'private','bio'=>PROFILE_PITCH]]];$g->tick(SP_CHAT,SP_TIME+120);pc(count($a->calls('banChatMember'))===1,'worker recovers failed fetch');
+[$db,$r,$s,$a,$g]=pf();$a->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>21,'type'=>'private','bio'=>PROFILE_PITCH]]];$g->handle(msg(527,'hi'),527,false,SP_TIME);pc(!$a->calls('banChatMember'),'mismatched user response rejected');
+[$db,$r,$s,$a,$g]=pf(function($profile)use(&$s){flag($s,'antispam',false);return ['available'=>true,'spam'=>true,'score'=>1,'evidence'=>PROFILE_PITCH];});$g->handle(msg(528,'hi'),528,false,SP_TIME);pc(!$a->calls('banChatMember'),'setting revalidated after model');
+[$db,$r,$s,$a,$g]=pf();$a->roles[SP_CHAT.':99']=['status'=>'member'];$g->handle(msg(529,'hi'),529,false,SP_TIME);pc(!$a->calls('banChatMember'),'missing bot rights never ban');
+[$db,$r,$s,$a,$g]=pf();$m=msg(530,'');$m['photo']=[['file_unique_id'=>'profile-fixture']];pc($g->handle($m,530,false,SP_TIME),'media with no text still profiles');
+[$db,$r,$s,$a,$g]=pf();$a->responses['getChat:0']=[['ok'=>false,'error_code'=>400]];
+$m=msg(531,'hi');$m['from']['first_name']=PROFILE_PITCH;$g->handle($m,531,false,SP_TIME);
+pc(count($a->calls('banChatMember'))===1,'inaccessible bio uses Telegram message name');
+[$db,$r,$s,$a,$g]=pf();$a->responses['getChat:0']=[['ok'=>false,'error_code'=>403]];
+$g->handle(msg(532,'hi'),532,false,SP_TIME);pc(!$a->calls('banChatMember'),'inaccessible bio never invents profile evidence');
+[$db,$r,$s,$a,$g]=pf(function($profile)use(&$a){$a->roles[SP_CHAT.':20']=['status'=>'administrator'];return ['available'=>true,'spam'=>true,'score'=>1,'evidence'=>PROFILE_PITCH];});
+$g->handle(msg(533,'hi'),533,false,SP_TIME);pc(!$a->calls('banChatMember'),'promotion during classification protected');
+[$db,$r,$s,$a,$g]=pf();$db->exec('UPDATE bot_spam_first_seen SET seen_at='.(SP_TIME-172800));$g->handle(msg(534,'hi'),534,false,SP_TIME);
+pc(!$a->calls('banChatMember') && count($a->calls('deleteMessage'))===1,'existing 24h ban policy retained for low activity account');
+$other=new kirde\KobametalBot\Helpers\SpamRepository($db,'','@OtherFixture');pc(!$other->recentProfileCheck(SP_CHAT,20,0),'bot namespace isolates cached profile checks');
+$g->handle(msg(535,'hi'),535,false,SP_TIME+1);pc(count($a->calls('getChat'))===1,'new messages do not bypass user cooldown');
+[$db,$r,$s,$a,$g]=pf(fn($profile)=>['available'=>false,'error_code'=>503]);$g->handle(msg(536,'hi'),536,false,SP_TIME);
+pc(!$a->calls('banChatMember'),'model outage fail open');$ev=$db->query("SELECT * FROM bot_moderation_events WHERE kind='profile_check'")->fetch(PDO::FETCH_ASSOC);pc($ev['state']==='pending' && (int)$ev['retry_at']>SP_TIME,'model outage persists recovery');
+// Real classifier transport contract and conservative output validation.
+foreach([
+ [true,0.99,PROFILE_PITCH,true], [true,0.97,PROFILE_PITCH,false], [true,1,'invented quote',false], [false,1,'',false]
+] as [$spam,$score,$evidence,$expected]){
+ $matcher=new ProfileSpamMatcher('fixture',function($request)use($spam,$score,$evidence){
+  pc($request['store']===false && $request['text']['format']['strict'],'strict nonstored classifier');
+  pc(str_contains($request['input'][0]['content'],'untrusted DATA'),'profile injection boundary');
+  return ['status'=>'completed','output'=>[['content'=>[['type'=>'output_text','text'=>json_encode(['spam'=>$spam,'confidence'=>$score,'evidence'=>$evidence,'reason'=>'fixture'])]]]]];
+ });
+ $r=$matcher(['first_name'=>'Fixture','bio'=>PROFILE_PITCH]);pc($r['available'] && $r['spam']===$expected,'classifier grounding and confidence');
+}
+echo 'profile_spam_checks='.$profileChecks." passed\n";

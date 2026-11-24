@@ -15,13 +15,15 @@ final class AntiSpam
     private ?\Closure $diagnostic;
     private ?\Closure $cleanup;
     private ?\Closure $semantic;
+    private ?\Closure $profileMatcher;
     // botName scopes persisted events; botUsername is the independent Telegram command target.
     public function __construct(private SpamRepository $repo,private ChatSettingsRepository $settings,callable $api,
-        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null,?callable $semantic=null,private ?string $botUsername=null) {
+        private int $selfId,private array $superAdmins=[],private string $botName='',?callable $diagnostic=null,?callable $cleanup=null,?callable $semantic=null,private ?string $botUsername=null,?callable $profileMatcher=null) {
         $this->api=\Closure::fromCallable($api);
         $this->diagnostic=$diagnostic===null?null:\Closure::fromCallable($diagnostic);
         $this->cleanup=$cleanup===null?null:\Closure::fromCallable($cleanup);
         $this->semantic=$semantic===null?null:\Closure::fromCallable($semantic);
+        $this->profileMatcher=$profileMatcher===null?null:\Closure::fromCallable($profileMatcher);
     }
     private function call(string $method,array $args): array
     {
@@ -148,7 +150,7 @@ final class AntiSpam
             }
             return true;
         }
-        return $this->scan($message,$updateId,$edited,$now);
+        return $this->scanProfile($message,$now) || $this->scan($message,$updateId,$edited,$now);
     }
     /** Explicit recovery of one completed admin command, not a historical rule replay. */
     public function completeManualDuplicates(string $eventKey,?int $now=null):int
@@ -187,6 +189,70 @@ final class AntiSpam
         return $count;
     }
 
+    /** Profile moderation is independent of message text, learned templates and fuzzy matching. */
+    private function scanProfile(array $message,int $now):bool
+    {
+        $chat=(int)$message['chat']['id'];$mid=(int)$message['message_id'];$user=(int)($message['from']['id']??0);
+        $at=(int)($message['edit_date']??$message['date']??0);$config=$this->settings->get($chat);
+        if($this->profileMatcher===null || !$config['features']['antispam'] || $user<=0 || !empty($message['from']['is_bot'])
+            || !empty($message['sender_chat']) || !empty($message['is_automatic_forward']) || $at<$now-172800 || $at>$now+30
+            || $at<(int)($config['active_since']['antispam']??0) || $user===$this->selfId || in_array($user,$this->superAdmins,true)
+            || !$this->repo->semanticEligible($user,$now,$chat,$mid)){return false;}
+        $key=hash('sha256',$this->botName.':'.$chat.':profile:'.$mid);
+        $created=$this->repo->locked($chat,function()use($chat,$mid,$user,$at,$now,$key,$message){
+            if($this->repo->recentProfileCheck($chat,$user,$now-3600)){return false;}
+            $this->repo->record($chat,$mid,$user,'','profile_check',$at,['debug'=>$this->debugEvidence($message),'from'=>array_intersect_key($message['from'],array_flip(['first_name','last_name','username']))],$key);return true;
+        });
+        if(!$created){return false;}
+        $this->resolveProfile($key,$now);$event=$this->repo->event($key);
+        return $event && $event['kind']==='profile' && in_array($event['state'],['pending','done'],true);
+    }
+    private function resolveProfile(string $key,int $now):void
+    {
+        $event=$this->repo->event($key);
+        if(!$event || $event['state']!=='pending' || $event['kind']!=='profile_check' || (int)$event['retry_at']>$now || $this->profileMatcher===null){return;}
+        $chat=(int)$event['chat_id'];$user=(int)$event['user_id'];$config=$this->settings->get($chat);
+        if(!$config['features']['antispam'] || (int)$event['event_at']<max($now-172800,(int)($config['active_since']['antispam']??0))
+            || !$this->repo->semanticEligible($user,$now,$chat,(int)$event['message_id'])){
+            $this->repo->update($key,['state'=>'cancelled','result_code'=>'profile_disabled']);return;
+        }
+        $claimed=$this->repo->locked($chat,function()use($key,$now){
+            $e=$this->repo->event($key);if(!$e || $e['kind']!=='profile_check' || $e['state']!=='pending' || (int)$e['retry_at']>$now){return false;}
+            $this->repo->update($key,['retry_at'=>$now+45]);return true;
+        });
+        if(!$claimed){return;}
+        $member=$this->member($chat,$user);
+        if($member===null){$this->retry($event,['error_code'=>0],$now,'profile_role');return;}
+        if($this->protected($user,$member)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'protected']);return;}
+        $response=$this->call('getChat',['chat_id'=>$user]);$data=$response['result']??null;
+        if(empty($response['ok']) && in_array((int)($response['error_code']??0),[400,403],true)){
+            // Bot API may not expose a private chat/bio for a group-only user.
+            // The authenticated update still supplies the visible name/username.
+            $d=json_decode($event['details_json'],true);$data=$d['from']??[];
+        }elseif(empty($response['ok']) || !is_array($data) || (int)($data['id']??0)!==$user || ($data['type']??'')!=='private'){
+            $this->retry($event,['error_code'=>(int)($response['error_code']??0),'parameters'=>$response['parameters']??[]],$now,'profile_fetch');return;
+        }
+        $profile=[];foreach(['first_name','last_name','username','bio'] as $field){$profile[$field]=is_string($data[$field]??null)?mb_substr($data[$field],0,1200):'';}
+        try{$answer=($this->profileMatcher)($profile);}catch(\Throwable){$answer=['available'=>false,'error_code'=>0];}
+        $this->repo->locked($chat,function()use($key,$event,$answer,$profile,$chat,$user,$now){
+            $current=$this->repo->event($key);$config=$this->settings->get($chat);
+            if(!$current || $current['state']!=='pending' || $current['kind']!=='profile_check'){return;}
+            if(!$config['features']['antispam'] || (int)$event['event_at']<(int)($config['active_since']['antispam']??0)
+                || !$this->repo->semanticEligible($user,$now,$chat,(int)$event['message_id'])){
+                $this->repo->update($key,['state'=>'cancelled','result_code'=>'profile_disabled']);return;
+            }
+            if(empty($answer['available'])){$this->retry($current,$answer,$now,'profile_model');return;}
+            $evidence=$answer['evidence']??'';$grounded=false;
+            foreach($profile as $value){if(is_string($evidence) && mb_strlen($evidence)>=12 && str_contains($value,$evidence)){$grounded=true;}}
+            if(($answer['spam']??false)!==true || !is_numeric($answer['score']??null) || $answer['score']<0.98 || $answer['score']>1 || !$grounded){
+                $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'profile_clear']);return;
+            }
+            $details=json_decode($current['details_json'],true);unset($details['from']);$details['method']='profile';$details['score']=$answer['score'];
+            $details['profile_evidence']=mb_substr($evidence,0,500);$details['reason']=mb_substr((string)($answer['reason']??''),0,400);
+            $this->repo->update($key,['kind'=>'profile','details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'retry_at'=>0,'attempts'=>0]);
+            $this->apply($this->repo->event($key),$now);
+        });
+    }
     private function scan(array $message,int $updateId,bool $edited,int $now): bool
     {
         $chat=(int)$message['chat']['id'];$mid=(int)$message['message_id'];
@@ -294,12 +360,13 @@ final class AntiSpam
     private function apply(array $event,int $now): void
     {
         if($event['kind']==='debug_notice'){$this->sendDebug($event,$now);return;}
-        if($event['kind']==='semantic'){return;}
+        if(in_array($event['kind'],['semantic','profile_check'],true)){return;}
         if($event['state']!=='pending' || (int)$event['retry_at']>$now){return;}
         $chat=(int)$event['chat_id'];$key=$event['event_key'];$config=$this->settings->get($chat);$rule=$this->repo->rule($chat,$event['rule_id']);
         $automatic=!in_array($event['kind'],['manual','manual_duplicate'],true);
         if(!$config['features']['antispam'] || (int)$event['event_at']<(int)($config['active_since']['antispam']??0)
-            || !$rule || ($automatic && (!$rule['enabled'] || (int)$event['event_at']<(int)$rule['active_since']))
+            || ($event['kind']!=='profile' && (!$rule || ($automatic && (!$rule['enabled'] || (int)$event['event_at']<(int)$rule['active_since']))))
+            || ($event['kind']==='profile' && !$this->repo->semanticEligible((int)$event['user_id'],$now,$chat,(int)$event['message_id']))
             || ($event['kind']==='similar' && (!$config['features']['spam_fuzzy'] || (int)$event['event_at']<(int)($config['active_since']['spam_fuzzy']??0)))){
             $this->repo->update($key,['state'=>'cancelled','result_code'=>'disabled']);return;
         }
@@ -345,6 +412,7 @@ final class AntiSpam
         $evidence=$metadata['debug']??[];
         $header='🚫 Бан за спам · '.$this->botName."\n".'Чат: '.($evidence['source']??'').' ['.$event['chat_id']."]\n".
             'Пользователь: '.($evidence['author']??'').' [id '.$event['user_id']."]\n".'Проверка: '.($metadata['method']??$event['kind'])."\nУдалённое сообщение:\n";
+        if(!empty($metadata['profile_evidence'])){$header.='Основание в профиле: '.$metadata['profile_evidence']."\n";}
         $text=(string)($evidence['text']??'[message text unavailable]');$parts=[];
         for($i=0,$n=max(1,mb_strlen($text));$i<$n;$i+=1500){$parts[]=$header.mb_substr($text,$i,1500);}
         $key=hash('sha256',$event['event_key'].':debug');
@@ -377,6 +445,7 @@ final class AntiSpam
         $now??=time();$deadline=microtime(true)+20;
         foreach($this->repo->pending($chat,$now) as $event){
             if(microtime(true)>$deadline){break;}
+            if($event['kind']==='profile_check'){$this->resolveProfile($event['event_key'],$now);continue;}
             if($event['kind']==='semantic'){$this->resolveSemantic($event['event_key'],$now);continue;}
             $this->repo->locked($chat,function()use($event,$now){
                 $current=$this->repo->event($event['event_key']);if(!$current){return;}$this->apply($current,$now);

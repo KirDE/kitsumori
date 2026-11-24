@@ -129,6 +129,10 @@ final class SpamRepository
         if(!$enabled){$this->cancel($chatId,$id);}
         $this->audit($chatId,$id,$enabled?'enable':'disable',$actor,$now);return true;
     }
+    public function recentProfileCheck(int $chat,int $user,int $since):bool
+    {
+        return (bool)$this->query('SELECT 1 FROM '.$this->table('bot_moderation_events')." WHERE bot_name=? AND chat_id=? AND user_id=? AND kind IN ('profile_check','profile') AND event_at>=? LIMIT 1",[$this->botName,$chat,$user,$since])->fetchColumn();
+    }
     public function event(string $key): ?array
     {
         return $this->query('SELECT * FROM '.$this->table('bot_moderation_events').' WHERE event_key=? AND bot_name=?',[$key,$this->botName])->fetch(PDO::FETCH_ASSOC)?:null;
