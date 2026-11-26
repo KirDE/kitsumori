@@ -71,6 +71,7 @@ feed_tests:
     - php scratch/test_c_history_tools.php
     - php scratch/test_user_all_chats.php
     - php scratch/test_long_rich_delivery.php
+    - php scratch/test_table_delivery.php
     - php scratch/test_social_claim_extractor.php
     - php scratch/test_q_memory_structured.php
     - php scratch/test_image_provider_fallback.php

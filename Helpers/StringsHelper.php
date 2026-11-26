@@ -10,6 +10,15 @@ class StringsHelper
 {
     private const TELEGRAM_MESSAGE_FORMAT = 'telegram_message_v1';
 
+    /** Output contract shared by primary and fallback question providers. */
+    public static function questionFormattingInstructions(): string
+    {
+        return <<<'PROMPT'
+
+Telegram output supports rich rendered tables. For a readable table, use a GitHub-flavored Markdown pipe table with a header row and separator row, directly in the reply. Never simulate a display table with space-aligned ASCII/Unicode columns or wrap a display table in triple backticks, inline code, or an HTML pre/code block: those are shown literally, not rendered as a table. Keep tables compact; split wide tables into smaller tables when useful. Preserve values and uncertainty notes. Use code blocks for actual programming code or when the user explicitly requests literal source/code or an ASCII/plain-text table. Do not inherit code-block table formatting from earlier assistant replies when the user wants a rendered/readable table.
+PROMPT;
+    }
+
     public static function formatTelegramMention(int $userId, ?array $userData = null): string
     {
         $firstName = $userData['user_first_name'] ?? $userData['first_name'] ?? '';
