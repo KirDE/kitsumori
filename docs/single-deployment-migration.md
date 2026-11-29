@@ -134,3 +134,11 @@ Daily and monthly statistics are sent as fully visible ordinary Telegram HTML
 messages. Long reports are split without collapse blocks or continuation buttons;
 mention links remain attached to their names and notifications are not suppressed.
 The daily job schedule/timezone is operator configuration, not engine code.
+
+### Shared music library
+
+`/music` and `/m` read MP3/FLAC files recursively from `shared.runtimeRoot/songs`.
+The release-local `songs` directory is used only by legacy installations without
+an external runtime root. Missing/empty libraries return a localized response;
+model-selected paths must belong to the discovered readable library before any
+upload. Case-insensitive title fragments can select tracks without a model call.

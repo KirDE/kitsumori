@@ -26,21 +26,31 @@ class MusicModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        $songs = new BabymetalSongs();
+        $songList = BabymetalSongs::songFiles();
+        if ($songList === []) {
+            $this->bot->sendMessage($this->bot->t('common.music_unavailable'), ['reply' => true]);
+            return;
+        }
         if (empty($params)) {
-            $track = $songs->songFile();
+            $track = $songList[array_rand($songList)];
         } else {
             $request = implode(' ', $params);
-            $songList = BabymetalSongs::songFiles();
-            $fixed = 'Find out the babymetal song from the user request in the following file list. 
-            Output only one filepath without any additional text and quotes. 
-            If there are multiple paths, choose one random' . json_encode($songList);
-            $track = $this->bot->getModule('ai')->query($request, $fixed);
+            // Common title fragments (including missing final letters) need no model.
+            $matches = array_values(array_filter($songList, static fn($path) =>
+                mb_stripos(pathinfo($path, PATHINFO_FILENAME), trim($request)) !== false));
+            if ($matches !== []) {
+                $track = $matches[array_rand($matches)];
+            } else {
+                $fixed = 'Select a song from the supplied file list. Output only one exact filepath, '
+                    . 'without quotes or commentary. If none matches, output an empty string. File list: '
+                    . json_encode($songList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $track = trim($this->bot->getModule('ai')->query($request, $fixed));
+            }
         }
-        
-        // Validation of track path could be useful here to avoid errors
-        if (empty($track) || strpos($track, ' ') !== false && empty($params)) { 
-             // weak check but original had none
+        // Never upload model-invented paths, URLs, or other local files.
+        if (!in_array($track, $songList, true) || !is_file($track) || !is_readable($track)) {
+            $this->bot->sendMessage($this->bot->t('common.music_not_found'), ['reply' => true]);
+            return;
         }
 
         $music = new Music($track);
