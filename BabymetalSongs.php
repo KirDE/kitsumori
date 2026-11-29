@@ -112,17 +112,28 @@ class BabymetalSongs
     public static function songFile()
     {
         $songs = self::songFiles();
-        return $songs[array_rand($songs)];
+        return $songs === [] ? null : $songs[array_rand($songs)];
     }
 
     public static function songFiles()
     {
         $mp3Files = [];
-        $directoryIterator = new RecursiveDirectoryIterator(self::SONGS_FOLDER);
+        // Mutable audio belongs to shared runtime storage, never the code release.
+        $folder = self::SONGS_FOLDER;
+        if (is_file(Helpers\RuntimeConfig::registryFile())) {
+            $root = Helpers\RuntimeConfig::shared()['runtimeRoot'] ?? null;
+            if (is_string($root) && str_starts_with($root, '/')) {
+                $folder = rtrim($root, '/') . '/songs';
+            }
+        }
+        if (!is_dir($folder) || !is_readable($folder)) {
+            return [];
+        }
+        $directoryIterator = new RecursiveDirectoryIterator($folder, RecursiveDirectoryIterator::SKIP_DOTS);
         $iterator = new RecursiveIteratorIterator($directoryIterator);
 
         foreach ($iterator as $file) {
-            if ($file->isFile() && in_array(strtolower($file->getExtension()), ['mp3', 'flac'])) {
+            if ($file->isFile() && $file->isReadable() && in_array(strtolower($file->getExtension()), ['mp3', 'flac'])) {
                 $mp3Files[] = $file->getPathname();
             }
         }

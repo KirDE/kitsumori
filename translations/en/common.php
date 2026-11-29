@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'music_unavailable' => 'The music library is currently unavailable.',
+    'music_not_found' => 'No matching track was found in the music library.',
     'ai_chat_disabled' => 'AI chat is disabled in this chat. A chat administrator can enable it in /chatsettings.',
     'ai_images_disabled' => 'Image generation and editing are disabled in this chat. Image analysis is available.',
     'refresh' => '🔄 Refresh',

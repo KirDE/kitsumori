@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    'music_unavailable' => 'La biblioteca de música no está disponible.',
+    'music_not_found' => 'No se encontró una pista coincidente en la biblioteca.',
     'ai_chat_disabled' => 'El chat con IA está desactivado aquí. Un administrador puede activarlo en /chatsettings.',
     'ai_images_disabled' => 'La generación y edición de imágenes están desactivadas en este chat. El análisis de imágenes está disponible.',
     'refresh' => '🔄 Actualizar',

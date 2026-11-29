@@ -80,6 +80,7 @@ feed_tests:
     - php scratch/test_image_errors.php
     - php scratch/test_image_edit_chat_settings.php
     - php scratch/test_q_media.php
+    - php scratch/test_music_library.php
     - php scratch/test_song_audio.php
     - php scratch/test_transcription_retry.php
     - php scratch/test_original_audio_track.php
