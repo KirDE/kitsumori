@@ -18,13 +18,15 @@ not revoke a key. No key values belong in issues, logs, commits or this document
 
 `.github/workflows/engine.yml` replaces the GitLab pipeline. Pull requests run
 PHP 8.3 lint, all 76 existing engine suites (including the real Qdrant service),
-and Gitleaks over all fetched refs. Action revisions and the downloaded scanner
+and Gitleaks over all fetched refs plus a separate redacted stdin scan of all
+commit messages. Action revisions and the downloaded scanner
 are pinned by commit/checksum. `scripts/ci-tests.sh` is the shared test inventory.
 The legacy `.gitlab-ci.yml` is retained for reference, not the active release path.
 
 The test job uploads only locked Composer dependencies for its exact commit.
 Production accepts `main` only, runs after all three required jobs, and serializes
-deployments without cancellation. PRs, arbitrary branches and fork workflows do
+deployments without cancellation. After acquiring the deployment lock, each job
+checks the live `main` SHA and skips every deployment step if superseded. PRs, arbitrary branches and fork workflows do
 not receive production environment secrets. Workflow tokens are read-only.
 
 ## Production environment

@@ -31,6 +31,7 @@ jobs:
           echo "$ARCHIVE_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check --status
           tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git . --log-opts="--all" --redact=100
+          git log --all --format=%B -z | "$RUNNER_TEMP/gitleaks" stdin --redact=100
   tests:
     runs-on: ubuntu-24.04
     services:
@@ -78,12 +79,30 @@ jobs:
       SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
       BOT_PLATFORM_CONFIG_FILE: ${{ secrets.BOT_PLATFORM_CONFIG_FILE }}
     steps:
+      # Check after acquiring the deployment concurrency lock. A slow older
+      # workflow must never overwrite a newer deployment.
+      - name: Check current production branch head
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$current" = "$GITHUB_SHA" ]; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=false' >> "$GITHUB_OUTPUT"
+            echo 'Skipping superseded production candidate.'
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: steps.current.outputs.eligible == 'true'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.current.outputs.eligible == 'true'
         with:
           name: engine-vendor-${{ github.sha }}
           path: vendor/
       - name: Deploy tested package through the shared invoker contract
+        if: steps.current.outputs.eligible == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -112,6 +131,7 @@ jobs:
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.3/bin/php $target/cli_ci_health.php"
           ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "unlink $remote_helper && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
       - name: Check unauthenticated webhook access is denied
+        if: steps.current.outputs.eligible == 'true'
         env:
           PRODUCTION_URL: ${{ secrets.PRODUCTION_URL }}
         run: |
