@@ -2092,14 +2092,10 @@ class Bot
      */
     public function scheduleMessageDeletion($chatId, array $messageIds, int $delaySeconds = 600): void
     {
-        $cache = new \kirde\KobametalBot\Helpers\CacheHelper();
-        $key = 'pending_deletes_' . $chatId;
-        $pending = $cache->get($key) ?? [];
-        $deleteAfter = time() + $delaySeconds;
-        foreach ($messageIds as $msgId) {
-            $pending[] = ['chat_id' => $chatId, 'message_id' => $msgId, 'delete_after' => $deleteAfter];
+        $due = time() + max(0, $delaySeconds);
+        foreach (array_unique($messageIds) as $messageId) {
+            $this->scheduleMessageCleanup((int)$chatId, (int)$messageId, $due);
         }
-        $cache->set($key, $pending, 7200); // Cache TTL = 2h (generous buffer)
     }
 
     /**

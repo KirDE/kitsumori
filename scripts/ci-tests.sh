@@ -79,3 +79,5 @@ php scratch/test_instagram_post_recovery.php
 php scratch/test_spotify_duration.php
 php scratch/test_original_media.php
 php scratch/test_original_media_log_backfill.php
+
+php scratch/test_delayed_message_cleanup.php

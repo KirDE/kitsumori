@@ -109,3 +109,13 @@ CI includes `scratch/test_antispam.php`: exact/fuzzy/negative/quote/media cases,
 ## Deployment architecture
 
 See [Single deployment migration](docs/single-deployment-migration.md) for bot routing, worker identity, rollout, verification and rollback.
+
+## Delayed response cleanup
+
+Summary replies (`/s`, `/summary`) expire after ten minutes through the shared
+private durable message-cleanup queue. Every acknowledged part is scheduled;
+the existing common worker recovers deletions without requiring another message
+in that chat. Cleanup survives process restarts, checks bot identity, and retains
+failed attempts with bounded retries. Existing short-delay callers use the same
+queue. Legacy cache deletions remain readable but no new tasks use their two-hour
+TTL. No additional cron or per-bot runtime is needed.
