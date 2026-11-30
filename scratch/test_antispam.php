@@ -472,6 +472,15 @@ function semFixture(callable $classifier):array{
 function semYes(string $text,array $rules):array{return ['available'=>true,'rule_id'=>$rules[0]['id'],'score'=>0.99,'reason'=>'same unsolicited recruitment','model'=>'fixture'];}
 const SEM_TEXT='Кто свободен вечером? Есть лёгкое оплачиваемое дело, напишите лично.';
 spCheck(SpamMatcher::match(SpamMatcher::sample(msg(1)),SpamMatcher::sample(msg(2,SEM_TEXT)))===null,'semantic acceptance is not a lexical near-copy');
+// Decimal-only hexadecimal IDs become integer PHP array keys after JSON decoding.
+foreach([true,false] as $matches){
+ [$numericDb,$numericRepo,$numericSettings,$numericApi,$numericGuard]=semFixture($matches?'semYes':fn()=>['available'=>true,'rule_id'=>null,'score'=>1]);
+ $numericDb->exec("UPDATE bot_spam_rules SET rule_id='1234567890123456'");
+ $numericGuard->handle(msg(879,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1879,false,SP_TIME+1);
+ $numericEvent=$numericDb->query('SELECT * FROM bot_moderation_events WHERE message_id=879')->fetch(PDO::FETCH_ASSOC);
+ spCheck($numericEvent['state']==='done' && ($matches ? ($numericEvent['kind']==='similar' && $numericEvent['rule_id']==='1234567890123456') : $numericEvent['result_code']==='semantic_clear'),'decimal-only rule IDs preserve semantic match/clear lifecycle');
+}
+
 [$db,$r,$s,$api,$guard]=semFixture('semYes');
 spCheck($guard->handle(msg(880,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1880,false,SP_TIME+1),'semantic match consumes message');
 spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'semantic match uses durable ban/delete path');

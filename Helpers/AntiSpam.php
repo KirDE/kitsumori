@@ -317,6 +317,8 @@ final class AntiSpam
         }
         $rules=[];$bytes=0;
         foreach($details['rules'] as $id=>$revision){
+            // PHP coerces all-decimal rule IDs used as JSON object keys to integers.
+            $id=(string)$id;
             if(in_array($id,$details['checked'],true)){continue;}
             $r=$this->repo->rule($chat,$id);$sample=$r?json_decode($r['sample_json'],true):null;
             if(!$r || !$r['enabled'] || (int)$r['revision']!==$revision || (int)$r['active_since']>(int)$event['event_at'] || empty($sample['usable'])){continue;}
@@ -355,7 +357,7 @@ final class AntiSpam
             }
             $details['checked']=array_values(array_unique(array_merge($details['checked'],array_column($rules,'id'))));
             // If no eligible rules remain, finish. Otherwise persist the batch cursor.
-            $remaining=false;foreach($details['rules'] as $rid=>$rev){$r=$this->repo->rule($chat,$rid);if(!in_array($rid,$details['checked'],true) && $r && $r['enabled'] && (int)$r['revision']===$rev && (int)$r['active_since']<=(int)$event['event_at']){$remaining=true;break;}}
+            $remaining=false;foreach($details['rules'] as $rid=>$rev){$rid=(string)$rid;$r=$this->repo->rule($chat,$rid);if(!in_array($rid,$details['checked'],true) && $r && $r['enabled'] && (int)$r['revision']===$rev && (int)$r['active_since']<=(int)$event['event_at']){$remaining=true;break;}}
             $this->repo->update($key,['details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'state'=>$remaining?'pending':'done',
                 'ban_state'=>$remaining?'pending':'skipped','delete_state'=>$remaining?'pending':'skipped','result_code'=>$remaining?'semantic_next_batch':'semantic_clear']);
         });
