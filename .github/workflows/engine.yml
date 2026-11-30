@@ -1,0 +1,140 @@
+name: Engine CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
+  secret-audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Scan all fetched Git history with pinned Gitleaks
+        env:
+          ARCHIVE_URL: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          ARCHIVE_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl --fail --silent --show-error --location "$ARCHIVE_URL" -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum --check --status
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git . --log-opts="--all" --redact=100
+          git log --all --format=%B -z | "$RUNNER_TEMP/gitleaks" stdin --redact=100
+  tests:
+    runs-on: ubuntu-24.04
+    services:
+      memory-vectors:
+        image: qdrant/qdrant:v1.16.2
+        ports:
+          - 6333:6333
+    env:
+      TEST_QDRANT_URL: http://127.0.0.1:6333
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, intl, gd, curl, dom
+          tools: composer:v2
+          coverage: none
+      - name: Install media tools and locked dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg unzip
+          composer install --no-dev --no-interaction --prefer-dist
+      - run: scripts/ci-tests.sh
+      - name: Preserve tested dependencies for this exact commit
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engine-vendor-${{ github.sha }}
+          path: vendor/
+          retention-days: 1
+          if-no-files-found: error
+  deploy:
+    needs: [lint, tests, secret-audit]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: production
+    concurrency:
+      group: production-deployment
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+      BOT_PLATFORM_CONFIG_FILE: ${{ secrets.BOT_PLATFORM_CONFIG_FILE }}
+    steps:
+      # Check after acquiring the deployment concurrency lock. A slow older
+      # workflow must never overwrite a newer deployment.
+      - name: Check current production branch head
+        id: current
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$current" = "$GITHUB_SHA" ]; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=false' >> "$GITHUB_OUTPUT"
+            echo 'Skipping superseded production candidate.'
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: steps.current.outputs.eligible == 'true'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: steps.current.outputs.eligible == 'true'
+        with:
+          name: engine-vendor-${{ github.sha }}
+          path: vendor/
+      - name: Deploy tested package through the shared invoker contract
+        if: steps.current.outputs.eligible == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${DEPLOY_HOST:?}" "${DEPLOY_PORT:?}" "${DEPLOY_USER:?}" "${DEPLOY_PATH:?}" "${DEPLOY_SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}" "${BOT_PLATFORM_CONFIG_FILE:?}"
+          key="$RUNNER_TEMP/deploy-key"
+          hosts="$RUNNER_TEMP/known-hosts"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$hosts"
+          chmod 600 "$key" "$hosts"
+          ssh_opts=(-i "$key" -p "$DEPLOY_PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$hosts")
+          test -s vendor/autoload.php
+          package="$RUNNER_TEMP/engine-package.tar"
+          git archive --format=tar HEAD > "$package"
+          tar -rf "$package" vendor
+          gzip "$package"
+          remote_package="/tmp/engine-gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar.gz"
+          remote_helper="/tmp/engine-gh-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.php"
+          # Input values are operator-owned environment secrets, never PR input.
+          printf -v target '%q' "$DEPLOY_PATH"
+          printf -v config '%q' "$BOT_PLATFORM_CONFIG_FILE"
+          transport="ssh -i $key -p $DEPLOY_PORT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+          rsync -az --chmod=F600 -e "$transport" "$package.gz" "$DEPLOY_USER@$DEPLOY_HOST:$remote_package"
+          rsync -az --chmod=F600 -e "$transport" cli_deploy_package.php "$DEPLOY_USER@$DEPLOY_HOST:$remote_helper"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.3/bin/php $remote_helper --package=$remote_package --root=$target"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.3/bin/php $target/cli_ci_health.php"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "unlink $remote_helper && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
+      - name: Check unauthenticated webhook access is denied
+        if: steps.current.outputs.eligible == 'true'
+        env:
+          PRODUCTION_URL: ${{ secrets.PRODUCTION_URL }}
+        run: |
+          test -n "$PRODUCTION_URL"
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$PRODUCTION_URL")
+          test "$status" = 403

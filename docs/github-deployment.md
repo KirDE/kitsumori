@@ -1,0 +1,68 @@
+# GitHub repository and deployment
+
+## Migration and history
+
+The active private repository is `KirDE/kobametal-bot`. All 41 source branches
+and 409 commits were imported with credential literals removed from historical
+blobs and commit-message data. This intentionally rewrites commit IDs. The
+current application tree is identical to the final GitLab application tree;
+legacy branches retain their names. Do not merge or force-push the old unsanitized
+history back into GitHub. Work from the sanitized GitHub repository.
+
+The original private GitLab project remains an audit/reference source. Do not
+publish it or mirror its old objects into another repository. Historical API
+keys must be replaced through the corresponding provider; scrubbing Git does
+not revoke a key. No key values belong in issues, logs, commits or this document.
+
+## Actions
+
+`.github/workflows/engine.yml` replaces the GitLab pipeline. Pull requests run
+PHP 8.3 lint, all 76 existing engine suites (including the real Qdrant service),
+and Gitleaks over all fetched refs plus a separate redacted stdin scan of all
+commit messages. Action revisions and the downloaded scanner
+are pinned by commit/checksum. `scripts/ci-tests.sh` is the shared test inventory.
+The legacy `.gitlab-ci.yml` is retained for reference, not the active release path.
+
+The test job uploads only locked Composer dependencies for its exact commit.
+Production accepts `main` only, runs after all three required jobs, and serializes
+deployments without cancellation. After acquiring the deployment lock, each job
+checks the live `main` SHA and skips every deployment step if superseded. PRs, arbitrary branches and fork workflows do
+not receive production environment secrets. Workflow tokens are read-only.
+
+## Production environment
+
+Environment `production` allows deployment from branch `main` only. It stores:
+
+- `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_PATH`
+- `DEPLOY_SSH_KEY`, `SSH_KNOWN_HOSTS`
+- `BOT_PLATFORM_CONFIG_FILE`, `PRODUCTION_URL`
+
+Values are transferred through secret-setting stdin, never committed or printed.
+The existing approved production SSH identity is preserved during migration;
+no additional server account, privilege or network exposure is introduced.
+The host key is pinned; deployment must not use unauthenticated `ssh-keyscan`.
+Provider keys and bot tokens remain only in the external operator configuration.
+An unused legacy CI-only API-key variable is intentionally not copied.
+
+The workflow archives the exact commit plus tested dependencies, uploads with
+mode 600, and invokes the existing `cli_deploy_package.php` writer-fenced shared
+engine deployment. The external registry, shared runtime, database, webhook
+identity partitions, activation, settings and common scheduler are unchanged.
+`cli_ci_health.php` checks every configured webhook and authenticated empty-update
+HTTP response without publishing messages or replaying moderation. Unauthenticated
+webhook requests must remain denied (HTTP 403).
+
+## Cutover and recovery
+
+Keep GitLab CI available until a GitHub `main` deployment is green and installed
+source hashes, webhook health and operator-config/common-cron digests match the
+acceptance evidence. Then disable GitLab pipelines and mark the source project
+as the read-only legacy location. Never run both providers as competing automatic
+release owners. Retain source issues/MRs/pipeline history in GitLab; no open MR
+was outstanding at migration. This is a source/CI migration, not a data restore.
+
+For a failed rollout, preserve the maintenance fence and inspect the exact job
+and deployment helper state. Repair forward or redeploy a known sanitized commit
+with passing checks. Do not restore old databases or runtime files merely because
+the source hosting changed. Re-enable GitLab CI only as an explicit recovery
+operation after ensuring no competing GitHub deployment is active.
