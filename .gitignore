@@ -14,3 +14,12 @@ scratch
 /songs/
 # Exclude index.php from being ignored
 !/songs/index.php
+
+# Credentials belong in external operator config or CI environment secrets.
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*_ed25519
+credentials/
