@@ -96,4 +96,29 @@ foreach([
  });
  $r=$matcher(['first_name'=>'Fixture','bio'=>PROFILE_PITCH]);pc($r['available'] && $r['spam']===$expected,'classifier grounding and confidence');
 }
+// Exercise the real matcher and moderation path even when the model erroneously
+// gives an ordinary channel invitation a high-confidence spam verdict.
+$invite='Подпишись на мой канал';
+foreach([
+ [$invite,$invite,false],
+ ['📣 Подпишитесь на мой Telegram-канал: https://t.me/fixture_channel',$invite,false],
+ ['📣 Подпишитесь на мой Telegram-канал: https://t.me/fixture_channel','📣 Подпишитесь на мой Telegram-канал: https://t.me/fixture_channel',false],
+ ['Subscribe to my channel @fixture_channel!','Subscribe to my channel @fixture_channel!',false],
+ ['https://t.me/fixture_channel','https://t.me/fixture_channel',false],
+ [$invite.'. '.PROFILE_PITCH,PROFILE_PITCH,true],
+ [$invite.'. '.PROFILE_PITCH,$invite.'. '.PROFILE_PITCH,true],
+] as $i=>[$bio,$quote,$expected]){
+ $matcher=new ProfileSpamMatcher('fixture',fn()=>['status'=>'completed','output'=>[['content'=>[['type'=>'output_text',
+  'text'=>json_encode(['spam'=>true,'confidence'=>0.99,'evidence'=>$quote,'reason'=>'fixture'])]]]]]);
+ [$db,$r,$s,$a,$g]=pf($matcher);
+ $a->responses['getChat:0']=[['ok'=>true,'result'=>['id'=>20,'type'=>'private','first_name'=>'Fixture',
+  'bio'=>$bio,'personal_chat'=>['title'=>'Fixture hobby channel']]]];
+ $g->handle(msg(550+$i,'Это тянет на сюжет фильма 😂'),550+$i,false,SP_TIME);
+ pc(count($a->calls('banChatMember'))===(int)$expected && count($a->calls('deleteMessage'))===(int)$expected,
+  'channel profile moderation case '.$i);
+ if(!$expected){
+  pc($db->query("SELECT result_code FROM bot_moderation_events WHERE kind='profile_check'")->fetchColumn()==='profile_clear',
+   'ordinary channel evidence completes as clear '.$i);
+ }
+}
 echo 'profile_spam_checks='.$profileChecks." passed\n";
