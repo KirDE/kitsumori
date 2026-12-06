@@ -69,70 +69,55 @@ class ImageEditModule extends Module
             }
         }
 
-        if (!isset($message->data['message']['reply_to_message'])) {
-            $this->bot->sendMessage($this->bot->t('images.reply_required'), ['reply' => true]);
+        $source = $message->data['message'];
+        $mediaGroupId = (string)($source['media_group_id'] ?? '');
+        $fromAlbumCaption = $mediaGroupId !== '' && isset($source['caption']) && !isset($source['text']);
+        if ($fromAlbumCaption && $message->type === 'edited_message') {
             return;
         }
 
-        $reply = $message->data['message']['reply_to_message'];
-        if (!isset($reply['photo']) && !isset($reply['document'])) {
-            $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
-            return;
+        if ($fromAlbumCaption) {
+            $photoIds = $this->waitForAlbumImages($mediaGroupId);
+            if (count($photoIds) < 2) {
+                $this->bot->sendMessage($this->bot->t('images.album_unavailable'), ['reply' => true]);
+                return;
+            }
+        } else {
+            $reply = $source['reply_to_message'] ?? null;
+            if ($reply === null) {
+                $this->bot->sendMessage($this->bot->t('images.reply_required'), ['reply' => true]);
+                return;
+            }
+            $photoId = self::imageFileId($reply);
+            if ($photoId === null) {
+                $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
+                return;
+            }
+
+            // Reply commands still use the explicitly selected image first.
+            $photoIds = [$photoId];
+            $replyGroupId = (string)($reply['media_group_id'] ?? '');
+            if ($replyGroupId !== '') {
+                $photoIds = array_unique(array_merge($photoIds, $this->albumImages($replyGroupId, false)));
+            }
         }
 
-        $photoId = null;
-        if (isset($reply['photo']) && is_array($reply['photo'])) {
-            // Safe array pointer handling
-            $photos = $reply['photo'];
-            $best = end($photos);
-            $photoId = $best['file_id'] ?? null;
-        } elseif (isset($reply['document']) && strpos($reply['document']['mime_type'] ?? '', 'image') !== false) {
-            $photoId = $reply['document']['file_id'];
-        }
-
-        if (!$photoId) {
-            $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
-            return;
-        }
-
-        // Album items arrive as separate Telegram updates. Collect the stored
-        // file IDs, keeping the explicitly replied-to image first (primary).
-        $photoIds = [$photoId];
-        $mediaGroupId = $reply['media_group_id'] ?? null;
-        if ($mediaGroupId !== null && $mediaGroupId !== '') {
-            $albumRows = $this->bot->db->select('bot_messages', ['message_id', 'message'], [
-                'AND' => [
-                    'bot_name' => $this->bot->botName,
-                    'chat_id' => $this->bot->chatId,
-                    'media_group_id' => (string)$mediaGroupId,
-                    'type' => 'photo',
-                ],
-                'ORDER' => ['message_id' => 'ASC'],
-            ]) ?: [];
-
-            foreach ($albumRows as $albumRow) {
-                $albumPhotoId = StringsHelper::extractStoredFileId((string)($albumRow['message'] ?? ''));
-                if ($albumPhotoId !== null && $albumPhotoId !== '' && !in_array($albumPhotoId, $photoIds, true)) {
-                    $photoIds[] = $albumPhotoId;
+        $images = [];
+        foreach ($photoIds as $photoId) {
+            $bytes = $this->bot->downloadImage($photoId);
+            if ($bytes === false || $bytes === null || $bytes === '') {
+                // In a caption command, skipping an image changes the meaning
+                // of every ordinal reference that follows it.
+                if ($fromAlbumCaption || $images === []) {
+                    $this->bot->sendMessage($this->bot->t('images.fetch_failed'), ['reply' => true]);
+                    return;
                 }
+                continue;
             }
+            $images[] = $bytes;
         }
 
-        $primaryImage = $this->bot->downloadImage($photoIds[0]);
-        if ($primaryImage === false || $primaryImage === null || $primaryImage === '') {
-            $this->bot->sendMessage($this->bot->t('images.fetch_failed'), ['reply' => true]);
-            return;
-        }
-
-        $images = [$primaryImage];
-        foreach (array_slice($photoIds, 1) as $albumPhotoId) {
-            $bytes = $this->bot->downloadImage($albumPhotoId);
-            if ($bytes !== false && $bytes !== null && $bytes !== '') {
-                $images[] = $bytes;
-            }
-        }
-
-        $command = $message->data['message']['text'] ?? '';
+        $command = $source['text'] ?? $source['caption'] ?? '';
         $forcedProvider = null;
         
         if (stripos($command, '/iec') === 0) {
@@ -251,5 +236,67 @@ class ImageEditModule extends Module
         } else {
             $this->bot->sendMessage(ImageError::notice($this->bot, $imageResponse, $usedProvider), ['reply' => true]);
         }
+    }
+
+    private static function imageFileId(array $message): ?string
+    {
+        if (is_array($message['photo'] ?? null)) {
+            $photos = $message['photo'];
+            $best = end($photos);
+            $fileId = $best['file_id'] ?? null;
+        } elseif (str_starts_with($message['document']['mime_type'] ?? '', 'image/')) {
+            $fileId = $message['document']['file_id'] ?? null;
+        }
+        return is_string($fileId ?? null) && $fileId !== '' ? $fileId : null;
+    }
+
+    /** @return array<int, string> Ordered by Telegram message ID, not delivery order. */
+    private function albumImages(string $mediaGroupId, bool $includeDocuments): array
+    {
+        $rows = $this->bot->db->select('bot_messages', ['message_id', 'type', 'message'], [
+            'AND' => [
+                'bot_name' => $this->bot->botName,
+                'chat_id' => $this->bot->chatId,
+                'media_group_id' => $mediaGroupId,
+                'type' => $includeDocuments ? ['photo', 'document'] : 'photo',
+            ],
+            'ORDER' => ['message_id' => 'ASC'],
+        ]) ?: [];
+
+        $images = [];
+        foreach ($rows as $row) {
+            $stored = (string)$row['message'];
+            $fileId = $row['type'] === 'document'
+                ? self::imageFileId(json_decode($stored, true)['media'] ?? [])
+                : StringsHelper::extractStoredFileId($stored);
+            if ($fileId !== null) {
+                $images[(int)$row['message_id']] = $fileId;
+            }
+        }
+        return $images;
+    }
+
+    private function waitForAlbumImages(string $mediaGroupId): array
+    {
+        // Telegram sends one webhook per album item and no completion event.
+        // Work after the webhook acknowledgement; give sibling updates a quiet
+        // window to populate bot_messages, bounded even if arrivals are slow.
+        $images = [];
+        $start = $lastChange = hrtime(true);
+        do {
+            $current = $this->albumImages($mediaGroupId, true);
+            $now = hrtime(true);
+            if ($current !== $images) {
+                $images = $current;
+                $lastChange = $now;
+            }
+            if (count($images) === 10 || (count($images) >= 2 && $now - $lastChange >= 2_000_000_000)) {
+                return $images;
+            }
+            if ($now - $start >= 5_000_000_000) {
+                return [];
+            }
+            usleep(250_000);
+        } while (true);
     }
 }
