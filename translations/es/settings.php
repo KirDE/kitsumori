@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 return [
     'ai_chat' => '🤖 Chat con IA (/q, /c, Bot)',
-    'image_generation' => '🎨 Generación de imágenes (/i)',
+    'image_generation' => '🎨 Herramientas de imagen',
     'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
 
     'delete_join_messages' => '🧹 Borrar mensajes de entrada y salida',

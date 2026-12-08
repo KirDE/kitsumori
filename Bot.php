@@ -369,8 +369,12 @@ class Bot
     public function featureAvailable(string $feature, int|string|null $chatId=null): bool
     {
         if ($feature === 'image_generation') {
-            return $this->chatAiPolicy($chatId)['images']
-                && in_array('image', $this->themeProfile($chatId)['modules'], true);
+            // Availability is based on the operator policy, not on the switch itself.
+            require_once __DIR__ . '/Helpers/ChatAiPolicy.php';
+            $policy = Helpers\ChatAiPolicy::resolve($this->config ?? [], (int)($chatId ?? $this->chatId));
+            $modules = $this->themeProfile($chatId)['modules'];
+            return ($policy['images'] && array_intersect(['image', 'image_edit', 'meme'], $modules) !== [])
+                || ($policy['image_analysis'] && array_intersect(['question', 'chat', 'game'], $modules) !== []);
         }
         $required=['ai_chat'=>'question','profanity_filter'=>'ai','welcome_enabled'=>'welcome',
             'antispam'=>'spam','spam_fuzzy'=>'spam','media_spotify'=>'spotify','media_instagram'=>'instagram',
@@ -441,7 +445,16 @@ class Bot
     public function chatAiPolicy(int|string|null $chatId = null): array
     {
         require_once __DIR__ . '/Helpers/ChatAiPolicy.php';
-        return Helpers\ChatAiPolicy::resolve($this->config ?? [], (int)($chatId ?? $this->chatId));
+        $chatId = (int)($chatId ?? $this->chatId);
+        $policy = Helpers\ChatAiPolicy::resolve($this->config ?? [], $chatId);
+        if ($chatId === 0 || (!$policy['images'] && !$policy['image_analysis'])) { return $policy; }
+        $settings = $this->chatSettingsRepository()?->get($chatId);
+        if (($settings['features']['image_generation'] ?? true) === false) {
+            $policy['images'] = $policy['image_analysis'] = false;
+        }
+        // Only a deliberate opt-in supersedes legacy per-command access rules.
+        $policy['image_access_granted'] = ($settings['config']['features']['image_generation'] ?? null) === true;
+        return $policy;
     }
 
     public function t(string $key, array $parameters = [], int|string|null $chatId = null): string

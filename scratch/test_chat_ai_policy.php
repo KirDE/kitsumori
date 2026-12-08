@@ -37,7 +37,7 @@ class PolicyBot extends Bot{
     public array $sent=[];public array $flags=[];public int $downloads=0;public PolicyAi $ai;
     public function __construct(array $config){$this->botName='@fixture';$this->chatId=-999;$this->userId=7;$this->messageId=20;$this->adminIds=[7];
         (new ReflectionProperty(Bot::class,'config'))->setValue($this,$config);
-        $this->db=new class{public function get(...$a){return null;}public function has(...$a){return false;}public function select(...$a){return [];}public function insert(...$a){}public function update(...$a){}};
+        $this->db=new class{public ?PDO $pdo=null;public function get(...$a){return null;}public function has(...$a){return false;}public function select(...$a){return [];}public function insert(...$a){}public function update(...$a){}};
         $this->ai=new PolicyAi($this);
     }
     public function getSettings($id){return [];}
@@ -87,6 +87,45 @@ try{
     unset($message->data['message']['photo']);
     (new QuestionModule($bot))->handle($message,['Describe']);
     demand($bot->downloads===$downloads+2&&end(PolicyTransport::$requests)['model']==='gpt-6-luna','reply-to-photo analysis uses Luna');
+    $db=new PDO('sqlite::memory:');
+    $db->exec('CREATE TABLE test_bot_chat_settings (bot_name TEXT, chat_id INTEGER, config_json TEXT, revision INTEGER)');
+    $db->prepare('INSERT INTO test_bot_chat_settings VALUES (?,?,?,1)')->execute(['@fixture',-999,'{"features":{"image_generation":false}}']);
+    $bot->db->pdo=$db;
+    $before=count(PolicyTransport::$requests);$downloads=$bot->downloads;
+    (new QuestionModule($bot))->handle($message,['Describe']);
+    $request=end(PolicyTransport::$requests);
+    demand(count(PolicyTransport::$requests)===$before+1 && $bot->downloads===$downloads
+        && !str_contains(json_encode($request),'input_image'),'image tools off stops /q attachment download but preserves text reply');
+    demand(!ArchivedMedia::load($bot,$image,false)['contents_loaded'] && $bot->downloads===$downloads,
+        'image tools off blocks archived images before download');
+    $before=count(PolicyTransport::$requests);
+    $ai->uploadImage('fixture');
+    demand(count(PolicyTransport::$requests)===$before,'image tools off blocks direct visual provider calls');
+    demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'audio'])
+        && ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'document','mime_type'=>'text/plain']),
+        'image tools off preserves audio and plain text attachments');
+    $memeBot=new class($config) extends PolicyBot {
+        public array $notices=[],$edits=[];
+        public int $reads=0;
+        public function getState($state){$this->reads++;throw new RuntimeException('disabled callback must not read pending state');}
+        public function answerCallbackQuery($id,$text=null,$showAlert=false){$this->notices[]=[$id,$text,$showAlert];}
+        public function editMessageText($chatId,$messageId,string $text,array $params=[]){$this->edits[]=$text;}
+    };
+    $memeBot->chatId=-1001; // Callback destination, not any other active context, controls the gate.
+    $memeBot->db=new class($db) {
+        public int $deletes=0;
+        public function __construct(public PDO $pdo){}
+        public function delete(...$args){$this->deletes++;}
+    };
+    $meme=new MemeModule($memeBot);
+    $cb=['id'=>'test','from'=>['id'=>8],'message'=>['chat'=>['id'=>-999],'message_id'=>55]];
+    foreach(['meme_ai_gen','meme_ai_regen'] as $action){
+        demand($meme->handleCallback($action.'|8',$cb) && end($memeBot->notices)[2] && $memeBot->reads===0,
+            'image tools off blocks pending meme button: '.$action);
+    }
+    demand($meme->handleCallback('meme_cancel|8',$cb) && $memeBot->db->deletes===1 && count($memeBot->edits)===1,
+        'disabled image tools still allow cancellation of a pending meme');
+    unset($bot->db->pdo);
     $before=count(PolicyTransport::$requests);PolicyTransport::$fail=true;
     (new QuestionModule($bot))->handle($message,['Describe']);
     demand(count(PolicyTransport::$requests)===$before+1,'Luna failure never attempts Gemini/Qwen escalation');PolicyTransport::$fail=false;

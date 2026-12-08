@@ -30,16 +30,12 @@ class ImageModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        if (!$this->bot->chatAiPolicy()['images']) {
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['images']) {
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
-        if (!$this->bot->chatFeatureEnabled('image_generation')) {
-            $this->bot->sendMessage($this->bot->t('common.image_generation_disabled'), ['reply'=>true]);
-            return;
-        }
-        // Chat restriction check
-        if ($this->bot->chatRestriction()) return;
+        if (empty($policy['image_access_granted']) && $this->bot->chatRestriction()) { return; }
 
         $costMilli = 10000; // 10.0 tokens per image
         $walletModule = $this->bot->getModule('wallet');

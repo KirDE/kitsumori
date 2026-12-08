@@ -241,7 +241,10 @@ class MemeModule extends Module
         $msgId = $message['message_id'] ?? null;
         $chatId = $message['chat']['id'] ?? $this->bot->chatId;
 
-        $value = $this->bot->getState("meme_pending_" . $requestUserId);
+        if ($action !== 'meme_cancel' && !$this->bot->chatAiPolicy($chatId)['images']) {
+            $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t('common.ai_images_disabled', [], $chatId), true);
+            return true;
+        }
 
         if ($action === 'meme_cancel') {
             $this->bot->db->delete("bot_state", [
@@ -254,6 +257,7 @@ class MemeModule extends Module
             return true;
         }
 
+        $value = $this->bot->getState("meme_pending_" . $requestUserId);
         if (!$value) {
             $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.expired'));
             return true;

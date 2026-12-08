@@ -169,22 +169,34 @@ $button=static function(string $markup):?array {
 };
 $imageSettings->handle(incoming(),[]);
 $off=$button($imageBot->sent[0][1]['reply_markup']);
-check($off!==null && str_starts_with($off['text'],'✅ ') && str_ends_with($off['callback_data'],'|0'),
+check($off!==null && str_contains($off['text'],'Работа с изображениями') && str_starts_with($off['text'],'✅ ') && str_ends_with($off['callback_data'],'|0'),
     'existing eligible chat has a localized enabled image generation switch');
 $imageSettings->handleCallback($off['callback_data'],callback($off['callback_data']));
 check(!$imageBot->chatFeatureEnabled('image_generation') && $imageBot->chatFeatureEnabled('image_generation',CS_CHAT-1),
-    'turning generation off persists only for the current chat');
+    'turning image tools off persists only for the current chat');
+$disabledPolicy=$imageBot->chatAiPolicy();
+check(!$disabledPolicy['images'] && !$disabledPolicy['image_analysis'] && $disabledPolicy['enabled'],
+    'switch disables generation, editing and analysis without disabling text AI');
+check($imageBot->chatAiPolicy(CS_CHAT-1)['images'] && $imageBot->chatAiPolicy(CS_CHAT-1)['image_analysis'],
+    'the complete image block remains enabled in another chat');
 check((int)$imageDb->query("SELECT COUNT(*) FROM bot_chat_settings_audit WHERE setting_key='image_generation'")->fetchColumn()===1,
     'image generation toggle uses the settings audit trail');
 $on=$button(end($imageBot->edits)[3]['reply_markup']);
 check($on!==null && str_starts_with($on['text'],'⛔ ') && str_ends_with($on['callback_data'],'|1'),
     'updated keyboard offers to turn generation back on');
 $imageSettings->handleCallback($on['callback_data'],callback($on['callback_data']));
-check($imageBot->chatFeatureEnabled('image_generation'),'generation can be re-enabled by the chat admin');
+$enabledPolicy=$imageBot->chatAiPolicy();
+check($enabledPolicy['images'] && $enabledPolicy['image_analysis'] && $enabledPolicy['image_access_granted'],
+    'chat admin can explicitly re-enable the complete image block');
 $imageConfig->setValue($imageBot,['dbPrefix'=>'','runtimePolicies'=>[0=>$basePolicy,CS_CHAT=>['ai'=>['images'=>false]]]]);
 $imageSettings->handle(incoming(),[]);
-check($button(end($imageBot->sent)[1]['reply_markup'])===null && !$imageBot->chatFeatureEnabled('image_generation'),
-    'operator image denial hides the switch and overrides a saved opt-in');
+check($button(end($imageBot->sent)[1]['reply_markup'])!==null && !$imageBot->chatAiPolicy()['images']
+    && $imageBot->chatAiPolicy()['image_analysis'],'analysis-only chat has a toggle but cannot gain generation or editing');
+$imageConfig->setValue($imageBot,['dbPrefix'=>'','runtimePolicies'=>[0=>$basePolicy,
+    CS_CHAT=>['ai'=>['images'=>false,'image_analysis'=>false]]]]);
+$imageSettings->handle(incoming(),[]);
+check($button(end($imageBot->sent)[1]['reply_markup'])===null && !$imageBot->chatAiPolicy()['image_analysis'],
+    'a switch is hidden when no image capability is available by operator policy');
 $forged='cs|'.CS_CHAT.'|2|image_generation|1';
 $imageSettings->handleCallback($forged,callback($forged));
 check($imageBot->chatSettingsRepository()->get(CS_CHAT)['revision']===2,'forged toggle cannot bypass operator denial');

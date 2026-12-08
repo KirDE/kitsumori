@@ -27,22 +27,21 @@ class ImageEditModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        if (!$this->bot->chatAiPolicy()['images']) {
+        $policy = $this->bot->chatAiPolicy();
+        if (!$policy['images']) {
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
-        // Preserve access in the original BABYMETAL chats; /settings can enable
-        // image editing in another chat using its image_edit permission.
-        $chatSettings = $this->bot->getSettings($this->bot->chatId);
-        $enabledForChat = ($chatSettings['image_edit'] ?? 0) == 1;
-        $isAdmin = in_array($this->bot->userId, $this->bot->adminIds)
-            || $this->bot->checkPermissions('admin', $this->bot->userId);
-        if (!$enabledForChat && !$isAdmin && $this->bot->chatRestriction(false)) {
-            $this->bot->sendMessage(
-                $this->bot->t('images.edit_disabled'),
-                ['reply' => true]
-            );
-            return;
+        // Preserve the legacy edit scope until the chat explicitly opts in.
+        if (empty($policy['image_access_granted'])) {
+            $chatSettings = $this->bot->getSettings($this->bot->chatId);
+            $enabledForChat = ($chatSettings['image_edit'] ?? 0) == 1;
+            $isAdmin = in_array($this->bot->userId, $this->bot->adminIds)
+                || $this->bot->checkPermissions('admin', $this->bot->userId);
+            if (!$enabledForChat && !$isAdmin && $this->bot->chatRestriction(false)) {
+                $this->bot->sendMessage($this->bot->t('images.edit_disabled'), ['reply' => true]);
+                return;
+            }
         }
 
         $costMilli = 15000;

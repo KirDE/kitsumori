@@ -18,7 +18,7 @@ class FailureWallet extends WalletModule{
  public function spendTokens(string $botName,int $chatId,int $userId,$refId,int $costMilli,string $reason,string $refType='ORDER',array $meta=[],bool $allowPartial=false):array{$this->spent++;return ['spent'=>true];}
 }
 class FailureBot extends Bot{
- public bool $generationEnabled=true;public int $moduleLookups=0;
+ public bool $imageToolsEnabled=true,$imageToolsGranted=false,$legacyRestricted=false;public int $moduleLookups=0;
  public FailureAi $ai;public FailureWallet $wallet;public array $sent=[],$diagnostics=[];
  public function __construct(){
   $this->chatId=-1007;$this->userId=7;$this->messageId=10;$this->botName='@fixture';$this->adminIds=[7];
@@ -27,30 +27,39 @@ class FailureBot extends Bot{
   $this->ai=new FailureAi($this);$this->wallet=new FailureWallet($this);
  }
  public function getModule(string $n):?Module{$this->moduleLookups++;return ['ai'=>$this->ai,'wallet'=>$this->wallet][$n]??null;}
- public function chatFeatureEnabled(string $feature,int|string|null $chatId=null):bool{
-  return $feature==='image_generation' ? $this->generationEnabled : parent::chatFeatureEnabled($feature,$chatId);
+ public function chatAiPolicy(int|string|null $id=null):array{
+  return ['images'=>$this->imageToolsEnabled,'image_analysis'=>$this->imageToolsEnabled,'image_access_granted'=>$this->imageToolsGranted];
  }
- public function chatAiPolicy(int|string|null $id=null):array{return ['images'=>true];}
- public function chatRestriction($reply=true):bool{return false;}
- public function getSettings($id){return ['image_edit'=>1];}
+ public function chatRestriction($reply=true):bool{return $this->legacyRestricted;}
+ public function getSettings($id){return ['image_edit'=>(int)!$this->legacyRestricted];}
+ public function checkPermissions($function,$userId=null){return false;}
  public function downloadImage($id){return 'fixture image';}
  public function sendMessage($text,$params=[]){$this->sent[]=$text;return ['ok'=>true,'result'=>['message_id'=>11]];}
  public function sendPhoto($path,$params=[]){throw new RuntimeException('Failure cannot publish media');}
  public function log($text){$this->diagnostics[]=$text;}
  public function t(string $key,array $args=[],int|string|null $chatId=null):string{return Localization::text($key,$args,'ru');}
 }
-$b=new FailureBot();$b->generationEnabled=false;
-$image=new ImageModule($b);
-foreach($image->getCommands() as $command){
- $m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>7],'chat'=>['id'=>-1007],'text'=>$command.' test']]));
- $image->handle($m,['test']);
- imageAssert($b->moduleLookups===0 && $b->ai->calls===[] && $b->wallet->spent===0
-  && end($b->sent)===$b->t('common.image_generation_disabled'),'generation off blocks provider and wallet access: '.$command);
+$b=new FailureBot();$b->imageToolsEnabled=false;
+foreach([new ImageModule($b),new ImageEditModule($b)] as $image){
+ foreach($image->getCommands() as $command){
+  $m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>7],'chat'=>['id'=>-1007],'text'=>$command.' test']]));
+  $image->handle($m,['test']);
+  imageAssert($b->moduleLookups===0 && $b->ai->calls===[] && $b->wallet->spent===0
+   && end($b->sent)===$b->t('common.ai_images_disabled'),'image tools off blocks provider and wallet access: '.$command);
+ }
 }
-$m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>7],'chat'=>['id'=>-1007],
- 'text'=>'/iec test','reply_to_message'=>['message_id'=>9,'photo'=>[['file_id'=>'fixture']]]]]));
-(new ImageEditModule($b))->handle($m,['test']);
-imageAssert($b->ai->calls===['chatgpt'],'image editing is independent of generation toggle');
+$b=new FailureBot();$b->legacyRestricted=true;$b->userId=8;
+foreach(['/ic'=>ImageModule::class,'/iec'=>ImageEditModule::class] as $command=>$class){
+ $b->imageToolsGranted=false;$b->ai->calls=[];
+ $m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>8],'chat'=>['id'=>-1007],
+  'text'=>$command.' test','reply_to_message'=>['message_id'=>9,'photo'=>[['file_id'=>'fixture']]]]]));
+ if ($class===ImageModule::class)unset($m->data['message']['reply_to_message']);
+ (new $class($b))->handle($m,['test']);
+ imageAssert($b->ai->calls===[],'legacy restriction remains before explicit opt-in: '.$command);
+ $b->imageToolsGranted=true;
+ (new $class($b))->handle($m,['test']);
+ imageAssert($b->ai->calls===['chatgpt'],'explicit opt-in grants the command to ordinary members: '.$command);
+}
 foreach([ImageModule::class,ImageEditModule::class] as $class){
  foreach($class===ImageModule::class?['/i','/ic']:['/ie','/iec'] as $command){
   $b=new FailureBot();$m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>7],'chat'=>['id'=>-1007],'text'=>$command.' edit text','reply_to_message'=>['message_id'=>9,'photo'=>[['file_id'=>'fixture']]]]]));
