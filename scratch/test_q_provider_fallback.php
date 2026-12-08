@@ -16,9 +16,9 @@ $assertions = [
         $questionSource,
         '? ($aiModule?->uploadMedia($mediaBytes, $mediaMimeType, $mediaFileName, $query, $fixed, $fallbackProvider) ?? \'\')'
     ),
-    'Gemini uses the current pro preview model' => str_contains(
+    'Gemini uses stable Gemini 4 Carbon' => str_contains(
         $geminiSource,
-        "public const CURRENT_MODEL = 'gemini-3.1-pro-preview';"
+        "public const CURRENT_MODEL = 'gemini-4-carbon';"
     ),
     'OpenAI vision output limit is not 1024' =>
         str_contains($chatGptSource, '"max_output_tokens" => self::MAX_OUTPUT_TOKENS') &&
