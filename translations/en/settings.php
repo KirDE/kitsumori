@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 return [
     'ai_chat' => '🤖 AI chat (/q, /c, Bot)',
+    'image_generation' => '🎨 Image generation (/i)',
     'profanity_filter' => '🤬 Profanity filter',
 
     'delete_join_messages' => '🧹 Delete join and leave messages',

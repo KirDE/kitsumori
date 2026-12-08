@@ -34,6 +34,10 @@ class ImageModule extends Module
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
+        if (!$this->bot->chatFeatureEnabled('image_generation')) {
+            $this->bot->sendMessage($this->bot->t('common.image_generation_disabled'), ['reply'=>true]);
+            return;
+        }
         // Chat restriction check
         if ($this->bot->chatRestriction()) return;
 

@@ -26,7 +26,8 @@ final class RuntimePolicy
         if (array_key_exists('activation_required',$policy) && !is_bool($policy['activation_required'])) { throw new \InvalidArgumentException('Invalid activation policy'); }
         if (isset($policy['features'])) {
             if (!is_array($policy['features'])) { throw new \InvalidArgumentException('Invalid features'); }
-            if ($complete && array_diff(array_keys(ChatSettings::FEATURES),array_keys($policy['features']),['media_twitter','media_pinterest'])) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
+            // Missing image_generation inherits the chat default (on where policy permits).
+            if ($complete && array_diff(array_keys(ChatSettings::FEATURES),array_keys($policy['features']),['media_twitter','media_pinterest','image_generation'])) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
             foreach ($policy['features'] as $feature=>$enabled) {
                 if (!isset(ChatSettings::FEATURES[$feature]) || !is_bool($enabled)) { throw new \InvalidArgumentException('Invalid feature'); }
             }
