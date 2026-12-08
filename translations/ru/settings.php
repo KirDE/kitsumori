@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 return [
     'ai_chat' => '🤖 ИИ-чат (/q, /c, Бот)',
+    'image_generation' => '🎨 Генерация изображений (/i)',
     'profanity_filter' => '🤬 Фильтр мата',
 
     'delete_join_messages' => '🧹 Удалять сообщения о вступлении и выходе',

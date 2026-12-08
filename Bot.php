@@ -368,6 +368,10 @@ class Bot
 
     public function featureAvailable(string $feature, int|string|null $chatId=null): bool
     {
+        if ($feature === 'image_generation') {
+            return $this->chatAiPolicy($chatId)['images']
+                && in_array('image', $this->themeProfile($chatId)['modules'], true);
+        }
         $required=['ai_chat'=>'question','profanity_filter'=>'ai','welcome_enabled'=>'welcome',
             'antispam'=>'spam','spam_fuzzy'=>'spam','media_spotify'=>'spotify','media_instagram'=>'instagram',
             'media_youtube'=>'instagram','media_tiktok'=>'instagram','media_facebook'=>'instagram','media_twitter'=>'instagram','media_pinterest'=>'instagram'];

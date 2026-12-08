@@ -10,6 +10,7 @@ final class ChatSettings
 {
     public const FEATURES = [
         'ai_chat' => '🤖 ИИ-чат (/q, /c, бот)',
+        'image_generation' => '🎨 Генерация изображений (/i)',
         'profanity_filter' => '🤬 Фильтр мата',
         'welcome_enabled' => '👋 Приветствие новых участников',
         'delete_join_messages' => '🧹 Удалять сообщения о вступлении',

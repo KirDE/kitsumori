@@ -132,7 +132,7 @@ check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->clean
     && $bot->cleanups[0][2]>=$opened+120 && $bot->cleanups[0][2]<=time()+120,'only the settings reply is scheduled for cleanup after two minutes');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
-check(count($keyboard)===count(ChatSettings::FEATURES)+4,'feature switches, language, spam rules and refresh');
+check(count($keyboard)===count(ChatSettings::FEATURES)+4-(int)!$bot->featureAvailable('image_generation'),'available feature switches, language, spam rules and refresh');
 foreach($keyboard as $buttons){check(strlen($buttons[0]['callback_data'])<=64,'callback fits Telegram limit');check(str_contains($buttons[0]['callback_data'],'|'.CS_CHAT.'|'),'panel stays bound to current chat, ignores arbitrary target argument');}
 $data='cs|'.CS_CHAT.'|0|media_youtube|0';
 $cb=callback($data);$module->handleCallback($data,$cb);
@@ -150,6 +150,44 @@ foreach(['cs|'.(CS_CHAT-1).'|2|media_tiktok|0','cs|'.CS_CHAT.'|2|media_tiktok|2'
 check($bot->chatSettingsRepository()->get(CS_CHAT)['revision']===$before,'forged chat/value/key cannot mutate settings');
 $bot->chatId=CS_CHAT-1;$data='cs|'.CS_CHAT.'|2|media_tiktok|0';$module->handleCallback($data,callback($data,800));
 check($bot->chatSettingsRepository()->get(CS_CHAT)['revision']===$before,'callback message context must also match active Bot context');
+
+// Existing database policies without the new key remain valid, with generation on
+// only where the operator policy and profile already permit it.
+$imageDb=database();$imageBot=new SettingsBot($imageDb);$imageSettings=new ChatSettingsModule($imageBot);
+$imageBot->roles[CS_CHAT.':10']='administrator';
+$imageConfig=new ReflectionProperty(Bot::class,'config');
+$policyFeatures=ChatSettings::defaults(0,[]);unset($policyFeatures['image_generation']);
+$basePolicy=['modules'=>['ai','chat_settings','question','image','wallet'],'features'=>$policyFeatures,
+    'ai'=>['enabled'=>true,'model'=>'gpt-6.1-sol','web_search'=>false,'images'=>true,'image_analysis'=>true],
+    'activation_required'=>false];
+$imageConfig->setValue($imageBot,['dbPrefix'=>'','runtimePolicies'=>[0=>$basePolicy]]);
+$button=static function(string $markup):?array {
+    foreach(json_decode($markup,true)['inline_keyboard'] as $row) {
+        if(str_contains($row[0]['callback_data'],'|image_generation|'))return $row[0];
+    }
+    return null;
+};
+$imageSettings->handle(incoming(),[]);
+$off=$button($imageBot->sent[0][1]['reply_markup']);
+check($off!==null && str_starts_with($off['text'],'✅ ') && str_ends_with($off['callback_data'],'|0'),
+    'existing eligible chat has a localized enabled image generation switch');
+$imageSettings->handleCallback($off['callback_data'],callback($off['callback_data']));
+check(!$imageBot->chatFeatureEnabled('image_generation') && $imageBot->chatFeatureEnabled('image_generation',CS_CHAT-1),
+    'turning generation off persists only for the current chat');
+check((int)$imageDb->query("SELECT COUNT(*) FROM bot_chat_settings_audit WHERE setting_key='image_generation'")->fetchColumn()===1,
+    'image generation toggle uses the settings audit trail');
+$on=$button(end($imageBot->edits)[3]['reply_markup']);
+check($on!==null && str_starts_with($on['text'],'⛔ ') && str_ends_with($on['callback_data'],'|1'),
+    'updated keyboard offers to turn generation back on');
+$imageSettings->handleCallback($on['callback_data'],callback($on['callback_data']));
+check($imageBot->chatFeatureEnabled('image_generation'),'generation can be re-enabled by the chat admin');
+$imageConfig->setValue($imageBot,['dbPrefix'=>'','runtimePolicies'=>[0=>$basePolicy,CS_CHAT=>['ai'=>['images'=>false]]]]);
+$imageSettings->handle(incoming(),[]);
+check($button(end($imageBot->sent)[1]['reply_markup'])===null && !$imageBot->chatFeatureEnabled('image_generation'),
+    'operator image denial hides the switch and overrides a saved opt-in');
+$forged='cs|'.CS_CHAT.'|2|image_generation|1';
+$imageSettings->handleCallback($forged,callback($forged));
+check($imageBot->chatSettingsRepository()->get(CS_CHAT)['revision']===2,'forged toggle cannot bypass operator denial');
 
 final class SettingsSpotify extends SpotifyModule {public int $downloads=0;public function spotifyDownload($text,?IncomingMessage $incomingMessage=null){$this->downloads++;}}
 $bot->chatId=CS_CHAT;$spotify=new SettingsSpotify($bot);$link='https://open.spotify.com/track/123ABC';
