@@ -9,7 +9,8 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 
 class Gemini
 {
-    public const CURRENT_MODEL = 'gemini-3.1-pro-preview';
+    public const CURRENT_MODEL = 'gemini-4-carbon';
+    public const IMAGE_MODEL = 'gemini-nano-banana-3';
     public const MAX_OUTPUT_TOKENS = 10000;
     private static $apiKey = '';
     private static $apiBase = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -124,7 +125,7 @@ class Gemini
 
     public static function imageEdit($images, $prompt = '')
     {
-        $model = 'gemini-3-pro-image-preview';
+        $model = self::IMAGE_MODEL;
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 
         $prompt = empty($prompt) ? 'Edit this image somehow related to Babymetal.' : $prompt;
@@ -217,7 +218,7 @@ class Gemini
     // Image generation using generateContent with x-goog-api-key header per Google's example
     public static function imageCreate($prompt = '')
     {
-        $model = 'gemini-3-pro-image-preview';
+        $model = self::IMAGE_MODEL;
         // Per example, use full URL and send API key via header, not as query param
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 
