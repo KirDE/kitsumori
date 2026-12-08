@@ -104,6 +104,27 @@ try{
     demand(ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'audio'])
         && ChatAiPolicy::permitsMedia($bot->chatAiPolicy(),['kind'=>'document','mime_type'=>'text/plain']),
         'image tools off preserves audio and plain text attachments');
+    $memeBot=new class($config) extends PolicyBot {
+        public array $notices=[],$edits=[];
+        public int $reads=0;
+        public function getState($state){$this->reads++;throw new RuntimeException('disabled callback must not read pending state');}
+        public function answerCallbackQuery($id,$text=null,$showAlert=false){$this->notices[]=[$id,$text,$showAlert];}
+        public function editMessageText($chatId,$messageId,string $text,array $params=[]){$this->edits[]=$text;}
+    };
+    $memeBot->chatId=-1001; // Callback destination, not any other active context, controls the gate.
+    $memeBot->db=new class($db) {
+        public int $deletes=0;
+        public function __construct(public PDO $pdo){}
+        public function delete(...$args){$this->deletes++;}
+    };
+    $meme=new MemeModule($memeBot);
+    $cb=['id'=>'test','from'=>['id'=>8],'message'=>['chat'=>['id'=>-999],'message_id'=>55]];
+    foreach(['meme_ai_gen','meme_ai_regen'] as $action){
+        demand($meme->handleCallback($action.'|8',$cb) && end($memeBot->notices)[2] && $memeBot->reads===0,
+            'image tools off blocks pending meme button: '.$action);
+    }
+    demand($meme->handleCallback('meme_cancel|8',$cb) && $memeBot->db->deletes===1 && count($memeBot->edits)===1,
+        'disabled image tools still allow cancellation of a pending meme');
     unset($bot->db->pdo);
     $before=count(PolicyTransport::$requests);PolicyTransport::$fail=true;
     (new QuestionModule($bot))->handle($message,['Describe']);
