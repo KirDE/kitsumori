@@ -11,7 +11,7 @@ use kirde\KobametalBot\Helpers\ResponseToolRunner;
 class ChatGPT
 {
     const OLD_MODEL = 'gpt-4.1';
-    const CURRENT_MODEL = 'gpt-6.1-sol';
+    const CURRENT_MODEL = 'gpt-6.3-astra';
     const LUNA_MODEL = 'gpt-6-luna';
     const AUDIO_ANALYSIS_MODEL = 'gpt-audio-1.5';
     const MINI_MODEL = 'gpt-5-mini';

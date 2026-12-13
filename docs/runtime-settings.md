@@ -10,14 +10,15 @@ physical runtime identity are separate from operational availability.
 Policy fields:
 - `modules`: installed module IDs to expose. Dependency validation is enforced.
 - `features`: boolean defaults for the existing chat feature catalog.
-- `ai`: `enabled`, `model` (`gpt-6-luna` or `gpt-6.1-sol`), `web_search`,
+- `ai`: `enabled`, `model` (`gpt-6-luna` or `gpt-6.3-astra`), `web_search`,
   `images`, `image_analysis`. Search and image permissions are independently
-  configurable, not implicitly granted by selecting Sol.
+  configurable, not implicitly granted by selecting Astra. Legacy `gpt-6.1-sol` rows and the legacy
+  `sol_chat_ids` list route to Astra without changing permissions.
 - `activation_required`: whether private AI/device activation is required.
   Group chats never require device activation.
 
 Run migration 020, then `php cli_runtime_settings.php --seed`. Seeding snapshots
-existing operational policies, preserves destination Sol/web/image assignments
+existing operational policies, preserves destination Astra/web/image assignments
 and moderation defaults, and adds summary/translation to all three bots. It
 never copies credentials into the database and never replaces existing rows.
 After successful seeding set private config `runtimeSettingsSource=database`.

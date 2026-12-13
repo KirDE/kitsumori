@@ -36,7 +36,7 @@ final class RuntimePolicy
             $ai=$policy['ai'];
             if (!is_array($ai) || array_diff(array_keys($ai),['enabled','model','web_search','images','image_analysis'])) { throw new \InvalidArgumentException('Invalid AI policy'); }
             foreach ($ai as $key=>$value) {
-                if ($key==='model' ? !in_array($value,['gpt-6-luna','gpt-6.1-sol'],true) : !is_bool($value)) { throw new \InvalidArgumentException('Invalid AI value'); }
+                if ($key==='model' ? !in_array($value,['gpt-6-luna','gpt-6.3-astra','gpt-6.1-sol'],true) : !is_bool($value)) { throw new \InvalidArgumentException('Invalid AI value'); }
             }
             if ($complete && array_diff(['enabled','model','web_search','images','image_analysis'],array_keys($ai))) { throw new \InvalidArgumentException('Incomplete AI policy'); }
         }

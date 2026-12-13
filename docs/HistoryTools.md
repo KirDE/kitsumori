@@ -1,6 +1,6 @@
 # Model-selected archive and media tools
 
-`/q`, Koba mentions, and continued `/q` conversations use `gpt-6.1-sol`
+`/q`, Koba mentions, and continued `/q` conversations use `gpt-6.3-astra`
 through the Responses API. The model chooses whether to call six local
 read-only functions; a separate MCP endpoint is not needed.
 

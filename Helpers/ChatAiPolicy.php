@@ -6,7 +6,7 @@ namespace kirde\KobametalBot\Helpers;
 /** Destination-chat policy, never sender authority or mutable provider-global state. */
 final class ChatAiPolicy
 {
-    public const SOL = 'gpt-6.1-sol';
+    public const ASTRA = 'gpt-6.3-astra';
     public const LUNA = 'gpt-6-luna';
 
     public static function resolve(array $config, int $chatId): array
@@ -15,10 +15,12 @@ final class ChatAiPolicy
         $config=RuntimePolicy::forChat($config,$chatId);
         if(isset($config['runtimeSettings']['ai'])) {
             $ai=$config['runtimeSettings']['ai'];
+            // Old policy rows remain readable during a rolling upgrade.
+            if ($ai['model'] === 'gpt-6.1-sol') { $ai['model'] = self::ASTRA; }
             return array_replace($ai,['active'=>true,'enabled'=>$chatId!==0&&$ai['enabled'],'images'=>$ai['enabled']&&$ai['images'],'image_analysis'=>$ai['enabled']&&$ai['image_analysis']]);
         }
         if (!array_key_exists('chatAiPolicy', $config)) {
-            return ['active'=>false, 'enabled'=>false, 'model'=>self::SOL, 'web_search'=>true, 'images'=>true, 'image_analysis'=>true];
+            return ['active'=>false, 'enabled'=>false, 'model'=>self::ASTRA, 'web_search'=>true, 'images'=>true, 'image_analysis'=>true];
         }
         $policy = $config['chatAiPolicy'];
         if (!is_array($policy) || ($policy['version']??null)!==1 || ($policy['enabled']??null)!==true
@@ -26,11 +28,11 @@ final class ChatAiPolicy
             throw new \RuntimeException('Invalid chat AI policy');
         }
         foreach ($policy['sol_chat_ids'] as $id) {
-            if (!is_int($id) || $id===0) { throw new \RuntimeException('Invalid Sol chat ID'); }
+            if (!is_int($id) || $id===0) { throw new \RuntimeException('Invalid premium chat ID'); }
         }
-        $sol = $chatId!==0 && in_array($chatId, $policy['sol_chat_ids'], true);
-        return ['active'=>true, 'enabled'=>$chatId!==0, 'model'=>$sol?self::SOL:self::LUNA,
-            'web_search'=>$sol, 'images'=>$sol, 'image_analysis'=>true];
+        $astra = $chatId!==0 && in_array($chatId, $policy['sol_chat_ids'], true);
+        return ['active'=>true, 'enabled'=>$chatId!==0, 'model'=>$astra?self::ASTRA:self::LUNA,
+            'web_search'=>$astra, 'images'=>$astra, 'image_analysis'=>true];
     }
 
     /** Audio transcription / plain-text documents are not image processing. */
