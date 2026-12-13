@@ -46,7 +46,10 @@ class TranslateModule extends Module
             $source = (string)($reply['caption'] ?? '');
         }
         if (trim($source) === '' && ($reply['media_group_id'] ?? '') !== '') {
-            $source = $this->firstAlbumPhotoCaption($reply);
+            $source = $this->bot->sentAlbumCaption((string)$reply['media_group_id'], (int)$reply['message_id']);
+            if ($source === '') {
+                $source = $this->firstAlbumPhotoCaption($reply);
+            }
         }
         if (trim($source) === '') {
             $this->bot->sendMessage($this->bot->t('translate.empty'), ['reply' => true, 'nohtml' => 1]);

@@ -28,6 +28,9 @@ class AlbumTranslateBot extends Bot
 {
     public array $sent = [], $deleted = [];
     public AlbumTranslateAi $ai;
+    public array $response = [];
+    protected function send($url, $postString, $retries = 0) { return $this->response; }
+    public function log($text) {}
 
     public function __construct()
     {
@@ -36,6 +39,7 @@ class AlbumTranslateBot extends Bot
         $this->messageId = 40;
         $this->ai = new AlbumTranslateAi();
         $this->db = new Medoo(['type' => 'sqlite', 'database' => ':memory:', 'error' => PDO::ERRMODE_EXCEPTION]);
+        $this->db->query('CREATE TABLE bot_state (bot_name TEXT, state TEXT, value TEXT)');
         $this->db->query('CREATE TABLE bot_messages (bot_name TEXT, chat_id INTEGER, message_id INTEGER, media_group_id TEXT, type TEXT, message TEXT)');
         $this->db->query('CREATE TABLE bot_message_edits (id INTEGER PRIMARY KEY, bot_name TEXT, chat_id INTEGER, message_id INTEGER, edited_message TEXT)');
     }
@@ -114,4 +118,23 @@ $bot->db->delete('bot_message_edits', ['message_id' => 10]);
 $bot->db->update('bot_messages', ['message' => 'legacy_file_id'], ['message_id' => 10]);
 checkAlbumTranslation($bot, $later, null, 'never translate a legacy file ID or use the second caption instead');
 checkAlbumTranslation($bot, albumPhoto(30, ['media_group_id' => 'unknown']), null, 'unknown album retains empty-source behavior');
-echo "translate_album_checks=11 status=passed\n";
+// A sent album has no corresponding bot_messages rows. Exercise the real
+// sendMediaGroup response path, not a pre-populated caption fixture.
+$group = ['media_group_id' => 'sent', 'chat' => ['id' => $bot->chatId]];
+$bot->response = ['ok' => true, 'result' => [
+    albumPhoto(50, $group + ['caption' => '送信済み']),
+    albumPhoto(51, $group), albumPhoto(53, $group),
+]];
+$bot->sendMediaGroup([__FILE__, __FILE__, __FILE__], ['caption' => '<b>送信済み</b>']);
+$third = albumPhoto(53, $group);
+checkAlbumTranslation($bot, $third, '送信済み', 'translate confirmed caption from outgoing album');
+checkAlbumTranslation($bot, albumPhoto(51, $group), '送信済み', 'second outgoing photo');
+checkAlbumTranslation($bot, $third + ['caption' => 'Direct'], 'Direct', 'direct caption wins');
+checkAlbumTranslation($bot, albumPhoto(50, $group), null, 'do not restore empty first caption');
+checkAlbumTranslation($bot, albumPhoto(52, $group), null, 'do not guess sibling IDs');
+$bot->chatId--;
+checkAlbumTranslation($bot, $third, null, 'sent caption isolated by chat');
+$bot->chatId++;
+$bot->botName = '@Other';
+checkAlbumTranslation($bot, $third, null, 'sent caption isolated by bot');
+echo "translate_album_checks=18 status=passed\n";
