@@ -7,7 +7,7 @@ use kirde\KobametalBot\Helpers\ResponseToolRunner;
 function verify(bool $ok, string $name): void { if (!$ok) { throw new RuntimeException('FAIL: ' . $name); } echo 'PASS: ' . $name . "\n"; }
 function callItem(string $id, string $arguments = '{}', string $name = 'search_messages'): array { return ['type' => 'function_call', 'call_id' => $id, 'name' => $name, 'arguments' => $arguments]; }
 function answer(): array { return ['output' => [['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => '{"reply":"19","memory_action":"none","memory":""}']]]], 'usage' => ['input_tokens' => 5, 'output_tokens' => 3]]; }
-$base = ['model' => 'gpt-6.1-sol', 'input' => [['role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'count']]]],
+$base = ['model' => 'gpt-6.3-astra', 'input' => [['role' => 'user', 'content' => [['type' => 'input_text', 'text' => 'count']]]],
     'tools' => [['type' => 'function', 'name' => 'count_mentions']], 'text' => ['format' => ['type' => 'json_schema']]];
 $requests = []; $executed = []; $metrics = null;
 $result = ResponseToolRunner::run($base, static function(array $request) use (&$requests): array {
@@ -20,7 +20,7 @@ $result = ResponseToolRunner::run($base, static function(array $request) use (&$
 }, static function(string $name, array $args) use (&$executed): array { $executed[] = [$name,$args]; return ['complete' => true,'occurrence_count' => 19]; }, static function(array $m) use (&$metrics): void { $metrics = $m; });
 verify(count($requests) === 3 && count($executed) === 2 && $metrics['tool_calls'] === 2 && $metrics['usage']['input_tokens'] === 5, 'iterative search then context then strict final response; measured usage aggregated');
 verify($requests[1]['input'][1]['encrypted_content'] === 'opaque' && $requests[1]['input'][3]['call_id'] === 'call1', 'reasoning and tool call IDs retained across requests');
-verify(!$requests[0]['store'] && $requests[2]['model'] === 'gpt-6.1-sol' && $requests[2]['text'] === $base['text'], 'stateless loop preserves requested model and memory schema');
+verify(!$requests[0]['store'] && $requests[2]['model'] === 'gpt-6.3-astra' && $requests[2]['text'] === $base['text'], 'stateless loop preserves requested model and memory schema');
 $ordinaryCalls = 0; $ordinaryTools = 0;
 ResponseToolRunner::run($base, static function(array $request) use (&$ordinaryCalls): array { $ordinaryCalls++; return answer(); }, static function() use (&$ordinaryTools): array { $ordinaryTools++; return []; });
 verify($ordinaryCalls === 1 && $ordinaryTools === 0, 'ordinary query has one model call and zero archive reads');

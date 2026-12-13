@@ -30,11 +30,15 @@ $profile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
 checkRuntime(in_array('summary',$profile['modules'],true)&&in_array('translate',$profile['modules'],true),'PMN exposes summary/translation from DB');
 foreach(['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
 $scoped=$base['modules'];$scoped=array_values(array_diff($scoped,['summary','instagram','spotify']));
-checkRuntime($r->write(-100,['modules'=>$scoped,'ai'=>['model'=>ChatAiPolicy::SOL,'web_search'=>false]],7,0),'write destination override');
+checkRuntime($r->write(-100,['modules'=>$scoped,'ai'=>['model'=>ChatAiPolicy::ASTRA,'web_search'=>false]],7,0),'write destination override');
 $config['runtimePolicies']=$r->all();$scopeProfile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
 checkRuntime(!in_array('summary',$scopeProfile['modules'],true)&&!in_array('instagram',$scopeProfile['modules'],true),'DB disables summary and downloader modules without code');
 checkRuntime(in_array('summary',BotProfile::resolve(RuntimePolicy::forChat($config,-101))['modules'],true),'scope does not leak');
-$ai=ChatAiPolicy::resolve($config,-100);checkRuntime($ai['model']===ChatAiPolicy::SOL&&!$ai['web_search'],'DB selects Sol without implicit web');
+$ai=ChatAiPolicy::resolve($config,-100);checkRuntime($ai['model']===ChatAiPolicy::ASTRA&&!$ai['web_search'],'DB selects Astra without implicit web');
+$legacy=$config;
+$legacy['runtimePolicies'][-100]['ai']['model']='gpt-6.1-sol';
+checkRuntime(ChatAiPolicy::resolve($legacy,-100)===$ai,'legacy Sol overrides route to Astra with unchanged capabilities');
+checkRuntime(ChatAiPolicy::ASTRA===\kirde\KobametalBot\ChatGPT::CURRENT_MODEL,'chat policy matches default text model');
 checkRuntime(ChatAiPolicy::resolve($config,-101)['model']===ChatAiPolicy::LUNA,'default model preserved in other chat');
 checkRuntime($r->write(-100,['ai'=>['web_search'=>true]],7,1),'update destination in DB');
 $config['runtimePolicies']=$r->all();checkRuntime(ChatAiPolicy::resolve($config,-100)['web_search'],'fresh request sees DB web toggle');
@@ -75,7 +79,7 @@ try {
 
 // Verify actual provider request filtering, not only computed policy values.
 $filter=new ReflectionMethod(\kirde\KobametalBot\ChatGPT::class,'applyModelPolicy');
-$payload=['model'=>ChatAiPolicy::SOL,'tools'=>[['type'=>'web_search'],['type'=>'function','name'=>'archive']]];
+$payload=['model'=>ChatAiPolicy::ASTRA,'tools'=>[['type'=>'web_search'],['type'=>'function','name'=>'archive']]];
 \kirde\KobametalBot\ChatGPT::setOperationalPolicy(['active'=>true,'enabled'=>true,'web_search'=>false]);
 $filtered=$filter->invoke(null,$payload);
 checkRuntime(count($filtered['tools'])===1&&$filtered['tools'][0]['type']==='function','Sol web OFF removes real provider web tool and retains archive tools');

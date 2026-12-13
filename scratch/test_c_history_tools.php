@@ -135,7 +135,7 @@ try {
     $module->handle($message, ['Сколько раз я написал джо джо сегодня?']);
     $first = ChatHistoryTransport::$requests[0];
     check(count(ChatHistoryTransport::$requests) === 2 && $db->archiveReads > 0, '/c can request evidence and receive a final plain-text answer');
-    check($first['model'] === 'gpt-6.1-sol' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
+    check($first['model'] === 'gpt-6.3-astra' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
     check(count($first['tools']) === count(\kirde\KobametalBot\Helpers\HistoryTools::definitions()) + 1 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all archive/media/research tools and web search share the bounded loop');
     $prompt = $first['input'][0]['content'][0]['text'];
     check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-23 22:00:00 (same stored-chat clock'), 'first-person identity and stored-chat question clock reach the model');

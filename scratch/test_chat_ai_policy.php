@@ -12,7 +12,7 @@ $checks=0;
 function demand(bool $ok,string $label):void{global $checks;$checks++;if(!$ok){throw new RuntimeException('FAIL: '.$label);}echo 'PASS: '.$label."\n";}
 $config=['chatAiPolicy'=>['version'=>1,'enabled'=>true,'sol_chat_ids'=>[-1001,7]]];
 foreach([-999,8,-1001,7] as $id){$p=ChatAiPolicy::resolve($config,$id);$sol=in_array($id,[-1001,7],true);
-    demand($p['enabled']&&$p['model']===($sol?'gpt-6.1-sol':'gpt-6-luna')&&$p['images']===$sol&&$p['web_search']===$sol,'destination-scoped profile '.$id);
+    demand($p['enabled']&&$p['model']===($sol?'gpt-6.3-astra':'gpt-6-luna')&&$p['images']===$sol&&$p['web_search']===$sol,'destination-scoped profile '.$id);
 }
 demand(!ChatAiPolicy::resolve([],9)['active'],'absence of activation preserves legacy access');
 demand(!ChatAiPolicy::resolve($config,0)['enabled'],'missing destination never gains access');
@@ -168,7 +168,7 @@ try{
     demand(count($bot->sent)===$sent,'disabling /c during inference suppresses the completed reply');
     // Alternate destinations inside one process to detect leaked mutable routing state.
     $bot->chatId=-1001;$ai->query('Sol');$r=end(PolicyTransport::$requests);
-    demand($r['model']==='gpt-6.1-sol'&&$r['tools'][0]['type']==='web_search','existing Sol destination retains web search');
+    demand($r['model']==='gpt-6.3-astra'&&$r['tools'][0]['type']==='web_search','existing Astra destination retains web search');
     $bot->chatId=-999;$ai->query('Luna');demand(end(PolicyTransport::$requests)['model']==='gpt-6-luna'&&end(PolicyTransport::$requests)['tools']===[],'routing resets by destination, not sender');
 
     $path=$dir.'/config.php';$original=['unrelated'=>['nested'=>'fixture-secret'],'superAdminIds'=>[7]];

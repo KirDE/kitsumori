@@ -158,7 +158,7 @@ $imageBot->roles[CS_CHAT.':10']='administrator';
 $imageConfig=new ReflectionProperty(Bot::class,'config');
 $policyFeatures=ChatSettings::defaults(0,[]);unset($policyFeatures['image_generation']);
 $basePolicy=['modules'=>['ai','chat_settings','question','image','wallet'],'features'=>$policyFeatures,
-    'ai'=>['enabled'=>true,'model'=>'gpt-6.1-sol','web_search'=>false,'images'=>true,'image_analysis'=>true],
+    'ai'=>['enabled'=>true,'model'=>'gpt-6.3-astra','web_search'=>false,'images'=>true,'image_analysis'=>true],
     'activation_required'=>false];
 $imageConfig->setValue($imageBot,['dbPrefix'=>'','runtimePolicies'=>[0=>$basePolicy]]);
 $button=static function(string $markup):?array {

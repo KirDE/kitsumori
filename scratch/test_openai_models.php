@@ -9,9 +9,9 @@ $assertions = [
         $chatGptSource,
         "const AUDIO_ANALYSIS_MODEL = 'gpt-audio-1.5';"
     ) && str_contains($chatGptSource, "'type' => 'input_audio'"),
-    'GPT-6.1 Sol is the current text model' => str_contains(
+    'GPT-6.3 Astra is the current text model' => str_contains(
         $chatGptSource,
-        "const CURRENT_MODEL = 'gpt-6.1-sol';"
+        "const CURRENT_MODEL = 'gpt-6.3-astra';"
     ),
     'GPT Image 2.6 Sunburst is the current generation model' => str_contains(
         $chatGptSource,
