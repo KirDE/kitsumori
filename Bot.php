@@ -1990,6 +1990,12 @@ class Bot
         $url = $this->urlBase . "/sendMediaGroup";
         $response = $this->send($url, $post);
         if (!empty($response['ok']) && is_array($response['result'] ?? null)) {
+            try {
+                $this->rememberSentAlbumCaption($response['result']);
+            } catch (\Throwable $error) {
+                // A failed lookup index must not trigger a duplicate delivery.
+                $this->log('Unable to record sent album caption');
+            }
             foreach ($response['result'] as $index => $sentMessage) {
                 $pathData = $paths[$index] ?? null;
                 $path = is_array($pathData) ? ($pathData['path'] ?? null) : $pathData;
@@ -2004,6 +2010,39 @@ class Bot
             }
         }
         return $response;
+    }
+
+    // Telegram does not send our own album back as incoming updates.
+    // Index only the confirmed caption and its uncaptioned siblings.
+    private function rememberSentAlbumCaption(array $messages): void
+    {
+        $first = $messages[0] ?? [];
+        $group = (string)($first['media_group_id'] ?? '');
+        $caption = (string)($first['caption'] ?? '');
+        if ($group === '' || trim($caption) === '' || empty($first['message_id'])
+            || (string)($first['chat']['id'] ?? '') !== (string)$this->chatId) {
+            return;
+        }
+        $siblings = [];
+        foreach (array_slice($messages, 1) as $item) {
+            if ((string)($item['chat']['id'] ?? '') === (string)$this->chatId
+                && (string)($item['media_group_id'] ?? '') === $group
+                && (int)($item['message_id'] ?? 0) > (int)$first['message_id']
+                && trim((string)($item['caption'] ?? '')) === '') {
+                $siblings[] = (int)$item['message_id'];
+            }
+        }
+        if ($siblings) {
+            $this->setState("sent_album:{$this->chatId}:{$group}", json_encode([
+                'caption' => $caption, 'siblings' => $siblings,
+            ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        }
+    }
+
+    public function sentAlbumCaption(string $group, int $messageId): string
+    {
+        $record = json_decode((string)$this->getState("sent_album:{$this->chatId}:{$group}"), true);
+        return in_array($messageId, $record['siblings'] ?? [], true) ? $record['caption'] : '';
     }
 
     /**
