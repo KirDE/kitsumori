@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot\Modules;
 
+use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\IncomingMessage;
 
 class TranslateModule extends Module
@@ -40,13 +41,14 @@ class TranslateModule extends Module
         }
 
         // Determine source text to translate
-        $source = '';
-        if (!empty($reply['text'])) {
-            $source = $reply['text'];
-        } elseif (!empty($reply['caption'])) {
-            $source = $reply['caption'];
+        $source = (string)($reply['text'] ?? '');
+        if (trim($source) === '') {
+            $source = (string)($reply['caption'] ?? '');
         }
-        if (empty($source)) {
+        if (trim($source) === '' && ($reply['media_group_id'] ?? '') !== '') {
+            $source = $this->firstAlbumPhotoCaption($reply);
+        }
+        if (trim($source) === '') {
             $this->bot->sendMessage($this->bot->t('translate.empty'), ['reply' => true, 'nohtml' => 1]);
             return;
         }
@@ -76,5 +78,30 @@ class TranslateModule extends Module
         } catch (\Throwable $e) {
             $this->bot->log('Delete message failed: ' . $e->getMessage());
         }
+    }
+
+    private function firstAlbumPhotoCaption(array $reply): string
+    {
+        // Telegram delivers each album item separately. The reply payload
+        // contains only the tapped item, so find the first photo in history.
+        $scope = ['bot_name' => $this->bot->botName, 'chat_id' => $this->bot->chatId];
+        $first = $this->bot->db->get('bot_messages', ['message_id', 'message'], [
+            'AND' => $scope + [
+                'media_group_id' => (string)$reply['media_group_id'],
+                'type' => 'photo',
+            ],
+            'ORDER' => ['message_id' => 'ASC'],
+        ]);
+        if (!$first || (isset($reply['photo']) && (int)$first['message_id'] >= (int)$reply['message_id'])) {
+            // Do not replace an explicitly empty first photo, or take a
+            // caption from a later photo if this one wasn't archived.
+            return '';
+        }
+
+        $edited = $this->bot->db->get('bot_message_edits', 'edited_message', [
+            'AND' => $scope + ['message_id' => $first['message_id']],
+            'ORDER' => ['id' => 'DESC'],
+        ]);
+        return StringsHelper::extractStoredMediaCaption((string)($edited ?? $first['message'])) ?? '';
     }
 }

@@ -811,11 +811,17 @@ PROMPT;
      */
     public static function extractStoredText(string $storedMessage): string
     {
+        return self::extractStoredMediaCaption($storedMessage) ?? $storedMessage;
+    }
+
+    /** A legacy media record is a bare file ID, not a caption. */
+    public static function extractStoredMediaCaption(string $storedMessage): ?string
+    {
         $decoded = self::decodeStoredMediaMessage($storedMessage);
         if ($decoded !== null) {
             return isset($decoded['text']) && is_string($decoded['text']) ? $decoded['text'] : '';
         }
-        return $storedMessage;
+        return null;
     }
 
     private static function decodeStoredMediaMessage(string $storedMessage): ?array
