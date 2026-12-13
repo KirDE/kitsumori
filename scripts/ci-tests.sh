@@ -56,6 +56,7 @@ php scratch/test_q_memory_structured.php
 php scratch/test_image_provider_fallback.php
 php scratch/test_image_errors.php
 php scratch/test_image_edit_chat_settings.php
+php scratch/test_image_edit_album_caption.php
 php scratch/test_q_media.php
 php scratch/test_music_library.php
 php scratch/test_song_audio.php
