@@ -64,6 +64,34 @@ try{
  $d=new TransientPost($url);$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===2,'repeated missing response bounded at two calls');
  $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'signin_required','message'=>'private']],200,0]];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'private/sign-in response not retried');
  $d=new TransientPost('https://www.facebook.com/reel/123/');$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'content recheck does not change other platforms');
+ $alerts=new class extends RecoveryBot {
+    public array $notices=[];
+    public function getState($state){return 'verified-two';}
+    public function setState($state,$value){}
+    public function sendToDev($message,$originalUrl=null){$this->notices[]=[$message,$originalUrl];}
+ };
+ $module=new class($alerts) extends InstagramModule {
+    public array $responses=[];
+    protected function createInstagram($url):Instagram {
+        $d=new class($url,$this->bot) extends TransientPost {
+            public function downloadAllMedia():array{return [['type'=>'photo','path'=>'fixture.jpg']];}
+        };
+        $d->responses=$this->responses;
+        return $d;
+    }
+ };
+ $quota=[['message'=>'MONTHLY quota exceeded, sensitive provider payload'],429,0];
+ $module->responses=[$quota];
+ $module->handleCallback('retry_insta_4',$callback);
+ recoveryCheck($alerts->notices===[['RapidAPI: #2 (monthly quota) → #1 (monthly quota). No usable keys left.',null]],'manual retry sends one safe exhaustion summary in actual slot order');
+ $pending->invoke($module,['url'=>$url,'chat_id'=>-123,'message_id'=>1,'time'=>1]);
+ recoveryCheck(count($alerts->notices)===1,'queue recheck does not repeat exhaustion alerts');
+ $module->responses=[$quota,$success];
+ $module->instaDownload($url);
+ recoveryCheck(count($alerts->photos)===1&&($alerts->notices[1]??null)===['RapidAPI: #2 (monthly quota) → #1 (success).',null],'successful rotation notifies and delivers');
+ $module->responses=[$missing];
+ $module->retryDownload($url);
+ recoveryCheck(count($alerts->notices)===2,'content retries do not notify');
 }finally{unlink($config);rmdir($root);}
 $transport=new class extends Bot {public function __construct(){$this->chatId=-1;$this->urlBase='https://fixture.invalid';}protected function send($url,$post,$retries=0){return ['ok'=>false,'description'=>'VIDEO_INVALID'];}};
 recoveryCheck(($transport->sendVideo('fixture.mp4')['description']??null)==='VIDEO_INVALID','real sendVideo returns transport acknowledgment');

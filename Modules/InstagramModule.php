@@ -136,7 +136,6 @@ class InstagramModule extends Module
             }
 
             if ($download['status'] === 'quota') {
-                $this->bot->sendToDev($download['message'], $url);
                 $this->queuePendingDownload($url);
                 continue;
             }
@@ -517,7 +516,7 @@ class InstagramModule extends Module
         if (!$this->bot->downloadSourceAllowed($item['download_source'] ?? [], $item['chat_id'])) { return true; }
         $url = $item['url'];
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
-        $download = $this->downloadMediaForUrl($url);
+        $download = $this->downloadMediaForUrl($url, true);
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
 
         if ($download['status'] === 'quota') {
@@ -546,7 +545,7 @@ class InstagramModule extends Module
         return true;
     }
 
-    private function downloadMediaForUrl(string $url): array
+    private function downloadMediaForUrl(string $url, bool $background = false): array
     {
         // Ignore only URL shapes for which no downloader endpoint exists. A
         // provider's missing/private/empty result for a supported URL is still
@@ -557,6 +556,16 @@ class InstagramModule extends Module
         try {
             $instagram = $this->createInstagram($url);
             $meta = $instagram->getMeta();
+            // Report one summary per lookup, including manual retries. Do not
+            // repeat exhaustion every five minutes during queue recovery.
+            $notice = $instagram->rotationNotice();
+            if ($notice !== '' && (!$background || !empty($meta['success']))) {
+                try {
+                    $this->bot->sendToDev($notice);
+                } catch (\Throwable $error) {
+                    $this->bot->log('Downloader rotation notification failed');
+                }
+            }
 
             if (!is_array($meta)) {
                 return [

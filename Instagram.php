@@ -55,14 +55,24 @@ class Instagram
         return $this->lastError;
     }
 
+    private string $rotationNotice = '';
+
+    public function rotationNotice(): string
+    {
+        return $this->rotationNotice;
+    }
+
     public function getMeta()
     {
+        $this->rotationNotice = '';
         $requestUrl = Helpers\SocialMediaV3::requestUrl($this->url);
         if ($requestUrl === null) {
             return $this->meta = ['success' => false, 'unsupported' => true, 'message' => 'Unsupported media URL'];
         }
         $this->attemptedApiKeys = [];
         $contentRechecked = false;
+        $steps = [];
+        $exhausted = false;
         $last = ['success' => false, 'message' => 'No downloader API keys configured'];
         while ($this->apiKey !== '') {
             $this->attemptedApiKeys[$this->apiKey] = true;
@@ -88,7 +98,21 @@ class Instagram
             $keyFailure = ($last['error_code'] ?? '') === 'invalid_user_details'
                 || (in_array($http, [401, 403, 404, 410], true) && empty($last['unsupported']) && empty($last['error_code']));
             $quota = stripos($last['message'], 'MONTHLY quota') !== false;
-            if ((!$keyFailure && !$quota) || !$this->rotateApiKey()) { break; }
+            if (!$keyFailure && !$quota) { break; }
+            $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
+            $steps[] = "#$slot (" . ($quota ? 'monthly quota' : "access error, HTTP $http") . ')';
+            if (!$this->rotateApiKey()) {
+                $exhausted = true;
+                break;
+            }
+        }
+        if ($steps) {
+            if (!$exhausted) {
+                $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
+                $steps[] = "#$slot (" . (!empty($last['success']) ? 'success' : 'metadata unavailable') . ')';
+            }
+            $this->rotationNotice = 'RapidAPI: ' . implode(' → ', $steps)
+                . ($exhausted ? '. No usable keys left.' : '.');
         }
         // Never log provider payloads, signed media/render URLs or key fragments.
         $this->log(['api_version' => 3, 'success' => !empty($last['success']),
