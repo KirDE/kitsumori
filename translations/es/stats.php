@@ -20,6 +20,7 @@ return [
     'contact' => 'Contactos',
     'video_note' => 'Videomensajes',
     'url' => 'Enlaces',
+    'pings' => 'Menciones con @',
     'treat' => 'Invitaciones',
     'word_jojo' => 'Menciones de JoJo',
     'word_frieren' => 'Menciones de Frieren',
