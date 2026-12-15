@@ -11,6 +11,11 @@ class Stats
 {
     private const TELEGRAM_SYSTEM_USER_ID = 777000;
 
+    // The archive stores plain text without mention entities. Skip links and email addresses before matching usernames.
+    private const PING_PATTERN = '~(?:\b(?:[a-z][a-z0-9+.-]*://|www\.|t\.me/)[^\s<>]+'
+        . '|(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[a-z0-9.-]+\.[a-z]{2,})(*SKIP)(*F)'
+        . '|(?<![\p{L}\p{M}\p{N}_@/])@([a-z0-9_]{1,32})(?![\p{L}\p{M}\p{N}_@])~iu';
+
     private const SPECIAL_WORDS_MAP = [
         'word_jojo' => '/\b(джо джо|jo jo|jojo|джоджо)\b/iu',
         'word_frieren' => '/\b(frieren|фрирен)\b/iu',
@@ -131,6 +136,7 @@ class Stats
         $replySummary = self::summarizeReplies($messages, $messageLookup, $periodMessageLookup);
         $stats = $replySummary['stats'];
         $urlPattern = '/\b(?:https?:\/\/|www\.|t\.me\/)[^\s]+/i';
+        $pingCandidates = [];
 
         // Keep track of streaks per chat to count consecutive messages from the same user as one mention
         $activeStreakUser = []; // chatId => userId
@@ -180,8 +186,20 @@ class Stats
                 continue;
             }
 
-            $plainContent = StringsHelper::getPlainMessageText((string)($message['message'] ?? ''), $type);
-            $comboKey = StringsHelper::getComboMessageKey((string)($message['message'] ?? ''), $type);
+            $storedContent = (string)($message['message'] ?? '');
+            $plainContent = StringsHelper::getPlainMessageText($storedContent, $type);
+            $comboKey = StringsHelper::getComboMessageKey($storedContent, $type);
+
+            if ($userId > 0 && str_contains($plainContent, '@')
+                && (in_array($type, ['text', 'bot_command', 'rich_message'], true)
+                    || StringsHelper::extractStoredMediaCaption($storedContent) !== null)
+                && preg_match_all(self::PING_PATTERN, $plainContent, $mentions)) {
+                foreach ($mentions[1] as $mention) {
+                    $username = strtolower($mention);
+                    $pingCandidates[$msgChatId][$username][$userId] =
+                        ($pingCandidates[$msgChatId][$username][$userId] ?? 0) + 1;
+                }
+            }
 
             // Handle message streak tracking for special words
             if (!isset($activeStreakUser[$msgChatId]) || $activeStreakUser[$msgChatId] !== $userId) {
@@ -287,8 +305,72 @@ class Stats
         if ($replySummary['longest_chain'] !== null) {
             $stats['longest_reply_chain'] = $replySummary['longest_chain'];
         }
+        $pings = $this->countPings($pingCandidates);
+        if ($pings !== []) {
+            $stats['pings'] = $pings;
+        }
 
         return $stats;
+    }
+
+    private function countPings(array $candidatesByChat): array
+    {
+        if ($candidatesByChat === []) {
+            return [];
+        }
+
+        $usernames = [];
+        foreach ($candidatesByChat as $candidates) {
+            foreach (array_keys($candidates) as $username) {
+                $usernames[$username] = true;
+            }
+        }
+        $profiles = $this->db()->select('bot_users', ['user_id', 'user_username'], [
+            'bot_name' => $this->botName(),
+            'user_id[>]' => 0,
+            'user_id[!]' => self::TELEGRAM_SYSTEM_USER_ID,
+            'user_username[!]' => null,
+        ]);
+        $usernamesById = [];
+        foreach ($profiles as $profile) {
+            $username = strtolower((string)$profile['user_username']);
+            if (isset($usernames[$username])) {
+                $usernamesById[$profile['user_id']] = $username;
+            }
+        }
+        if ($usernamesById === []) {
+            return [];
+        }
+
+        // A stored username is bot-scoped. Authorship in the archive establishes
+        // that the account is known in the specific chat, even outside the report period.
+        $activity = $this->db()->select('bot_messages', ['chat_id', 'user_id'], [
+            'bot_name' => $this->botName(),
+            'chat_id' => array_keys($candidatesByChat),
+            'user_id' => array_keys($usernamesById),
+            'type[!]' => Bot::SERVICE_EVENT_TYPES,
+            'GROUP' => ['chat_id', 'user_id'],
+        ]);
+        $participants = [];
+        foreach ($activity as $row) {
+            $participants[$row['chat_id']][$usernamesById[$row['user_id']]][$row['user_id']] = true;
+        }
+
+        $counts = [];
+        foreach ($candidatesByChat as $chatId => $candidates) {
+            foreach ($candidates as $username => $authors) {
+                $targets = $participants[$chatId][$username] ?? [];
+                if (count($targets) !== 1) {
+                    continue;
+                }
+                foreach ($authors as $authorId => $count) {
+                    if (!isset($targets[$authorId])) {
+                        $counts[$authorId] = ($counts[$authorId] ?? 0) + $count;
+                    }
+                }
+            }
+        }
+        return $counts;
     }
 
     /**
@@ -408,6 +490,7 @@ class Stats
             'contact' => '👤',
             'video_note' => '🎥',
             'url' => '🔗',
+            'pings' => '🔔',
             'treat' => '🍬',
             'word_jojo' => '🌟',
             'word_frieren' => '🧝‍♀️',
@@ -446,6 +529,7 @@ class Stats
             'contact' => $this->bot->t('stats.contact', [], $chatId),
             'video_note' => $this->bot->t('stats.video_note', [], $chatId),
             'url' => $this->bot->t('stats.url', [], $chatId),
+            'pings' => $this->bot->t('stats.pings', [], $chatId),
             'treat' => $this->bot->t('stats.treat', [], $chatId),
             'word_jojo' => $this->bot->t('stats.word_jojo', [], $chatId),
             'word_frieren' => $this->bot->t('stats.word_frieren', [], $chatId),

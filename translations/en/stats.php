@@ -20,6 +20,7 @@ return [
     'contact' => 'Contacts',
     'video_note' => 'Video messages',
     'url' => 'Links',
+    'pings' => 'Pings',
     'treat' => 'Treats',
     'word_jojo' => 'JoJo mentions',
     'word_frieren' => 'Frieren mentions',
