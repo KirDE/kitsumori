@@ -137,7 +137,13 @@ final class AntiSpam
             if(!$result['fresh']){return true;}
             $rule=$this->repo->rule($chat,$result['rule_id']);
             $notices=[];
-            $notices[]=$this->notice($chat,$mid,$result['state']==='done'?($result['ban_state']==='skipped'?'trained_no_ban':'trained'):'recorded',['id'=>$result['rule_id']]);
+            $details=json_decode($result['details_json'],true,32,JSON_THROW_ON_ERROR);
+            $outcome='recorded';$params=['id'=>$result['rule_id']];
+            if($result['state']==='done'){
+                $outcome=!empty($details['ban_performed'])?'trained':'trained_no_ban';
+                $params['reason']=$this->banReasonText($details,$this->settings->get($chat)['locale']);
+            }
+            $notices[]=$this->notice($chat,$mid,$outcome,$params);
             if(!$rule['enabled']){$notices[]=$this->notice($chat,$mid,'sample_inactive',['id'=>$rule['rule_id']]);}
             // Send every reply before removing its source command. Errors and
             // incomplete actions stay visible; only successful moderation cleans up.
@@ -180,9 +186,10 @@ final class AntiSpam
             $key=hash('sha256',$this->botName.':'.$chat.':manual_duplicate:'.$id.':'.$event['rule_id']);
             $duplicate=$this->repo->event($key);
             if(!$duplicate){
-                $duplicate=$this->repo->record($chat,$id,$user,$event['rule_id'],'manual_duplicate',$now,
-                    ['source_event'=>$event['event_key'],'sample_hash'=>$candidate['hash']],$key);
-                $this->repo->update($key,['ban_state'=>'skipped']);$duplicate=$this->repo->event($key);
+                $duplicate=$this->repo->record($chat,$id,$user,$event['rule_id'],'manual_duplicate',$now,[
+                    'source_event'=>$event['event_key'],'sample_hash'=>$candidate['hash'],'ban_reason'=>'duplicate',
+                    'debug'=>array_replace($details['debug']??[],['text'=>$text]),
+                ],$key);
             }
             $count++;if($count<=10){$this->apply($duplicate,$now);}
         }
@@ -379,16 +386,21 @@ final class AntiSpam
         $user=(int)$event['user_id'];$member=$this->member($chat,$user);
         if($this->protected($user,$member)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'protected']);return;}
         if($member===null || !$this->capable($chat)){$this->retry($event,['error_code'=>403],$now,'rights_unknown');return;}
-        if(!in_array($event['ban_state'],['done','skipped'],true)){
-            $known=$this->repo->knownSince($user);
-            if($known===null || $known>$now || $now-$known>=86400){
-                $this->repo->update($key,['ban_state'=>'skipped']);
-            } else {
-                $result=($member['status']==='kicked')?['ok'=>true]:$this->call('banChatMember',['chat_id'=>$chat,'user_id'=>$user,'revoke_messages'=>false]);
+        if($event['ban_state']==='pending'){
+            $metadata=json_decode($event['details_json'],true,32,JSON_THROW_ON_ERROR);
+            $reason=match(true){
+                $event['kind']==='manual_duplicate'=>'duplicate',
+                $member['status']==='kicked'=>'already_banned',
+                default=>$this->repo->newcomerReason($user,$now,$chat,(int)$event['message_id'])??'established',
+            };
+            $ban=in_array($reason,['recent_acquaintance','few_messages'],true);
+            if($ban){
+                $result=$this->call('banChatMember',['chat_id'=>$chat,'user_id'=>$user,'revoke_messages'=>false]);
                 if(empty($result['ok'])){$this->retry($event,$result,$now,'ban');return;}
-                $metadata=json_decode($event['details_json'],true);$metadata['ban_performed']=$member['status']!=='kicked';
-                $this->repo->update($key,['ban_state'=>'done','details_json'=>json_encode($metadata,JSON_THROW_ON_ERROR)]);
             }
+            $metadata['ban_performed']=$ban;
+            $metadata['ban_reason']=$reason;
+            $this->repo->update($key,['ban_state'=>$ban?'done':'skipped','details_json'=>json_encode($metadata,JSON_THROW_ON_ERROR)]);
         }
         if($event['delete_state']!=='done'){
             $result=$this->call('deleteMessage',['chat_id'=>$chat,'message_id'=>(int)$event['message_id']]);
@@ -411,19 +423,34 @@ final class AntiSpam
         return ['text'=>(string)($message['text']??$message['caption']??'[media without caption]'),
             'author'=>mb_substr($name,0,120),'source'=>mb_substr((string)($message['chat']['title']??''),0,80)];
     }
+    private function banReasonText(array $metadata,string $locale):string
+    {
+        return Localization::text('spam.ban_reason_'.($metadata['ban_reason']??'unavailable'),[],$locale);
+    }
+
     private function queueDebug(array $event,int $now):void
     {
         $metadata=json_decode($event['details_json'],true);$recipient=$this->repo->debugRecipient();
-        if(!$recipient || empty($metadata['ban_performed']) || $event['delete_state']!=='done'){return;}
+        if(!$recipient || $event['delete_state']!=='done'){return;}
+        $locale=$this->settings->get($recipient)['locale'];
+        $banned=!empty($metadata['ban_performed']);
         $evidence=$metadata['debug']??[];
-        $header='🚫 Бан за спам · '.$this->botName."\n".'Чат: '.($evidence['source']??'').' ['.$event['chat_id']."]\n".
-            'Пользователь: '.($evidence['author']??'').' [id '.$event['user_id']."]\n".'Проверка: '.($metadata['method']??$event['kind'])."\nУдалённое сообщение:\n";
-        if(!empty($metadata['profile_evidence'])){$header.='Основание в профиле: '.$metadata['profile_evidence']."\n";}
+        $header=Localization::text('spam.debug_notice',[
+            'outcome'=>Localization::text($banned?'spam.debug_banned':'spam.debug_deleted',[],$locale),
+            'bot'=>$this->botName,'source'=>$evidence['source']??'','chat'=>(string)$event['chat_id'],
+            'author'=>$evidence['author']??'','user'=>(string)$event['user_id'],
+            'method'=>$metadata['method']??$event['kind'],'reason'=>$this->banReasonText($metadata,$locale),
+        ],$locale)."\n";
+        if(!empty($metadata['profile_evidence'])){
+            $header.=Localization::text('spam.debug_profile_evidence',['evidence'=>$metadata['profile_evidence']],$locale)."\n";
+        }
         $text=(string)($evidence['text']??'[message text unavailable]');$parts=[];
-        for($i=0,$n=max(1,mb_strlen($text));$i<$n;$i+=1500){$parts[]=$header.mb_substr($text,$i,1500);}
+        // A Unicode code point can take two of Telegram's UTF-16 code units.
+        $partSize=max(1,min(1500,intdiv(8192-strlen(mb_convert_encoding($header,'UTF-16LE','UTF-8')),4)));
+        for($i=0,$n=max(1,mb_strlen($text));$i<$n;$i+=$partSize){$parts[]=$header.mb_substr($text,$i,$partSize);}
         $key=hash('sha256',$event['event_key'].':debug');
         $notice=$this->repo->record((int)$event['chat_id'],(int)$event['message_id'],(int)$event['user_id'],$event['rule_id'],'debug_notice',$now,
-            ['recipient'=>$recipient,'parts'=>$parts,'sent'=>0,'source_event'=>$event['event_key']],$key);
+            ['recipient'=>$recipient,'parts'=>$parts,'sent'=>0,'source_event'=>$event['event_key'],'allow_undo'=>$banned],$key);
         $this->sendDebug($notice,$now);
     }
     private function sendDebug(array $event,int $now):void
@@ -432,11 +459,44 @@ final class AntiSpam
         $d=json_decode($event['details_json'],true);$key=$event['event_key'];
         if($this->repo->debugRecipient()!==($d['recipient']??null)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'debug_disabled']);return;}
         for($i=$d['sent'];$i<count($d['parts']);$i++){
-            $response=$this->call('sendMessage',['chat_id'=>$d['recipient'],'text'=>$d['parts'][$i],'disable_web_page_preview'=>true]);
+            $args=['chat_id'=>$d['recipient'],'text'=>$d['parts'][$i],'disable_web_page_preview'=>true];
+            if($i===0 && !empty($d['allow_undo'])){
+                $args['reply_markup']=json_encode(['inline_keyboard'=>[[[
+                    'text'=>Localization::text('spam.undo_ban',[],$this->settings->get($d['recipient'])['locale']),
+                    'callback_data'=>'sp|undo|'.base64_encode(hex2bin($key)),
+                ]]]],JSON_THROW_ON_ERROR);
+            }
+            $response=$this->call('sendMessage',$args);
             if(empty($response['ok'])){$this->retry($event,$response,$now,'debug');return;}
             $d['sent']=$i+1;$this->repo->update($key,['details_json'=>json_encode($d,JSON_THROW_ON_ERROR)]);
         }
         $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'debug_sent']);
+    }
+
+    public function undoBan(string $noticeKey,int $recipient,int $actor):string
+    {
+        if($recipient<=0 || $actor!==$recipient){return 'settings.invalid_panel';}
+        $notice=$this->repo->event($noticeKey);
+        if(!$notice || $notice['kind']!=='debug_notice'){return 'settings.invalid_panel';}
+        $chat=(int)$notice['chat_id'];
+        return $this->repo->locked($chat,function()use($notice,$chat,$recipient,$actor){
+            $payload=json_decode($notice['details_json'],true,32,JSON_THROW_ON_ERROR);
+            if(($payload['recipient']??null)!==$recipient || $this->repo->debugRecipient()!==$recipient || empty($payload['allow_undo'])){
+                return 'settings.invalid_panel';
+            }
+            $event=$this->repo->event($payload['source_event']);
+            if(!$event || (int)$event['chat_id']!==$chat || $event['ban_state']!=='done'){return 'settings.invalid_panel';}
+            $details=json_decode($event['details_json'],true,32,JSON_THROW_ON_ERROR);
+            if(empty($details['ban_performed'])){return 'settings.invalid_panel';}
+            if(!$this->authorized($chat,$actor)){return 'settings.need_admin';}
+            if(!empty($details['ban_undone_at'])){return 'spam.ban_undone';}
+            $result=$this->call('unbanChatMember',['chat_id'=>$chat,'user_id'=>(int)$event['user_id'],'only_if_banned'=>true]);
+            if(empty($result['ok'])){return 'spam.undo_failed';}
+            $details['ban_undone_at']=time();
+            $details['ban_undone_by']=$actor;
+            $this->repo->update($event['event_key'],['details_json'=>json_encode($details,JSON_THROW_ON_ERROR)]);
+            return 'spam.ban_undone';
+        });
     }
 
     private function retry(array $event,array $result,int $now,string $phase): void

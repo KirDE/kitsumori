@@ -18,6 +18,10 @@ class SpamModule extends Module
     {
         if(!str_starts_with($callbackData,'sp|')){return false;}
         $chat=(int)($query['message']['chat']['id']??0);$actor=(int)($query['from']['id']??0);$qid=$query['id']??'';
+        if(str_starts_with($callbackData,'sp|undo|')){
+            $this->handleUndo(substr($callbackData,8),$query,$chat,$actor,$qid);
+            return true;
+        }
         if(!preg_match('/^sp\|(-[1-9][0-9]*)\|(list|view|on|off)\|([a-f0-9]+)(?:\|([0-9]+))?$/D',$callbackData,$p)
             || $chat!==(int)$this->bot->chatId || (string)$chat!==$p[1] || empty($query['message']['message_id'])){
             $this->bot->answerCallbackQuery($qid,$this->bot->t('settings.invalid_panel'),true);return true;
@@ -36,6 +40,19 @@ class SpamModule extends Module
         }else{$panel=$this->rulePanel($chat,$p[3]);}
         $this->bot->answerCallbackQuery($qid,$this->bot->t($notice));
         $this->bot->editMessageText($chat,$query['message']['message_id'],$panel['text'],['reply_markup'=>$panel['keyboard']]);return true;
+    }
+    private function handleUndo(string $token,array $query,int $chat,int $actor,string $qid):void
+    {
+        $key=base64_decode($token,true);
+        $message=$query['message']??[];
+        $result='settings.invalid_panel';
+        if($key!==false && strlen($key)===32 && base64_encode($key)===$token
+            && ($message['chat']['type']??'')==='private' && !empty($message['message_id']) && $chat===(int)$this->bot->chatId){
+            $result=$this->bot->antiSpamService()?->undoBan(bin2hex($key),$chat,$actor)??$result;
+        }
+        $success=$result==='spam.ban_undone';
+        $this->bot->answerCallbackQuery($qid,$this->bot->t($result),!$success);
+        if($success){$this->bot->editMessageReplyMarkup($chat,$message['message_id']);}
     }
     private function keyboard(array $rows):string{return json_encode(['inline_keyboard'=>$rows],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);}
     private function listPanel(int $chat,int $page):array

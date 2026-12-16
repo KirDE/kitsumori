@@ -50,6 +50,9 @@ final class SpamApi{
    if($this->onBan){($this->onBan)($args);}
    $this->roles[$chat.':'.$user]=['status'=>'kicked'];
   }
+  if($method==='unbanChatMember' && ($this->roles[$chat.':'.$user]['status']??null)==='kicked'){
+   $this->roles[$chat.':'.$user]=['status'=>'left'];
+  }
   if($method==='deleteMessage' && $this->onDelete){($this->onDelete)($args);}
   return ['ok'=>true,'result'=>true];
  }
@@ -221,11 +224,14 @@ spCheck((int)$db->query("SELECT COUNT(*) FROM bot_moderation_events WHERE state=
 
 // Real settings-role checks and rule controls, with a fake Telegram surface.
 class SpamPanelBot extends Bot{
- public array $roles=[],$answers=[],$edits=[];
+ public array $roles=[],$answers=[],$edits=[],$markupEdits=[];
+ public ?AntiSpam $fakeAntiSpam=null;
  public function __construct(PDO $pdo){$this->db=(object)['pdo'=>$pdo];$this->chatId=SP_CHAT;$this->botName='@SpamTest';$this->adminIds=[800];(new ReflectionProperty(Bot::class,'config'))->setValue($this,['superAdminIds'=>[800],'dbPrefix'=>'']);}
  public function checkMemberStatus($chatId,$userId,?array &$user=null){return $this->roles[$chatId.':'.$userId]??'member';}
  public function answerCallbackQuery($id,$text=null,$alert=false){$this->answers[]=[$id,$text,$alert];}
  public function editMessageText($chatId,$id,string $text,array $params=[]){$this->edits[]=[$chatId,$id,$text,$params];}
+ public function editMessageReplyMarkup($chatId,$id,?string $replyMarkup=null){$this->markupEdits[]=[$chatId,$id,$replyMarkup];}
+ public function antiSpamService(): ?AntiSpam{return $this->fakeAntiSpam??parent::antiSpamService();}
  public function log($text){}
 }
 function panelCallback(string $data,int $actor=10,int $chat=SP_CHAT):array{return ['id'=>'cb','from'=>['id'=>$actor],'message'=>['message_id'=>999,'chat'=>['id'=>$chat]]];}
@@ -299,29 +305,41 @@ $reverted=new \kirde\KobametalBot\IncomingMessage('SpamTest',json_encode(['edite
 spCheck(!$reverted->isUnchangedEdit(SP_TEXT,'Исправленный безопасный текст'),'returning to the original spam after a safe edit is a real content change');
 spCheck($reverted->isUnchangedEdit('Предыдущий текст',SP_TEXT),'reaction on the newest stored version is ignored');
 spCheck($reverted->isUnchangedEdit(SP_TEXT,null),'reaction on an unedited original is ignored');
-// The age condition applies equally to explicit /spam and automatic moderation.
+function spHistory(PDO $db,int $user,int $count,string $bot='@SpamTest',int $chat=SP_CHAT-1,string $type='text'):void{
+ $insert=$db->prepare('INSERT INTO bot_messages (bot_name,message_id,user_id,chat_id,type,message) VALUES (?,?,?,?,?,?)');
+ for($i=1;$i<=$count;$i++){$insert->execute([$bot,$i,$user,$chat,$type,'history']);}
+}
+// With enough messages to bypass the volume condition, test the exact age boundary.
 foreach([86399=>true,86400=>false,86401=>false] as $age=>$ban){
  [$db,$r,$s,$api,$guard]=fixture();
+ spHistory($db,20,19);
  $db->exec('UPDATE bot_spam_first_seen SET seen_at='.(SP_TIME-$age).' WHERE user_id=20');
  $guard->handle(command(),1000,false,SP_TIME);
  spCheck((count($api->calls('banChatMember'))===1)===$ban,'manual /spam strict 24-hour age boundary '.$age);
  spCheck(count($api->calls('deleteMessage'))===1 && $r->countRules(SP_CHAT)===1,'old member still deleted and learned '.$age);
- if(!$ban){spCheck(str_contains($api->calls('sendMessage')[0][1]['text'],'не заблокирован'),'manual outcome does not falsely claim a ban');}
+ if(!$ban){spCheck(str_contains($api->calls('sendMessage')[0][1]['text'],'без нового бана'),'manual outcome does not falsely claim a ban');}
 }
 [$db,$r,$s,$api,$guard]=trained();$r->observe(31,SP_TIME-86400);
+spHistory($db,31,19);
 $guard->handle(msg(7000,SP_TEXT,31,SP_CHAT,SP_TIME+1),7000,false,SP_TIME+1);
 spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'automatic old-member spam deletes without ban');
 [$db,$r,$s,$api,$guard]=fixture();
+spHistory($db,20,19);
 $db->prepare('INSERT INTO bot_users (bot_name,user_id,reg_date) VALUES (?,?,?)')->execute(['@SpamTest',20,gmdate('Y-m-d H:i:s',SP_TIME-90000)]);
 $guard->handle(command(),1000,false,SP_TIME);
 spCheck(!$api->calls('banChatMember') && count($api->calls('deleteMessage'))===1,'legacy registration in any chat protects known member despite newly observed row');
 [$db,$r,$s,$api,$guard]=fixture();$target=msg(50,SP_TEXT,70);$guard->handle(command(100,10,$target),1000,false,SP_TIME);
-spCheck(!$api->calls('banChatMember') && count($api->calls('deleteMessage'))===1,'unknown acquaintance timestamp does not authorize manual ban');
+spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===1,'unknown acquaintance with few messages qualifies through volume');
+[$db,$r,$s,$api,$guard]=fixture();spHistory($db,70,19);
+$guard->handle(command(100,10,$target),1000,false,SP_TIME);
+spCheck(!$api->calls('banChatMember') && !$r->semanticEligible(70,SP_TIME,SP_CHAT,50),'unknown acquaintance with enough messages qualifies for neither AI nor a ban');
 [$db,$r,$s,$api,$guard]=trained();$r->observe(32,SP_TIME-86390);$api->fail['banChatMember']=['ok'=>false,'error_code'=>500];
+spHistory($db,32,19);
 $guard->handle(msg(7001,SP_TEXT,32,SP_CHAT,SP_TIME+1),7001,false,SP_TIME+1);
 unset($api->fail['banChatMember']);$guard->tick(SP_CHAT,SP_TIME+100);
 spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'retry crossing 24 hours skips deferred ban but completes deletion');
 [$db,$r,$s,$api,$guard]=trained();$r->observe(33,SP_TIME+100);
+spHistory($db,33,19);
 $guard->handle(msg(7002,SP_TEXT,33,SP_CHAT,SP_TIME+1),7002,false,SP_TIME+1);
 spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'future acquaintance timestamp fails closed for bans');
 [$db,$r,$s,$api,$guard]=trained();$r->observe(34,SP_TIME-90000);
@@ -369,6 +387,7 @@ spCheck($cleanups===[[SP_CHAT,9001,SP_TIME+30,1],[SP_CHAT,100,SP_TIME,1]],'succe
 $guard->handle(command(),1000,false,SP_TIME+1);
 spCheck(count($cleanups)===2,'duplicate moderation update cannot schedule extra cleanup');
 [$db,$r,$s,$api,$guard]=fixture();$cleanups=[];
+spHistory($db,20,19);
 $db->prepare('INSERT INTO bot_users (bot_name,user_id,reg_date) VALUES (?,?,?)')->execute(['@SpamTest',20,gmdate('Y-m-d H:i:s',SP_TIME-90000)]);
 $api->responses['sendMessage:0']=[['ok'=>true,'result'=>['message_id'=>9002]]];
 $guard=new AntiSpam($r,$s,$api,99,[800],'@SpamTest',null,function($chat,$id,$at)use(&$cleanups){$cleanups[]=[$chat,$id,$at];});
@@ -506,7 +525,7 @@ spCheck(count($api->calls('banChatMember'))===2,'worker recovers semantic failur
 $db->exec("INSERT INTO bot_users VALUES ('@SpamTest',90,'".gmdate('Y-m-d H:i:s',SP_TIME-90000)."')");
 spCheck($r->semanticEligible(90,SP_TIME,SP_CHAT,900),'old author with fewer than twenty messages remains AI-eligible');
 $guard->handle(msg(884,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1884,false,SP_TIME+1);
-spCheck(count($api->calls('banChatMember'))===1 && count($api->calls('deleteMessage'))===2,'old but low-volume author is semantic delete-only');
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===2,'old but low-volume author qualifies for a semantic ban');
 for($i=1;$i<=19;$i++){$q=$db->prepare('INSERT INTO bot_messages (bot_name,message_id,user_id,chat_id,type,message) VALUES (?,?,?,?,?,?)');$q->execute(['@SpamTest',$i,90,SP_CHAT,'text','ordinary']);}
 spCheck(!$r->semanticEligible(90,SP_TIME,SP_CHAT,900),'twentieth incoming message plus age24h stops AI');
 spCheck($r->semanticEligible(90,SP_TIME,SP_CHAT,19),'already archived nineteenth message is not counted twice');
@@ -566,7 +585,54 @@ function semDebugEnable(PDO $pdo,int $recipient=800):void{
 $m=msg(893,SEM_TEXT,90,SP_CHAT,SP_TIME+1);$m['from']['username']='fixture_spammer';$guard->handle($m,1893,false,SP_TIME+1);
 $private=array_values(array_filter($api->calls('sendMessage'),fn($c)=>$c[1]['chat_id']===800));
 spCheck(count($private)===1 && str_contains($private[0][1]['text'],SEM_TEXT) && str_contains($private[0][1]['text'],'fixture_spammer') && str_contains($private[0][1]['text'],'90'),'private debug notice includes deleted text and author');
+spCheck(str_contains($private[0][1]['text'],'меньше 24 часов'),'private notice explains the acquaintance condition');
 $guard->tick(SP_CHAT,SP_TIME+120);spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('sendMessage'))===2,'debug notice does not duplicate moderation or confirmed delivery');
+
+[$db,$r,$s,$api,$guard]=trained();semDebugEnable($db,10);
+$r->observe(91,SP_TIME-86400);
+spHistory($db,91,18);
+spHistory($db,91,20,'@OtherBot');
+spHistory($db,91,1,'@SpamTest',SP_CHAT-1,'service');
+$guard->handle(msg(897,SP_TEXT,91,SP_CHAT,SP_TIME+1),1897,false,SP_TIME+1);
+$banNotice=$api->calls('sendMessage')[1][1];
+spCheck($banNotice['chat_id']===10 && str_contains($banNotice['text'],'меньше 20 сообщений'),'nineteenth message qualifies by volume with unrelated history excluded');
+$undo=json_decode($banNotice['reply_markup'],true)['inline_keyboard'][0][0]['callback_data'];
+spCheck(strlen($undo)<=64,'undo callback fits Telegram limit');
+$panelBot=new SpamPanelBot($db);$panelBot->chatId=10;$panelBot->fakeAntiSpam=$guard;
+$module=new SpamModule($panelBot);
+$query=panelCallback($undo,10,10);$query['message']['chat']['type']='private';
+$otherActor=$query;$otherActor['from']['id']=800;
+$module->handleCallback($undo,$otherActor);
+$api->roles[SP_CHAT.':10']=['status'=>'member'];
+$module->handleCallback($undo,$query);
+$api->roles[SP_CHAT.':10']=['status'=>'administrator'];
+$otherRepo=new SpamRepository($db,'','@OtherBot');
+$panelBot->fakeAntiSpam=new AntiSpam($otherRepo,$s,$api,99,[800],'@OtherBot');
+$module->handleCallback($undo,$query);
+spCheck(!$api->calls('unbanChatMember') && !$panelBot->markupEdits,'undo rejects other actors, lost admin rights and cross-bot tokens');
+$panelBot->fakeAntiSpam=$guard;
+$api->fail['unbanChatMember']=['ok'=>false,'error_code'=>500];
+$module->handleCallback($undo,$query);
+spCheck(count($api->calls('unbanChatMember'))===1 && !$panelBot->markupEdits && end($panelBot->answers)[2],'failed undo remains retryable');
+unset($api->fail['unbanChatMember']);
+$query['data']=$undo;
+$panelBot->incomingMessage=new \kirde\KobametalBot\IncomingMessage('SpamTest',json_encode(['callback_query'=>$query]));
+$panelBot->processCallbackQuery();
+$module->handleCallback($undo,$query);
+$attempts=$api->calls('unbanChatMember');
+spCheck(count($attempts)===2 && $attempts[1][1]===['chat_id'=>SP_CHAT,'user_id'=>91,'only_if_banned'=>true],'undo targets the original group and user and persists success across repeated callbacks');
+spCheck($panelBot->markupEdits[0]===[10,999,null] && end($panelBot->answers)[1]==='Бан снят.','successful undo removes the button and confirms the result');
+spCheck(count($r->rules(SP_CHAT,true))===1 && count($api->calls('deleteMessage'))===2,'undo leaves learned rule and completed deletions intact');
+
+$r->observe(92,SP_TIME-86400);spHistory($db,92,19);
+$guard->handle(msg(898,SP_TEXT,92,SP_CHAT,SP_TIME+2),1898,false,SP_TIME+2);
+$deletedNotice=$api->calls('sendMessage')[2][1];
+spCheck(count($api->calls('banChatMember'))===2 && count($api->calls('deleteMessage'))===3
+ && str_contains($deletedNotice['text'],'не менее 20 сообщений') && !isset($deletedNotice['reply_markup']),'twentieth message from established user is deleted and reported with no undo button');
+$api->roles[SP_CHAT.':93']=['status'=>'kicked'];
+$guard->handle(msg(899,SP_TEXT,93,SP_CHAT,SP_TIME+3),1899,false,SP_TIME+3);
+$existingBanNotice=$api->calls('sendMessage')[3][1];
+spCheck(str_contains($existingBanNotice['text'],'уже был заблокирован') && !isset($existingBanNotice['reply_markup']),'an existing ban is reported without an undo button');
 
 [$db,$r,$s,$api,$guard]=semFixture('semYes');semDebugEnable($db);$api->fail['sendMessage']=['ok'=>false,'error_code'=>403];
 $guard->handle(msg(894,SEM_TEXT,90,SP_CHAT,SP_TIME+1),1894,false,SP_TIME+1);
@@ -591,7 +657,7 @@ $first=$payload['parts'][0];$guard->tick(SP_CHAT,SP_TIME+61);
 $firstAttempts=array_filter($api->calls('sendMessage'),fn($call)=>$call[1]['text']===$first);
 spCheck(count($firstAttempts)===1,'confirmed private part is not resent after a later-part failure');
 spCheck(count($api->calls('banChatMember'))===2,'multipart notification retry never replays ban');
-foreach($payload['parts'] as $part){spCheck(mb_strlen(mb_convert_encoding($part,'UTF-16LE','UTF-8'),'UTF-16LE')<=4096,'debug part respects Telegram UTF16 length');}
+foreach($payload['parts'] as $part){spCheck(strlen(mb_convert_encoding($part,'UTF-16LE','UTF-8'))<=8192,'debug part respects Telegram UTF16 length');}
 // Exercise actual bot-to-service wiring without network calls.
 $factoryBot=new SpamPanelBot(spDatabase());$factoryBot->botApiToken='99:fixture';$factoryBot->urlBase='http://127.0.0.1:1';
 (new ReflectionProperty(Bot::class,'config'))->setValue($factoryBot,['superAdminIds'=>[800],'dbPrefix'=>'','botName'=>'PublicFixtureBot']);

@@ -787,7 +787,11 @@ class Bot
         $callbackQueryId = $callbackQuery['id'];
 
         if (str_starts_with($callbackData, 'sp|')) {
-            $this->getModule('spam')?->handleCallback($callbackData, $callbackQuery);
+            $module = $this->getModule('spam');
+            if ($module === null && str_starts_with($callbackData, 'sp|undo|')) {
+                $module = new Modules\SpamModule($this);
+            }
+            $module?->handleCallback($callbackData, $callbackQuery);
             return;
         }
 
