@@ -53,17 +53,22 @@ final class SpamRepository
         return is_int($id) && $id>0?$id:0;
     }
 
-    /** AI-only gate: acquaintance under 24h OR fewer than 20 authored messages. */
     public function semanticEligible(int $user,int $now,int $chat,int $message):bool
     {
+        return $this->newcomerReason($user,$now,$chat,$message)!==null;
+    }
+
+    /** Return the first qualifying condition shared by AI checks and bans. */
+    public function newcomerReason(int $user,int $now,int $chat,int $message):?string
+    {
         $known=$this->knownSince($user);
-        if($known===null || $known>$now || $now-$known<86400){return true;}
+        if($known!==null && $known<=$now && $now-$known<86400){return 'recent_acquaintance';}
         $rows=$this->query('SELECT chat_id,message_id FROM '.$this->table('bot_messages').
             " WHERE bot_name=? AND user_id=? AND type IN ('text','rich_message','photo','animation','video','audio','voice','video_note','sticker','document','location','contact','poll','dice') LIMIT 20",
             [$this->botName,$user])->fetchAll(PDO::FETCH_ASSOC);
         // Include the incoming message, which is normally scanned before archival.
         $current=false;foreach($rows as $row){if((int)$row['chat_id']===$chat && (int)$row['message_id']===$message){$current=true;break;}}
-        return count($rows)+($current?0:1)<20;
+        return count($rows)+($current?0:1)<20?'few_messages':null;
     }
 
     /** Bounded same-author history only; never sweep another chat/bot or an entire user's history. */

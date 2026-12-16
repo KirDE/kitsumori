@@ -53,7 +53,7 @@ $g->handle(msg(532,'hi'),532,false,SP_TIME);pc(!$a->calls('banChatMember'),'inac
 [$db,$r,$s,$a,$g]=pf(function($profile)use(&$a){$a->roles[SP_CHAT.':20']=['status'=>'administrator'];return ['available'=>true,'spam'=>true,'score'=>1,'evidence'=>PROFILE_PITCH];});
 $g->handle(msg(533,'hi'),533,false,SP_TIME);pc(!$a->calls('banChatMember'),'promotion during classification protected');
 [$db,$r,$s,$a,$g]=pf();$db->exec('UPDATE bot_spam_first_seen SET seen_at='.(SP_TIME-172800));$g->handle(msg(534,'hi'),534,false,SP_TIME);
-pc(!$a->calls('banChatMember') && count($a->calls('deleteMessage'))===1,'existing 24h ban policy retained for low activity account');
+pc(count($a->calls('banChatMember'))===1 && count($a->calls('deleteMessage'))===1,'low activity account is eligible for a profile spam ban after 24 hours');
 $other=new kirde\KobametalBot\Helpers\SpamRepository($db,'','@OtherFixture');pc(!$other->recentProfileCheck(SP_CHAT,20,0),'bot namespace isolates cached profile checks');
 $g->handle(msg(535,'hi'),535,false,SP_TIME+1);pc(count($a->calls('getChat'))===1,'new messages do not bypass user cooldown');
 [$db,$r,$s,$a,$g]=pf(fn($profile)=>['available'=>false,'error_code'=>503]);$g->handle(msg(536,'hi'),536,false,SP_TIME);
