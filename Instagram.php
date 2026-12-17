@@ -21,6 +21,7 @@ class Instagram
     private array $apiKeys = [];
     private array $attemptedApiKeys = [];
     private ?object $bot;
+    private string $botName = '';
 
     public function __construct($url = '', ?object $bot = null)
     {
@@ -30,6 +31,7 @@ class Instagram
 
         require_once __DIR__.'/Helpers/RuntimeConfig.php';
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+        $this->botName = Helpers\RuntimeConfig::botName($config);
         $this->apiKeys = self::configuredApiKeys($config);
         $stateKey = $this->bot ? $this->bot->getState('instaDownloaderRapidApiKey') : null;
         $this->apiKey = self::selectApiKey($config, $stateKey);
@@ -73,12 +75,27 @@ class Instagram
         $contentRechecked = false;
         $steps = [];
         $exhausted = false;
+        $attempt = ['lookup_id' => null, 'attempt_number' => 0, 'attempt_type' => 'initial'];
         $last = ['success' => false, 'message' => 'No downloader API keys configured'];
         while ($this->apiKey !== '') {
             $this->attemptedApiKeys[$this->apiKey] = true;
             $this->throttleMetadata();
+            $attempt['lookup_id'] ??= bin2hex(random_bytes(16));
+            $attempt['attempt_number']++;
+            $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
+            $attempt['key_slot'] = $slot;
+            $startedAt = $this->metadataTime();
             [$data, $http, $curlError] = $this->requestMetadata($requestUrl, $this->apiKey);
-            $last = Helpers\SocialMediaV3::normalize($data, $http, $curlError, $this->url);
+            $observedAt = $this->metadataTime();
+            $result = [];
+            try {
+                $result = Helpers\SocialMediaV3::normalize($data, $http, $curlError, $this->url);
+            } finally {
+                // Log the attempt even if response normalization throws.
+                $quota = stripos($result['message'] ?? '', 'MONTHLY quota') !== false;
+                $this->logMetadataAttempt($startedAt, $observedAt, $http, $curlError, $quota, $result, $attempt);
+            }
+            $last = $result;
             if (!empty($last['success'])) {
                 if ($this->bot) { $this->bot->setState('instaDownloaderRapidApiKey', $this->apiKey); }
                 break;
@@ -91,37 +108,70 @@ class Instagram
                 && ($host === 'instagram.com' || str_ends_with($host, '.instagram.com'))
                 && in_array($last['error_code'] ?? '', ['not_found', 'unavailable'], true)) {
                 $contentRechecked = true;
+                $attempt['attempt_type'] = 'same_key_retry';
                 continue;
             }
             // A 404 without an extraction error means this app is subscribed to
             // the retired API version. Never rotate for missing/private content.
             $keyFailure = ($last['error_code'] ?? '') === 'invalid_user_details'
                 || (in_array($http, [401, 403, 404, 410], true) && empty($last['unsupported']) && empty($last['error_code']));
-            $quota = stripos($last['message'], 'MONTHLY quota') !== false;
             if (!$keyFailure && !$quota) { break; }
-            $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
             $steps[] = "#$slot (" . ($quota ? 'monthly quota' : "access error, HTTP $http") . ')';
             if (!$this->rotateApiKey()) {
                 $exhausted = true;
                 break;
             }
+            $attempt['attempt_type'] = 'rotation';
         }
         if ($steps) {
             if (!$exhausted) {
-                $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
                 $steps[] = "#$slot (" . (!empty($last['success']) ? 'success' : 'metadata unavailable') . ')';
             }
             $this->rotationNotice = 'RapidAPI: ' . implode(' → ', $steps)
                 . ($exhausted ? '. No usable keys left.' : '.');
         }
-        // Never log provider payloads, signed media/render URLs or key fragments.
-        $this->log(['api_version' => 3, 'success' => !empty($last['success']),
-            'http_status' => $last['http_status'] ?? 200, 'media_links' => count($last['links'] ?? []),
-            'image_count' => count($last['images'] ?? []),
-            'error_code' => in_array($last['error_code'] ?? '', ['not_found', 'unavailable', 'signin_required',
-                'age_restricted', 'invalid_url', 'invalid_platform_url', 'invalid_user_details'], true)
-                ? $last['error_code'] : (empty($last['success']) ? 'other' : '')]);
         return $this->meta = $last;
+    }
+
+    protected function metadataTime(): int
+    {
+        return time();
+    }
+
+    private function logMetadataAttempt(
+        int $startedAt,
+        int $observedAt,
+        int $http,
+        int $curlError,
+        bool $quota,
+        array $result,
+        array $attempt,
+    ): void {
+        $success = !empty($result['success']);
+        $code = $result['error_code'] ?? '';
+        $knownCodes = ['not_found', 'unavailable', 'signin_required', 'age_restricted',
+            'invalid_url', 'invalid_platform_url', 'invalid_user_details'];
+        $limit = match (true) {
+            $quota => 'monthly_quota',
+            $http === 429 => 'rate_limit',
+            default => null,
+        };
+        $this->log([
+            'event' => 'rapidapi_metadata_attempt',
+            'api_version' => 3,
+            'bot_name' => $this->botName,
+            ...$attempt,
+            'key_id' => hash('sha256', "rapidapi-metadata\0".$this->apiKey),
+            'started_at' => gmdate('Y-m-d\TH:i:s\Z', $startedAt),
+            'observed_at' => gmdate('Y-m-d\TH:i:s\Z', $observedAt),
+            'success' => $success,
+            'http_status' => $http,
+            'curl_error' => $curlError,
+            'limit' => $limit,
+            'error_code' => $success ? '' : (in_array($code, $knownCodes, true) ? $code : 'other'),
+            'media_links' => count($result['links'] ?? []),
+            'image_count' => count($result['images'] ?? []),
+        ]);
     }
 
     protected function throttleMetadata(): void
@@ -1065,10 +1115,16 @@ class Instagram
 
     public function log($text)
     {
-        $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/instaLog_' . date("Y-m") . ".txt";
-        $text = is_array($text) ? print_r($text, true) : $text;
-        $log = date("Y-m-d H:i:s") . ';' . $text . "\n";
-        file_put_contents($filename, $log, FILE_APPEND);
+        $directory = Helpers\RuntimeConfig::path('logs', __DIR__.'/logs');
+        $timestamp = date('Y-m-d H:i:s');
+        if (is_array($text) && ($text['event'] ?? null) === 'rapidapi_metadata_attempt') {
+            $timestamp = str_replace('T', ' ', substr($text['started_at'], 0, 19));
+            $text = json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        } elseif (is_array($text)) {
+            $text = print_r($text, true);
+        }
+        $filename = $directory.'/instaLog_'.substr($timestamp, 0, 7).'.txt';
+        file_put_contents($filename, $timestamp.';'.$text."\n", FILE_APPEND | LOCK_EX);
     }
 
 }

@@ -18,9 +18,24 @@ new requests. Configure the list once in the platform shared section; never copy
 bot records, profiles, entrypoint files or the database-owned operational policy.
 
 Only authentication/subscription-version failures and monthly exhaustion rotate
-keys. The current request tries each configured key at most once. Per-second
+keys. Rotation visits each configured key at most once per lookup. Per-second
 rate limits, transient failures and content restrictions do not cycle the pool.
 No successful key means the existing error/quota recovery path remains active.
+
+## Metadata request counts
+
+The shared `instaLog_YYYY-MM.txt` records one `rapidapi_metadata_attempt` event
+per metadata request, including same-key retries, rotation and pending-queue
+rechecks. The key fingerprint stays stable across pool reordering and bot
+instances. Events are grouped by request start month in UTC. The quota timestamp
+records when the provider rejection was observed. An HTTP 429 without an
+explicit monthly quota rejection is recorded as `rate_limit`.
+
+Run `php scripts/rapidapi-monthly-report.php /path/to/instaLog_YYYY-MM.txt` to
+see request, success and failure counts and the first observed monthly quota
+rejection per key across the shared downloader pool. The report counts new
+attempt events only. Provider billing and any missing historical attempts
+cannot be inferred from these counts.
 
 RapidAPI subscriptions are version-bound per application. The public endpoint
 host is `social-media-video-downloader.p.rapidapi.com`; the different default

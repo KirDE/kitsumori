@@ -52,12 +52,34 @@ $b=new RecoveryBot();$m=new RecoveryModule($b);$pending=new ReflectionMethod($m,
 $pending->invoke($m,['url'=>$url,'chat_id'=>-999,'message_id'=>5,'time'=>1]);
 recoveryCheck(end($b->releases)===[-999,5]&&$b->chatId===-123&&$b->messageId===1,'pending content failure releases the correct original scope');
 
-$root=sys_get_temp_dir().'/post-retry-'.bin2hex(random_bytes(5));mkdir($root,0700);$config=$root.'/config.php';file_put_contents($config,"<?php return ['instaDownloaderRapidApiKeys'=>['verified-one','verified-two']];");putenv('BOT_CONFIG_FILE='.$config);
+$root=sys_get_temp_dir().'/post-retry-'.bin2hex(random_bytes(5));mkdir($root,0700);$config=$root.'/config.php';
+$settings = ['instaDownloaderRapidApiKeys' => ['verified-one', 'verified-two'], 'runtimeRoot' => $root,
+    'storageBotName' => 'downloader-fixture', 'timezone' => 'Pacific/Auckland'];
+file_put_contents($config, '<?php return '.var_export($settings, true).';');
+putenv('BOT_CONFIG_FILE='.$config);
 class TransientPost extends Instagram {
  public array $calls=[];public array $responses=[];public int $index=0;
- public function log($x){}protected function throttleMetadata():void{}
+ public array $events = [];
+ public array $times = [];
+ public bool $writeLog = false;
+ public function log($text) {
+    $this->events[] = $text;
+    if ($this->writeLog) { parent::log($text); }
+ }
+ protected function metadataTime(): int { return array_shift($this->times) ?? parent::metadataTime(); }
+ protected function throttleMetadata():void{}
  protected function requestMetadata(string $url,string $key):array{$this->calls[]=$key;return $this->responses[min($this->index++,count($this->responses)-1)];}
 }
+
+function readRapidApiReport(string $path): array
+{
+    $script = dirname(__DIR__).'/scripts/rapidapi-monthly-report.php';
+    exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($script).' '.escapeshellarg($path), $lines, $status);
+    recoveryCheck($status === 0, 'monthly report reads the local log');
+    return json_decode(implode("\n", $lines), true, flags: JSON_THROW_ON_ERROR);
+}
+
+$originalTimezone = date_default_timezone_get();
 try{
  $missing=[['error'=>['code'=>'not_found','message'=>'temporarily not found']],200,0];$success=[['error'=>null,'contents'=>[['images'=>[['url'=>'https://media.example/photo.jpg']]]]],200,0];
  $d=new TransientPost($url);$d->responses=[$missing,$success];recoveryCheck($d->getMeta()['success']&&$d->calls===['verified-one','verified-one'],'one transient Instagram miss rechecked on the SAME verified key');
@@ -72,12 +94,13 @@ try{
  };
  $module=new class($alerts) extends InstagramModule {
     public array $responses=[];
+    public TransientPost $downloader;
     protected function createInstagram($url):Instagram {
         $d=new class($url,$this->bot) extends TransientPost {
             public function downloadAllMedia():array{return [['type'=>'photo','path'=>'fixture.jpg']];}
         };
         $d->responses=$this->responses;
-        return $d;
+        return $this->downloader = $d;
     }
  };
  $quota=[['message'=>'MONTHLY quota exceeded, sensitive provider payload'],429,0];
@@ -86,13 +109,101 @@ try{
  recoveryCheck($alerts->notices===[['RapidAPI: #2 (monthly quota) → #1 (monthly quota). No usable keys left.',null]],'manual retry sends one safe exhaustion summary in actual slot order');
  $pending->invoke($module,['url'=>$url,'chat_id'=>-123,'message_id'=>1,'time'=>1]);
  recoveryCheck(count($alerts->notices)===1,'queue recheck does not repeat exhaustion alerts');
+ recoveryCheck(count($module->downloader->events) === 2
+    && array_column($module->downloader->events, 'limit') === ['monthly_quota', 'monthly_quota'],
+    'both attempts in a background recheck are logged');
  $module->responses=[$quota,$success];
  $module->instaDownload($url);
  recoveryCheck(count($alerts->photos)===1&&($alerts->notices[1]??null)===['RapidAPI: #2 (monthly quota) → #1 (success).',null],'successful rotation notifies and delivers');
  $module->responses=[$missing];
  $module->retryDownload($url);
  recoveryCheck(count($alerts->notices)===2,'content retries do not notify');
-}finally{unlink($config);rmdir($root);}
+
+ $january = $root.'/logs/instaLog_2026-01.txt';
+ $february = $root.'/logs/instaLog_2026-02.txt';
+ $start = strtotime('2026-01-15T00:00:00Z');
+ $d = new TransientPost($url);
+ $d->writeLog = true;
+ $d->responses = [$quota, $missing, $success];
+ $d->times = range($start, $start + 5);
+ recoveryCheck($d->getMeta()['success'] && $d->calls === ['verified-one', 'verified-two', 'verified-two'],
+    'one lookup exercises rotation followed by a same-key retry');
+ [$one, $two, $retry] = array_column($d->events, 'key_id');
+ $rows = array_map(
+    static fn(string $line): array => json_decode(substr($line, 20), true, flags: JSON_THROW_ON_ERROR),
+    file($january),
+ );
+ $lookupId = $rows[0]['lookup_id'];
+ recoveryCheck($rows === $d->events && preg_match('/^[0-9a-f]{32}$/D', $lookupId) === 1
+    && array_column($rows, 'lookup_id') === array_fill(0, 3, $lookupId)
+    && array_column($rows, 'attempt_number') === [1, 2, 3]
+    && array_column($rows, 'attempt_type') === ['initial', 'rotation', 'same_key_retry']
+    && array_column($rows, 'key_slot') === [1, 2, 2]
+    && $d->rotationNotice() === 'RapidAPI: #1 (monthly quota) → #2 (success).',
+    'mixed lookup is ordered and correlated in the written log using the notice slots');
+ recoveryCheck($one !== $two && $two === $retry && array_column($d->events, 'success') === [false, false, true],
+    'telemetry attributes all three outcomes to the credentials actually used');
+ recoveryCheck(array_column($d->events, 'bot_name') === array_fill(0, 3, 'downloader-fixture'),
+    'each attempt keeps the configured storage identity');
+
+ // Simulate a fresh worker reading a reordered pool from the same config.
+ $runtimeConfig = new ReflectionProperty(\kirde\KobametalBot\Helpers\RuntimeConfig::class, 'config');
+ $settings['instaDownloaderRapidApiKeys'] = array_reverse($settings['instaDownloaderRapidApiKeys']);
+ file_put_contents($config, '<?php return '.var_export($settings, true).';');
+ $runtimeConfig->setValue(null, null);
+ $d = new TransientPost($url);
+ $d->writeLog = true;
+ $d->responses = [[['message' => 'Per-second rate limit'], 429, 0]];
+ $d->times = [$start + 6, $start + 7];
+ $d->getMeta();
+ recoveryCheck($d->calls === ['verified-two'] && $d->events[0]['key_id'] === $two
+    && $d->events[0]['limit'] === 'rate_limit' && $d->events[0]['key_slot'] === 1
+    && $d->events[0]['lookup_id'] !== $lookupId && $d->events[0]['attempt_number'] === 1
+    && $d->events[0]['attempt_type'] === 'initial',
+    'an independent lookup starts a new sequence and a reordered key keeps its fingerprint');
+
+ $boundary = strtotime('2026-02-01T00:00:00Z');
+ $d = new TransientPost($url, new class {
+    public function getState($state) { return 'verified-one'; }
+ });
+ $d->writeLog = true;
+ $d->responses = [$quota, [null, 0, CURLE_OPERATION_TIMEDOUT]];
+ $d->times = [$boundary - 1, $boundary, $boundary + 1, $boundary + 2];
+ $d->getMeta();
+ recoveryCheck($d->events[0]['observed_at'] === '2026-02-01T00:00:00Z'
+    && $d->events[1]['http_status'] === 0 && $d->events[1]['curl_error'] === CURLE_OPERATION_TIMEDOUT,
+    'rollover preserves the response timestamp and transport failures retain actual HTTP and cURL status');
+
+ file_put_contents($january, "2026-01-01 10:00:00;Array\n(\n    [success] => 1\n)\n", FILE_APPEND);
+ $jan = readRapidApiReport($january);
+ $feb = readRapidApiReport($february);
+ $janKeys = array_column($jan['keys'], null, 'key_id');
+ recoveryCheck($jan['month_utc'] === '2026-01' && count($janKeys) === 2
+    && $janKeys[$one] === ['key_id' => $one, 'requests' => 2, 'successes' => 0, 'failures' => 2,
+        'first_monthly_quota_rejection_at' => '2026-01-15T00:00:01Z']
+    && $janKeys[$two] === ['key_id' => $two, 'requests' => 3, 'successes' => 1, 'failures' => 2,
+        'first_monthly_quota_rejection_at' => null], 'January counts attempts once and ignores legacy entries');
+ recoveryCheck($feb === ['month_utc' => '2026-02', 'keys' => [['key_id' => $two, 'requests' => 1,
+    'successes' => 0, 'failures' => 1, 'first_monthly_quota_rejection_at' => null]]],
+    'February starts fresh and counts the post-rollover rotation attempt');
+ $logged = file_get_contents($january).file_get_contents($february);
+ foreach (['verified-one', 'verified-two', 'sensitive provider payload', 'media.example', $url] as $private) {
+    recoveryCheck(!str_contains($logged, $private), 'telemetry excludes credentials, provider text and media URLs');
+ }
+ $d = new TransientPost('https://example.invalid/unsupported');
+ $d->getMeta();
+ recoveryCheck($d->calls === [] && $d->events === [], 'unsupported URLs do not produce attempt events');
+ $runtimeConfig->setValue(null, array_replace($settings, ['instaDownloaderRapidApiKeys' => []]));
+ $d = new TransientPost($url);
+ $d->getMeta();
+ recoveryCheck($d->calls === [] && $d->events === [], 'an empty key pool does not produce attempt events');
+}finally{
+ date_default_timezone_set($originalTimezone);
+ foreach (glob($root.'/logs/instaLog_*.txt') as $path) { unlink($path); }
+ if (is_dir($root.'/logs')) { rmdir($root.'/logs'); }
+ unlink($config);
+ rmdir($root);
+}
 $transport=new class extends Bot {public function __construct(){$this->chatId=-1;$this->urlBase='https://fixture.invalid';}protected function send($url,$post,$retries=0){return ['ok'=>false,'description'=>'VIDEO_INVALID'];}};
 recoveryCheck(($transport->sendVideo('fixture.mp4')['description']??null)==='VIDEO_INVALID','real sendVideo returns transport acknowledgment');
 echo 'instagram_post_recovery_checks='.$n.' passed'.PHP_EOL;
