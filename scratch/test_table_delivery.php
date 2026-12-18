@@ -72,3 +72,57 @@ foreach ($tables as $index => $renderedTable) {
     check($ranks === $expectedRanks[$index], "table $index contains the expected rows in order");
 }
 check($xpath->evaluate('string(/html/body/details/p/a/@href)') === 'https://example.test/ranking', 'text after the table stays in the disclosure');
+
+function foldedMessageXPath(string $markdown): DOMXPath
+{
+    $bot = new LongRichBot();
+    $bot->sendMessage($markdown, ['parse_mode' => 'markdown']);
+    check(count($bot->requests) === 1, 'folded document fits in one rich message');
+    $rich = json_decode($bot->requests[0]['rich_message'], true);
+    $document = new DOMDocument();
+    $document->loadHTML('<?xml encoding="UTF-8">' . $rich['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
+    return new DOMXPath($document);
+}
+
+$lines = array_map(static fn(int $n): string => sprintf('Line %03d.', $n), range(1, 100));
+$cases = [
+    'list' => ['- ' . implode("\n- ", $lines), 'ul/li', 16],
+    'paragraph' => ['**' . implode("\n", $lines) . '**', 'p/strong', 16],
+    'blockquote' => ['> ' . implode("\n> ", $lines), 'blockquote/p', 16],
+    'fenced code' => ["~~~php\n" . implode("\n", $lines) . "\n~~~", 'pre/code[@class="language-php"]', 15],
+    'indented code' => ['    ' . implode("\n    ", $lines), 'pre/code', 16],
+];
+foreach ($cases as $name => [$block, $path, $visibleCount]) {
+    $xpath = foldedMessageXPath($table . "\n\n" . $block);
+    $paths = ["/html/body/$path", "/html/body/details/$path"];
+    $offset = 0;
+    foreach ([$visibleCount, 100 - $visibleCount] as $part => $count) {
+        $text = '';
+        foreach ($xpath->query($paths[$part]) as $node) {
+            $text .= $node->textContent . "\n";
+        }
+        preg_match_all('/Line \d{3}\./', $text, $matches);
+        check($matches[0] === array_slice($lines, $offset, $count), "$name part $part preserves the expected lines and formatting");
+        $offset += $count;
+    }
+}
+
+$xpath = foldedMessageXPath($table . "\n\n7. " . implode("\n7. ", $lines));
+check($xpath->evaluate('string(/html/body/details/ol/@start)') === '23', 'ordered list resumes its numbering after 16 visible items');
+
+$nested = "7. List intro\n\n   > Quote intro\n   >\n   > | Rank | Entry |\n   > | ---: | --- |\n";
+foreach (range(1, 19) as $rank) {
+    $nested .= "   > | $rank | Entry $rank |\n";
+}
+$nested .= "8. Next item";
+$xpath = foldedMessageXPath($nested);
+foreach (['/html/body' => range(1, 14), '/html/body/details' => range(15, 19)] as $path => $expected) {
+    $nestedTable = $path . '/ol[@start="7"]/li/blockquote/table';
+    $ranks = [];
+    foreach ($xpath->query($nestedTable . '/tbody/tr/td[1]') as $cell) {
+        $ranks[] = (int)$cell->textContent;
+    }
+    check($ranks === $expected, 'nested table keeps its rows, list numbering and blockquote on both sides');
+    check($xpath->evaluate('string(' . $nestedTable . '/thead/tr/th[1])') === 'Rank', 'nested table retains its header');
+}
+check($xpath->evaluate('normalize-space(/html/body/details/ol/li[2])') === 'Next item', 'ordered list resumes with the item after the nested table');
