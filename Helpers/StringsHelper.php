@@ -5,6 +5,12 @@ namespace kirde\KobametalBot\Helpers;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
+use League\CommonMark\Extension\Table\Table;
+use League\CommonMark\Extension\Table\TableSection;
+use League\CommonMark\GithubFlavoredMarkdownConverter;
+use League\CommonMark\Node\Block\Document;
+use League\CommonMark\Parser\MarkdownParser;
+use League\CommonMark\Renderer\HtmlRenderer;
 
 class StringsHelper
 {
@@ -444,19 +450,23 @@ PROMPT;
 
     public static function markdownToHtml(string $markdown): string
     {
-        if (!class_exists(\League\CommonMark\GithubFlavoredMarkdownConverter::class)) {
-            return self::basicMarkdownToHtml($markdown);
+        $converter = self::markdownConverter();
+        return $converter === null
+            ? self::basicMarkdownToHtml($markdown)
+            : trim((string)$converter->convert($markdown));
+    }
+
+    private static function markdownConverter(): ?GithubFlavoredMarkdownConverter
+    {
+        if (!class_exists(GithubFlavoredMarkdownConverter::class)) {
+            return null;
         }
 
         static $converter = null;
-        if ($converter === null) {
-            $converter = new \League\CommonMark\GithubFlavoredMarkdownConverter([
-                'html_input' => 'strip',
-                'allow_unsafe_links' => false,
-            ]);
-        }
-
-        return trim((string)$converter->convert($markdown));
+        return $converter ??= new GithubFlavoredMarkdownConverter([
+            'html_input' => 'strip',
+            'allow_unsafe_links' => false,
+        ]);
     }
 
     /** Render CommonMark into the ordinary Bot API's smaller HTML subset. */
@@ -501,6 +511,21 @@ PROMPT;
 
     public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 20): string
     {
+        $converter = str_contains($markdown, '|') ? self::markdownConverter() : null;
+        if ($converter !== null) {
+            $environment = $converter->getEnvironment();
+            $document = (new MarkdownParser($environment))->parse(trim($markdown, "\r\n"));
+            foreach ($document->iterator() as $node) {
+                if ($node instanceof Table) {
+                    return self::collapseMarkdownWithTables(
+                        $document,
+                        new HtmlRenderer($environment),
+                        max(1, $visibleLines)
+                    );
+                }
+            }
+        }
+
         $pages = self::splitMarkdownResponsePages($markdown, $visibleLines, 60000);
         if (count($pages) <= 1) {
             return self::markdownToHtml($markdown);
@@ -513,6 +538,50 @@ PROMPT;
         ));
 
         return $visible . "\n" . self::wrapExpandableHtml($hidden);
+    }
+
+    private static function collapseMarkdownWithTables(
+        Document $document,
+        HtmlRenderer $renderer,
+        int $visibleLines
+    ): string {
+        $hidden = new Document();
+        foreach ($document->children() as $block) {
+            if ($block->getStartLine() > $visibleLines) {
+                $hidden->appendChild($block);
+                continue;
+            }
+            if (!$block instanceof Table || $block->getEndLine() <= $visibleLines) {
+                continue;
+            }
+
+            $header = $block->firstChild();
+            $body = $header->next();
+            $rows = $body === null ? [] : $body->children();
+            $visibleRows = count($rows) - ($block->getEndLine() - $visibleLines);
+            if ($visibleRows <= 0) {
+                $hidden->appendChild($block);
+                continue;
+            }
+
+            // Repeat the parsed header and move only whole body rows to the continuation.
+            $continuation = new Table();
+            $continuation->appendChild(clone $header);
+            $continuationBody = new TableSection();
+            $continuation->appendChild($continuationBody);
+            foreach (array_slice($rows, $visibleRows) as $row) {
+                $continuationBody->appendChild($row);
+            }
+            $hidden->appendChild($continuation);
+        }
+
+        $visibleHtml = trim((string)$renderer->renderDocument($document));
+        if (!$hidden->hasChildren()) {
+            return $visibleHtml;
+        }
+
+        $hiddenHtml = trim((string)$renderer->renderDocument($hidden));
+        return ($visibleHtml === '' ? '' : $visibleHtml . "\n") . self::wrapExpandableHtml($hiddenHtml);
     }
 
     public static function collapseHtmlResponse(string $html, int $visibleLines = 20): string
