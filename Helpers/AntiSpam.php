@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
 require_once __DIR__.'/SpamMatcher.php';
+require_once __DIR__.'/CommandReply.php';
 require_once __DIR__.'/StringsHelper.php';
 require_once __DIR__.'/SpamRepository.php';
 require_once __DIR__.'/Localization.php';
@@ -71,12 +72,18 @@ final class AntiSpam
         $self=$this->member($chat,$this->selfId);
         return $this->admin($self) && !empty($self['can_restrict_members']) && !empty($self['can_delete_messages']);
     }
-    private function notice(int $chat,int $reply,string $key,array $params=[]): ?int
+    private function notice(array $message, string $key, array $params = [], bool $ephemeral = false): ?int
     {
-        $text=Localization::html('spam.'.$key,$params,$this->settings->get($chat)['locale']);
-        $r=$this->call('sendMessage',['chat_id'=>$chat,'reply_to_message_id'=>$reply,'text'=>$text,'parse_mode'=>'HTML','disable_web_page_preview'=>true]);
-        $id=!empty($r['ok'])?(int)($r['result']['message_id']??0):0;
-        return $id>0?$id:null;
+        $chat = (int)$message['chat']['id'];
+        $address = $ephemeral ? CommandReply::ephemeralParameters($message, true)
+            : ['reply_to_message_id' => $message['message_id']];
+        if ($address === null) { return null; }
+        $text = Localization::html('spam.'.$key, $params, $this->settings->get($chat)['locale']);
+        $response = $this->call('sendMessage', $address + [
+            'chat_id' => $chat, 'text' => $text, 'parse_mode' => 'HTML', 'disable_web_page_preview' => true,
+        ]);
+        $id = !empty($response['ok']) ? (int)($response['result']['message_id'] ?? 0) : 0;
+        return $id > 0 ? $id : null;
     }
     /** True consumes moderation commands/matches, preventing AI/download/reward execution. */
     public function handle(array $message,int $updateId=0,bool $edited=false,?int $now=null): bool
@@ -89,14 +96,14 @@ final class AntiSpam
             && (empty($command[2]) || strcasecmp($command[2],ltrim($this->botUsername??$this->botName,'@'))===0)){
             if($edited){$this->scan($message,$updateId,true,$now);return true;}
             $actor=(int)($message['from']['id']??0);
-            if(!empty($message['sender_chat'])){$this->notice($chat,$mid,'anonymous_admin');return true;}
+            if(!empty($message['sender_chat'])){$this->notice($message,'anonymous_admin');return true;}
             if(!empty($message['from']['is_bot']) || !$this->authorized($chat,$actor)){
-                if(!$this->scan($message,$updateId,$edited,$now)){$this->notice($chat,$mid,'admin_only');}
+                if(!$this->scan($message,$updateId,$edited,$now)){$this->notice($message,'admin_only');}
                 return true;
             }
             if(strtolower($command[1])==='unspam'){
                 $id=trim($command[3]??'');
-                if(!preg_match('/^[a-f0-9]{16}$/D',$id)){$this->notice($chat,$mid,'unspam_usage');return true;}
+                if(!preg_match('/^[a-f0-9]{16}$/D',$id)){$this->notice($message,'unspam_usage');return true;}
                 $commandKey=hash('sha256',$this->botName.':'.$chat.':unspam:'.$mid);
                 $ok=$this->repo->locked($chat,function()use($chat,$id,$actor,$now,$mid,$commandKey){
                     return $this->repo->atomic(function()use($chat,$id,$actor,$now,$mid,$commandKey){
@@ -109,17 +116,17 @@ final class AntiSpam
                     });
                 });
                 if($ok===null){return true;}
-                $this->notice($chat,$mid,$ok?'rule_disabled':'rule_missing',['id'=>$id]);return true;
+                $this->notice($message,$ok?'rule_disabled':'rule_missing',['id'=>$id]);return true;
             }
-            if(!$this->settings->enabled($chat,'antispam')){$this->notice($chat,$mid,'disabled');return true;}
+            if(!$this->settings->enabled($chat,'antispam')){$this->notice($message,'disabled');return true;}
             $target=$message['reply_to_message']??[];$user=(int)($target['from']['id']??0);
             if(!$user || !empty($target['sender_chat']) || !empty($target['is_automatic_forward']) || (int)($target['chat']['id']??$chat)!==$chat || empty($target['message_id'])){
-                $this->notice($chat,$mid,'reply_required');return true;
+                $this->notice($message,'reply_required');return true;
             }
             $member=$this->member($chat,$user);
-            if($member===null){$this->notice($chat,$mid,'roles_unknown');return true;}
-            if($this->protected($user,$member)){$this->notice($chat,$mid,'protected');return true;}
-            if(!$this->capable($chat)){$this->notice($chat,$mid,'missing_rights');return true;}
+            if($member===null){$this->notice($message,'roles_unknown');return true;}
+            if($this->protected($user,$member)){$this->notice($message,'protected');return true;}
+            if(!$this->capable($chat)){$this->notice($message,'missing_rights');return true;}
             $key=hash('sha256',$this->botName.':'.$chat.':manual:'.$mid);
             $result=$this->repo->locked($chat,function()use($chat,$mid,$target,$user,$actor,$now,$key){
                 if(!$this->settings->enabled($chat,'antispam')){return null;}
@@ -133,25 +140,25 @@ final class AntiSpam
                 if($result['state']==='done'){$this->queueDuplicates($result,$now);}
                 $result['fresh']=$fresh;return $result;
             });
-            if(!$result){$this->notice($chat,$mid,'disabled');return true;}
+            if(!$result){$this->notice($message,'disabled');return true;}
             if(!$result['fresh']){return true;}
             $rule=$this->repo->rule($chat,$result['rule_id']);
-            $notices=[];
             $details=json_decode($result['details_json'],true,32,JSON_THROW_ON_ERROR);
             $outcome='recorded';$params=['id'=>$result['rule_id']];
             if($result['state']==='done'){
                 $outcome=!empty($details['ban_performed'])?'trained':'trained_no_ban';
                 $params['reason']=$this->banReasonText($details,$this->settings->get($chat)['locale']);
             }
-            $notices[]=$this->notice($chat,$mid,$outcome,$params);
-            if(!$rule['enabled']){$notices[]=$this->notice($chat,$mid,'sample_inactive',['id'=>$rule['rule_id']]);}
-            // Send every reply before removing its source command. Errors and
-            // incomplete actions stay visible; only successful moderation cleans up.
+            $notices = [$this->notice($message, $outcome, $params, ephemeral: true)];
+            if (!$rule['enabled']) {
+                $notices[] = $this->notice($message, 'sample_inactive', ['id' => $rule['rule_id']], ephemeral: true);
+            }
+            // Only positive ordinary message IDs can go to the deleteMessage queue.
             if($result['state']==='done' && $this->cleanup!==null){
                 try{
-                    $cleanupAt=$fixedTime?$now:time();
-                    foreach(array_filter($notices) as $id){($this->cleanup)($chat,$id,$cleanupAt+30);}
-                    ($this->cleanup)($chat,$mid,$cleanupAt);
+                    $cleanupAt = $fixedTime ? $now : time();
+                    foreach (array_filter($notices) as $id) { ($this->cleanup)($chat, $id, $cleanupAt + 30); }
+                    ($this->cleanup)($chat, $mid, $cleanupAt);
                 }catch(\Throwable){$this->diagnose('cleanup_failed',0,0);}
             }
             return true;

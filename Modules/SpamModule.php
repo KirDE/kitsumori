@@ -3,6 +3,7 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\CommandReply;
 
 class SpamModule extends Module
 {
@@ -22,8 +23,9 @@ class SpamModule extends Module
             $this->handleUndo(substr($callbackData,8),$query,$chat,$actor,$qid);
             return true;
         }
+        $target = CommandReply::panelTarget($query);
         if(!preg_match('/^sp\|(-[1-9][0-9]*)\|(list|view|on|off)\|([a-f0-9]+)(?:\|([0-9]+))?$/D',$callbackData,$p)
-            || $chat!==(int)$this->bot->chatId || (string)$chat!==$p[1] || empty($query['message']['message_id'])){
+            || $chat!==(int)$this->bot->chatId || (string)$chat!==$p[1] || $target === null){
             $this->bot->answerCallbackQuery($qid,$this->bot->t('settings.invalid_panel'),true);return true;
         }
         if(!$this->bot->canManageChatSettings($chat,$actor)){$this->bot->answerCallbackQuery($qid,$this->bot->t('settings.need_admin'),true);return true;}
@@ -39,7 +41,8 @@ class SpamModule extends Module
             $panel=$this->listPanel($chat,min(100000,(int)$p[3]));
         }else{$panel=$this->rulePanel($chat,$p[3]);}
         $this->bot->answerCallbackQuery($qid,$this->bot->t($notice));
-        $this->bot->editMessageText($chat,$query['message']['message_id'],$panel['text'],['reply_markup'=>$panel['keyboard']]);return true;
+        $this->bot->editPanelText($chat, $target, $panel['text'], $panel['keyboard']);
+        return true;
     }
     private function handleUndo(string $token,array $query,int $chat,int $actor,string $qid):void
     {

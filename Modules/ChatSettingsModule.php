@@ -6,6 +6,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ChatSettings;
+use kirde\KobametalBot\Helpers\CommandReply;
 
 require_once dirname(__DIR__) . '/Helpers/Localization.php';
 
@@ -20,22 +21,31 @@ class ChatSettingsModule extends Module
         $chat = $message->data['message']['chat'] ?? [];
         $chatId = (int)($chat['id'] ?? 0);
         $actorId = (int)($message->data['message']['from']['id'] ?? 0);
-        if ($chatId !== (int)$this->bot->chatId || !$this->bot->canManageChatSettings($chatId, $actorId)) {
-            $this->sendExpiringReply($this->bot->t('settings.access_denied'));
+        if ($chatId !== (int)$this->bot->chatId) {
+            // Only a denial may cross this boundary. Never reference the foreign command or its topic.
+            $address = CommandReply::recipientParameters($message->data['message'] ?? []);
+            if ($address !== null && (int)$this->bot->chatId < 0) {
+                $this->scheduleExpiry($this->bot->sendMessage($this->bot->t('settings.access_denied'), $address));
+            }
+            return;
+        }
+        if (!$this->bot->canManageChatSettings($chatId, $actorId)) {
+            $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $this->bot->t('settings.access_denied'), ['reply' => true]));
             return;
         }
         try { $panel = $this->panel($chatId); }
         catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
-            $this->bot->sendMessage($this->bot->t('settings.load_failed'), ['reply' => true]);
+            $this->bot->sendInitiatorReply($message, $this->bot->t('settings.load_failed'), ['reply' => true]);
             return;
         }
-        $this->sendExpiringReply($panel['text'],['reply_markup'=>$panel['keyboard']]);
+        $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $panel['text'], [
+            'reply' => true, 'reply_markup' => $panel['keyboard'],
+        ]));
     }
 
-    private function sendExpiringReply(string $text,array $params=[]):void
+    private function scheduleExpiry(?array $result): void
     {
-        $result=$this->bot->sendMessage($text,['reply'=>true]+$params);
         $messageId=(int)($result['result']['message_id']??0);
         if($messageId>0){
             try{$this->bot->scheduleMessageCleanup((int)$this->bot->chatId,$messageId,time()+120);}
@@ -49,9 +59,10 @@ class ChatSettingsModule extends Module
         $queryId = (string)($callbackQuery['id'] ?? '');
         $chatId = (int)($callbackQuery['message']['chat']['id'] ?? 0);
         $actorId = (int)($callbackQuery['from']['id'] ?? 0);
+        $target = CommandReply::panelTarget($callbackQuery);
         if (!preg_match('/^cs\|(-?[1-9][0-9]*)\|([0-9]+)\|([a-z_]+)\|([a-z0-9]+)$/D', $callbackData, $parts)
             || (string)$chatId !== $parts[1] || $chatId !== (int)$this->bot->chatId
-            || empty($callbackQuery['message']['message_id'])) {
+            || $target === null) {
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.invalid_panel'), true);
             return true;
         }
@@ -86,7 +97,7 @@ class ChatSettingsModule extends Module
             return true;
         }
         $this->bot->answerCallbackQuery($queryId, $this->bot->t($noticeKey));
-        $this->bot->editMessageText($chatId, $callbackQuery['message']['message_id'], $panel['text'], ['reply_markup' => $panel['keyboard']]);
+        $this->bot->editPanelText($chatId, $target, $panel['text'], $panel['keyboard']);
         return true;
     }
 
