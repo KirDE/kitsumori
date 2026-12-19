@@ -29,7 +29,9 @@ class RecoveryDownloader extends Instagram {
 }
 class RecoveryModule extends InstagramModule {
  public array $fixture=['success'=>false,'unsupported'=>true,'message'=>'not found'];public array $media=[['type'=>'photo','path'=>'fixture.jpg']];
- protected function createInstagram($url):Instagram{return new RecoveryDownloader($this->fixture,$this->media);}
+ public array $steps=[];
+ protected function waitBeforeRetry(int $seconds):void{$this->steps[]=[end($this->bot->edited),$seconds];}
+ protected function createInstagram($url):Instagram{$this->steps[]='download';return new RecoveryDownloader($this->fixture,$this->media);}
 }
 $b=new RecoveryBot();$m=new RecoveryModule($b);$url='https://www.instagram.com/p/DfTpQCKIaR0/?rpxt=fixture';
 $m->instaDownload($url);recoveryCheck($b->claims===[]&&count($b->sent)===1&&str_contains($b->sent[0],'not found'),'missing response reports failure and does not permanently claim a post');
@@ -41,9 +43,18 @@ $b=new RecoveryBot();$m=new RecoveryModule($b);$m->fixture=['success'=>true,'tit
 recoveryCheck($b->claims===[]&&count($b->sent)===1,'unconfirmed empty response is a failure, not completion');
 $callback=['message'=>['chat'=>['id'=>-123],'message_id'=>2,'reply_to_message'=>['message_id'=>1,'text'=>$url]]];
 $b->reply=['ok'=>false,'description'=>'HTTP 413 upload rejected'];$m->handleCallback('retry_insta_2',$callback);
+recoveryCheck($m->steps===['download',['downloads.retrying count=2',30],'download'],'initial download is immediate and retry waits after showing progress');
 recoveryCheck($b->deleted===[]&&str_contains(end($b->edited),'413')&&str_contains(end($b->edited),'count=2'),'failed callback retains error/count and does not delete warning');
 $b->reply=['ok'=>true];$m->handleCallback('retry_insta_3',$callback);
 recoveryCheck($b->deleted===[2]&&count($b->claims)===1,'successful callback records delivery and removes error');
+$m->steps=[];
+$m->handleCallback('retry_insta_6',$callback);
+recoveryCheck($m->steps===[],'exhausted callback neither waits nor downloads');
+$callbackMany=$callback;
+$callbackMany['message']['reply_to_message']['text'].=' https://instagram.com/reel/fixture/';
+$m->fixture=['success'=>false,'message'=>'missing'];
+$m->handleCallback('retry_insta',$callbackMany);
+recoveryCheck($m->steps===[['downloads.retrying count=1',30],'download','download'],'one pause per button press for multiple Instagram links');
 $b=new RecoveryBot();$m=new RecoveryModule($b);$m->fixture=['success'=>true,'title'=>''];$m->media=[['type'=>'video','path'=>'fixture.mp4','width'=>10,'height'=>10,'duration'=>1]];$b->reply=['ok'=>false,'description'=>'VIDEO_INVALID'];$m->instaDownload($url);
 recoveryCheck(count($b->videos)===1&&$b->claims===[]&&str_contains(end($b->sent),'VIDEO_INVALID'),'video upload failure preserved too');
 $m->media=[['type'=>'photo','path'=>'one.jpg'],['type'=>'photo','path'=>'two.jpg']];$b->reply=['ok'=>false,'description'=>'ALBUM_INVALID'];$m->instaDownload($url);
@@ -59,6 +70,8 @@ file_put_contents($config, '<?php return '.var_export($settings, true).';');
 putenv('BOT_CONFIG_FILE='.$config);
 class TransientPost extends Instagram {
  public array $calls=[];public array $responses=[];public int $index=0;
+ public array $delays=[];
+ protected function waitBeforeRetry(int $seconds):void{$this->delays[]=[count($this->calls),$seconds];}
  public array $events = [];
  public array $times = [];
  public bool $writeLog = false;
@@ -83,6 +96,9 @@ $originalTimezone = date_default_timezone_get();
 try{
  $missing=[['error'=>['code'=>'not_found','message'=>'temporarily not found']],200,0];$success=[['error'=>null,'contents'=>[['images'=>[['url'=>'https://media.example/photo.jpg']]]]],200,0];
  $d=new TransientPost($url);$d->responses=[$missing,$success];recoveryCheck($d->getMeta()['success']&&$d->calls===['verified-one','verified-one'],'one transient Instagram miss rechecked on the SAME verified key');
+ recoveryCheck($d->delays===[[1,30]],'not_found waits once between requests');
+ $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'unavailable','message'=>'temporary']],200,0],$success];
+ recoveryCheck($d->getMeta()['success']&&$d->delays===[[1,30]],'unavailable waits once between requests');
  $d=new TransientPost($url);$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===2,'repeated missing response bounded at two calls');
  $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'signin_required','message'=>'private']],200,0]];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'private/sign-in response not retried');
  $d=new TransientPost('https://www.facebook.com/reel/123/');$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'content recheck does not change other platforms');
@@ -92,7 +108,7 @@ try{
     public function setState($state,$value){}
     public function sendToDev($message,$originalUrl=null){$this->notices[]=[$message,$originalUrl];}
  };
- $module=new class($alerts) extends InstagramModule {
+ $module=new class($alerts) extends RecoveryModule {
     public array $responses=[];
     public TransientPost $downloader;
     protected function createInstagram($url):Instagram {
@@ -128,6 +144,7 @@ try{
  $d->times = range($start, $start + 5);
  recoveryCheck($d->getMeta()['success'] && $d->calls === ['verified-one', 'verified-two', 'verified-two'],
     'one lookup exercises rotation followed by a same-key retry');
+ recoveryCheck($d->delays===[[2,30]],'only the same-key retry waits during a lookup with rotation');
  [$one, $two, $retry] = array_column($d->events, 'key_id');
  $rows = array_map(
     static fn(string $line): array => json_decode(substr($line, 20), true, flags: JSON_THROW_ON_ERROR),

@@ -39,6 +39,7 @@ class DetailInstagram extends Instagram {
 }
 class DetailInstagramModule extends InstagramModule {
  public DetailInstagram $client;
+ protected function waitBeforeRetry(int $seconds):void{}
  protected function createInstagram($url):Instagram{return $this->client;}
 }
 $payload=fn($url,$text='')=>['message'=>['chat'=>['id'=>-123],'message_id'=>2,'text'=>$text,'reply_to_message'=>['message_id'=>1,'text'=>$url]]];

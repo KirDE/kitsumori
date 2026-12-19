@@ -8,6 +8,7 @@ use RuntimeException;
 class Instagram
 {
     public const TELEGRAM_VIDEO_LIMIT_BYTES = 1_900_000_000;
+    public const RETRY_DELAY_SECONDS = 30;
 
     public $url = '';
     private $meta;
@@ -109,6 +110,7 @@ class Instagram
                 && in_array($last['error_code'] ?? '', ['not_found', 'unavailable'], true)) {
                 $contentRechecked = true;
                 $attempt['attempt_type'] = 'same_key_retry';
+                $this->waitBeforeRetry(self::RETRY_DELAY_SECONDS);
                 continue;
             }
             // A 404 without an extraction error means this app is subscribed to
@@ -131,6 +133,11 @@ class Instagram
                 . ($exhausted ? '. No usable keys left.' : '.');
         }
         return $this->meta = $last;
+    }
+
+    protected function waitBeforeRetry(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     protected function metadataTime(): int

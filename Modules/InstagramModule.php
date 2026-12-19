@@ -158,6 +158,11 @@ class InstagramModule extends Module
         }
     }
 
+    protected function waitBeforeRetry(int $seconds): void
+    {
+        sleep($seconds);
+    }
+
     /**
      * Retry download from text with URLs. Returns true on success, false on failure.
      * Does not send error messages — caller handles that.
@@ -168,7 +173,13 @@ class InstagramModule extends Module
         $this->lastDownloadError = '';
         $urls = $this->extractUrls($text);
         $unsupportedCount = 0;
+        $waitedForInstagram = false;
         foreach ($urls as $url) {
+            // A single Retry button can cover several links from different platforms.
+            if (!$waitedForInstagram && $this->isInstagramMediaUrl($url)) {
+                $this->waitBeforeRetry(Instagram::RETRY_DELAY_SECONDS);
+                $waitedForInstagram = true;
+            }
             $download = $this->downloadMediaForUrl($url);
             if ($download['status'] === 'unsupported') { $this->bot->releaseSourceMessageAction('media_download', $url); $unsupportedCount++; continue; }
             if (!$this->bot->chatMediaEnabled($url)) { continue; }

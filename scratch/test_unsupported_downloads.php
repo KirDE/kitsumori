@@ -23,6 +23,8 @@ class QuietDownloader extends Instagram {
 class QuietDownloadModule extends InstagramModule {
  public mixed $fixture=['success'=>false,'message'=>'Error: failed to get content.'];
  public int $clients=0;
+ public array $delays=[];
+ protected function waitBeforeRetry(int $seconds):void{$this->delays[]=$seconds;}
  protected function createInstagram($url):Instagram{$this->clients++;return new QuietDownloader($this->fixture);}
 }
 $n=0;function quietCheck(bool $ok,string $why):void{global $n;if(!$ok)throw new RuntimeException($why);$n++;}
@@ -36,7 +38,7 @@ $fixtures=[['success'=>false,'message'=>'Error: failed to get content.'],
  ['success'=>true,'links'=>[],'images'=>[]]];
 foreach(['https://www.facebook.com/share/r/fixture/','https://www.instagram.com/p/fixture/'] as $url){
  foreach($fixtures as $fixture){
-  $module->fixture=$fixture;$b->sent=$b->deleted=$b->edited=[];
+  $module->fixture=$fixture;$b->sent=$b->deleted=$b->edited=$module->delays=[];
   $m=new IncomingMessage('quiet',json_encode(['message'=>['message_id'=>2,'date'=>1,'chat'=>['id'=>-123,'type'=>'supergroup'],'from'=>['id'=>20],'text'=>$url]]));
   quietCheck($module->shouldHandle($m),'supported URL reaches downloader');$released=$b->released;
   $module->handle($m,[]);
@@ -48,6 +50,7 @@ foreach(['https://www.facebook.com/share/r/fixture/','https://www.instagram.com/
   $b->sent=[];
   quietCheck($pending->invoke($module,['url'=>$url,'chat_id'=>-123,'message_id'=>2,'time'=>1])===true && count($b->sent)===1
    && isset($b->sent[0]['params']['reply_markup']),'pending recovery exposes supported-content failure with Retry');
+  quietCheck($module->delays===(str_contains($url,'instagram.com')?[30]:[]),'only the Instagram button retry waits');
  }
 }
 $download=new ReflectionMethod(InstagramModule::class,'downloadMediaForUrl');
