@@ -19,6 +19,7 @@ php scratch/test_join_settings.php
 php scratch/test_localization.php
 php scratch/test_translate_album.php
 php scratch/test_antispam.php
+php tests/test_ephemeral_admin_replies.php
 php scratch/test_profile_spam.php
 php scratch/test_message_cleanup.php
 php scratch/test_q_provider_fallback.php

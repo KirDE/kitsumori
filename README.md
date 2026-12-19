@@ -7,6 +7,13 @@ and bot super administrators listed in `config.php` under `superAdminIds` may
 manage that chat. Every button press rechecks authority and binds the panel to
 its actual chat. Existing `/settings` remains a separate bot-wide permission tool.
 
+In groups and supergroups, only the initiator sees `/settings` replies,
+`/chatsettings` panels (including antispam rules), and manual `/spam` results.
+The bot uses [Telegram ephemeral messages](https://core.telegram.org/bots/api#ephemeral-messages-and-commands)
+and never retries these replies publicly. For ordinary group commands, the bot
+needs administrator status to send them. Telegram can drop ephemeral messages,
+especially for offline users. Command visibility and private chats are unchanged.
+
 ```php
 'superAdminIds' => [123456789], // Telegram user IDs, not usernames or chat IDs
 ```

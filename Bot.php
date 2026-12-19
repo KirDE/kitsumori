@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/CommandReply.php';
 
 // Unicode characters: http://apps.timwhitlock.info/emoji/tables/unicode
 
@@ -883,9 +884,17 @@ class Bot
         ]);
     }
 
-    /**
-     * Edit an existing message text via Telegram API.
-     */
+    /** Use the address validated by CommandReply::panelTarget before the action. */
+    public function editPanelText(int $chatId, array $target, string $text, string $keyboard): mixed
+    {
+        if (isset($target['message_id'])) {
+            return $this->editMessageText($chatId, $target['message_id'], $text, ['reply_markup' => $keyboard]);
+        }
+        return $this->send($this->urlBase . '/editEphemeralMessageText', $target + [
+            'chat_id' => $chatId, 'text' => $text, 'parse_mode' => 'html', 'reply_markup' => $keyboard,
+        ]);
+    }
+
     public function editMessageText($chatId, $messageId, string $text, array $params = [])
     {
         $post = [
@@ -1398,8 +1407,7 @@ class Bot
             $post['reply_markup'] = $param['reply_markup'];
         }
 
-        $url = $this->urlBase . "/sendRichMessage";
-        $response = $this->send($url, $post);
+        $response = $this->sendTextRequest('sendRichMessage', $post, $param);
 
         if (empty($response['ok'])) {
             $this->log('sendRichMessage failed; falling back to plain text: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
@@ -1466,7 +1474,7 @@ class Bot
             if (!empty($param['nopreview'])) {
                 $post['disable_web_page_preview'] = 1;
             }
-            $responses[] = $this->send($this->urlBase . '/sendMessage', $post);
+            $responses[] = $this->sendTextRequest('sendMessage', $post, $param);
         }
 
         if (!empty($param['return_all'])) {
@@ -1498,7 +1506,7 @@ class Bot
 
     private function sendPaginatedRichText(array $pages, string $format, array $param = [])
     {
-        if (count($pages) <= 1) {
+        if (count($pages) <= 1 || isset($param['ephemeral_message_parameters'])) {
             return $this->sendRichTextParts($pages, $format, $param);
         }
 
@@ -1543,9 +1551,32 @@ class Bot
         return 'long_response_' . $this->botName . '_' . $token;
     }
 
-    /**
-     * Send a message to the chat channel
-     */
+    public function sendInitiatorReply(IncomingMessage $source, string $text, array $params = []): mixed
+    {
+        $command = $source->data['message'] ?? [];
+        if ((int)($command['chat']['id'] ?? 0) !== (int)$this->chatId) {
+            return null;
+        }
+        if ((int)$this->chatId > 0 && ($command['chat']['type'] ?? '') === 'private') {
+            return $this->sendMessage($text, $params);
+        }
+        $address = Helpers\CommandReply::ephemeralParameters($command, !empty($params['reply']));
+        if ($address === null) {
+            return null;
+        }
+        unset($params['reply'], $params['reply_to_message_id'], $params['chatId'], $params['allowfile']);
+        return $this->sendMessage($text, $address + $params);
+    }
+
+    /** Every part, including a plain-text fallback, must keep the original recipient. */
+    private function sendTextRequest(string $method, array $post, array $params): mixed
+    {
+        if (isset($params['ephemeral_message_parameters'])) {
+            $post += array_intersect_key($params, array_flip(['ephemeral_message_parameters', 'message_thread_id', 'reply_parameters']));
+        }
+        return $this->send($this->urlBase . '/' . $method, $post);
+    }
+
     /** Full visible HTML via the ordinary Telegram transport, including mention entities. */
     private function sendExpandedMessage(string $text, array $param): mixed
     {
@@ -1569,7 +1600,7 @@ class Bot
                 if (!empty($param['reply_to_message_id'])) { $post['reply_to_message_id']=$param['reply_to_message_id']; }
                 elseif (!empty($param['reply']) && isset($this->messageId)) { $post['reply_to_message_id']=$this->messageId; }
             }
-            $responses[]=$this->send($this->urlBase.'/sendMessage',$post);
+            $responses[]=$this->sendTextRequest('sendMessage', $post, $param);
         }
         return !empty($param['return_all']) ? $responses : ($responses[0] ?? null);
     }
@@ -1683,11 +1714,9 @@ class Bot
                         $post_string["reply_to_message_id"] = $this->messageId;
                     }
                 }
-				//$url = $UrlBase.'/sendmessage?&parse_mode=html&chat_id='.$chatId.'&text='.urlencode($text);
-				$url = $this->urlBase."/sendMessage";
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;
 				if(!empty($param['reply_markup'])) $post_string["reply_markup"] = $param['reply_markup'];
-                $responses[] = $this->send($url, $post_string);
+                $responses[] = $this->sendTextRequest('sendMessage', $post_string, $param);
 			}
 		} else {
 			$filename = Helpers\RuntimeConfig::path('temp',__DIR__.'/temp') . "/dump_".bin2hex(random_bytes(8)).".txt";
