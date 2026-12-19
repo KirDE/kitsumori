@@ -95,6 +95,21 @@ function readRapidApiReport(string $path): array
 $originalTimezone = date_default_timezone_get();
 try{
  $missing=[['error'=>['code'=>'not_found','message'=>'temporarily not found']],200,0];$success=[['error'=>null,'contents'=>[['images'=>[['url'=>'https://media.example/photo.jpg']]]]],200,0];
+ $busyBot = new RecoveryBot();
+ $busyModule = new RecoveryModule($busyBot);
+ $busyModule->fixture = ['success'=>true,'title'=>''];
+ $held = Instagram::tryRetryDelay(function () use ($missing, $success, $busyBot, $busyModule, $callback): void {
+    $other = new TransientPost('https://instagram.com/p/another/');
+    $other->responses = [$missing, $success];
+    recoveryCheck($other->getMeta()['error_code'] === 'not_found' && count($other->calls) === 1 && !$other->delays,
+        'occupied slot preserves the initial failure without an early automatic retry');
+    recoveryCheck($busyModule->handleCallback('retry_insta_5', $callback) && !$busyModule->steps
+        && !$busyBot->edited && !$busyBot->deleted, 'busy callback keeps the last button without waiting or downloading');
+ });
+ recoveryCheck($held, 'a free slot admits a retry');
+ $busyModule->handleCallback('retry_insta_5', $callback);
+ recoveryCheck($busyModule->steps === [['downloads.retrying count=5',30],'download'] && $busyBot->deleted === [2],
+    'the same last button works after release and still waits before downloading');
  $d=new TransientPost($url);$d->responses=[$missing,$success];recoveryCheck($d->getMeta()['success']&&$d->calls===['verified-one','verified-one'],'one transient Instagram miss rechecked on the SAME verified key');
  recoveryCheck($d->delays===[[1,30]],'not_found waits once between requests');
  $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'unavailable','message'=>'temporary']],200,0],$success];
@@ -218,6 +233,8 @@ try{
  date_default_timezone_set($originalTimezone);
  foreach (glob($root.'/logs/instaLog_*.txt') as $path) { unlink($path); }
  if (is_dir($root.'/logs')) { rmdir($root.'/logs'); }
+ if (is_file($root.'/data/instagram-retry.lock')) { unlink($root.'/data/instagram-retry.lock'); }
+ if (is_dir($root.'/data')) { rmdir($root.'/data'); }
  unlink($config);
  rmdir($root);
 }

@@ -96,11 +96,11 @@ class InstagramModule extends Module
 
         if ($this->extractUrls($originalText) === []) { return true; }
 
-        // Remove button immediately and show progress
-        $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.retrying', ['count' => $retryCount], $errorChatId));
-
-        // Try to download
-        $success = $this->retryDownload($originalText);
+        // Only remove the button once admitted. A busy invoker leaves the same attempt available.
+        $success = $this->retryDownload($originalText, function () use ($errorChatId, $errorMsgId, $retryCount): void {
+            $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.retrying', ['count' => $retryCount], $errorChatId));
+        });
+        if ($success === null) { return true; }
         if ($this->extractUrls($originalText) === []) { return true; }
 
         if ($success || $this->lastDownloadUnsupported) {
@@ -164,22 +164,26 @@ class InstagramModule extends Module
     }
 
     /**
-     * Retry download from text with URLs. Returns true on success, false on failure.
+     * Returns true on success, false on failure, null when no retry was admitted.
      * Does not send error messages — caller handles that.
      */
-    public function retryDownload(string $text): bool
+    public function retryDownload(string $text, ?callable $onStart = null): ?bool
     {
         $this->lastDownloadUnsupported = false;
         $this->lastDownloadError = '';
         $urls = $this->extractUrls($text);
+        if (array_filter($urls, $this->isInstagramMediaUrl(...))) {
+            $admitted = Instagram::tryRetryDelay(function (int $seconds) use ($onStart): void {
+                if ($onStart) { $onStart(); }
+                $this->waitBeforeRetry($seconds);
+            });
+            if (!$admitted) { return null; }
+        } elseif ($onStart) {
+            $onStart();
+        }
+
         $unsupportedCount = 0;
-        $waitedForInstagram = false;
         foreach ($urls as $url) {
-            // A single Retry button can cover several links from different platforms.
-            if (!$waitedForInstagram && $this->isInstagramMediaUrl($url)) {
-                $this->waitBeforeRetry(Instagram::RETRY_DELAY_SECONDS);
-                $waitedForInstagram = true;
-            }
             $download = $this->downloadMediaForUrl($url);
             if ($download['status'] === 'unsupported') { $this->bot->releaseSourceMessageAction('media_download', $url); $unsupportedCount++; continue; }
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
