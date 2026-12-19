@@ -8,6 +8,7 @@ use RuntimeException;
 class Instagram
 {
     public const TELEGRAM_VIDEO_LIMIT_BYTES = 1_900_000_000;
+    public const RETRY_DELAY_SECONDS = 30;
 
     public $url = '';
     private $meta;
@@ -107,6 +108,8 @@ class Instagram
             if (!$contentRechecked && $http === 200
                 && ($host === 'instagram.com' || str_ends_with($host, '.instagram.com'))
                 && in_array($last['error_code'] ?? '', ['not_found', 'unavailable'], true)) {
+                // On contention keep the original failure and its Retry button.
+                if (!self::tryRetryDelay($this->waitBeforeRetry(...))) { break; }
                 $contentRechecked = true;
                 $attempt['attempt_type'] = 'same_key_retry';
                 continue;
@@ -131,6 +134,30 @@ class Instagram
                 . ($exhausted ? '. No usable keys left.' : '.');
         }
         return $this->meta = $last;
+    }
+
+    /** One sleeping worker across all bots, URLs and both retry paths. */
+    public static function tryRetryDelay(callable $wait): bool
+    {
+        try {
+            $dir = Helpers\RuntimeConfig::path('data', sys_get_temp_dir());
+            $lock = @fopen($dir . '/instagram-retry.lock', 'c');
+        } catch (\RuntimeException $error) {
+            return false;
+        }
+        if (!$lock) { return false; }
+        try {
+            if (!flock($lock, LOCK_EX | LOCK_NB)) { return false; }
+            $wait(self::RETRY_DELAY_SECONDS);
+            return true;
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    protected function waitBeforeRetry(int $seconds): void
+    {
+        sleep($seconds);
     }
 
     protected function metadataTime(): int
