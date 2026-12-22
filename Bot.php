@@ -1605,7 +1605,7 @@ class Bot
         if ($markdown) { $text=StringsHelper::ordinaryMarkdownToHtml($text); }
         // Statistics entries are complete HTML lines: keep a mention and its href together.
         $parts=[]; $current='';
-        if($markdown){$parts=StringsHelper::splitTelegramHtmlMessage($text,3500);}
+        if ($markdown) { $parts = StringsHelper::splitRenderedHtml($text, 3500); }
         else foreach (explode("\n",StringsHelper::sanitizeTelegramHtml($text)) as $line) {
             if ($current!=='' && mb_strlen($current."\n".$line,'UTF-8')>3500) { $parts[]=$current; $current=''; }
             if (mb_strlen($line,'UTF-8')>3500) {

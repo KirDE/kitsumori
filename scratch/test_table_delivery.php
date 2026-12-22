@@ -255,3 +255,13 @@ $bot->failRich = true;
 $bot->sendMessage(str_repeat('a', 3500) . "\n\n||" . str_repeat('b', 3475) . '||', ['parse_mode' => 'markdown']);
 check(count($bot->requests) === 3 && $bot->requests[2]['text'] === '<tg-spoiler>' . str_repeat('b', 3475) . '</tg-spoiler>',
     'ordinary fallback omits an isolated whitespace separator and preserves the full answer');
+
+
+foreach ([str_repeat('x', 17) . ' [Source](https://example.test/answer)', str_repeat('x', 40) . ' ||Answer||'] as $i => $tail) {
+    $bot = new LongRichBot();
+    $bot->sendMessage(str_repeat("Question? ||Answer||\n", 82) . $tail, ['parse_mode' => 'markdown', 'expand' => true]);
+    $expanded = implode('', array_column($bot->requests, 'text'));
+    check(substr_count($expanded, '<tg-spoiler>Answer</tg-spoiler>') === 82 + $i
+        && ($i === 1 || str_contains($expanded, '<a href="https://example.test/answer">Source</a>')),
+        'expanded Markdown keeps complete links and answer spoilers at a boundary');
+}
