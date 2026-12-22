@@ -1416,9 +1416,8 @@ class Bot
                 $html = StringsHelper::markdownToHtml($richMessage['markdown']);
             }
             // Keep table rows, spoilers, list numbers and safe links on the ordinary transport.
-            if (stripos($html, '<tg-spoiler>') !== false || str_contains($html, '<table>')) {
-                $ordinary = StringsHelper::ordinaryHtml($html);
-                return $this->sendTextFallback($ordinary, $param, true);
+            if (stripos($html, '<tg-spoiler>') !== false || (!empty($param['expand']) && $html !== '')) {
+                return $this->sendTextFallback($html, $param, true);
             }
             return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
         }
@@ -1452,16 +1451,27 @@ class Bot
         return trim($plain);
     }
 
-    private function sendTextFallback(string $text, array $param, bool $spoilerHtml = false)
+    private function sendTextFallback(string $text, array $param, bool $richHtml = false)
     {
-        if ($text === '') {
-            $text = $this->t('common.render_failed', [], $param['chatId'] ?? null);
-        }
-
         $chatId = $param['chatId'] ?? $this->chatId;
-        $parts = $spoilerHtml
-            ? StringsHelper::splitRenderedHtml($text, 3500)
-            : StringsHelper::splitMarkdownMessage($text, 4000);
+        if ($richHtml) {
+            $ordinary = StringsHelper::ordinaryHtml($text);
+            if (str_contains($text, '<table>') && mb_strlen($ordinary, 'UTF-8') > 3500) {
+                // Split before flattening so the packer can still see row boundaries.
+                $parts = [];
+                foreach (StringsHelper::splitRenderedHtml($text, 3500) as $chunk) {
+                    $part = StringsHelper::ordinaryHtml($chunk);
+                    if ($part !== '') { array_push($parts, ...StringsHelper::splitRenderedHtml($part, 3500)); }
+                }
+            } else {
+                $parts = $ordinary === '' ? [] : StringsHelper::splitRenderedHtml($ordinary, 3500);
+            }
+        } else {
+            $parts = $text === '' ? [] : StringsHelper::splitMarkdownMessage($text, 4000);
+        }
+        if (!$parts) {
+            $parts = [$this->t('common.render_failed', [], $param['chatId'] ?? null)];
+        }
         $responses = [];
 
         foreach (array_values($parts) as $index => $part) {
@@ -1469,7 +1479,7 @@ class Bot
                 'chat_id' => $chatId,
                 'text' => $part
             ];
-            if ($spoilerHtml) {
+            if ($richHtml) {
                 $post['parse_mode'] = 'HTML';
             }
             if ($index === 0) {

@@ -294,3 +294,35 @@ check($plain['parse_mode'] === 'HTML' && $plain['reply_to_message_id'] === 42 &&
 $bot = new LongRichBot();
 $bot->sendMessage("```\n$research\n```\n\nA | B", $options);
 check(isset($bot->requests[0]['text']) && !isset($bot->requests[0]['rich_message']), 'fenced table syntax and literal pipes do not switch expanded transport');
+
+$compact = substr($research, strpos($research, '| Term'));
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat('word ', 2950) . "\n\n" . $compact, $options);
+$chunks = array_map(static fn($r) => json_decode($r['rich_message'], true)['html'], $bot->requests);
+check(count($chunks) === 2 && !str_contains($chunks[0], '<table>') && substr_count($chunks[1], '<tr>') === 8,
+    'a table that fits moves intact to the next rich part');
+
+$large = "| Item | Value |\n|---|---|\n";
+foreach (range(1, 400) as $i) {
+    $large .= "| **Item $i** | value $i |\n";
+}
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage($large . "\n" . str_repeat('word ', 3000) . "\n\n[Source](https://example.test/answer)", $options);
+$richRows = $ordinaryRows = [];
+$fallback = '';
+foreach ($bot->requests as $request) {
+    if (isset($request['rich_message'])) {
+        $chunk = json_decode($request['rich_message'], true)['html'];
+        check(mb_strlen($chunk) <= 15000, 'rich part stays within its limit');
+        preg_match_all('~<tr>\s*<td><strong>Item (\d+)</strong></td>\s*<td>value \1</td>\s*</tr>~', $chunk, $matches);
+        array_push($richRows, ...array_map('intval', $matches[1]));
+    } else {
+        check(mb_strlen($request['text']) <= 3500, 'ordinary part stays within its limit');
+        preg_match_all('~<b>Item (\d+)</b> \| value \1~', $request['text'], $matches);
+        array_push($ordinaryRows, ...array_map('intval', $matches[1]));
+        $fallback .= $request['text'];
+    }
+}
+check($richRows === range(1, 400) && $ordinaryRows === $richRows, 'large table splits between rows on both transports');
+check(str_contains($fallback, '<a href="https://example.test/answer">Source</a>'), 'expanded fallback retains the source in a later part without a table');

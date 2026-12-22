@@ -588,14 +588,15 @@ PROMPT;
                 return;
             }
             $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
-            // Move a complete answer or list item to the next part before
-            // resorting to splitting its contents across messages.
-            if (in_array($tag, ['li', 'tg-spoiler', 'a'], true)) {
+            // Keep a table intact when possible, otherwise pack complete rows.
+            // As with list items, split a row only if it cannot fit on its own.
+            if (in_array($tag, ['li', 'tg-spoiler', 'a', 'table', 'tr'], true)) {
                 $whole = $node->ownerDocument->saveHTML($node);
                 if (mb_strlen($whole, 'UTF-8') <= $capacity) {
                     $append($whole);
                     return;
                 }
+                if ($tag === 'table') { $flush(); }
             }
             $open = '<' . $tag;
             foreach ($node->attributes as $attr) {
@@ -627,7 +628,8 @@ PROMPT;
             foreach ($node->childNodes as $child) {
                 // Whitespace between list items is not content. It must not flush
                 // a full list before the next item's ordinal is available.
-                if (($tag === 'ol' || $tag === 'ul') && $child instanceof \DOMText && trim($child->nodeValue) === '') {
+                if ($child instanceof \DOMText && trim($child->nodeValue) === ''
+                    && in_array($tag, ['ol', 'ul', 'table', 'thead', 'tbody', 'tfoot', 'tr'], true)) {
                     continue;
                 }
                 if ($tag === 'ol' && $child->nodeName === 'li') {
