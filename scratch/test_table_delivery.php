@@ -245,3 +245,13 @@ foreach (['https://example.test/answer', '/example_command', '@SomeUsername'] as
     check(count($bot->requests) === 2 && str_contains(json_decode($bot->requests[1]['rich_message'], true)['html'], $token),
         'whole URL, command or mention moves to the next part');
 }
+
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat('a', 14993) . "\n\n" . str_repeat('b', 14993), ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 2, 'two full paragraphs do not create an empty middle message');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage(str_repeat('a', 3500) . "\n\n||" . str_repeat('b', 3475) . '||', ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 3 && $bot->requests[2]['text'] === '<tg-spoiler>' . str_repeat('b', 3475) . '</tg-spoiler>',
+    'ordinary fallback omits an isolated whitespace separator and preserves the full answer');

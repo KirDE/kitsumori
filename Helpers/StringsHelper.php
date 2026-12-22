@@ -534,7 +534,10 @@ PROMPT;
         $current = $prefix = $suffix = '';
         $room = $limit;
         $flush = static function () use (&$parts, &$current, &$prefix, &$suffix, &$room, $limit): void {
-            if ($current !== $prefix) {
+            // A separator or newly opened wrapper alone is not a message.
+            // Media and dividers can carry content without a text node.
+            if ($current !== $prefix && (trim(strip_tags($current)) !== ''
+                || preg_match('/<(?:img|audio|video|hr|tg-math|tg-emoji)\b/i', $current))) {
                 $parts[] = $current . $suffix;
             }
             $current = $prefix;
