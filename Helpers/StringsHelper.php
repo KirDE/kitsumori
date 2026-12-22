@@ -550,8 +550,18 @@ PROMPT;
         };
         $walk = static function (DOMNode $node) use (&$walk, &$prefix, &$suffix, &$room, &$current, $append, $flush, $limit): void {
             if ($node instanceof \DOMText) {
-                foreach (mb_str_split($node->nodeValue, 1, 'UTF-8') as $char) {
-                    $append(htmlspecialchars($char, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+                $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+                // Keep URLs, mentions and commands together if they fit in a
+                // fresh part. Only split a token that cannot fit on its own.
+                foreach (preg_split('/(\s+)/u', $node->nodeValue, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $token) {
+                    $escaped = htmlspecialchars($token, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    if (mb_strlen($escaped, 'UTF-8') <= $capacity) {
+                        $append($escaped);
+                        continue;
+                    }
+                    foreach (mb_str_split($token, 1, 'UTF-8') as $char) {
+                        $append(htmlspecialchars($char, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+                    }
                 }
                 return;
             }

@@ -236,3 +236,12 @@ $bot->sendMessage(str_repeat("Q? ||`42`||\n", 21), ['parse_mode' => 'markdown'])
 check(substr_count($bot->requests[1]['text'], '<tg-spoiler>42</tg-spoiler>') === 21, 'ordinary spoiler takes precedence over inline code');
 check(StringsHelper::ordinaryMarkdownToHtml('||[![Paris](https://img.test/1)](https://url.test/1)||') === '<tg-spoiler><a href="https://url.test/1">Paris</a></tg-spoiler>',
     'linked images keep a single outer link in ordinary spoilers');
+
+
+foreach (['https://example.test/answer', '/example_command', '@SomeUsername'] as $token) {
+    $bot = new LongRichBot();
+    $url = str_starts_with($token, 'https:');
+    $bot->sendMessage(str_repeat('word ', $url ? 2996 : 2997) . $token . ' text for quiz ||answer||', ['parse_mode' => $url ? 'html' : 'markdown']);
+    check(count($bot->requests) === 2 && str_contains(json_decode($bot->requests[1]['rich_message'], true)['html'], $token),
+        'whole URL, command or mention moves to the next part');
+}
