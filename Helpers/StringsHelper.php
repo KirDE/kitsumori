@@ -703,12 +703,14 @@ PROMPT;
         $blockTags = '(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|h[1-6]|blockquote|details|summary|footer|aside|hr)';
         $lines = explode("\n", $normalized);
         $result = array_shift($lines) ?? '';
+        $previousLine = $result;
 
         foreach ($lines as $line) {
-            $left = trim($result);
+            $left = trim($previousLine);
+            $previousLine = $line;
             $right = ltrim($line);
             $endsWithBlock = preg_match('/<\/' . $blockTags . '>\s*$/i', $left) === 1
-                || preg_match('/<hr\b[^>]*\/?>\s*$/i', $left) === 1;
+                || preg_match('/<(?:hr|br)\b[^>]*\/?>\s*$/i', $left) === 1;
             $startsWithBlock = preg_match('/^<\/?' . $blockTags . '\b/i', $right) === 1;
             $result .= ($endsWithBlock || $startsWithBlock) ? "\n" : '<br>';
             $result .= $line;

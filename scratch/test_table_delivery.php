@@ -212,3 +212,9 @@ $bot = new LongRichBot();
 $bot->sendMessage('~~~' . str_repeat('a', 14952) . "\n" . str_repeat('x', 1200) . "\n~~~", ['parse_mode' => 'markdown']);
 check(count($bot->requests) === 1 && str_contains(json_decode($bot->requests[0]['rich_message'], true)['html'], '<code>' . str_repeat('x', 1200)),
     'oversized code language hint does not multiply sends or discard code');
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat("1. Q?  \n   ||А||\n", 11), ['parse_mode' => 'markdown']);
+$body = json_decode($bot->requests[0]['rich_message'], true)['html'];
+check(substr_count($body, '<br') === 11 && substr_count($body, '<tg-spoiler>А</tg-spoiler>') === 11,
+    'explicit Markdown breaks before quiz answers are not doubled');
