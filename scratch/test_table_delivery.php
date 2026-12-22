@@ -168,3 +168,23 @@ foreach ($bot->requests as $i => $request) {
     $joined .= $body;
 }
 check(substr_count($joined, '<tg-spoiler>A</tg-spoiler>') === 480 && substr_count($joined, '<br>') === 479, 'all quiz answers and breaks reach transport');
+
+
+check(StringsHelper::markdownToHtml('||one||||two||') === '<p><tg-spoiler>one</tg-spoiler><tg-spoiler>two</tg-spoiler></p>', 'touching spoilers stay independent');
+foreach ([15000, 3500] as $limit) {
+    $input = str_repeat('x', $limit - 40) . ' ||answer-12345||';
+    $chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($input), $limit);
+    check(count($chunks) === 2 && str_contains($chunks[1], '<tg-spoiler>answer-12345</tg-spoiler>'), 'a short spoiler moves as one unit');
+    $input = '[||hidden||](https://example.test/' . str_repeat('a', $limit - 50) . ')';
+    $chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($input), $limit);
+    check(str_contains(implode('', $chunks), '<tg-spoiler>hidden</tg-spoiler>'), 'an oversized enclosing link cannot expose its spoiler');
+}
+$items = array_map(static fn(int $i): string => "$i. Item-$i " . str_repeat('x', 100) . " ||secret-$i||", range(1, 140));
+$chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml(implode("\n", $items)), 15000);
+$next = 1;
+foreach ($chunks as $i => $chunk) {
+    check(mb_strlen($chunk, 'UTF-8') <= 15000 && (!$i || str_starts_with($chunk, '<ol start="' . $next . '">')),
+        'ordered lists retain their next item number across transport parts');
+    $next += substr_count($chunk, '<li>');
+}
+check($next === 141, 'all 140 items delivered once');

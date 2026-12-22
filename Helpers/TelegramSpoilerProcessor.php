@@ -26,12 +26,18 @@ final class TelegramSpoilerProcessor implements CacheableDelimiterProcessorInter
     {
         // CommonMark can revisit a partially consumed run. Never subtract
         // two from a single pipe or nest wrappers for a long run of pipes.
-        return $opener->getLength() === 2 && $closer->getLength() === 2 ? 2 : 0;
+        return $opener->getLength() === 2 && $this->closesPair($closer) ? 2 : 0;
+    }
+
+    private function closesPair(DelimiterInterface $closer): bool
+    {
+        // Between adjacent spoilers the middle run closes one and opens the next.
+        return $closer->getLength() === 2 || ($closer->getLength() === 4 && $closer->canOpen());
     }
 
     public function getCacheKey(DelimiterInterface $closer): string
     {
-        return $closer->getLength() === 2 ? '|pair' : '|other';
+        return $this->closesPair($closer) ? '|pair' : '|other';
     }
 
     public function process(AbstractStringContainer $opener, AbstractStringContainer $closer, int $delimiterUse): void

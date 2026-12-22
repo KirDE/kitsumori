@@ -547,6 +547,16 @@ PROMPT;
                 $append("<$tag>");
                 return;
             }
+            $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+            // Move a complete answer or list item to the next part before
+            // resorting to splitting its contents across messages.
+            if (in_array($tag, ['li', 'tg-spoiler', 'a'], true)) {
+                $whole = $node->ownerDocument->saveHTML($node);
+                if (mb_strlen($whole, 'UTF-8') <= $capacity) {
+                    $append($whole);
+                    return;
+                }
+            }
             $open = '<' . $tag;
             foreach ($node->attributes as $attr) {
                 $open .= ' ' . $attr->name . '="' . htmlspecialchars($attr->value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
@@ -554,19 +564,27 @@ PROMPT;
             $open .= '>';
             $close = "</$tag>";
             $cost = mb_strlen($open . $close, 'UTF-8');
-            // A single oversized attribute cannot fit. Keep its visible children.
-            if ($cost + mb_strlen($prefix . $suffix, 'UTF-8') + 6 > $limit) {
+            // Prefer a hidden answer over an oversized enclosing link.
+            $reserve = $node->getElementsByTagName('tg-spoiler')->length ? 31 : 6;
+            if ($cost + $reserve > $capacity) {
                 foreach ($node->childNodes as $child) { $walk($child); }
                 return;
             }
-            if ($cost + 6 > $room) { $flush(); }
+            if ($cost + $reserve > $room) { $flush(); }
             $room -= $cost;
             $current .= $open;
             $parentPrefix = $prefix;
             $parentSuffix = $suffix;
             $prefix .= $open;
             $suffix = $close . $suffix;
-            foreach ($node->childNodes as $child) { $walk($child); }
+            $ordinal = (int)($node->getAttribute('start') ?: 1);
+            foreach ($node->childNodes as $child) {
+                if ($tag === 'ol' && $child->nodeName === 'li') {
+                    // Only the prefix for future parts changes, never the active list.
+                    $prefix = $parentPrefix . '<ol start="' . $ordinal++ . '">';
+                }
+                $walk($child);
+            }
             $current .= $close;
             $prefix = $parentPrefix;
             $suffix = $parentSuffix;
