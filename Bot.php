@@ -1415,12 +1415,10 @@ class Bot
             if (str_contains($richMessage['markdown'] ?? '', '||')) {
                 $html = StringsHelper::markdownToHtml($richMessage['markdown']);
             }
-            // Plain text would expose quiz answers. Keep only the spoiler
-            // markup and let the existing HTML splitter balance each part.
+            // Keep the spoiler, list numbers and safe links on the ordinary transport.
             if (stripos($html, '<tg-spoiler>') !== false) {
-                $html = preg_replace('/<\/(p|div|li|tr|h[1-6]|blockquote)>/i', "$0\n", $html);
-                $html = preg_replace('/<br\s*\/?>/i', "\n", $html);
-                return $this->sendTextFallback(trim(strip_tags($html, '<tg-spoiler>')), $param, true);
+                $ordinary = StringsHelper::ordinaryHtml($html);
+                return $this->sendTextFallback($ordinary, $param, true);
             }
             return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
         }
@@ -1462,7 +1460,7 @@ class Bot
 
         $chatId = $param['chatId'] ?? $this->chatId;
         $parts = $spoilerHtml
-            ? StringsHelper::splitTelegramHtmlMessage($text, 3500)
+            ? StringsHelper::splitRenderedHtml($text, 3500)
             : StringsHelper::splitMarkdownMessage($text, 4000);
         $responses = [];
 
@@ -1499,10 +1497,15 @@ class Bot
     private function sendRichTextParts(array $parts, string $format, array $param = [])
     {
         $responses = [];
-        foreach (array_values($parts) as $index => $part) {
-            if ($format === 'html') {
-                $part = StringsHelper::preserveHtmlLineBreaksForRichMessage($part);
+        if ($format === 'html') {
+            $rendered = [];
+            foreach ($parts as $part) {
+                $html = StringsHelper::preserveHtmlLineBreaksForRichMessage($part);
+                array_push($rendered, ...StringsHelper::splitRenderedHtml($html, self::RICH_MESSAGE_CHARACTER_LIMIT));
             }
+            $parts = $rendered;
+        }
+        foreach (array_values($parts) as $index => $part) {
             $partParam = $param;
             unset($partParam['return_all']);
             if ($index > 0) {
@@ -1639,11 +1642,7 @@ class Bot
             // Telegram owns the preview and full view. Render the whole document
             // before splitting for transport, without inserting a second disclosure.
             if (StringsHelper::shouldUseLongRichTransport($text)) {
-                $htmlParts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::markdownToHtml($text),
-                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                return $this->sendRichTextParts($htmlParts, 'html', $param);
+                return $this->sendRichTextParts([StringsHelper::markdownToHtml($text)], 'html', $param);
             }
             if (StringsHelper::shouldPaginateLongResponse(
                 $text,
@@ -1676,11 +1675,7 @@ class Bot
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
 
             if ($longRich) {
-                $parts = StringsHelper::splitTelegramHtmlMessage(
-                    $text,
-                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                return $this->sendRichTextParts($parts, 'html', $param);
+                return $this->sendRichTextParts([$text], 'html', $param);
             }
 
             if ($shouldPaginate) {
@@ -1693,8 +1688,7 @@ class Bot
             }
 
             if ($requiresRichTransport || $hasRichTags) {
-                $parts = StringsHelper::splitTelegramHtmlMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
-                return $this->sendRichTextParts($parts, 'html', $param);
+                return $this->sendRichTextParts([$text], 'html', $param);
             }
             
             $messages = StringsHelper::splitTelegramHtmlMessage($text);

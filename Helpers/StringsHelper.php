@@ -472,28 +472,110 @@ PROMPT;
     }
 
     /** Render CommonMark into the ordinary Bot API's smaller HTML subset. */
-    public static function ordinaryMarkdownToHtml(string $markdown):string
+    public static function ordinaryMarkdownToHtml(string $markdown): string
+    {
+        return self::ordinaryHtml(self::markdownToHtml($markdown));
+    }
+
+    public static function ordinaryHtml(string $html): string
     {
         $doc=new \DOMDocument('1.0','UTF-8');$old=libxml_use_internal_errors(true);
-        try{$doc->loadHTML('<?xml encoding="UTF-8">'.self::markdownToHtml($markdown),LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
+        try{$doc->loadHTML('<?xml encoding="UTF-8"><div>'.$html.'</div>',LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
         finally{libxml_clear_errors();libxml_use_internal_errors($old);}
-        $render=static function(\DOMNode $node)use(&$render):string{
+        $render=static function(\DOMNode $node, ?int $number = null)use(&$render):string{
             if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
-            $tag=strtolower($node->tagName);$body='';foreach($node->childNodes as $child)$body.=$render($child);
+            $tag = strtolower($node->tagName);
+            $body = '';
+            $next = $tag === 'ol' ? (int)($node->getAttribute('start') ?: 1) : null;
+            foreach ($node->childNodes as $child) {
+                $ordered = $next !== null && $child->nodeName === 'li';
+                $body .= $render($child, $ordered ? $next++ : null);
+            }
             if(in_array($tag,['strong','b'],true))return '<b>'.$body.'</b>';
             if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
             if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
             if(in_array($tag,['code','pre','blockquote','tg-spoiler'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
             if($tag==='a'){$href=$node->getAttribute('href');return preg_match('~^(?:https?://|tg://)~i',$href)?'<a href="'.htmlspecialchars($href,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">'.$body.'</a>':$body;}
             if($tag==='br')return "\n";
-            if($tag==='li')return '• '.$body."\n";
+            if($tag==='li')return ($number === null ? '• ' : $number . '. ') . ltrim($body)."\n";
             if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";
             if(in_array($tag,['p','div','tr','ul','ol'],true))return $body."\n";
             if(in_array($tag,['td','th'],true))return $body.' | ';
             return $body;
         };
         return trim($render($doc));
+    }
+
+    /** Pack final HTML, counting escaped text, line breaks and closing tags.
+     * Reopen complete tags (including href) across transport boundaries. */
+    public static function splitRenderedHtml(string $html, int $limit): array
+    {
+        if (mb_strlen($html, 'UTF-8') <= $limit) {
+            return [$html];
+        }
+        $parts = [];
+        $current = $prefix = $suffix = '';
+        $room = $limit;
+        $flush = static function () use (&$parts, &$current, &$prefix, &$suffix, &$room, $limit): void {
+            if ($current !== $prefix) {
+                $parts[] = $current . $suffix;
+            }
+            $current = $prefix;
+            $room = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+        };
+        $append = static function (string $token) use (&$current, &$room, $flush): void {
+            $size = mb_strlen($token, 'UTF-8');
+            if ($size > $room) {
+                $flush();
+            }
+            $current .= $token;
+            $room -= $size;
+        };
+        $walk = static function (DOMNode $node) use (&$walk, &$prefix, &$suffix, &$room, &$current, $append, $flush, $limit): void {
+            if ($node instanceof \DOMText) {
+                foreach (mb_str_split($node->nodeValue, 1, 'UTF-8') as $char) {
+                    $append(htmlspecialchars($char, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+                }
+                return;
+            }
+            if (!$node instanceof DOMElement) {
+                return;
+            }
+            $tag = $node->tagName;
+            if (in_array($tag, ['br', 'hr'], true)) {
+                $append("<$tag>");
+                return;
+            }
+            $open = '<' . $tag;
+            foreach ($node->attributes as $attr) {
+                $open .= ' ' . $attr->name . '="' . htmlspecialchars($attr->value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+            }
+            $open .= '>';
+            $close = "</$tag>";
+            $cost = mb_strlen($open . $close, 'UTF-8');
+            // A single oversized attribute cannot fit. Keep its visible children.
+            if ($cost + mb_strlen($prefix . $suffix, 'UTF-8') + 6 > $limit) {
+                foreach ($node->childNodes as $child) { $walk($child); }
+                return;
+            }
+            if ($cost + 6 > $room) { $flush(); }
+            $room -= $cost;
+            $current .= $open;
+            $parentPrefix = $prefix;
+            $parentSuffix = $suffix;
+            $prefix .= $open;
+            $suffix = $close . $suffix;
+            foreach ($node->childNodes as $child) { $walk($child); }
+            $current .= $close;
+            $prefix = $parentPrefix;
+            $suffix = $parentSuffix;
+        };
+        $doc = new DOMDocument('1.0', 'UTF-8');
+        $doc->loadHTML('<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        foreach ($doc->getElementsByTagName('div')->item(0)->childNodes as $child) { $walk($child); }
+        $flush();
+        return $parts;
     }
 
     public static function shouldUseLongRichTransport(
@@ -597,7 +679,7 @@ PROMPT;
             $right = ltrim($line);
             $endsWithBlock = preg_match('/<\/' . $blockTags . '>\s*$/i', $left) === 1
                 || preg_match('/<hr\b[^>]*\/?>\s*$/i', $left) === 1;
-            $startsWithBlock = preg_match('/<\/?' . $blockTags . '\b/i', $right) === 1;
+            $startsWithBlock = preg_match('/^<\/?' . $blockTags . '\b/i', $right) === 1;
             $result .= ($endsWithBlock || $startsWithBlock) ? "\n" : '<br>';
             $result .= $line;
         }

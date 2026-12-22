@@ -146,6 +146,25 @@ foreach (['Question? ||A & B||', $quiz] as $idx => $input) {
     check($fallback['parse_mode'] === 'HTML' && $fallback['reply_to_message_id'] === 42,
         'ordinary spoiler fallback keeps reply metadata');
     check(substr_count($fallback['text'], '<tg-spoiler>') === ($idx ? 10 : 1)
-        && str_contains($fallback['text'], $idx ? '<tg-spoiler>Ответ 10.</tg-spoiler>' : '<tg-spoiler>A &amp; B</tg-spoiler>'),
+        && str_contains($fallback['text'], $idx ? '<tg-spoiler>Ответ <b>10</b>.</tg-spoiler>' : '<tg-spoiler>A &amp; B</tg-spoiler>'),
         'rich failure preserves hidden answers in ordinary HTML');
 }
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage("1. Что? ||А||\n2. Где? ||Б||\n[Источник](https://example.test/quiz)", ['parse_mode' => 'markdown']);
+$fallback = $bot->requests[1]['text'];
+check(str_contains($fallback, '1. Что? <tg-spoiler>А</tg-spoiler>')
+    && str_contains($fallback, '2. Где? <tg-spoiler>Б</tg-spoiler>')
+    && str_contains($fallback, '<a href="https://example.test/quiz">Источник</a>'), 'fallback retains numbering and linked source');
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat("Q? ||A||\n", 480), ['parse_mode' => 'markdown', 'reply' => true]);
+$joined = '';
+foreach ($bot->requests as $i => $request) {
+    $body = json_decode($request['rich_message'], true)['html'];
+    check(mb_strlen($body, 'UTF-8') <= 15000 && isset($request['reply_parameters']) === ($i === 0), 'final formatted part fits, only first part replies');
+    check(substr_count($body, '<tg-spoiler>') === substr_count($body, '</tg-spoiler>'), 'each part balances its spoilers');
+    $joined .= $body;
+}
+check(substr_count($joined, '<tg-spoiler>A</tg-spoiler>') === 480 && substr_count($joined, '<br>') === 479, 'all quiz answers and breaks reach transport');
