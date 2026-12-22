@@ -265,3 +265,64 @@ foreach ([str_repeat('x', 17) . ' [Source](https://example.test/answer)', str_re
         && ($i === 1 || str_contains($expanded, '<a href="https://example.test/answer">Source</a>')),
         'expanded Markdown keeps complete links and answer spoilers at a boundary');
 }
+
+// A research reply is normally expanded, but sendMessage cannot render tables.
+$research = "# Overview\n\n" . str_repeat("Paragraph.\n\n", 20) . "| Term | Score |\n|---|---|\n";
+foreach (range(1, 7) as $i) {
+    $research .= "| **Term $i** | $i |\n";
+}
+$research .= "\n[Source](https://example.test/research)\n\nEnd.";
+$options = ['parse_mode' => 'markdown', 'expand' => true, 'reply_to_message_id' => 42, 'nopreview' => true, 'return_all' => true];
+$bot = new LongRichBot();
+$receipts = $bot->sendMessage($research, $options);
+check(count($receipts) === 1 && count($bot->requests) === 1 && isset($bot->requests[0]['rich_message']), 'expanded table uses one rich reply');
+$payload = $bot->requests[0];
+$html = json_decode($payload['rich_message'], true)['html'];
+check(substr_count($html, '<table>') === 1 && substr_count($html, '<th>') === 2 && substr_count($html, '<td>') === 14
+    && str_contains($html, '<strong>Term 7</strong>') && str_contains($html, 'https://example.test/research') && str_contains($html, 'End.'),
+    'expanded answer keeps both columns, all seven rows, formatting, link and final paragraph');
+check(json_decode($payload['reply_parameters'], true)['message_id'] === 42 && !isset($payload['reply_markup']) && !str_contains($html, '<details'),
+    'expanded table remains a reply without bot navigation or disclosure');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage($research, $options);
+$plain = $bot->requests[1];
+check($plain['parse_mode'] === 'HTML' && $plain['reply_to_message_id'] === 42 && isset($plain['disable_web_page_preview'])
+    && substr_count($plain['text'], ' | ') === 8 && str_contains($plain['text'], '<b>Term 7</b> | 7')
+    && str_contains($plain['text'], 'https://example.test/research') && !str_contains($plain['text'], '<table'),
+    'fallback keeps cells on a single line per row and retains safe links and reply metadata');
+$bot = new LongRichBot();
+$bot->sendMessage("```\n$research\n```\n\nA | B", $options);
+check(isset($bot->requests[0]['text']) && !isset($bot->requests[0]['rich_message']), 'fenced table syntax and literal pipes do not switch expanded transport');
+
+$compact = substr($research, strpos($research, '| Term'));
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat('word ', 2950) . "\n\n" . $compact, $options);
+$chunks = array_map(static fn($r) => json_decode($r['rich_message'], true)['html'], $bot->requests);
+check(count($chunks) === 2 && !str_contains($chunks[0], '<table>') && substr_count($chunks[1], '<tr>') === 8,
+    'a table that fits moves intact to the next rich part');
+
+$large = "| Item | Value |\n|---|---|\n";
+foreach (range(1, 400) as $i) {
+    $large .= "| **Item $i** | value $i |\n";
+}
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage($large . "\n" . str_repeat('word ', 3000) . "\n\n[Source](https://example.test/answer)", $options);
+$richRows = $ordinaryRows = [];
+$fallback = '';
+foreach ($bot->requests as $request) {
+    if (isset($request['rich_message'])) {
+        $chunk = json_decode($request['rich_message'], true)['html'];
+        check(mb_strlen($chunk) <= 15000, 'rich part stays within its limit');
+        preg_match_all('~<tr>\s*<td><strong>Item (\d+)</strong></td>\s*<td>value \1</td>\s*</tr>~', $chunk, $matches);
+        array_push($richRows, ...array_map('intval', $matches[1]));
+    } else {
+        check(mb_strlen($request['text']) <= 3500, 'ordinary part stays within its limit');
+        preg_match_all('~<b>Item (\d+)</b> \| value \1~', $request['text'], $matches);
+        array_push($ordinaryRows, ...array_map('intval', $matches[1]));
+        $fallback .= $request['text'];
+    }
+}
+check($richRows === range(1, 400) && $ordinaryRows === $richRows, 'large table splits between rows on both transports');
+check(str_contains($fallback, '<a href="https://example.test/answer">Source</a>'), 'expanded fallback retains the source in a later part without a table');

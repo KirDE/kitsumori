@@ -487,9 +487,21 @@ PROMPT;
             if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
             $tag = strtolower($node->tagName);
+            if ($tag === 'tr') {
+                // Ignore CommonMark's indentation between cells, not empty cells.
+                $cells = [];
+                foreach ($node->childNodes as $cell) {
+                    if (in_array($cell->nodeName, ['td', 'th'], true)) {
+                        $cells[] = $render($cell, null, $inSpoiler, $inLink);
+                    }
+                }
+                return implode(' | ', $cells) . "\n";
+            }
+            $tableSection = in_array($tag, ['table', 'thead', 'tbody', 'tfoot'], true);
             $body = '';
             $next = $tag === 'ol' ? (int)($node->getAttribute('start') ?: 1) : null;
             foreach ($node->childNodes as $child) {
+                if ($tableSection && $child instanceof \DOMText && trim($child->textContent) === '') { continue; }
                 $ordered = $next !== null && $child->nodeName === 'li';
                 $body .= $render($child, $ordered ? $next++ : null, $inSpoiler || $tag === 'tg-spoiler', $inLink || $tag === 'a');
             }
@@ -516,8 +528,7 @@ PROMPT;
             if($tag==='br')return "\n";
             if($tag==='li')return ($number === null ? '• ' : $number . '. ') . ltrim($body)."\n";
             if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";
-            if(in_array($tag,['p','div','tr','ul','ol'],true))return $body."\n";
-            if(in_array($tag,['td','th'],true))return $body.' | ';
+            if(in_array($tag,['p','div','ul','ol'],true))return $body."\n";
             return $body;
         };
         return trim($render($doc));
@@ -577,14 +588,15 @@ PROMPT;
                 return;
             }
             $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
-            // Move a complete answer or list item to the next part before
-            // resorting to splitting its contents across messages.
-            if (in_array($tag, ['li', 'tg-spoiler', 'a'], true)) {
+            // Keep a table intact when possible, otherwise pack complete rows.
+            // As with list items, split a row only if it cannot fit on its own.
+            if (in_array($tag, ['li', 'tg-spoiler', 'a', 'table', 'tr'], true)) {
                 $whole = $node->ownerDocument->saveHTML($node);
                 if (mb_strlen($whole, 'UTF-8') <= $capacity) {
                     $append($whole);
                     return;
                 }
+                if ($tag === 'table') { $flush(); }
             }
             $open = '<' . $tag;
             foreach ($node->attributes as $attr) {
@@ -616,7 +628,8 @@ PROMPT;
             foreach ($node->childNodes as $child) {
                 // Whitespace between list items is not content. It must not flush
                 // a full list before the next item's ordinal is available.
-                if (($tag === 'ol' || $tag === 'ul') && $child instanceof \DOMText && trim($child->nodeValue) === '') {
+                if ($child instanceof \DOMText && trim($child->nodeValue) === ''
+                    && in_array($tag, ['ol', 'ul', 'table', 'thead', 'tbody', 'tfoot', 'tr'], true)) {
                     continue;
                 }
                 if ($tag === 'ol' && $child->nodeName === 'li') {
