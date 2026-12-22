@@ -1410,11 +1410,19 @@ class Bot
         $response = $this->sendTextRequest('sendRichMessage', $post, $param);
 
         if (empty($response['ok'])) {
-            $this->log('sendRichMessage failed; falling back to plain text: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
-            return $this->sendPlainTextFallback(
-                $this->richMessageToPlainText((array)$richMessage),
-                $param
-            );
+            $this->log('sendRichMessage failed; falling back to sendMessage: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
+            $html = $richMessage['html'] ?? '';
+            if (str_contains($richMessage['markdown'] ?? '', '||')) {
+                $html = StringsHelper::markdownToHtml($richMessage['markdown']);
+            }
+            // Plain text would expose quiz answers. Keep only the spoiler
+            // markup and let the existing HTML splitter balance each part.
+            if (stripos($html, '<tg-spoiler>') !== false) {
+                $html = preg_replace('/<\/(p|div|li|tr|h[1-6]|blockquote)>/i', "$0\n", $html);
+                $html = preg_replace('/<br\s*\/?>/i', "\n", $html);
+                return $this->sendTextFallback(trim(strip_tags($html, '<tg-spoiler>')), $param, true);
+            }
+            return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
         }
 
         $this->log($this->db->log());
@@ -1446,14 +1454,16 @@ class Bot
         return trim($plain);
     }
 
-    private function sendPlainTextFallback(string $text, array $param = [])
+    private function sendTextFallback(string $text, array $param, bool $spoilerHtml = false)
     {
         if ($text === '') {
             $text = $this->t('common.render_failed', [], $param['chatId'] ?? null);
         }
 
         $chatId = $param['chatId'] ?? $this->chatId;
-        $parts = StringsHelper::splitMarkdownMessage($text, 4000);
+        $parts = $spoilerHtml
+            ? StringsHelper::splitTelegramHtmlMessage($text, 3500)
+            : StringsHelper::splitMarkdownMessage($text, 4000);
         $responses = [];
 
         foreach (array_values($parts) as $index => $part) {
@@ -1461,6 +1471,9 @@ class Bot
                 'chat_id' => $chatId,
                 'text' => $part
             ];
+            if ($spoilerHtml) {
+                $post['parse_mode'] = 'HTML';
+            }
             if ($index === 0) {
                 if (!empty($param['reply_to_message_id'])) {
                     $post['reply_to_message_id'] = $param['reply_to_message_id'];

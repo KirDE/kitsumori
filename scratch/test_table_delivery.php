@@ -132,3 +132,20 @@ check(str_contains(StringsHelper::ordinaryMarkdownToHtml('Answer: ||hidden||'), 
 $bot = new LongRichBot();
 $bot->sendMessage('Question? ||Answer||', ['parse_mode' => 'markdown']);
 check(json_decode($bot->requests[0]['rich_message'], true)['markdown'] === 'Question? ||Answer||', 'short rich Markdown retains native Telegram spoilers');
+
+
+foreach (['|||one|||', '||||two||||', '|||three||', '||four|||'] as $literal) {
+    check(StringsHelper::markdownToHtml($literal) === "<p>$literal</p>", 'non-pair pipe runs remain literal: ' . $literal);
+}
+check(StringsHelper::markdownToHtml('|||x||| ||ok||') === '<p>|||x||| <tg-spoiler>ok</tg-spoiler></p>', 'invalid runs do not suppress a later pair');
+foreach (['Question? ||A & B||', $quiz] as $idx => $input) {
+    $bot = new LongRichBot();
+    $bot->failRich = true;
+    $bot->sendMessage($input, ['parse_mode' => 'markdown', 'reply_to_message_id' => 42]);
+    $fallback = $bot->requests[1];
+    check($fallback['parse_mode'] === 'HTML' && $fallback['reply_to_message_id'] === 42,
+        'ordinary spoiler fallback keeps reply metadata');
+    check(substr_count($fallback['text'], '<tg-spoiler>') === ($idx ? 10 : 1)
+        && str_contains($fallback['text'], $idx ? '<tg-spoiler>Ответ 10.</tg-spoiler>' : '<tg-spoiler>A &amp; B</tg-spoiler>'),
+        'rich failure preserves hidden answers in ordinary HTML');
+}

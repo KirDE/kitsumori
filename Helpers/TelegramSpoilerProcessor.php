@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
 use League\CommonMark\Delimiter\DelimiterInterface;
-use League\CommonMark\Delimiter\Processor\DelimiterProcessorInterface;
+use League\CommonMark\Delimiter\Processor\CacheableDelimiterProcessorInterface;
 use League\CommonMark\Node\Inline\AbstractInline;
 use League\CommonMark\Node\Inline\AbstractStringContainer;
 use League\CommonMark\Node\Node;
@@ -16,7 +16,7 @@ use League\CommonMark\Util\HtmlElement;
 final class TelegramSpoiler extends AbstractInline {}
 
 /** Parse Telegram's ||…|| alongside CommonMark emphasis, outside code and escaped text. */
-final class TelegramSpoilerProcessor implements DelimiterProcessorInterface, NodeRendererInterface
+final class TelegramSpoilerProcessor implements CacheableDelimiterProcessorInterface, NodeRendererInterface
 {
     public function getOpeningCharacter(): string { return '|'; }
     public function getClosingCharacter(): string { return '|'; }
@@ -24,7 +24,14 @@ final class TelegramSpoilerProcessor implements DelimiterProcessorInterface, Nod
 
     public function getDelimiterUse(DelimiterInterface $opener, DelimiterInterface $closer): int
     {
-        return 2;
+        // CommonMark can revisit a partially consumed run. Never subtract
+        // two from a single pipe or nest wrappers for a long run of pipes.
+        return $opener->getLength() === 2 && $closer->getLength() === 2 ? 2 : 0;
+    }
+
+    public function getCacheKey(DelimiterInterface $closer): string
+    {
+        return $closer->getLength() === 2 ? '|pair' : '|other';
     }
 
     public function process(AbstractStringContainer $opener, AbstractStringContainer $closer, int $delimiterUse): void
