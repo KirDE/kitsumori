@@ -483,7 +483,7 @@ PROMPT;
         $doc=new \DOMDocument('1.0','UTF-8');$old=libxml_use_internal_errors(true);
         try{$doc->loadHTML('<?xml encoding="UTF-8"><div>'.$html.'</div>',LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
         finally{libxml_clear_errors();libxml_use_internal_errors($old);}
-        $render=static function(\DOMNode $node, ?int $number = null)use(&$render):string{
+        $render = static function (DOMNode $node, ?int $number = null, bool $inSpoiler = false, bool $inLink = false) use (&$render): string {
             if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
             $tag = strtolower($node->tagName);
@@ -491,8 +491,13 @@ PROMPT;
             $next = $tag === 'ol' ? (int)($node->getAttribute('start') ?: 1) : null;
             foreach ($node->childNodes as $child) {
                 $ordered = $next !== null && $child->nodeName === 'li';
-                $body .= $render($child, $ordered ? $next++ : null);
+                $body .= $render($child, $ordered ? $next++ : null, $inSpoiler || $tag === 'tg-spoiler', $inLink || $tag === 'a');
             }
+            // Ordinary Telegram entities cannot combine code/pre with a
+            // spoiler or link. Keep the escaped content and outer entity.
+            if (($inSpoiler || $inLink) && ($tag === 'code' || $tag === 'pre')) { return $body; }
+            if ($tag === 'tg-spoiler' && $inSpoiler) { return $body; }
+            if ($tag === 'blockquote' && preg_match('~<(?:a|blockquote|pre|code)\b~i', $body)) { return $body . "\n"; }
             if(in_array($tag,['strong','b'],true))return '<b>'.$body.'</b>';
             if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
             if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
@@ -505,6 +510,7 @@ PROMPT;
                     $body = htmlspecialchars($node->getAttribute('alt'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                     if ($body === '' && $safe) { $body = $url; }
                 }
+                if ($inLink) { return $body; }
                 return $safe ? '<a href="' . $url . '">' . $body . '</a>' : $body;
             }
             if($tag==='br')return "\n";

@@ -228,3 +228,11 @@ $bot->sendMessage('Q? ||![Paris](https://example.test/paris.png)||', ['parse_mod
 check(str_contains($bot->requests[1]['text'], '<tg-spoiler><a href="https://example.test/paris.png">Paris</a></tg-spoiler>'),
     'fallback keeps a hidden image caption and source as a safe link');
 check(!str_contains(StringsHelper::ordinaryMarkdownToHtml('||![Alt](javascript:alert)||'), 'javascript:'), 'image fallback rejects unsafe sources');
+
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage(str_repeat("Q? ||`42`||\n", 21), ['parse_mode' => 'markdown']);
+check(substr_count($bot->requests[1]['text'], '<tg-spoiler>42</tg-spoiler>') === 21, 'ordinary spoiler takes precedence over inline code');
+check(StringsHelper::ordinaryMarkdownToHtml('||[![Paris](https://img.test/1)](https://url.test/1)||') === '<tg-spoiler><a href="https://url.test/1">Paris</a></tg-spoiler>',
+    'linked images keep a single outer link in ordinary spoilers');
