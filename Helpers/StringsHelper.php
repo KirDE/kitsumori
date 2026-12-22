@@ -487,9 +487,21 @@ PROMPT;
             if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
             $tag = strtolower($node->tagName);
+            if ($tag === 'tr') {
+                // Ignore CommonMark's indentation between cells, not empty cells.
+                $cells = [];
+                foreach ($node->childNodes as $cell) {
+                    if (in_array($cell->nodeName, ['td', 'th'], true)) {
+                        $cells[] = $render($cell, null, $inSpoiler, $inLink);
+                    }
+                }
+                return implode(' | ', $cells) . "\n";
+            }
+            $tableSection = in_array($tag, ['table', 'thead', 'tbody', 'tfoot'], true);
             $body = '';
             $next = $tag === 'ol' ? (int)($node->getAttribute('start') ?: 1) : null;
             foreach ($node->childNodes as $child) {
+                if ($tableSection && $child instanceof \DOMText && trim($child->textContent) === '') { continue; }
                 $ordered = $next !== null && $child->nodeName === 'li';
                 $body .= $render($child, $ordered ? $next++ : null, $inSpoiler || $tag === 'tg-spoiler', $inLink || $tag === 'a');
             }
@@ -516,8 +528,7 @@ PROMPT;
             if($tag==='br')return "\n";
             if($tag==='li')return ($number === null ? '• ' : $number . '. ') . ltrim($body)."\n";
             if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";
-            if(in_array($tag,['p','div','tr','ul','ol'],true))return $body."\n";
-            if(in_array($tag,['td','th'],true))return $body.' | ';
+            if(in_array($tag,['p','div','ul','ol'],true))return $body."\n";
             return $body;
         };
         return trim($render($doc));

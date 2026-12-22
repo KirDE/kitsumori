@@ -1415,8 +1415,8 @@ class Bot
             if (str_contains($richMessage['markdown'] ?? '', '||')) {
                 $html = StringsHelper::markdownToHtml($richMessage['markdown']);
             }
-            // Keep the spoiler, list numbers and safe links on the ordinary transport.
-            if (stripos($html, '<tg-spoiler>') !== false) {
+            // Keep table rows, spoilers, list numbers and safe links on the ordinary transport.
+            if (stripos($html, '<tg-spoiler>') !== false || str_contains($html, '<table>')) {
                 $ordinary = StringsHelper::ordinaryHtml($html);
                 return $this->sendTextFallback($ordinary, $param, true);
             }
@@ -1598,11 +1598,17 @@ class Bot
         return $this->send($this->urlBase . '/' . $method, $post);
     }
 
-    /** Full visible HTML via the ordinary Telegram transport, including mention entities. */
+    /** Send the full answer without pagination; only rendered Markdown tables need rich delivery. */
     private function sendExpandedMessage(string $text, array $param): mixed
     {
         $markdown=strtolower($param['parse_mode']??'')==='markdown';
-        if ($markdown) { $text=StringsHelper::ordinaryMarkdownToHtml($text); }
+        if ($markdown) {
+            $html = StringsHelper::markdownToHtml($text);
+            if (str_contains($html, '<table>')) {
+                return $this->sendRichTextParts([$html], 'html', $param);
+            }
+            $text = StringsHelper::ordinaryHtml($html);
+        }
         // Statistics entries are complete HTML lines: keep a mention and its href together.
         $parts=[]; $current='';
         if ($markdown) { $parts = StringsHelper::splitRenderedHtml($text, 3500); }
