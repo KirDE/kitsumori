@@ -466,6 +466,7 @@ PROMPT;
             'allow_unsafe_links' => false,
         ]);
         $spoilers = new TelegramSpoilerProcessor();
+        $converter->getEnvironment()->addInlineParser($spoilers);
         $converter->getEnvironment()->addDelimiterProcessor($spoilers);
         $converter->getEnvironment()->addRenderer(TelegramSpoiler::class, $spoilers);
         return $converter;
@@ -566,8 +567,13 @@ PROMPT;
             $cost = mb_strlen($open . $close, 'UTF-8');
             // Prefer a hidden answer over an oversized enclosing link.
             $reserve = 6 + ($node->getElementsByTagName('tg-spoiler')->length ? strlen('<tg-spoiler></tg-spoiler>') : 0);
-            // Avoid repeating a huge href for just a few visible characters per part.
-            if ($cost + $reserve > $capacity || ($tag === 'a' && $cost > $capacity / 2)) {
+            // Do not replicate huge attributes (URLs, code language names, etc.)
+            // across messages. Keep semantic tags such as code without their hints.
+            if ($node->hasAttributes() && $cost > $capacity / 2 && $tag !== 'a') {
+                $open = "<$tag>";
+                $cost = strlen($open . $close);
+            }
+            if ($cost + $reserve > $capacity || $cost > $capacity / 2) {
                 foreach ($node->childNodes as $child) { $walk($child); }
                 return;
             }

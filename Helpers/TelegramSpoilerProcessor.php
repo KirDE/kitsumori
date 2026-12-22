@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace kirde\KobametalBot\Helpers;
 
+use League\CommonMark\Delimiter\Delimiter;
 use League\CommonMark\Delimiter\DelimiterInterface;
 use League\CommonMark\Delimiter\Processor\CacheableDelimiterProcessorInterface;
 use League\CommonMark\Node\Inline\AbstractInline;
 use League\CommonMark\Node\Inline\AbstractStringContainer;
+use League\CommonMark\Node\Inline\Text;
 use League\CommonMark\Node\Node;
+use League\CommonMark\Parser\Inline\InlineParserInterface;
+use League\CommonMark\Parser\Inline\InlineParserMatch;
+use League\CommonMark\Parser\InlineParserContext;
 use League\CommonMark\Renderer\ChildNodeRendererInterface;
 use League\CommonMark\Renderer\NodeRendererInterface;
 use League\CommonMark\Util\HtmlElement;
@@ -16,22 +21,37 @@ use League\CommonMark\Util\HtmlElement;
 final class TelegramSpoiler extends AbstractInline {}
 
 /** Parse Telegram's ||…|| alongside CommonMark emphasis, outside code and escaped text. */
-final class TelegramSpoilerProcessor implements CacheableDelimiterProcessorInterface, NodeRendererInterface
+final class TelegramSpoilerProcessor implements CacheableDelimiterProcessorInterface, InlineParserInterface, NodeRendererInterface
 {
     public function getOpeningCharacter(): string { return '|'; }
     public function getClosingCharacter(): string { return '|'; }
     public function getMinLength(): int { return 2; }
 
+    // CommonMark's punctuation rules can make the middle of ||one.||||two||
+    // only an opener. Treat this exact boundary as both a closer and an opener.
+    public function getMatchDefinition(): InlineParserMatch
+    {
+        return InlineParserMatch::regex('(?<=[^\s|])\|{4}(?=[^\s|])');
+    }
+
+    public function parse(InlineParserContext $inlineContext): bool
+    {
+        $cursor = $inlineContext->getCursor();
+        $cursor->advanceBy(4);
+        $node = new Text('||||', ['delim' => true]);
+        $inlineContext->getContainer()->appendChild($node);
+        $inlineContext->getDelimiterStack()->push(new Delimiter('|', 4, $node, true, true, $cursor->getPosition()));
+        return true;
+    }
+
     public function getDelimiterUse(DelimiterInterface $opener, DelimiterInterface $closer): int
     {
-        // CommonMark can revisit a partially consumed run. Never subtract
-        // two from a single pipe or nest wrappers for a long run of pipes.
+        // Never consume a partial pair or nest wrappers for a long run of pipes.
         return $opener->getLength() === 2 && $this->closesPair($closer) ? 2 : 0;
     }
 
     private function closesPair(DelimiterInterface $closer): bool
     {
-        // Between adjacent spoilers the middle run closes one and opens the next.
         return $closer->getLength() === 2 || ($closer->getLength() === 4 && $closer->canOpen());
     }
 

@@ -204,3 +204,11 @@ $first = '1. ' . str_repeat('x', 14981);
 check(count(StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first), 15000)) === 1, 'no whitespace-only continuation');
 $chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first . "\n2. revealed ||answer||"), 15000);
 check(count($chunks) === 2 && str_starts_with($chunks[1], '<ol start="2"><li>revealed'), 'list ordinal advances on the exact boundary');
+
+
+check(StringsHelper::markdownToHtml('||Ответ 1.||||Ответ 2.||') === '<p><tg-spoiler>Ответ 1.</tg-spoiler><tg-spoiler>Ответ 2.</tg-spoiler></p>',
+    'punctuation does not merge touching answers');
+$bot = new LongRichBot();
+$bot->sendMessage('~~~' . str_repeat('a', 14952) . "\n" . str_repeat('x', 1200) . "\n~~~", ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 1 && str_contains(json_decode($bot->requests[0]['rich_message'], true)['html'], '<code>' . str_repeat('x', 1200)),
+    'oversized code language hint does not multiply sends or discard code');
