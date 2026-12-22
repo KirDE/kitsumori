@@ -497,7 +497,16 @@ PROMPT;
             if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
             if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
             if(in_array($tag,['code','pre','blockquote','tg-spoiler'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
-            if($tag==='a'){$href=$node->getAttribute('href');return preg_match('~^(?:https?://|tg://)~i',$href)?'<a href="'.htmlspecialchars($href,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">'.$body.'</a>':$body;}
+            if ($tag === 'a' || $tag === 'img') {
+                $href = $node->getAttribute($tag === 'img' ? 'src' : 'href');
+                $safe = preg_match('~^(?:https?://|tg://)~i', $href);
+                $url = htmlspecialchars($href, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                if ($tag === 'img') {
+                    $body = htmlspecialchars($node->getAttribute('alt'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    if ($body === '' && $safe) { $body = $url; }
+                }
+                return $safe ? '<a href="' . $url . '">' . $body . '</a>' : $body;
+            }
             if($tag==='br')return "\n";
             if($tag==='li')return ($number === null ? '• ' : $number . '. ') . ltrim($body)."\n";
             if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";

@@ -27,20 +27,27 @@ final class TelegramSpoilerProcessor implements CacheableDelimiterProcessorInter
     public function getClosingCharacter(): string { return '|'; }
     public function getMinLength(): int { return 2; }
 
-    // CommonMark's punctuation rules can make the middle of ||one.||||two||
-    // only an opener. Treat this exact boundary as both a closer and an opener.
+    // Telegram pairs are not emphasis. Punctuation next to an answer must
+    // not change a closing delimiter into an opening one, or vice versa.
     public function getMatchDefinition(): InlineParserMatch
     {
-        return InlineParserMatch::regex('(?<=[^\s|])\|{4}(?=[^\s|])');
+        return InlineParserMatch::regex('(?<!\|)\|{2}(?:\|{2})?(?!\|)');
     }
 
     public function parse(InlineParserContext $inlineContext): bool
     {
         $cursor = $inlineContext->getCursor();
-        $cursor->advanceBy(4);
-        $node = new Text('||||', ['delim' => true]);
+        $run = $inlineContext->getFullMatch();
+        $length = strlen($run);
+        $canClose = !preg_match('/\s/u', $cursor->peek(-1) ?? "\n");
+        $canOpen = !preg_match('/\s/u', $cursor->peek($length) ?? "\n");
+        if (!$canOpen && !$canClose) {
+            return false;
+        }
+        $cursor->advanceBy($length);
+        $node = new Text($run, ['delim' => true]);
         $inlineContext->getContainer()->appendChild($node);
-        $inlineContext->getDelimiterStack()->push(new Delimiter('|', 4, $node, true, true, $cursor->getPosition()));
+        $inlineContext->getDelimiterStack()->push(new Delimiter('|', $length, $node, $canOpen, $canClose, $cursor->getPosition()));
         return true;
     }
 

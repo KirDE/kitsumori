@@ -218,3 +218,13 @@ $bot->sendMessage(str_repeat("1. Q?  \n   ||А||\n", 11), ['parse_mode' => 'mark
 $body = json_decode($bot->requests[0]['rich_message'], true)['html'];
 check(substr_count($body, '<br') === 11 && substr_count($body, '<tg-spoiler>А</tg-spoiler>') === 11,
     'explicit Markdown breaks before quiz answers are not doubled');
+
+
+check(StringsHelper::markdownToHtml('||Да!||или||Нет!||') === '<p><tg-spoiler>Да!</tg-spoiler>или<tg-spoiler>Нет!</tg-spoiler></p>',
+    'an unspaced conjunction stays outside both spoilers');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage('Q? ||![Paris](https://example.test/paris.png)||', ['parse_mode' => 'markdown']);
+check(str_contains($bot->requests[1]['text'], '<tg-spoiler><a href="https://example.test/paris.png">Paris</a></tg-spoiler>'),
+    'fallback keeps a hidden image caption and source as a safe link');
+check(!str_contains(StringsHelper::ordinaryMarkdownToHtml('||![Alt](javascript:alert)||'), 'javascript:'), 'image fallback rejects unsafe sources');
