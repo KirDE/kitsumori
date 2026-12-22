@@ -49,80 +49,86 @@ for ($rank = 1; $rank <= 19; $rank++) {
 }
 $ranking .= "\n[Source](https://example.test/ranking)";
 
-$bot = new LongRichBot();
-$bot->sendMessage($ranking, ['parse_mode' => 'markdown', 'reply_to_message_id' => 42]);
-check(count($bot->requests) === 1, 'folded ranking fits in one rich message');
-$rich = json_decode($bot->requests[0]['rich_message'], true);
-$document = new DOMDocument();
-$document->loadHTML('<?xml encoding="UTF-8">' . $rich['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
-$xpath = new DOMXPath($document);
-$tables = $xpath->query('/html/body/table | /html/body/details/table');
-check($tables->length === 2, 'preview and details each contain a rendered table');
-check($xpath->evaluate('string(/html/body/details/summary)') === 'Читать далее', 'ranking retains the Rich Message disclosure');
-$expectedRanks = [range(1, 14), range(15, 19)];
-foreach ($tables as $index => $renderedTable) {
-    $headers = $xpath->query('thead/tr/th', $renderedTable);
-    check($headers->length === 3 && $headers->item(0)->textContent === 'Rank', "table $index has column headers");
-    $ranks = [];
-    foreach ($xpath->query('tbody/tr', $renderedTable) as $row) {
-        $rank = (int)$xpath->evaluate('string(td[1][@align="right"])', $row);
-        $ranks[] = $rank;
-        check($xpath->evaluate('string(td[2]/strong)', $row) === "Entry $rank", "rank $rank keeps its own formatted row");
-    }
-    check($ranks === $expectedRanks[$index], "table $index contains the expected rows in order");
-}
-check($xpath->evaluate('string(/html/body/details/p/a/@href)') === 'https://example.test/ranking', 'text after the table stays in the disclosure');
-
-function foldedMessageXPath(string $markdown): DOMXPath
+function richMessageXPath(string $markdown): DOMXPath
 {
     $bot = new LongRichBot();
     $bot->sendMessage($markdown, ['parse_mode' => 'markdown']);
-    check(count($bot->requests) === 1, 'folded document fits in one rich message');
+    check(count($bot->requests) === 1, 'complete document fits in one rich message');
     $rich = json_decode($bot->requests[0]['rich_message'], true);
     $document = new DOMDocument();
     $document->loadHTML('<?xml encoding="UTF-8">' . $rich['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
-    return new DOMXPath($document);
+    $xpath = new DOMXPath($document);
+    check($xpath->query('//details | //summary')->length === 0, 'only Telegram controls the preview');
+    return $xpath;
 }
+
+$xpath = richMessageXPath($ranking);
+check($xpath->query('/html/body/table')->length === 1, 'ranking is a single uninterrupted table');
+$headers = $xpath->query('/html/body/table/thead/tr/th');
+check($headers->length === 3 && $headers->item(0)->textContent === 'Rank', 'ranking retains column headers');
+$ranks = [];
+foreach ($xpath->query('/html/body/table/tbody/tr') as $row) {
+    $rank = (int)$xpath->evaluate('string(td[1][@align="right"])', $row);
+    $ranks[] = $rank;
+    check($xpath->evaluate('string(td[2]/strong)', $row) === "Entry $rank", "rank $rank keeps its own formatted row");
+}
+check($ranks === range(1, 19), 'all 19 rows stay in order');
+check($xpath->evaluate('string(/html/body/table/following-sibling::p/a/@href)') === 'https://example.test/ranking', 'source link follows the table');
 
 $lines = array_map(static fn(int $n): string => sprintf('Line %03d.', $n), range(1, 100));
 $cases = [
-    'list' => ['- ' . implode("\n- ", $lines), 'ul/li', 16],
-    'paragraph' => ['**' . implode("\n", $lines) . '**', 'p/strong', 16],
-    'blockquote' => ['> ' . implode("\n> ", $lines), 'blockquote/p', 16],
-    'fenced code' => ["~~~php\n" . implode("\n", $lines) . "\n~~~", 'pre/code[@class="language-php"]', 15],
-    'indented code' => ['    ' . implode("\n    ", $lines), 'pre/code', 16],
+    'list' => ['- ' . implode("\n- ", $lines), 'ul/li'],
+    'paragraph' => ['**' . implode("\n", $lines) . '**', 'p/strong'],
+    'blockquote' => ['> ' . implode("\n> ", $lines), 'blockquote/p'],
+    'fenced code' => ["~~~php\n" . implode("\n", $lines) . "\n~~~", 'pre/code[@class="language-php"]'],
+    'indented code' => ['    ' . implode("\n    ", $lines), 'pre/code'],
+    'ordered list' => ['7. ' . implode("\n7. ", $lines), 'ol[@start="7"]/li'],
 ];
-foreach ($cases as $name => [$block, $path, $visibleCount]) {
-    $xpath = foldedMessageXPath($table . "\n\n" . $block);
-    $paths = ["/html/body/$path", "/html/body/details/$path"];
-    $offset = 0;
-    foreach ([$visibleCount, 100 - $visibleCount] as $part => $count) {
-        $text = '';
-        foreach ($xpath->query($paths[$part]) as $node) {
-            $text .= $node->textContent . "\n";
-        }
-        preg_match_all('/Line \d{3}\./', $text, $matches);
-        check($matches[0] === array_slice($lines, $offset, $count), "$name part $part preserves the expected lines and formatting");
-        $offset += $count;
+foreach ($cases as $name => [$block, $path]) {
+    $xpath = richMessageXPath($table . "\n\n" . $block);
+    $text = '';
+    foreach ($xpath->query("/html/body/$path") as $node) {
+        $text .= $node->textContent . "\n";
     }
+    preg_match_all('/Line \d{3}\./', $text, $matches);
+    check($matches[0] === $lines, "$name preserves all 100 lines and formatting");
 }
-
-$xpath = foldedMessageXPath($table . "\n\n7. " . implode("\n7. ", $lines));
-check($xpath->evaluate('string(/html/body/details/ol/@start)') === '23', 'ordered list resumes its numbering after 16 visible items');
 
 $nested = "7. List intro\n\n   > Quote intro\n   >\n   > | Rank | Entry |\n   > | ---: | --- |\n";
 foreach (range(1, 19) as $rank) {
     $nested .= "   > | $rank | Entry $rank |\n";
 }
 $nested .= "8. Next item";
-$xpath = foldedMessageXPath($nested);
-foreach (['/html/body' => range(1, 14), '/html/body/details' => range(15, 19)] as $path => $expected) {
-    $nestedTable = $path . '/ol[@start="7"]/li/blockquote/table';
-    $ranks = [];
-    foreach ($xpath->query($nestedTable . '/tbody/tr/td[1]') as $cell) {
-        $ranks[] = (int)$cell->textContent;
-    }
-    check($ranks === $expected, 'nested table keeps its rows, list numbering and blockquote on both sides');
-    check($xpath->evaluate('string(' . $nestedTable . '/thead/tr/th[1])') === 'Rank', 'nested table retains its header');
+$xpath = richMessageXPath($nested);
+$nestedTable = '/html/body/ol[@start="7"]/li/blockquote/table';
+$ranks = [];
+foreach ($xpath->query($nestedTable . '/tbody/tr/td[1]') as $cell) {
+    $ranks[] = (int)$cell->textContent;
 }
-check($xpath->evaluate('normalize-space(/html/body/details/ol/li[2])') === 'Next item', 'ordered list resumes with the item after the nested table');
+check($ranks === range(1, 19), 'nested table keeps its rows, list numbering and blockquote');
+check($xpath->evaluate('string(' . $nestedTable . '/thead/tr/th[1])') === 'Rank', 'nested table retains its header');
+check($xpath->evaluate('normalize-space(/html/body/ol/li[2])') === 'Next item', 'ordered list continues after the nested table');
+
+
+$quiz = "# Quick quiz\n\nReveal each answer.\n\n";
+foreach (range(1, 10) as $n) {
+    $quiz .= "$n. Вопрос $n? ||Ответ **$n**.||\n\n";
+}
+$xpath = richMessageXPath($quiz);
+check($xpath->query('//tg-spoiler')->length === 10, 'ten separate answer spoilers');
+foreach (range(1, 10) as $n) {
+    $item = "/html/body/ol/li[$n]";
+    check($xpath->evaluate("normalize-space($item)") === "Вопрос $n? Ответ $n."
+        && $xpath->evaluate("string($item//tg-spoiler)") === "Ответ $n."
+        && $xpath->evaluate("string($item//tg-spoiler/strong)") === (string)$n,
+        "question $n stays visible and only its formatted answer is hidden");
+}
+$sample = '||one|| and ||two||, `||literal||`, \|\|escaped\|\|, a || b, ||unfinished';
+$html = StringsHelper::markdownToHtml($sample . "\n\n```\n||code||\n```");
+check(substr_count($html, '<tg-spoiler>') === 2 && str_contains($html, '<tg-spoiler>one</tg-spoiler> and <tg-spoiler>two</tg-spoiler>'), 'adjacent spoilers remain independent');
+check(str_contains($html, '<code>||literal||</code>') && str_contains($html, '<pre><code>||code||')
+    && str_contains($html, '||escaped||, a || b, ||unfinished'), 'code, escapes, logical OR and unpaired markers remain literal');
+check(str_contains(StringsHelper::ordinaryMarkdownToHtml('Answer: ||hidden||'), '<tg-spoiler>hidden</tg-spoiler>'), 'ordinary Markdown conversion preserves spoilers too');
+$bot = new LongRichBot();
+$bot->sendMessage('Question? ||Answer||', ['parse_mode' => 'markdown']);
+check(json_decode($bot->requests[0]['rich_message'], true)['markdown'] === 'Question? ||Answer||', 'short rich Markdown retains native Telegram spoilers');

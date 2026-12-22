@@ -5,21 +5,7 @@ namespace kirde\KobametalBot\Helpers;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
-use League\CommonMark\Extension\CommonMark\Node\Block\BlockQuote;
-use League\CommonMark\Extension\CommonMark\Node\Block\FencedCode;
-use League\CommonMark\Extension\CommonMark\Node\Block\IndentedCode;
-use League\CommonMark\Extension\CommonMark\Node\Block\ListBlock;
-use League\CommonMark\Extension\CommonMark\Node\Block\ListItem;
-use League\CommonMark\Extension\CommonMark\Node\Inline\Image;
-use League\CommonMark\Extension\Table\Table;
-use League\CommonMark\Extension\Table\TableSection;
 use League\CommonMark\GithubFlavoredMarkdownConverter;
-use League\CommonMark\Node\Block\AbstractBlock;
-use League\CommonMark\Node\Block\Document;
-use League\CommonMark\Node\Block\Paragraph;
-use League\CommonMark\Node\Inline\Newline;
-use League\CommonMark\Parser\MarkdownParser;
-use League\CommonMark\Renderer\HtmlRenderer;
 
 class StringsHelper
 {
@@ -472,10 +458,17 @@ PROMPT;
         }
 
         static $converter = null;
-        return $converter ??= new GithubFlavoredMarkdownConverter([
+        if ($converter !== null) {
+            return $converter;
+        }
+        $converter = new GithubFlavoredMarkdownConverter([
             'html_input' => 'strip',
             'allow_unsafe_links' => false,
         ]);
+        $spoilers = new TelegramSpoilerProcessor();
+        $converter->getEnvironment()->addDelimiterProcessor($spoilers);
+        $converter->getEnvironment()->addRenderer(TelegramSpoiler::class, $spoilers);
+        return $converter;
     }
 
     /** Render CommonMark into the ordinary Bot API's smaller HTML subset. */
@@ -491,7 +484,7 @@ PROMPT;
             if(in_array($tag,['strong','b'],true))return '<b>'.$body.'</b>';
             if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
             if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
-            if(in_array($tag,['code','pre','blockquote'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
+            if(in_array($tag,['code','pre','blockquote','tg-spoiler'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
             if($tag==='a'){$href=$node->getAttribute('href');return preg_match('~^(?:https?://|tg://)~i',$href)?'<a href="'.htmlspecialchars($href,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">'.$body.'</a>':$body;}
             if($tag==='br')return "\n";
             if($tag==='li')return '• '.$body."\n";
@@ -503,227 +496,7 @@ PROMPT;
         return trim($render($doc));
     }
 
-    public static function wrapExpandableHtml(
-        string $html,
-        int $partNumber = 1,
-        int $partCount = 1,
-        string $singlePartTitle = 'Читать далее'
-    ): string
-    {
-        $title = $partCount > 1
-            ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
-            : $singlePartTitle;
-
-        return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
-            '</summary>' . $html . '</details>';
-    }
-
-    public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 20): string
-    {
-        $converter = str_contains($markdown, '|') ? self::markdownConverter() : null;
-        if ($converter !== null) {
-            $environment = $converter->getEnvironment();
-            $document = (new MarkdownParser($environment))->parse(trim($markdown, "\r\n"));
-            foreach ($document->iterator() as $node) {
-                if ($node instanceof Table) {
-                    return self::collapseMarkdownWithTables(
-                        $document,
-                        new HtmlRenderer($environment),
-                        max(1, $visibleLines)
-                    );
-                }
-            }
-        }
-
-        $pages = self::splitMarkdownResponsePages($markdown, $visibleLines, 60000);
-        if (count($pages) <= 1) {
-            return self::markdownToHtml($markdown);
-        }
-
-        $visible = self::markdownToHtml(array_shift($pages));
-        $hidden = implode("\n", array_map(
-            static fn(string $page): string => self::markdownToHtml($page),
-            $pages
-        ));
-
-        return $visible . "\n" . self::wrapExpandableHtml($hidden);
-    }
-
-    private static function collapseMarkdownWithTables(
-        Document $document,
-        HtmlRenderer $renderer,
-        int $visibleLines
-    ): string {
-        $hidden = new Document();
-        self::moveMarkdownContainerTail($document, $hidden, $visibleLines);
-
-        $visibleHtml = trim((string)$renderer->renderDocument($document));
-        if (!$hidden->hasChildren()) {
-            return $visibleHtml;
-        }
-
-        $hiddenHtml = trim((string)$renderer->renderDocument($hidden));
-        return ($visibleHtml === '' ? '' : $visibleHtml . "\n") . self::wrapExpandableHtml($hiddenHtml);
-    }
-
-    private static function moveMarkdownContainerTail(
-        AbstractBlock $container,
-        AbstractBlock $continuation,
-        int $visibleLines
-    ): void {
-        foreach ($container->children() as $index => $child) {
-            $tail = self::splitMarkdownBlock($child, $visibleLines);
-            if ($tail === null) {
-                continue;
-            }
-            if ($continuation instanceof ListBlock && !$continuation->hasChildren()) {
-                $listData = $continuation->getListData();
-                if ($listData->start !== null) {
-                    $listData->start += $index;
-                }
-            }
-            $continuation->appendChild($tail);
-        }
-    }
-
-    private static function splitMarkdownBlock(AbstractBlock $block, int $visibleLines): ?AbstractBlock
-    {
-        if ($block->getEndLine() <= $visibleLines) {
-            return null;
-        }
-        if ($block->getStartLine() > $visibleLines) {
-            return $block;
-        }
-        if ($block instanceof Table) {
-            return self::splitMarkdownTable($block, $visibleLines);
-        }
-        if ($block instanceof Paragraph) {
-            return self::splitMarkdownParagraph($block, $visibleLines);
-        }
-        if ($block instanceof FencedCode || $block instanceof IndentedCode) {
-            return self::splitMarkdownCode($block, $visibleLines);
-        }
-
-        if ($block instanceof ListBlock) {
-            $continuation = new ListBlock(clone $block->getListData());
-            $continuation->setTight($block->isTight());
-        } elseif ($block instanceof ListItem) {
-            $continuation = new ListItem($block->getListData());
-        } elseif ($block instanceof BlockQuote) {
-            $continuation = new BlockQuote();
-        } else {
-            return $block;
-        }
-
-        $continuation->data = clone $block->data;
-        self::moveMarkdownContainerTail($block, $continuation, $visibleLines);
-        if (!$continuation->hasChildren()) {
-            return null;
-        }
-        if (!$block->hasChildren()) {
-            $block->detach();
-        }
-        return $continuation;
-    }
-
-    private static function splitMarkdownTable(Table $table, int $visibleLines): Table
-    {
-        $header = $table->firstChild();
-        $body = $header->next();
-        $rows = $body === null ? [] : $body->children();
-        $visibleRows = count($rows) - ($table->getEndLine() - $visibleLines);
-        if ($visibleRows <= 0) {
-            return $table;
-        }
-
-        // Repeat the parsed header and move only whole body rows to the continuation.
-        $continuation = new Table();
-        $continuation->appendChild(clone $header);
-        $continuationBody = new TableSection();
-        $continuation->appendChild($continuationBody);
-        foreach (array_slice($rows, $visibleRows) as $row) {
-            $continuationBody->appendChild($row);
-        }
-        return $continuation;
-    }
-
-    private static function splitMarkdownParagraph(Paragraph $paragraph, int $visibleLines): Paragraph
-    {
-        $breakIndex = $visibleLines - $paragraph->getStartLine();
-        $boundary = null;
-        $walker = $paragraph->walker();
-        while ($event = $walker->next()) {
-            if (!$event->isEntering()) {
-                continue;
-            }
-            $node = $event->getNode();
-            if ($node instanceof Image) {
-                // An image's alt text can contain line breaks, but the image is atomic.
-                $walker->resumeAt($node, false);
-            } elseif ($node instanceof Newline) {
-                $boundary = $node;
-                if ($breakIndex-- === 0) {
-                    break;
-                }
-            }
-        }
-        if ($boundary === null) {
-            return $paragraph;
-        }
-
-        // Recreate any inline formatting that spans the break and move its trailing content.
-        $node = $boundary;
-        $tail = null;
-        do {
-            $parent = $node->parent();
-            $continuation = clone $parent;
-            $continuation->detachChildren();
-            if ($tail !== null && $tail->hasChildren()) {
-                $continuation->appendChild($tail);
-            }
-            while (($sibling = $node->next()) !== null) {
-                $continuation->appendChild($sibling);
-            }
-            if (!$node->hasChildren()) {
-                $node->detach();
-            }
-            $tail = $continuation;
-            $node = $parent;
-        } while ($node !== $paragraph);
-        return $tail;
-    }
-
-    private static function splitMarkdownCode(
-        FencedCode|IndentedCode $code,
-        int $visibleLines
-    ): FencedCode|IndentedCode|null {
-        $visibleCodeLines = $visibleLines - $code->getStartLine() + (int)($code instanceof IndentedCode);
-        if ($visibleCodeLines === 0) {
-            return $code;
-        }
-
-        $lines = explode("\n", $code->getLiteral(), $visibleCodeLines + 1);
-        if (count($lines) <= $visibleCodeLines || end($lines) === '') {
-            return null;
-        }
-        $continuation = clone $code;
-        $continuation->setLiteral(array_pop($lines));
-        $code->setLiteral(implode("\n", $lines) . "\n");
-        return $continuation;
-    }
-
-    public static function collapseHtmlResponse(string $html, int $visibleLines = 20): string
-    {
-        $pages = self::splitHtmlResponsePages($html, $visibleLines, 60000);
-        if (count($pages) <= 1) {
-            return $html;
-        }
-
-        $visible = array_shift($pages);
-        return $visible . "\n" . self::wrapExpandableHtml(implode("\n", $pages));
-    }
-
-    public static function shouldCollapseLongResponse(
+    public static function shouldUseLongRichTransport(
         string $text,
         int $lineLimit = 20,
         int $characterLimit = 4096

@@ -1623,10 +1623,11 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
-            if (StringsHelper::shouldCollapseLongResponse($text)) {
+            // Telegram owns the preview and full view. Render the whole document
+            // before splitting for transport, without inserting a second disclosure.
+            if (StringsHelper::shouldUseLongRichTransport($text)) {
                 $htmlParts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::collapseMarkdownResponse($text),
+                    StringsHelper::markdownToHtml($text),
                     self::RICH_MESSAGE_CHARACTER_LIMIT - 256
                 );
                 return $this->sendRichTextParts($htmlParts, 'html', $param);
@@ -1643,6 +1644,7 @@ class Bot
                 );
                 return $this->sendPaginatedRichText($pages, 'markdown', $param);
             }
+            $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
             return $this->sendRichTextParts($parts, 'markdown', $param);
         }
 
@@ -1651,7 +1653,7 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
-            $shouldCollapse = StringsHelper::shouldCollapseLongResponse($text);
+            $longRich = StringsHelper::shouldUseLongRichTransport($text);
             $shouldPaginate = StringsHelper::shouldPaginateLongResponse(
                 $text,
                 self::LONG_RESPONSE_LINES_PER_PAGE,
@@ -1660,9 +1662,9 @@ class Bot
             $requiresRichTransport = mb_strlen($text, 'UTF-8') > 4096;
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
 
-            if ($shouldCollapse) {
+            if ($longRich) {
                 $parts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::collapseHtmlResponse($text),
+                    $text,
                     self::RICH_MESSAGE_CHARACTER_LIMIT - 256
                 );
                 return $this->sendRichTextParts($parts, 'html', $param);
