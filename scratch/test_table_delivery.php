@@ -49,80 +49,219 @@ for ($rank = 1; $rank <= 19; $rank++) {
 }
 $ranking .= "\n[Source](https://example.test/ranking)";
 
-$bot = new LongRichBot();
-$bot->sendMessage($ranking, ['parse_mode' => 'markdown', 'reply_to_message_id' => 42]);
-check(count($bot->requests) === 1, 'folded ranking fits in one rich message');
-$rich = json_decode($bot->requests[0]['rich_message'], true);
-$document = new DOMDocument();
-$document->loadHTML('<?xml encoding="UTF-8">' . $rich['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
-$xpath = new DOMXPath($document);
-$tables = $xpath->query('/html/body/table | /html/body/details/table');
-check($tables->length === 2, 'preview and details each contain a rendered table');
-check($xpath->evaluate('string(/html/body/details/summary)') === 'Читать далее', 'ranking retains the Rich Message disclosure');
-$expectedRanks = [range(1, 14), range(15, 19)];
-foreach ($tables as $index => $renderedTable) {
-    $headers = $xpath->query('thead/tr/th', $renderedTable);
-    check($headers->length === 3 && $headers->item(0)->textContent === 'Rank', "table $index has column headers");
-    $ranks = [];
-    foreach ($xpath->query('tbody/tr', $renderedTable) as $row) {
-        $rank = (int)$xpath->evaluate('string(td[1][@align="right"])', $row);
-        $ranks[] = $rank;
-        check($xpath->evaluate('string(td[2]/strong)', $row) === "Entry $rank", "rank $rank keeps its own formatted row");
-    }
-    check($ranks === $expectedRanks[$index], "table $index contains the expected rows in order");
-}
-check($xpath->evaluate('string(/html/body/details/p/a/@href)') === 'https://example.test/ranking', 'text after the table stays in the disclosure');
-
-function foldedMessageXPath(string $markdown): DOMXPath
+function richMessageXPath(string $markdown): DOMXPath
 {
     $bot = new LongRichBot();
     $bot->sendMessage($markdown, ['parse_mode' => 'markdown']);
-    check(count($bot->requests) === 1, 'folded document fits in one rich message');
+    check(count($bot->requests) === 1, 'complete document fits in one rich message');
     $rich = json_decode($bot->requests[0]['rich_message'], true);
     $document = new DOMDocument();
     $document->loadHTML('<?xml encoding="UTF-8">' . $rich['html'], LIBXML_NOERROR | LIBXML_NOWARNING);
-    return new DOMXPath($document);
+    $xpath = new DOMXPath($document);
+    check($xpath->query('//details | //summary')->length === 0, 'only Telegram controls the preview');
+    return $xpath;
 }
+
+$xpath = richMessageXPath($ranking);
+check($xpath->query('/html/body/table')->length === 1, 'ranking is a single uninterrupted table');
+$headers = $xpath->query('/html/body/table/thead/tr/th');
+check($headers->length === 3 && $headers->item(0)->textContent === 'Rank', 'ranking retains column headers');
+$ranks = [];
+foreach ($xpath->query('/html/body/table/tbody/tr') as $row) {
+    $rank = (int)$xpath->evaluate('string(td[1][@align="right"])', $row);
+    $ranks[] = $rank;
+    check($xpath->evaluate('string(td[2]/strong)', $row) === "Entry $rank", "rank $rank keeps its own formatted row");
+}
+check($ranks === range(1, 19), 'all 19 rows stay in order');
+check($xpath->evaluate('string(/html/body/table/following-sibling::p/a/@href)') === 'https://example.test/ranking', 'source link follows the table');
 
 $lines = array_map(static fn(int $n): string => sprintf('Line %03d.', $n), range(1, 100));
 $cases = [
-    'list' => ['- ' . implode("\n- ", $lines), 'ul/li', 16],
-    'paragraph' => ['**' . implode("\n", $lines) . '**', 'p/strong', 16],
-    'blockquote' => ['> ' . implode("\n> ", $lines), 'blockquote/p', 16],
-    'fenced code' => ["~~~php\n" . implode("\n", $lines) . "\n~~~", 'pre/code[@class="language-php"]', 15],
-    'indented code' => ['    ' . implode("\n    ", $lines), 'pre/code', 16],
+    'list' => ['- ' . implode("\n- ", $lines), 'ul/li'],
+    'paragraph' => ['**' . implode("\n", $lines) . '**', 'p/strong'],
+    'blockquote' => ['> ' . implode("\n> ", $lines), 'blockquote/p'],
+    'fenced code' => ["~~~php\n" . implode("\n", $lines) . "\n~~~", 'pre/code[@class="language-php"]'],
+    'indented code' => ['    ' . implode("\n    ", $lines), 'pre/code'],
+    'ordered list' => ['7. ' . implode("\n7. ", $lines), 'ol[@start="7"]/li'],
 ];
-foreach ($cases as $name => [$block, $path, $visibleCount]) {
-    $xpath = foldedMessageXPath($table . "\n\n" . $block);
-    $paths = ["/html/body/$path", "/html/body/details/$path"];
-    $offset = 0;
-    foreach ([$visibleCount, 100 - $visibleCount] as $part => $count) {
-        $text = '';
-        foreach ($xpath->query($paths[$part]) as $node) {
-            $text .= $node->textContent . "\n";
-        }
-        preg_match_all('/Line \d{3}\./', $text, $matches);
-        check($matches[0] === array_slice($lines, $offset, $count), "$name part $part preserves the expected lines and formatting");
-        $offset += $count;
+foreach ($cases as $name => [$block, $path]) {
+    $xpath = richMessageXPath($table . "\n\n" . $block);
+    $text = '';
+    foreach ($xpath->query("/html/body/$path") as $node) {
+        $text .= $node->textContent . "\n";
     }
+    preg_match_all('/Line \d{3}\./', $text, $matches);
+    check($matches[0] === $lines, "$name preserves all 100 lines and formatting");
 }
-
-$xpath = foldedMessageXPath($table . "\n\n7. " . implode("\n7. ", $lines));
-check($xpath->evaluate('string(/html/body/details/ol/@start)') === '23', 'ordered list resumes its numbering after 16 visible items');
 
 $nested = "7. List intro\n\n   > Quote intro\n   >\n   > | Rank | Entry |\n   > | ---: | --- |\n";
 foreach (range(1, 19) as $rank) {
     $nested .= "   > | $rank | Entry $rank |\n";
 }
 $nested .= "8. Next item";
-$xpath = foldedMessageXPath($nested);
-foreach (['/html/body' => range(1, 14), '/html/body/details' => range(15, 19)] as $path => $expected) {
-    $nestedTable = $path . '/ol[@start="7"]/li/blockquote/table';
-    $ranks = [];
-    foreach ($xpath->query($nestedTable . '/tbody/tr/td[1]') as $cell) {
-        $ranks[] = (int)$cell->textContent;
-    }
-    check($ranks === $expected, 'nested table keeps its rows, list numbering and blockquote on both sides');
-    check($xpath->evaluate('string(' . $nestedTable . '/thead/tr/th[1])') === 'Rank', 'nested table retains its header');
+$xpath = richMessageXPath($nested);
+$nestedTable = '/html/body/ol[@start="7"]/li/blockquote/table';
+$ranks = [];
+foreach ($xpath->query($nestedTable . '/tbody/tr/td[1]') as $cell) {
+    $ranks[] = (int)$cell->textContent;
 }
-check($xpath->evaluate('normalize-space(/html/body/details/ol/li[2])') === 'Next item', 'ordered list resumes with the item after the nested table');
+check($ranks === range(1, 19), 'nested table keeps its rows, list numbering and blockquote');
+check($xpath->evaluate('string(' . $nestedTable . '/thead/tr/th[1])') === 'Rank', 'nested table retains its header');
+check($xpath->evaluate('normalize-space(/html/body/ol/li[2])') === 'Next item', 'ordered list continues after the nested table');
+
+
+$quiz = "# Quick quiz\n\nReveal each answer.\n\n";
+foreach (range(1, 10) as $n) {
+    $quiz .= "$n. Вопрос $n? ||Ответ **$n**.||\n\n";
+}
+$xpath = richMessageXPath($quiz);
+check($xpath->query('//tg-spoiler')->length === 10, 'ten separate answer spoilers');
+foreach (range(1, 10) as $n) {
+    $item = "/html/body/ol/li[$n]";
+    check($xpath->evaluate("normalize-space($item)") === "Вопрос $n? Ответ $n."
+        && $xpath->evaluate("string($item//tg-spoiler)") === "Ответ $n."
+        && $xpath->evaluate("string($item//tg-spoiler/strong)") === (string)$n,
+        "question $n stays visible and only its formatted answer is hidden");
+}
+$sample = '||one|| and ||two||, `||literal||`, \|\|escaped\|\|, a || b, ||unfinished';
+$html = StringsHelper::markdownToHtml($sample . "\n\n```\n||code||\n```");
+check(substr_count($html, '<tg-spoiler>') === 2 && str_contains($html, '<tg-spoiler>one</tg-spoiler> and <tg-spoiler>two</tg-spoiler>'), 'adjacent spoilers remain independent');
+check(str_contains($html, '<code>||literal||</code>') && str_contains($html, '<pre><code>||code||')
+    && str_contains($html, '||escaped||, a || b, ||unfinished'), 'code, escapes, logical OR and unpaired markers remain literal');
+check(str_contains(StringsHelper::ordinaryMarkdownToHtml('Answer: ||hidden||'), '<tg-spoiler>hidden</tg-spoiler>'), 'ordinary Markdown conversion preserves spoilers too');
+$bot = new LongRichBot();
+$bot->sendMessage('Question? ||Answer||', ['parse_mode' => 'markdown']);
+check(json_decode($bot->requests[0]['rich_message'], true)['markdown'] === 'Question? ||Answer||', 'short rich Markdown retains native Telegram spoilers');
+
+
+foreach (['|||one|||', '||||two||||', '|||three||', '||four|||'] as $literal) {
+    check(StringsHelper::markdownToHtml($literal) === "<p>$literal</p>", 'non-pair pipe runs remain literal: ' . $literal);
+}
+check(StringsHelper::markdownToHtml('|||x||| ||ok||') === '<p>|||x||| <tg-spoiler>ok</tg-spoiler></p>', 'invalid runs do not suppress a later pair');
+foreach (['Question? ||A & B||', $quiz] as $idx => $input) {
+    $bot = new LongRichBot();
+    $bot->failRich = true;
+    $bot->sendMessage($input, ['parse_mode' => 'markdown', 'reply_to_message_id' => 42]);
+    $fallback = $bot->requests[1];
+    check($fallback['parse_mode'] === 'HTML' && $fallback['reply_to_message_id'] === 42,
+        'ordinary spoiler fallback keeps reply metadata');
+    check(substr_count($fallback['text'], '<tg-spoiler>') === ($idx ? 10 : 1)
+        && str_contains($fallback['text'], $idx ? '<tg-spoiler>Ответ <b>10</b>.</tg-spoiler>' : '<tg-spoiler>A &amp; B</tg-spoiler>'),
+        'rich failure preserves hidden answers in ordinary HTML');
+}
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage("1. Что? ||А||\n2. Где? ||Б||\n[Источник](https://example.test/quiz)", ['parse_mode' => 'markdown']);
+$fallback = $bot->requests[1]['text'];
+check(str_contains($fallback, '1. Что? <tg-spoiler>А</tg-spoiler>')
+    && str_contains($fallback, '2. Где? <tg-spoiler>Б</tg-spoiler>')
+    && str_contains($fallback, '<a href="https://example.test/quiz">Источник</a>'), 'fallback retains numbering and linked source');
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat("Q? ||A||\n", 480), ['parse_mode' => 'markdown', 'reply' => true]);
+$joined = '';
+foreach ($bot->requests as $i => $request) {
+    $body = json_decode($request['rich_message'], true)['html'];
+    check(mb_strlen($body, 'UTF-8') <= 15000 && isset($request['reply_parameters']) === ($i === 0), 'final formatted part fits, only first part replies');
+    check(substr_count($body, '<tg-spoiler>') === substr_count($body, '</tg-spoiler>'), 'each part balances its spoilers');
+    $joined .= $body;
+}
+check(substr_count($joined, '<tg-spoiler>A</tg-spoiler>') === 480 && substr_count($joined, '<br>') === 479, 'all quiz answers and breaks reach transport');
+
+
+check(StringsHelper::markdownToHtml('||one||||two||') === '<p><tg-spoiler>one</tg-spoiler><tg-spoiler>two</tg-spoiler></p>', 'touching spoilers stay independent');
+foreach ([15000, 3500] as $limit) {
+    $input = str_repeat('x', $limit - 40) . ' ||answer-12345||';
+    $chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($input), $limit);
+    check(count($chunks) === 2 && str_contains($chunks[1], '<tg-spoiler>answer-12345</tg-spoiler>'), 'a short spoiler moves as one unit');
+    $input = '[||hidden||](https://example.test/' . str_repeat('a', $limit - 50) . ')';
+    $chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($input), $limit);
+    check(str_contains(implode('', $chunks), '<tg-spoiler>hidden</tg-spoiler>'), 'an oversized enclosing link cannot expose its spoiler');
+}
+$items = array_map(static fn(int $i): string => "$i. Item-$i " . str_repeat('x', 100) . " ||secret-$i||", range(1, 140));
+$chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml(implode("\n", $items)), 15000);
+$next = 1;
+foreach ($chunks as $i => $chunk) {
+    check(mb_strlen($chunk, 'UTF-8') <= 15000 && (!$i || str_starts_with($chunk, '<ol start="' . $next . '">')),
+        'ordered lists retain their next item number across transport parts');
+    $next += substr_count($chunk, '<li>');
+}
+check($next === 141, 'all 140 items delivered once');
+
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$all = $bot->sendMessage(str_repeat("Q? ||A||\n", 150), ['parse_mode' => 'markdown', 'return_all' => true]);
+check(count($bot->requests) > 2 && array_column(array_column($all, 'result'), 'message_id') === range(102, 100 + count($bot->requests)),
+    'return_all includes the ID of every fallback part for cleanup');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage('[||' . str_repeat('x', 300) . '||](https://example.test/' . str_repeat('a', 3410) . ')', ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 2 && trim($bot->requests[1]['text']) === '<tg-spoiler>' . str_repeat('x', 300) . '</tg-spoiler>',
+    'an oversized URL does not multiply fallback sends');
+$first = '1. ' . str_repeat('x', 14981);
+check(count(StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first), 15000)) === 1, 'no whitespace-only continuation');
+$chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first . "\n2. revealed ||answer||"), 15000);
+check(count($chunks) === 2 && str_starts_with($chunks[1], '<ol start="2"><li>revealed'), 'list ordinal advances on the exact boundary');
+
+
+check(StringsHelper::markdownToHtml('||Ответ 1.||||Ответ 2.||') === '<p><tg-spoiler>Ответ 1.</tg-spoiler><tg-spoiler>Ответ 2.</tg-spoiler></p>',
+    'punctuation does not merge touching answers');
+$bot = new LongRichBot();
+$bot->sendMessage('~~~' . str_repeat('a', 14952) . "\n" . str_repeat('x', 1200) . "\n~~~", ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 1 && str_contains(json_decode($bot->requests[0]['rich_message'], true)['html'], '<code>' . str_repeat('x', 1200)),
+    'oversized code language hint does not multiply sends or discard code');
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat("1. Q?  \n   ||А||\n", 11), ['parse_mode' => 'markdown']);
+$body = json_decode($bot->requests[0]['rich_message'], true)['html'];
+check(substr_count($body, '<br') === 11 && substr_count($body, '<tg-spoiler>А</tg-spoiler>') === 11,
+    'explicit Markdown breaks before quiz answers are not doubled');
+
+
+check(StringsHelper::markdownToHtml('||Да!||или||Нет!||') === '<p><tg-spoiler>Да!</tg-spoiler>или<tg-spoiler>Нет!</tg-spoiler></p>',
+    'an unspaced conjunction stays outside both spoilers');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage('Q? ||![Paris](https://example.test/paris.png)||', ['parse_mode' => 'markdown']);
+check(str_contains($bot->requests[1]['text'], '<tg-spoiler><a href="https://example.test/paris.png">Paris</a></tg-spoiler>'),
+    'fallback keeps a hidden image caption and source as a safe link');
+check(!str_contains(StringsHelper::ordinaryMarkdownToHtml('||![Alt](javascript:alert)||'), 'javascript:'), 'image fallback rejects unsafe sources');
+
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage(str_repeat("Q? ||`42`||\n", 21), ['parse_mode' => 'markdown']);
+check(substr_count($bot->requests[1]['text'], '<tg-spoiler>42</tg-spoiler>') === 21, 'ordinary spoiler takes precedence over inline code');
+check(StringsHelper::ordinaryMarkdownToHtml('||[![Paris](https://img.test/1)](https://url.test/1)||') === '<tg-spoiler><a href="https://url.test/1">Paris</a></tg-spoiler>',
+    'linked images keep a single outer link in ordinary spoilers');
+
+
+foreach (['https://example.test/answer', '/example_command', '@SomeUsername'] as $token) {
+    $bot = new LongRichBot();
+    $url = str_starts_with($token, 'https:');
+    $bot->sendMessage(str_repeat('word ', $url ? 2996 : 2997) . $token . ' text for quiz ||answer||', ['parse_mode' => $url ? 'html' : 'markdown']);
+    check(count($bot->requests) === 2 && str_contains(json_decode($bot->requests[1]['rich_message'], true)['html'], $token),
+        'whole URL, command or mention moves to the next part');
+}
+
+
+$bot = new LongRichBot();
+$bot->sendMessage(str_repeat('a', 14993) . "\n\n" . str_repeat('b', 14993), ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 2, 'two full paragraphs do not create an empty middle message');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage(str_repeat('a', 3500) . "\n\n||" . str_repeat('b', 3475) . '||', ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 3 && $bot->requests[2]['text'] === '<tg-spoiler>' . str_repeat('b', 3475) . '</tg-spoiler>',
+    'ordinary fallback omits an isolated whitespace separator and preserves the full answer');
+
+
+foreach ([str_repeat('x', 17) . ' [Source](https://example.test/answer)', str_repeat('x', 40) . ' ||Answer||'] as $i => $tail) {
+    $bot = new LongRichBot();
+    $bot->sendMessage(str_repeat("Question? ||Answer||\n", 82) . $tail, ['parse_mode' => 'markdown', 'expand' => true]);
+    $expanded = implode('', array_column($bot->requests, 'text'));
+    check(substr_count($expanded, '<tg-spoiler>Answer</tg-spoiler>') === 82 + $i
+        && ($i === 1 || str_contains($expanded, '<a href="https://example.test/answer">Source</a>')),
+        'expanded Markdown keeps complete links and answer spoilers at a boundary');
+}

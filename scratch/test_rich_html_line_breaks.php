@@ -30,33 +30,15 @@ foreach ($cases as [$input, $expected]) {
 
 $twentyLines = implode("\n", array_fill(0, 20, 'line'));
 $twentyOneLines = $twentyLines . "\nline";
-if (StringsHelper::shouldCollapseLongResponse($twentyLines)) {
-    fwrite(STDERR, "A 20-line Rich Message was collapsed too early.\n");
+if (StringsHelper::shouldUseLongRichTransport($twentyLines)) {
+    fwrite(STDERR, "A 20-line Rich Message selected long transport too early.\n");
     exit(1);
 }
-if (!StringsHelper::shouldCollapseLongResponse($twentyOneLines)) {
-    fwrite(STDERR, "A 21-line Rich Message was not collapsed.\n");
+if (!StringsHelper::shouldUseLongRichTransport($twentyOneLines)) {
+    fwrite(STDERR, "A 21-line Rich Message did not select long transport.\n");
     exit(1);
 }
 
-$reportedQuestionResponse = implode("\n", array_fill(0, 25, 'answer line'));
-if (!StringsHelper::shouldCollapseLongResponse($reportedQuestionResponse)) {
-    fwrite(STDERR, "The 25-line /q response was not collapsed.\n");
-    exit(1);
-}
-$reportedExpandable = StringsHelper::collapseMarkdownResponse($reportedQuestionResponse);
-if (str_starts_with($reportedExpandable, '<details>')) {
-    fwrite(STDERR, "The reported /q response hides its first page.\n");
-    exit(1);
-}
-if (!str_contains($reportedExpandable, '<details><summary>Читать далее</summary>')) {
-    fwrite(STDERR, "The reported /q response has no expandable continuation.\n");
-    exit(1);
-}
-if (substr_count($reportedExpandable, 'answer line') !== 25) {
-    fwrite(STDERR, "The expandable /q response lost visible or hidden content.\n");
-    exit(1);
-}
 if (StringsHelper::shouldPaginateLongResponse(str_repeat('a', 60000))) {
     fwrite(STDERR, "A 60000-character Rich Message was paginated too early.\n");
     exit(1);

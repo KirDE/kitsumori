@@ -50,9 +50,20 @@ foreach (['markdown', 'html'] as $format) {
         $joined .= $body;
         check($request['chat_id'] === -100123 && ($i === 0 ? json_decode($request['reply_parameters'], true)['message_id'] === 42 && isset($request['reply_markup']) : !isset($request['reply_parameters']) && !isset($request['reply_markup'])), "$format part $i preserves destination and first-part reply/keyboard semantics");
     }
-    $actual = $normalize(str_replace('Читать далее', '', $joined));
+    check(!preg_match('~<(?:details|summary)\b~i', $joined), "$format leaves the preview to Telegram in every part");
+    $actual = $normalize($joined);
     $expected = $normalize(StringsHelper::markdownToHtml($text));
     check($actual === $expected, "$format preserves every paragraph in order, exactly once, including the final sentence");
+}
+foreach (['markdown', 'html'] as $format) {
+    $bot = new LongRichBot();
+    $lines = array_map(static fn(int $i): string => "Answer $i.", range(1, 25));
+    $bot->sendMessage(implode("\n", $lines), ['parse_mode' => $format, 'reply' => true]);
+    check(count($bot->requests) === 1 && isset($bot->requests[0]['reply_parameters']), "$format long answer remains one reply");
+    $rich = json_decode($bot->requests[0]['rich_message'], true);
+    $body = $rich['html'];
+    check(!preg_match('~<(?:details|summary)\b~i', $body), "$format has no automatic Read more block");
+    check($normalize($body) === $normalize(implode('', $lines)), "$format keeps all 25 lines in order");
 }
 $bot = new LongRichBot();
 $bot->sendMessage('Короткий ответ.', ['parse_mode' => 'markdown', 'reply' => true]);

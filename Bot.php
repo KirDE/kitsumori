@@ -1410,11 +1410,17 @@ class Bot
         $response = $this->sendTextRequest('sendRichMessage', $post, $param);
 
         if (empty($response['ok'])) {
-            $this->log('sendRichMessage failed; falling back to plain text: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
-            return $this->sendPlainTextFallback(
-                $this->richMessageToPlainText((array)$richMessage),
-                $param
-            );
+            $this->log('sendRichMessage failed; falling back to sendMessage: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
+            $html = $richMessage['html'] ?? '';
+            if (str_contains($richMessage['markdown'] ?? '', '||')) {
+                $html = StringsHelper::markdownToHtml($richMessage['markdown']);
+            }
+            // Keep the spoiler, list numbers and safe links on the ordinary transport.
+            if (stripos($html, '<tg-spoiler>') !== false) {
+                $ordinary = StringsHelper::ordinaryHtml($html);
+                return $this->sendTextFallback($ordinary, $param, true);
+            }
+            return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
         }
 
         $this->log($this->db->log());
@@ -1446,14 +1452,16 @@ class Bot
         return trim($plain);
     }
 
-    private function sendPlainTextFallback(string $text, array $param = [])
+    private function sendTextFallback(string $text, array $param, bool $spoilerHtml = false)
     {
         if ($text === '') {
             $text = $this->t('common.render_failed', [], $param['chatId'] ?? null);
         }
 
         $chatId = $param['chatId'] ?? $this->chatId;
-        $parts = StringsHelper::splitMarkdownMessage($text, 4000);
+        $parts = $spoilerHtml
+            ? StringsHelper::splitRenderedHtml($text, 3500)
+            : StringsHelper::splitMarkdownMessage($text, 4000);
         $responses = [];
 
         foreach (array_values($parts) as $index => $part) {
@@ -1461,6 +1469,9 @@ class Bot
                 'chat_id' => $chatId,
                 'text' => $part
             ];
+            if ($spoilerHtml) {
+                $post['parse_mode'] = 'HTML';
+            }
             if ($index === 0) {
                 if (!empty($param['reply_to_message_id'])) {
                     $post['reply_to_message_id'] = $param['reply_to_message_id'];
@@ -1486,16 +1497,26 @@ class Bot
     private function sendRichTextParts(array $parts, string $format, array $param = [])
     {
         $responses = [];
-        foreach (array_values($parts) as $index => $part) {
-            if ($format === 'html') {
-                $part = StringsHelper::preserveHtmlLineBreaksForRichMessage($part);
+        if ($format === 'html') {
+            $rendered = [];
+            foreach ($parts as $part) {
+                $html = StringsHelper::preserveHtmlLineBreaksForRichMessage($part);
+                array_push($rendered, ...StringsHelper::splitRenderedHtml($html, self::RICH_MESSAGE_CHARACTER_LIMIT));
             }
+            $parts = $rendered;
+        }
+        foreach (array_values($parts) as $index => $part) {
             $partParam = $param;
-            unset($partParam['return_all']);
             if ($index > 0) {
                 unset($partParam['reply'], $partParam['reply_to_message_id'], $partParam['reply_markup']);
             }
-            $responses[] = $this->sendRichMessage([$format => $part], $partParam);
+            $sent = $this->sendRichMessage([$format => $part], $partParam);
+            if (!empty($param['return_all'])) {
+                // A failed rich part can yield several ordinary message IDs.
+                array_push($responses, ...$sent);
+            } else {
+                $responses[] = $sent;
+            }
         }
 
         if (!empty($param['return_all'])) {
@@ -1584,7 +1605,7 @@ class Bot
         if ($markdown) { $text=StringsHelper::ordinaryMarkdownToHtml($text); }
         // Statistics entries are complete HTML lines: keep a mention and its href together.
         $parts=[]; $current='';
-        if($markdown){$parts=StringsHelper::splitTelegramHtmlMessage($text,3500);}
+        if ($markdown) { $parts = StringsHelper::splitRenderedHtml($text, 3500); }
         else foreach (explode("\n",StringsHelper::sanitizeTelegramHtml($text)) as $line) {
             if ($current!=='' && mb_strlen($current."\n".$line,'UTF-8')>3500) { $parts[]=$current; $current=''; }
             if (mb_strlen($line,'UTF-8')>3500) {
@@ -1623,13 +1644,10 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
-            if (StringsHelper::shouldCollapseLongResponse($text)) {
-                $htmlParts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::collapseMarkdownResponse($text),
-                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                return $this->sendRichTextParts($htmlParts, 'html', $param);
+            // Telegram owns the preview and full view. Render the whole document
+            // before splitting for transport, without inserting a second disclosure.
+            if (StringsHelper::shouldUseLongRichTransport($text)) {
+                return $this->sendRichTextParts([StringsHelper::markdownToHtml($text)], 'html', $param);
             }
             if (StringsHelper::shouldPaginateLongResponse(
                 $text,
@@ -1643,6 +1661,7 @@ class Bot
                 );
                 return $this->sendPaginatedRichText($pages, 'markdown', $param);
             }
+            $parts = StringsHelper::splitMarkdownMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
             return $this->sendRichTextParts($parts, 'markdown', $param);
         }
 
@@ -1651,7 +1670,7 @@ class Bot
             $this->log("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
-            $shouldCollapse = StringsHelper::shouldCollapseLongResponse($text);
+            $longRich = StringsHelper::shouldUseLongRichTransport($text);
             $shouldPaginate = StringsHelper::shouldPaginateLongResponse(
                 $text,
                 self::LONG_RESPONSE_LINES_PER_PAGE,
@@ -1660,12 +1679,8 @@ class Bot
             $requiresRichTransport = mb_strlen($text, 'UTF-8') > 4096;
             $hasRichTags = preg_match('/<(ul|ol|li|table|tr|td|th|h[1-6]|p|details|summary|hr|footer|aside|cite|mark|sub|sup|tg-reference|tg-time|tg-math|tg-spoiler)\b/i', $text);
 
-            if ($shouldCollapse) {
-                $parts = StringsHelper::splitTelegramHtmlMessage(
-                    StringsHelper::collapseHtmlResponse($text),
-                    self::RICH_MESSAGE_CHARACTER_LIMIT - 256
-                );
-                return $this->sendRichTextParts($parts, 'html', $param);
+            if ($longRich) {
+                return $this->sendRichTextParts([$text], 'html', $param);
             }
 
             if ($shouldPaginate) {
@@ -1678,8 +1693,7 @@ class Bot
             }
 
             if ($requiresRichTransport || $hasRichTags) {
-                $parts = StringsHelper::splitTelegramHtmlMessage($text, self::RICH_MESSAGE_CHARACTER_LIMIT);
-                return $this->sendRichTextParts($parts, 'html', $param);
+                return $this->sendRichTextParts([$text], 'html', $param);
             }
             
             $messages = StringsHelper::splitTelegramHtmlMessage($text);

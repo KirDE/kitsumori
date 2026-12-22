@@ -5,21 +5,7 @@ namespace kirde\KobametalBot\Helpers;
 use DOMDocument;
 use DOMElement;
 use DOMNode;
-use League\CommonMark\Extension\CommonMark\Node\Block\BlockQuote;
-use League\CommonMark\Extension\CommonMark\Node\Block\FencedCode;
-use League\CommonMark\Extension\CommonMark\Node\Block\IndentedCode;
-use League\CommonMark\Extension\CommonMark\Node\Block\ListBlock;
-use League\CommonMark\Extension\CommonMark\Node\Block\ListItem;
-use League\CommonMark\Extension\CommonMark\Node\Inline\Image;
-use League\CommonMark\Extension\Table\Table;
-use League\CommonMark\Extension\Table\TableSection;
 use League\CommonMark\GithubFlavoredMarkdownConverter;
-use League\CommonMark\Node\Block\AbstractBlock;
-use League\CommonMark\Node\Block\Document;
-use League\CommonMark\Node\Block\Paragraph;
-use League\CommonMark\Node\Inline\Newline;
-use League\CommonMark\Parser\MarkdownParser;
-use League\CommonMark\Renderer\HtmlRenderer;
 
 class StringsHelper
 {
@@ -472,29 +458,63 @@ PROMPT;
         }
 
         static $converter = null;
-        return $converter ??= new GithubFlavoredMarkdownConverter([
+        if ($converter !== null) {
+            return $converter;
+        }
+        $converter = new GithubFlavoredMarkdownConverter([
             'html_input' => 'strip',
             'allow_unsafe_links' => false,
         ]);
+        $spoilers = new TelegramSpoilerProcessor();
+        $converter->getEnvironment()->addInlineParser($spoilers);
+        $converter->getEnvironment()->addDelimiterProcessor($spoilers);
+        $converter->getEnvironment()->addRenderer(TelegramSpoiler::class, $spoilers);
+        return $converter;
     }
 
     /** Render CommonMark into the ordinary Bot API's smaller HTML subset. */
-    public static function ordinaryMarkdownToHtml(string $markdown):string
+    public static function ordinaryMarkdownToHtml(string $markdown): string
+    {
+        return self::ordinaryHtml(self::markdownToHtml($markdown));
+    }
+
+    public static function ordinaryHtml(string $html): string
     {
         $doc=new \DOMDocument('1.0','UTF-8');$old=libxml_use_internal_errors(true);
-        try{$doc->loadHTML('<?xml encoding="UTF-8">'.self::markdownToHtml($markdown),LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
+        try{$doc->loadHTML('<?xml encoding="UTF-8"><div>'.$html.'</div>',LIBXML_NONET|LIBXML_HTML_NOIMPLIED|LIBXML_HTML_NODEFDTD);}
         finally{libxml_clear_errors();libxml_use_internal_errors($old);}
-        $render=static function(\DOMNode $node)use(&$render):string{
+        $render = static function (DOMNode $node, ?int $number = null, bool $inSpoiler = false, bool $inLink = false) use (&$render): string {
             if($node instanceof \DOMText)return htmlspecialchars($node->textContent,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
             if(!$node instanceof \DOMElement){$out='';foreach($node->childNodes as $child)$out.=$render($child);return $out;}
-            $tag=strtolower($node->tagName);$body='';foreach($node->childNodes as $child)$body.=$render($child);
+            $tag = strtolower($node->tagName);
+            $body = '';
+            $next = $tag === 'ol' ? (int)($node->getAttribute('start') ?: 1) : null;
+            foreach ($node->childNodes as $child) {
+                $ordered = $next !== null && $child->nodeName === 'li';
+                $body .= $render($child, $ordered ? $next++ : null, $inSpoiler || $tag === 'tg-spoiler', $inLink || $tag === 'a');
+            }
+            // Ordinary Telegram entities cannot combine code/pre with a
+            // spoiler or link. Keep the escaped content and outer entity.
+            if (($inSpoiler || $inLink) && ($tag === 'code' || $tag === 'pre')) { return $body; }
+            if ($tag === 'tg-spoiler' && $inSpoiler) { return $body; }
+            if ($tag === 'blockquote' && preg_match('~<(?:a|blockquote|pre|code)\b~i', $body)) { return $body . "\n"; }
             if(in_array($tag,['strong','b'],true))return '<b>'.$body.'</b>';
             if(in_array($tag,['em','i'],true))return '<i>'.$body.'</i>';
             if(in_array($tag,['del','s'],true))return '<s>'.$body.'</s>';
-            if(in_array($tag,['code','pre','blockquote'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
-            if($tag==='a'){$href=$node->getAttribute('href');return preg_match('~^(?:https?://|tg://)~i',$href)?'<a href="'.htmlspecialchars($href,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'">'.$body.'</a>':$body;}
+            if(in_array($tag,['code','pre','blockquote','tg-spoiler'],true))return '<'.$tag.'>'.$body.'</'.$tag.'>';
+            if ($tag === 'a' || $tag === 'img') {
+                $href = $node->getAttribute($tag === 'img' ? 'src' : 'href');
+                $safe = preg_match('~^(?:https?://|tg://)~i', $href);
+                $url = htmlspecialchars($href, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                if ($tag === 'img') {
+                    $body = htmlspecialchars($node->getAttribute('alt'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    if ($body === '' && $safe) { $body = $url; }
+                }
+                if ($inLink) { return $body; }
+                return $safe ? '<a href="' . $url . '">' . $body . '</a>' : $body;
+            }
             if($tag==='br')return "\n";
-            if($tag==='li')return '• '.$body."\n";
+            if($tag==='li')return ($number === null ? '• ' : $number . '. ') . ltrim($body)."\n";
             if(preg_match('/^h[1-6]$/D',$tag))return '<b>'.$body.'</b>'."\n";
             if(in_array($tag,['p','div','tr','ul','ol'],true))return $body."\n";
             if(in_array($tag,['td','th'],true))return $body.' | ';
@@ -503,227 +523,120 @@ PROMPT;
         return trim($render($doc));
     }
 
-    public static function wrapExpandableHtml(
-        string $html,
-        int $partNumber = 1,
-        int $partCount = 1,
-        string $singlePartTitle = 'Читать далее'
-    ): string
+    /** Pack final HTML, counting escaped text, line breaks and closing tags.
+     * Reopen complete tags (including href) across transport boundaries. */
+    public static function splitRenderedHtml(string $html, int $limit): array
     {
-        $title = $partCount > 1
-            ? 'Длинный ответ — часть ' . $partNumber . '/' . $partCount
-            : $singlePartTitle;
-
-        return '<details><summary>' . htmlspecialchars($title, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') .
-            '</summary>' . $html . '</details>';
-    }
-
-    public static function collapseMarkdownResponse(string $markdown, int $visibleLines = 20): string
-    {
-        $converter = str_contains($markdown, '|') ? self::markdownConverter() : null;
-        if ($converter !== null) {
-            $environment = $converter->getEnvironment();
-            $document = (new MarkdownParser($environment))->parse(trim($markdown, "\r\n"));
-            foreach ($document->iterator() as $node) {
-                if ($node instanceof Table) {
-                    return self::collapseMarkdownWithTables(
-                        $document,
-                        new HtmlRenderer($environment),
-                        max(1, $visibleLines)
-                    );
+        if (mb_strlen($html, 'UTF-8') <= $limit) {
+            return [$html];
+        }
+        $parts = [];
+        $current = $prefix = $suffix = '';
+        $room = $limit;
+        $flush = static function () use (&$parts, &$current, &$prefix, &$suffix, &$room, $limit): void {
+            // A separator or newly opened wrapper alone is not a message.
+            // Media and dividers can carry content without a text node.
+            if ($current !== $prefix && (trim(strip_tags($current)) !== ''
+                || preg_match('/<(?:img|audio|video|hr|tg-math|tg-emoji)\b/i', $current))) {
+                $parts[] = $current . $suffix;
+            }
+            $current = $prefix;
+            $room = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+        };
+        $append = static function (string $token) use (&$current, &$room, $flush): void {
+            $size = mb_strlen($token, 'UTF-8');
+            if ($size > $room) {
+                $flush();
+            }
+            $current .= $token;
+            $room -= $size;
+        };
+        $walk = static function (DOMNode $node) use (&$walk, &$prefix, &$suffix, &$room, &$current, $append, $flush, $limit): void {
+            if ($node instanceof \DOMText) {
+                $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+                // Keep URLs, mentions and commands together if they fit in a
+                // fresh part. Only split a token that cannot fit on its own.
+                foreach (preg_split('/(\s+)/u', $node->nodeValue, -1, PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY) as $token) {
+                    $escaped = htmlspecialchars($token, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                    if (mb_strlen($escaped, 'UTF-8') <= $capacity) {
+                        $append($escaped);
+                        continue;
+                    }
+                    foreach (mb_str_split($token, 1, 'UTF-8') as $char) {
+                        $append(htmlspecialchars($char, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'));
+                    }
+                }
+                return;
+            }
+            if (!$node instanceof DOMElement) {
+                return;
+            }
+            $tag = $node->tagName;
+            if (in_array($tag, ['br', 'hr'], true)) {
+                $append("<$tag>");
+                return;
+            }
+            $capacity = $limit - mb_strlen($prefix . $suffix, 'UTF-8');
+            // Move a complete answer or list item to the next part before
+            // resorting to splitting its contents across messages.
+            if (in_array($tag, ['li', 'tg-spoiler', 'a'], true)) {
+                $whole = $node->ownerDocument->saveHTML($node);
+                if (mb_strlen($whole, 'UTF-8') <= $capacity) {
+                    $append($whole);
+                    return;
                 }
             }
-        }
-
-        $pages = self::splitMarkdownResponsePages($markdown, $visibleLines, 60000);
-        if (count($pages) <= 1) {
-            return self::markdownToHtml($markdown);
-        }
-
-        $visible = self::markdownToHtml(array_shift($pages));
-        $hidden = implode("\n", array_map(
-            static fn(string $page): string => self::markdownToHtml($page),
-            $pages
-        ));
-
-        return $visible . "\n" . self::wrapExpandableHtml($hidden);
-    }
-
-    private static function collapseMarkdownWithTables(
-        Document $document,
-        HtmlRenderer $renderer,
-        int $visibleLines
-    ): string {
-        $hidden = new Document();
-        self::moveMarkdownContainerTail($document, $hidden, $visibleLines);
-
-        $visibleHtml = trim((string)$renderer->renderDocument($document));
-        if (!$hidden->hasChildren()) {
-            return $visibleHtml;
-        }
-
-        $hiddenHtml = trim((string)$renderer->renderDocument($hidden));
-        return ($visibleHtml === '' ? '' : $visibleHtml . "\n") . self::wrapExpandableHtml($hiddenHtml);
-    }
-
-    private static function moveMarkdownContainerTail(
-        AbstractBlock $container,
-        AbstractBlock $continuation,
-        int $visibleLines
-    ): void {
-        foreach ($container->children() as $index => $child) {
-            $tail = self::splitMarkdownBlock($child, $visibleLines);
-            if ($tail === null) {
-                continue;
+            $open = '<' . $tag;
+            foreach ($node->attributes as $attr) {
+                $open .= ' ' . $attr->name . '="' . htmlspecialchars($attr->value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
             }
-            if ($continuation instanceof ListBlock && !$continuation->hasChildren()) {
-                $listData = $continuation->getListData();
-                if ($listData->start !== null) {
-                    $listData->start += $index;
+            $open .= '>';
+            $close = "</$tag>";
+            $cost = mb_strlen($open . $close, 'UTF-8');
+            // Prefer a hidden answer over an oversized enclosing link.
+            $reserve = 6 + ($node->getElementsByTagName('tg-spoiler')->length ? strlen('<tg-spoiler></tg-spoiler>') : 0);
+            // Do not replicate huge attributes (URLs, code language names, etc.)
+            // across messages. Keep semantic tags such as code without their hints.
+            if ($node->hasAttributes() && $cost > $capacity / 2 && $tag !== 'a') {
+                $open = "<$tag>";
+                $cost = strlen($open . $close);
+            }
+            if ($cost + $reserve > $capacity || $cost > $capacity / 2) {
+                foreach ($node->childNodes as $child) { $walk($child); }
+                return;
+            }
+            if ($cost + $reserve > $room) { $flush(); }
+            $room -= $cost;
+            $current .= $open;
+            $parentPrefix = $prefix;
+            $parentSuffix = $suffix;
+            $prefix .= $open;
+            $suffix = $close . $suffix;
+            $ordinal = (int)($node->getAttribute('start') ?: 1);
+            foreach ($node->childNodes as $child) {
+                // Whitespace between list items is not content. It must not flush
+                // a full list before the next item's ordinal is available.
+                if (($tag === 'ol' || $tag === 'ul') && $child instanceof \DOMText && trim($child->nodeValue) === '') {
+                    continue;
                 }
-            }
-            $continuation->appendChild($tail);
-        }
-    }
-
-    private static function splitMarkdownBlock(AbstractBlock $block, int $visibleLines): ?AbstractBlock
-    {
-        if ($block->getEndLine() <= $visibleLines) {
-            return null;
-        }
-        if ($block->getStartLine() > $visibleLines) {
-            return $block;
-        }
-        if ($block instanceof Table) {
-            return self::splitMarkdownTable($block, $visibleLines);
-        }
-        if ($block instanceof Paragraph) {
-            return self::splitMarkdownParagraph($block, $visibleLines);
-        }
-        if ($block instanceof FencedCode || $block instanceof IndentedCode) {
-            return self::splitMarkdownCode($block, $visibleLines);
-        }
-
-        if ($block instanceof ListBlock) {
-            $continuation = new ListBlock(clone $block->getListData());
-            $continuation->setTight($block->isTight());
-        } elseif ($block instanceof ListItem) {
-            $continuation = new ListItem($block->getListData());
-        } elseif ($block instanceof BlockQuote) {
-            $continuation = new BlockQuote();
-        } else {
-            return $block;
-        }
-
-        $continuation->data = clone $block->data;
-        self::moveMarkdownContainerTail($block, $continuation, $visibleLines);
-        if (!$continuation->hasChildren()) {
-            return null;
-        }
-        if (!$block->hasChildren()) {
-            $block->detach();
-        }
-        return $continuation;
-    }
-
-    private static function splitMarkdownTable(Table $table, int $visibleLines): Table
-    {
-        $header = $table->firstChild();
-        $body = $header->next();
-        $rows = $body === null ? [] : $body->children();
-        $visibleRows = count($rows) - ($table->getEndLine() - $visibleLines);
-        if ($visibleRows <= 0) {
-            return $table;
-        }
-
-        // Repeat the parsed header and move only whole body rows to the continuation.
-        $continuation = new Table();
-        $continuation->appendChild(clone $header);
-        $continuationBody = new TableSection();
-        $continuation->appendChild($continuationBody);
-        foreach (array_slice($rows, $visibleRows) as $row) {
-            $continuationBody->appendChild($row);
-        }
-        return $continuation;
-    }
-
-    private static function splitMarkdownParagraph(Paragraph $paragraph, int $visibleLines): Paragraph
-    {
-        $breakIndex = $visibleLines - $paragraph->getStartLine();
-        $boundary = null;
-        $walker = $paragraph->walker();
-        while ($event = $walker->next()) {
-            if (!$event->isEntering()) {
-                continue;
-            }
-            $node = $event->getNode();
-            if ($node instanceof Image) {
-                // An image's alt text can contain line breaks, but the image is atomic.
-                $walker->resumeAt($node, false);
-            } elseif ($node instanceof Newline) {
-                $boundary = $node;
-                if ($breakIndex-- === 0) {
-                    break;
+                if ($tag === 'ol' && $child->nodeName === 'li') {
+                    // Only the prefix for future parts changes, never the active list.
+                    $prefix = $parentPrefix . '<ol start="' . $ordinal++ . '">';
                 }
+                $walk($child);
             }
-        }
-        if ($boundary === null) {
-            return $paragraph;
-        }
-
-        // Recreate any inline formatting that spans the break and move its trailing content.
-        $node = $boundary;
-        $tail = null;
-        do {
-            $parent = $node->parent();
-            $continuation = clone $parent;
-            $continuation->detachChildren();
-            if ($tail !== null && $tail->hasChildren()) {
-                $continuation->appendChild($tail);
-            }
-            while (($sibling = $node->next()) !== null) {
-                $continuation->appendChild($sibling);
-            }
-            if (!$node->hasChildren()) {
-                $node->detach();
-            }
-            $tail = $continuation;
-            $node = $parent;
-        } while ($node !== $paragraph);
-        return $tail;
+            $current .= $close;
+            $prefix = $parentPrefix;
+            $suffix = $parentSuffix;
+        };
+        $doc = new DOMDocument('1.0', 'UTF-8');
+        $doc->loadHTML('<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        foreach ($doc->getElementsByTagName('div')->item(0)->childNodes as $child) { $walk($child); }
+        $flush();
+        return $parts;
     }
 
-    private static function splitMarkdownCode(
-        FencedCode|IndentedCode $code,
-        int $visibleLines
-    ): FencedCode|IndentedCode|null {
-        $visibleCodeLines = $visibleLines - $code->getStartLine() + (int)($code instanceof IndentedCode);
-        if ($visibleCodeLines === 0) {
-            return $code;
-        }
-
-        $lines = explode("\n", $code->getLiteral(), $visibleCodeLines + 1);
-        if (count($lines) <= $visibleCodeLines || end($lines) === '') {
-            return null;
-        }
-        $continuation = clone $code;
-        $continuation->setLiteral(array_pop($lines));
-        $code->setLiteral(implode("\n", $lines) . "\n");
-        return $continuation;
-    }
-
-    public static function collapseHtmlResponse(string $html, int $visibleLines = 20): string
-    {
-        $pages = self::splitHtmlResponsePages($html, $visibleLines, 60000);
-        if (count($pages) <= 1) {
-            return $html;
-        }
-
-        $visible = array_shift($pages);
-        return $visible . "\n" . self::wrapExpandableHtml(implode("\n", $pages));
-    }
-
-    public static function shouldCollapseLongResponse(
+    public static function shouldUseLongRichTransport(
         string $text,
         int $lineLimit = 20,
         int $characterLimit = 4096
@@ -818,13 +731,15 @@ PROMPT;
         $blockTags = '(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|h[1-6]|blockquote|details|summary|footer|aside|hr)';
         $lines = explode("\n", $normalized);
         $result = array_shift($lines) ?? '';
+        $previousLine = $result;
 
         foreach ($lines as $line) {
-            $left = trim($result);
+            $left = trim($previousLine);
+            $previousLine = $line;
             $right = ltrim($line);
             $endsWithBlock = preg_match('/<\/' . $blockTags . '>\s*$/i', $left) === 1
-                || preg_match('/<hr\b[^>]*\/?>\s*$/i', $left) === 1;
-            $startsWithBlock = preg_match('/<\/?' . $blockTags . '\b/i', $right) === 1;
+                || preg_match('/<(?:hr|br)\b[^>]*\/?>\s*$/i', $left) === 1;
+            $startsWithBlock = preg_match('/^<\/?' . $blockTags . '\b/i', $right) === 1;
             $result .= ($endsWithBlock || $startsWithBlock) ? "\n" : '<br>';
             $result .= $line;
         }
