@@ -188,3 +188,19 @@ foreach ($chunks as $i => $chunk) {
     $next += substr_count($chunk, '<li>');
 }
 check($next === 141, 'all 140 items delivered once');
+
+
+$bot = new LongRichBot();
+$bot->failRich = true;
+$all = $bot->sendMessage(str_repeat("Q? ||A||\n", 150), ['parse_mode' => 'markdown', 'return_all' => true]);
+check(count($bot->requests) > 2 && array_column(array_column($all, 'result'), 'message_id') === range(102, 100 + count($bot->requests)),
+    'return_all includes the ID of every fallback part for cleanup');
+$bot = new LongRichBot();
+$bot->failRich = true;
+$bot->sendMessage('[||' . str_repeat('x', 300) . '||](https://example.test/' . str_repeat('a', 3410) . ')', ['parse_mode' => 'markdown']);
+check(count($bot->requests) === 2 && trim($bot->requests[1]['text']) === '<tg-spoiler>' . str_repeat('x', 300) . '</tg-spoiler>',
+    'an oversized URL does not multiply fallback sends');
+$first = '1. ' . str_repeat('x', 14981);
+check(count(StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first), 15000)) === 1, 'no whitespace-only continuation');
+$chunks = StringsHelper::splitRenderedHtml(StringsHelper::markdownToHtml($first . "\n2. revealed ||answer||"), 15000);
+check(count($chunks) === 2 && str_starts_with($chunks[1], '<ol start="2"><li>revealed'), 'list ordinal advances on the exact boundary');

@@ -565,8 +565,9 @@ PROMPT;
             $close = "</$tag>";
             $cost = mb_strlen($open . $close, 'UTF-8');
             // Prefer a hidden answer over an oversized enclosing link.
-            $reserve = $node->getElementsByTagName('tg-spoiler')->length ? 31 : 6;
-            if ($cost + $reserve > $capacity) {
+            $reserve = 6 + ($node->getElementsByTagName('tg-spoiler')->length ? strlen('<tg-spoiler></tg-spoiler>') : 0);
+            // Avoid repeating a huge href for just a few visible characters per part.
+            if ($cost + $reserve > $capacity || ($tag === 'a' && $cost > $capacity / 2)) {
                 foreach ($node->childNodes as $child) { $walk($child); }
                 return;
             }
@@ -579,6 +580,11 @@ PROMPT;
             $suffix = $close . $suffix;
             $ordinal = (int)($node->getAttribute('start') ?: 1);
             foreach ($node->childNodes as $child) {
+                // Whitespace between list items is not content. It must not flush
+                // a full list before the next item's ordinal is available.
+                if (($tag === 'ol' || $tag === 'ul') && $child instanceof \DOMText && trim($child->nodeValue) === '') {
+                    continue;
+                }
                 if ($tag === 'ol' && $child->nodeName === 'li') {
                     // Only the prefix for future parts changes, never the active list.
                     $prefix = $parentPrefix . '<ol start="' . $ordinal++ . '">';

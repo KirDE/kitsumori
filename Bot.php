@@ -1507,11 +1507,16 @@ class Bot
         }
         foreach (array_values($parts) as $index => $part) {
             $partParam = $param;
-            unset($partParam['return_all']);
             if ($index > 0) {
                 unset($partParam['reply'], $partParam['reply_to_message_id'], $partParam['reply_markup']);
             }
-            $responses[] = $this->sendRichMessage([$format => $part], $partParam);
+            $sent = $this->sendRichMessage([$format => $part], $partParam);
+            if (!empty($param['return_all'])) {
+                // A failed rich part can yield several ordinary message IDs.
+                array_push($responses, ...$sent);
+            } else {
+                $responses[] = $sent;
+            }
         }
 
         if (!empty($param['return_all'])) {
