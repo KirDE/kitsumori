@@ -7,6 +7,7 @@ return [
     'music_not_found' => 'No matching track was found in the music library.',
     'ai_chat_disabled' => 'AI chat is disabled in this chat. A chat administrator can enable it in /chatsettings.',
     'ai_images_disabled' => 'This image operation is unavailable in this chat.',
+    'read_more' => 'Read more',
     'refresh' => '🔄 Refresh',
     'back' => '← Back',
     'next' => 'Next →',

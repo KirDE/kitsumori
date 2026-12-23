@@ -649,6 +649,30 @@ PROMPT;
         return $parts;
     }
 
+    /**
+     * Telegram does not expose its client-side preview decision. A compact
+     * document can still occupy many screens. Only fold paragraph-heavy
+     * CommonMark output in this size range; leave larger articles to Telegram.
+     */
+    public static function replyPreviewOffset(string $html): ?int
+    {
+        if (!str_starts_with($html, '<p>') || substr_count($html, '<p>') < 40
+            || str_contains($html, '<details')
+            || mb_strlen(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'UTF-8') > 6000) {
+            return null;
+        }
+        // The first complete top-level paragraph is the lead. Do not cut
+        // inside a link, spoiler, table, list, or preformatted block.
+        $end = strpos($html, '</p>');
+        if ($end === false) { return null; }
+        $lead = substr($html, 0, $end + 4);
+        $text = trim(html_entity_decode(strip_tags($lead), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        if ($text === '' || mb_strlen($text, 'UTF-8') > 350 || substr_count($lead, '<br>') > 3) {
+            return null;
+        }
+        return strlen($lead);
+    }
+
     public static function shouldUseLongRichTransport(
         string $text,
         int $lineLimit = 20,
