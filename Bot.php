@@ -1381,9 +1381,21 @@ class Bot
             $chatId = $param['chatId'];
         }
 
+        // A failed rich send must fall back to the original, not to the preview label.
+        $outgoing = $richMessage;
+        if (!empty($param['preview_reply']) && isset($richMessage['html'])
+            && ($offset = StringsHelper::replyPreviewOffset($richMessage['html'])) !== null) {
+            $html = $richMessage['html'];
+            $label = htmlspecialchars($this->t('common.read_more', [], $chatId), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $preview = substr($html, 0, $offset) . '<details><summary>' . $label . '</summary>'
+                . substr($html, $offset) . '</details>';
+            if (mb_strlen($preview, 'UTF-8') <= self::RICH_MESSAGE_CHARACTER_LIMIT) {
+                $outgoing['html'] = $preview;
+            }
+        }
         $post = [
             'chat_id' => $chatId,
-            'rich_message' => json_encode($richMessage)
+            'rich_message' => json_encode($outgoing)
         ];
 
         if (!empty($param['message_thread_id'])) {
@@ -1416,7 +1428,7 @@ class Bot
                 $html = StringsHelper::markdownToHtml($richMessage['markdown']);
             }
             // Keep table rows, spoilers, list numbers and safe links on the ordinary transport.
-            if (stripos($html, '<tg-spoiler>') !== false || (!empty($param['expand']) && $html !== '')) {
+            if ($outgoing !== $richMessage || stripos($html, '<tg-spoiler>') !== false || (!empty($param['expand']) && $html !== '')) {
                 return $this->sendTextFallback($html, $param, true);
             }
             return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
@@ -1514,6 +1526,7 @@ class Bot
                 array_push($rendered, ...StringsHelper::splitRenderedHtml($html, self::RICH_MESSAGE_CHARACTER_LIMIT));
             }
             $parts = $rendered;
+            $param['preview_reply'] = count($parts) === 1 && !empty($param['preview_reply']);
         }
         foreach (array_values($parts) as $index => $part) {
             $partParam = $param;
@@ -1660,9 +1673,10 @@ class Bot
         }
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
-            // Telegram owns the preview and full view. Render the whole document
-            // before splitting for transport, without inserting a second disclosure.
+            // Render the whole document before deciding whether a single
+            // compact but paragraph-heavy reply needs a disclosure.
             if (StringsHelper::shouldUseLongRichTransport($text)) {
+                $param['preview_reply'] = true;
                 return $this->sendRichTextParts([StringsHelper::markdownToHtml($text)], 'html', $param);
             }
             if (StringsHelper::shouldPaginateLongResponse(

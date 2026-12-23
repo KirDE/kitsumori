@@ -50,6 +50,7 @@ php scratch/test_c_history_tools.php
 php scratch/test_user_all_chats.php
 php scratch/test_long_rich_delivery.php
 php scratch/test_table_delivery.php
+php scratch/test_reply_preview.php
 php scratch/test_social_claim_extractor.php
 php scratch/test_q_reply_policy.php
 php scratch/test_q_reply_decision.php

@@ -7,6 +7,7 @@ return [
     'music_not_found' => 'No se encontró una pista coincidente en la biblioteca.',
     'ai_chat_disabled' => 'El chat con IA está desactivado aquí. Un administrador puede activarlo en /chatsettings.',
     'ai_images_disabled' => 'Esta operación con imágenes no está disponible en este chat.',
+    'read_more' => 'Leer más',
     'refresh' => '🔄 Actualizar',
     'back' => '← Atrás',
     'next' => 'Siguiente →',
