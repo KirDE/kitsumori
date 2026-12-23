@@ -667,7 +667,7 @@ PROMPT;
         if ($end === false) { return null; }
         $lead = substr($html, 0, $end + 4);
         $text = trim(html_entity_decode(strip_tags($lead), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-        if ($text === '' || mb_strlen($text, 'UTF-8') > 350 || substr_count($lead, '<br>') > 3) {
+        if ($text === '' || mb_strlen($text, 'UTF-8') > 350 || preg_match_all('~<br\s*/?>~i', $lead) > 3) {
             return null;
         }
         return strlen($lead);

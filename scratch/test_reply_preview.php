@@ -75,3 +75,7 @@ foreach (['existing fold'=>$paragraphs . '<details><summary>x</summary>y</detail
     'short document'=>str_repeat('<p>ok</p>', 39)] as $case=>$input) {
     verifyPreview(StringsHelper::replyPreviewOffset($input) === null, "no new disclosure: $case");
 }
+foreach ([3, 4, 10] as $breaks) {
+    $explicit = StringsHelper::markdownToHtml(str_repeat("Line  \n", $breaks) . "End\n\n" . implode("\n\n", array_slice($rows, 0, 40)));
+    verifyPreview((StringsHelper::replyPreviewOffset($explicit) !== null) === ($breaks <= 3), "lead with $breaks Markdown hard breaks");
+}
