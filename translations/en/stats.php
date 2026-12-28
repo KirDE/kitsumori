@@ -24,7 +24,7 @@ return [
     'treat' => 'Treats',
     'word_jojo' => 'JoJo mentions',
     'word_frieren' => 'Frieren mentions',
-    'word_babymetal' => 'BABYMETAL mentions',
+    'word_babymetal' => 'Topic mentions',
     'pinned_message' => 'Pinned messages',
     'video_chat_started' => 'Video chats started',
     'video_chat_ended' => 'Video chats ended',

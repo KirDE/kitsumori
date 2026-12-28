@@ -109,13 +109,13 @@ class QwenAI
 
     public static function imageCreate($prompt = ''): array
     {
-        $prompt = $prompt !== '' ? (string)$prompt : 'BABYMETAL in real life';
+        $prompt = $prompt !== '' ? (string)$prompt : 'Illustrate a peaceful landscape at sunrise.';
         return self::generateImage([['text' => $prompt]], self::CURRENT_IMAGE_MODEL);
     }
 
     public static function imageEdit($images, $prompt = ''): array
     {
-        $prompt = $prompt !== '' ? (string)$prompt : 'Modify this image somehow related to BABYMETAL';
+        $prompt = $prompt !== '' ? (string)$prompt : 'Adjust the lighting and contrast in this image.';
         $images = is_array($images) ? $images : [$images];
         $content = [];
         foreach ($images as $image) {

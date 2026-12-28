@@ -51,7 +51,7 @@ Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los p
 /settings_allow_c — activar /c y /chat
 /settings_deny_c — desactivar /c y /chat
 /settings_allow_image_edit — activar /ie, /iec, /ieg e /ieq
-/settings_deny_image_edit — desactivar la edición de imágenes fuera de los chats originales de BABYMETAL
+/settings_deny_image_edit — desactivar la edición de imágenes fuera de los chats autorizados
 
 /settings_query_user
 Mostrar todos los usuarios del bot.

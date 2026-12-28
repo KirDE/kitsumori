@@ -51,7 +51,7 @@ Disabled downloaders ignore links. Settings do not change personal permissions o
 /settings_allow_c — enable /c and /chat
 /settings_deny_c — disable /c and /chat
 /settings_allow_image_edit — enable /ie, /iec, /ieg and /ieq
-/settings_deny_image_edit — disable image editing outside the original BABYMETAL chats
+/settings_deny_image_edit — disable image editing outside approved chats
 
 /settings_query_user
 List all bot users.

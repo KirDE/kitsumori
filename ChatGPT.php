@@ -492,7 +492,7 @@ class ChatGPT
 
     public static function imageEdit($images, $prompt = '')
     {
-        $prompt = empty($prompt) ? "Modify this image somehow related to Babymetal" : $prompt;
+        $prompt = empty($prompt) ? "Adjust the lighting and contrast in this image." : $prompt;
         
         $images = is_array($images) ? $images : [$images];
         $tmpFiles = [];
@@ -566,7 +566,7 @@ class ChatGPT
 
     public static function imageCreate($prompt = ''): array
     {
-        $prompt = empty($prompt) ? "Babymetal in a real life" : $prompt;
+        $prompt = empty($prompt) ? "Illustrate a peaceful landscape at sunrise." : $prompt;
         $data = array(
             "model" => self::CURRENT_IMAGE_MODEL,
             "prompt" => $prompt,

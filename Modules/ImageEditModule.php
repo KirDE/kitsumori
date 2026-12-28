@@ -5,6 +5,7 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\Helpers\ImageError;
 use kirde\KobametalBot\Helpers\ImageOrder;
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\BotProfile;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Helpers\MediaStorage;
 use kirde\KobametalBot\Helpers\StringsHelper;
@@ -121,63 +122,16 @@ class ImageEditModule extends Module
             $forcedProvider = AiModule::QWEN;
         }
 
-        $defaultPrompts = [
-            'Изменить картинку на тему BABYMETAL в стиле киберпанк или неоновом футуризме.',
-            'Изменить картинку на тему BABYMETAL в милом каваий стиле (яркие цвета, милые детали, блестки).',
-            'Изменить картинку на тему BABYMETAL в атмосферном готическом стиле (цепи, темный металл, мрачная эстетика).',
-            'Изменить картинку на тему BABYMETAL на фоне космоса, звезд или других планет.',
-            'Изменить картинку на тему BABYMETAL с визуальными элементами японской мифологии и традиционной культуры.',
-            'Изменить картинку на тему BABYMETAL в стиле винтажного аниме 90-х или ретро поп-арта.',
-            'Изменить картинку на тему BABYMETAL в эпическом фэнтези стиле (магия, свечение, древние руины).',
-            'Изменить картинку на тему BABYMETAL в непринужденном повседневном стиле уличной фотографии.',
-            'Изменить картинку на тему BABYMETAL в эстетике стимпанк (бронза, шестеренки, паровые механизмы).',
-            'Изменить картинку на тему BABYMETAL в виде классической масляной живописи эпохи Возрождения.',
-            'Изменить картинку на тему BABYMETAL на фоне постапокалиптических пустошей в духе Безумного Макса.',
-            'Изменить картинку на тему BABYMETAL в окружении множества волшебных светящихся лис (кицунэ).',
-            'Изменить картинку на тему BABYMETAL в виде 8-битной ретро-игры или пиксель-арта.',
-            'Изменить картинку на тему BABYMETAL на неоновых улицах ночного Токио под дождем.',
-            'Изменить картинку на тему BABYMETAL в стиле нуар-детектива: черно-белые тона, резкие тени.',
-            'Изменить картинку на тему BABYMETAL в виде персонажей мрачной сказки братьев Гримм.',
-            'Изменить картинку на тему BABYMETAL под водой, на фоне светящихся кораллов и затонувшего города.',
-            'Изменить картинку на тему BABYMETAL в стилистике Дикого Запада, как ковбоев в прериях.',
-            'Изменить картинку на тему BABYMETAL в мире гигантских роботов-меха (Mecha аниме).',
-            'Изменить картинку на тему BABYMETAL в виде сюрреалистической картины в духе Сальвадора Дали.',
-            'Изменить картинку на тему BABYMETAL, где все вокруг состоит из конфет, мармелада и сладостей.',
-            'Изменить картинку на тему BABYMETAL в стиле диско 80-х: зеркальные шары, ролики, яркий неон.',
-            'Изменить картинку на тему BABYMETAL в эстетике vaporwave: розово-голубые тона, пальмы, статуи.',
-            'Изменить картинку на тему BABYMETAL в виде витража в гигантском готическом соборе.',
-            'Изменить картинку на тему BABYMETAL в древнеегипетском стиле: пирамиды, золото, фараоны.',
-            'Изменить картинку на тему BABYMETAL в антураже летнего японского фестиваля мацури с фейерверками.',
-            'Изменить картинку на тему BABYMETAL в стиле лего, где все состоит из пластиковых деталей.',
-            'Изменить картинку на тему BABYMETAL внутри огромного часового механизма.',
-            'Изменить картинку на тему BABYMETAL в стиле стрит-арта и уличных граффити.',
-            'Изменить картинку на тему BABYMETAL в виде бумажного оригами в японском саду.',
-            'Изменить картинку на тему BABYMETAL на пиратском корабле посреди шторма.',
-            'Изменить картинку на тему BABYMETAL в зимней сказке со снегом, льдом и северным сиянием.',
-            'Изменить картинку на тему BABYMETAL в гиперреалистичном 3D стиле на движке Unreal Engine 5.',
-            'Изменить картинку на тему BABYMETAL в стиле глитч-арта с цифровыми искажениями.',
-            'Изменить картинку на тему BABYMETAL в виде биомеханических существ (чужие миры).',
-            'Изменить картинку на тему BABYMETAL в стиле акварельной иллюстрации из детской книги.',
-            'Изменить картинку на тему BABYMETAL в эстетике ревущих 20-х (джаз, ретро-автомобили, мафия).',
-            'Изменить картинку на тему BABYMETAL в стиле мексиканского Дня мертвых с красивым гримом-черепом.',
-            'Изменить картинку на тему BABYMETAL в школьном аниме-антураже (класс, доска, школьная форма).',
-            'Изменить картинку на тему BABYMETAL на Луне, в стильных футуристических скафандрах.',
-            'Изменить картинку на тему BABYMETAL в виде оживших каменных статуй, поросших зеленым мхом.',
-            'Изменить картинку на тему BABYMETAL в стиле Лоу-поли (Low-poly 3D) с рублеными гранями.',
-            'Изменить картинку на тему BABYMETAL в стиле кибер-самураев с неоновыми катанами.',
-            'Изменить картинку на тему BABYMETAL в виде гигантских кайдзю, возвышающихся над Токио.',
-            'Изменить картинку на тему BABYMETAL в стиле традиционных японских гравюр укиё-э.',
-            'Изменить картинку на тему BABYMETAL в виде духов в закрытом синтоистском храме.',
-            'Изменить картинку на тему BABYMETAL в атмосфере уютного lo-fi hip hop эстетики, отдыхая в своей комнате.',
-            'Изменить картинку на тему BABYMETAL в стиле традиционных олдскульных татуировок.',
-            'Изменить картинку на тему BABYMETAL в стиле советского ретро-футуризма.',
-            'Изменить картинку на тему BABYMETAL на огромном стадионе, пылающем огнем, перед миллионной толпой.'
-        ];
-        $request = !empty($params) ? implode(' ', $params) : $defaultPrompts[array_rand($defaultPrompts)];
-        $fixed = 'Create a prompt for an image generator to edit an image, somehow related to BABYMETAL, taking the user request into account.
-        If the user asks for a translation, text change, or similar, instruct the image generator to visually draw/overlay that text.
-        Try to minimize changes to the original intent. Output ONLY the image generation prompt without any conversational text. Avoid any prohibited words.';
-        
+        $profile = $this->bot->themeProfile();
+        $request = trim(implode(' ', $params));
+        if ($request === '') {
+            $request = BotProfile::choice($profile, 'image_edit_default', 'Adjust the lighting and contrast in this image.');
+        }
+        $fixed = BotProfile::choice($profile, 'image_edit',
+            'Make an image editing prompt that follows the request. For translations or text changes, '
+            . 'instruct the editor to draw the new text on the image. Preserve unrelated details. '
+            . 'Output only the image editing prompt.');
+
         // Pay first: parallel requests must not share one balance check.
         $order = ImageOrder::open($this->bot, $message, $costMilli, 'IMAGE_EDIT', ['prompt' => implode(' ', $params)]);
         if ($order === null) { return; }

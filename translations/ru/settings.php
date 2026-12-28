@@ -51,7 +51,7 @@ return [
 /settings_allow_c — включить /c и /chat
 /settings_deny_c — выключить /c и /chat
 /settings_allow_image_edit — включить /ie, /iec, /ieg и /ieq
-/settings_deny_image_edit — выключить редактирование изображений вне исходных BABYMETAL-чатов
+/settings_deny_image_edit — выключить редактирование за пределами разрешённых чатов
 
 /settings_query_user
 Обзор всех пользователей бота.

@@ -24,7 +24,9 @@ class SongModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        $text = BabymetalSongs::randomSongName();
+        $song = BabymetalSongs::randomSongName($this->bot->themeProfile());
+        $text = $song === null ? $this->bot->t('common.music_unavailable')
+            : htmlspecialchars($song, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $this->bot->sendMessage($text, ['reply' => true]);
     }
 }

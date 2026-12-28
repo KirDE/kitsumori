@@ -4,40 +4,29 @@ namespace kirde\KobametalBot;
 
 class Hanabie
 {
-    const SONY_MUSIC_SHOP_URL = 'https://www.sonymusicshop.jp/m/sear/groupShw.php?cd=G001377';
-    const DATA_FILE = 'dumps/hanabie_products.json';
-    private $products = [];
-    private $previousProducts = [];
-    private $newProducts = [];
+    private const SHOP_ORIGIN = 'https://www.sonymusicshop.jp';
+    private const DATA_FILE = 'dumps/hanabie_products.json';
+    private readonly string $groupCode;
+    private readonly string $stateKey;
+    private array $products = [];
+    private ?array $previousProducts;
+    private array $newProducts = [];
 
-    /**
-     * Constructor
-     */
-    public function __construct()
+    public function __construct(private readonly Bot $bot)
     {
-        $this->ensureDataDirectoryExists();
-        $this->loadPreviousProducts();
-    }
-
-    /**
-     * Ensure the data directory exists
-     */
-    private function ensureDataDirectoryExists()
-    {
-        if (!file_exists(dirname(self::DATA_FILE))) {
-            mkdir(dirname(self::DATA_FILE), 0777, true);
+        $shop = $bot->themeProfile()['shop'] ?? [];
+        $this->groupCode = $shop['group_code'] ?? '';
+        if (!preg_match('/^[A-Z0-9]{1,32}$/D', $this->groupCode)) {
+            throw new \InvalidArgumentException('Configured shop alert needs profile shop.group_code');
         }
-    }
-
-    /**
-     * Load previous products from the data file
-     */
-    private function loadPreviousProducts()
-    {
-        if (file_exists(self::DATA_FILE)) {
-            $data = file_get_contents(self::DATA_FILE);
-            $this->previousProducts = json_decode($data, true) ?: [];
+        $this->stateKey = 'hanabie_products_' . $this->groupCode;
+        $stored = $bot->getState($this->stateKey);
+        // Keep the unscoped legacy snapshot intact. Import it only for the
+        // profile explicitly assigned to that original shop.
+        if (!$stored && !empty($shop['import_legacy']) && is_file(self::DATA_FILE)) {
+            $stored = file_get_contents(self::DATA_FILE);
         }
+        $this->previousProducts = $stored ? json_decode($stored, true, 512, JSON_THROW_ON_ERROR) : null;
     }
 
     /**
@@ -47,15 +36,11 @@ class Hanabie
      */
     public function fetchProducts()
     {
-        $html = $this->fetchWebpage(self::SONY_MUSIC_SHOP_URL);
-        if (!$html) {
-            $this->log('Failed to fetch webpage');
-            return [];
+        $html = $this->fetchWebpage(self::SHOP_ORIGIN . '/m/sear/groupShw.php?cd=' . $this->groupCode);
+        if (!$html || !($this->products = $this->extractProducts($html))) {
+            throw new \RuntimeException('Shop page unavailable or no products identified');
         }
-
-        $this->products = $this->extractProducts($html);
-        $this->saveProducts();
-
+        $this->bot->setState($this->stateKey, json_encode($this->products, JSON_THROW_ON_ERROR));
         return $this->products;
     }
 
@@ -65,12 +50,16 @@ class Hanabie
      * @param string $url URL to fetch
      * @return string|false Webpage content or false on failure
      */
-    private function fetchWebpage($url)
+    protected function fetchWebpage(string $url): string|false
     {
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_MAXREDIRS, 3);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+        curl_setopt($ch, CURLOPT_FAILONERROR, true);
         curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36');
         $result = curl_exec($ch);
         curl_close($ch);
@@ -87,9 +76,6 @@ class Hanabie
     private function extractProducts($html)
     {
         $products = [];
-
-        // Log a sample of the HTML for debugging
-        $this->log("HTML sample (first 500 chars): " . substr($html, 0, 500));
 
         // Extract product items using regular expressions
         $pattern = '/<li class="custom__spec">(.*?)<\/li>/s';
@@ -149,7 +135,7 @@ class Hanabie
         if (preg_match('/<a class="artist text__link"[^>]*>(.*?)<\/a>/s', $itemHtml, $artistMatch)) {
             $product['artist'] = trim(strip_tags($artistMatch[1]));
         } else {
-            $product['artist'] = 'HANABIE';
+            $product['artist'] = '';
         }
 
         // Extract product type
@@ -161,7 +147,7 @@ class Hanabie
 
         // Extract product image
         if (preg_match('/background-image:url\(\'(.*?)\'\)/s', $itemHtml, $imgMatch)) {
-            $product['image'] = 'https://www.sonymusicshop.jp' . $imgMatch[1];
+            $product['image'] = self::SHOP_ORIGIN . $imgMatch[1];
         } else {
             $product['image'] = '';
         }
@@ -173,14 +159,6 @@ class Hanabie
     }
 
     /**
-     * Save products to the data file
-     */
-    private function saveProducts()
-    {
-        file_put_contents(self::DATA_FILE, json_encode($this->products, JSON_PRETTY_PRINT));
-    }
-
-    /**
      * Check for new products
      * 
      * @return array Array of new products
@@ -188,32 +166,24 @@ class Hanabie
     public function checkForNewProducts()
     {
         $this->fetchProducts();
-        $this->newProducts = [];
-
-        foreach ($this->products as $id => $product) {
-            if (!isset($this->previousProducts[$id])) {
-                $this->newProducts[$id] = $product;
-            }
-        }
-
+        // Prime a fresh shop without publishing its full catalogue.
+        $this->newProducts = $this->previousProducts === null
+            ? [] : array_diff_key($this->products, $this->previousProducts);
+        $this->previousProducts = $this->products;
         return $this->newProducts;
     }
 
     /**
      * Get notification message for new products
      * 
-     * @return array|string Array of notification messages or a single message if no products found
+     * @return array
      */
     public function getNotificationMessage()
     {
-        if (empty($this->newProducts)) {
-            return "No new HANABIE products found.";
-        }
-
         $messages = [];
 
         foreach ($this->newProducts as $product) {
-            $message = "🎵 New HANABIE product found! 🎵\n\n";
+            $message = "🎵 New product! 🎵\n\n";
             $message .= "🔹 <b>" . htmlspecialchars($product['name']) . "</b>\n";
 
             if (!empty($product['artist'])) {
@@ -231,9 +201,9 @@ class Hanabie
             if (!empty($product['image'])) {
                 // Replace 196_320 with 441_720 for better quality
                 $highQualityImage = str_replace('196_320', '441_720', $product['image']);
-                $message .= "🖼️ <a href=\"" . $highQualityImage . "\">View Image</a>\n";
+                $message .= "🖼️ <a href=\"" . htmlspecialchars($highQualityImage) . "\">View Image</a>\n";
             }
-            $message .= "🔗 <a href=\"" . $product['url'] . "\">View Product</a>\n";
+            $message .= "🔗 <a href=\"" . htmlspecialchars($product['url']) . "\">View Product</a>\n";
 
             $messages[] = $message;
         }

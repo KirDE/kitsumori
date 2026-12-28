@@ -192,7 +192,7 @@ $enabledWelcome=$settings;$enabledWelcome['features']['welcome_enabled']=true;
 $welcome=\kirde\KobametalBot\Helpers\WelcomeMessage::render($enabledWelcome,['id'=>123,'first_name'=>'Fixture']);
 checkProfile(str_contains($welcome,'Example Artist')&&!str_contains($welcome,'BABYMETAL'),'default welcome uses community branding');
 $legacyWelcome=$r->get(-56);$legacyWelcome['features']['welcome_enabled']=true;
-checkProfile(str_contains(\kirde\KobametalBot\Helpers\WelcomeMessage::render($legacyWelcome,['id'=>123,'first_name'=>'Fixture']),'BABYMETAL'),'legacy Koba welcome preserved');
+checkProfile(!str_contains(\kirde\KobametalBot\Helpers\WelcomeMessage::render($legacyWelcome,['id'=>123,'first_name'=>'Fixture']),'BABYMETAL'),'default welcome stays neutral without a themed translation');
 $bot=new ProfileBot($pdo);$bot->botName='@examplecommunitybot';
 (new ReflectionProperty(Bot::class,'config'))->setValue($bot,$communityConfig);
 $bot->input('Просто разговор');$question=new QuestionModule($bot);

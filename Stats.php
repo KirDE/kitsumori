@@ -19,7 +19,6 @@ class Stats
     private const SPECIAL_WORDS_MAP = [
         'word_jojo' => '/\b(джо джо|jo jo|jojo|джоджо)\b/iu',
         'word_frieren' => '/\b(frieren|фрирен)\b/iu',
-        'word_babymetal' => '/\b(babymetal|bm|бм|бэбики)\b/iu',
     ];
 
     private Bot $bot;
@@ -29,12 +28,18 @@ class Stats
         $this->bot = $bot;
     }
 
-    public static function detectSpecialWords(string $content): array
+    public static function detectSpecialWords(string $content, array $themeWords = []): array
     {
         $matches = [];
         foreach (self::SPECIAL_WORDS_MAP as $wordType => $pattern) {
             if (preg_match($pattern, $content)) {
                 $matches[] = $wordType;
+            }
+        }
+        foreach ($themeWords as $word) {
+            if (preg_match('/(?<!\w)' . preg_quote($word, '/') . '(?!\w)/iu', $content)) {
+                $matches[] = 'word_babymetal'; // Preserve the existing report key.
+                break;
             }
         }
         return $matches;
@@ -141,6 +146,7 @@ class Stats
         // Keep track of streaks per chat to count consecutive messages from the same user as one mention
         $activeStreakUser = []; // chatId => userId
         $specialWordsSeenInStreak = []; // chatId => [wordType => true]
+        $themeWords = [];
 
         // Keep track of active combos per chat to find the longest one
         $activeCombos = []; // chatId => [ 'text' => string, 'count' => int, 'starter_id' => int, 'first_message_id' => int, 'chat_id' => int, 'participants' => [userIds], 'last_user' => int ]
@@ -267,7 +273,8 @@ class Stats
 
             if (in_array($type, ['text', 'bot_command', 'rich_message'], true)) {
                 // Special words check with streak deduplication
-                foreach (self::detectSpecialWords($plainContent) as $wordType) {
+                $themeWords[$msgChatId] ??= Helpers\BotProfile::strings($this->bot->themeProfile($msgChatId)['stats_words'] ?? []);
+                foreach (self::detectSpecialWords($plainContent, $themeWords[$msgChatId]) as $wordType) {
                     // Check if we already counted this special word in the current streak
                     if (empty($specialWordsSeenInStreak[$msgChatId][$wordType])) {
                         $specialWordsSeenInStreak[$msgChatId][$wordType] = true;

@@ -1,9 +1,4 @@
-# Preparing for profile-based theme content
-
-The current release checks readiness before the collectors switch to profile
-content. Its deployment check reports `theme_job_preflight=ready` or the missing
-field names for active jobs. The following settings describe the upcoming switch.
-Existing collectors continue to use their prior configuration during preparation.
+# Theme content and upgrades
 
 Add content to the selected entry in `profiles` in the
 [single external configuration](single-deployment-migration.md). Commands use

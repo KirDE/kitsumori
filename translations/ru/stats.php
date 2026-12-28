@@ -24,7 +24,7 @@ return [
     'treat' => 'Угощения',
     'word_jojo' => 'Упоминания ДжоДжо',
     'word_frieren' => 'Упоминания Фрирен',
-    'word_babymetal' => 'Упоминания BABYMETAL',
+    'word_babymetal' => 'Упоминания темы',
     'pinned_message' => 'Закрепления',
     'video_chat_started' => 'Видеочаты (начало)',
     'video_chat_ended' => 'Видеочаты (конец)',

@@ -6,6 +6,7 @@ use DOMDocument;
 use DOMXPath;
 use PDO;
 use RuntimeException;
+use kirde\KobametalBot\Helpers\BotProfile;
 use kirde\KobametalBot\Helpers\PlatformDatabase;
 
 final class BabymetalFeed
@@ -17,30 +18,11 @@ final class BabymetalFeed
     // deployments, manual checks, and other consumers of the same project.
     private const YOUTUBE_API_DAILY_CALL_BUDGET = 80;
     private const TELEGRAM_SEND_INTERVAL_MICROSECONDS = 1100000;
-    private const YOUTUBE_API_QUERY = 'BABYMETAL|METALVERSE';
-    private const SEARCH_QUERIES = [
-        'babymetal OR metalverse', 'babymetal live', 'babymetal 2026',
-        'babymetal concert', 'babymetal fancam', 'babymetal festival', 'metalverse',
-    ];
     private const SEARCH_FILTERS = [
         'last_24h' => 'CAISBAgCEAE%3D',
         'last_week' => 'CAISBAgDEAE%3D',
     ];
-    // Verified channel identities, not copyable display names or handles.
-    private const PRIORITY_YOUTUBE_CHANNEL_IDS = [
-        'UC33_tIj4m1_XaqfFcomShvw', // @BABYMETAL
-        'UCi_IEY4QfpmMktFk3IJVF1A', // @metalverseworld
-        'UCAR30oDTNbJE-Zd2NDg1mTQ', // @ElectricCallboy
-        'UCCNtZnq27w0vu9S81SZylFg', // @summersonic
-        'UC8mnXeOlR9hC2w8aYqY9WNQ', // @LoudwireMusic
-        'UCfWfdemygVrKmvlK50dvI1w', // @KERRANGofficial
-        'UC0iEmhRCBESfvumW-LTzfpQ', // @rocksound
-    ];
-    private const RELEVANT_CHANNELS = ['babymetal', 'babymetal official', 'metalverse'];
-    private const EXCLUDED_CHANNELS = ['viktormusic', 'jesse cochran aka el jesso'];
-    private const BLOCKED_NEWS_AUTHORS = ['dork | down with boring', 'dork'];
-    private const BLOCKED_WEB_DOMAINS = ['tiktok.com', 'www.tiktok.com', 'soundcloud.com'];
-
+    private array $feed;
     private array $config;
     private string $legacyStatePath;
     private string $chatId;
@@ -57,6 +39,13 @@ final class BabymetalFeed
         private readonly ?\Closure $transport = null,
     ) {
         $this->config = $config;
+        $this->feed = BotProfile::resolve($config)['feed'] ?? [];
+        $this->feed['terms'] = BotProfile::strings($this->feed['terms'] ?? []);
+        if (!$this->feed['terms']) {
+            throw new \InvalidArgumentException('Configured feed needs profile feed.terms');
+        }
+        $this->feed['search_queries'] = BotProfile::strings($this->feed['search_queries'] ?? [])
+            ?: [implode(' OR ', $this->feed['terms'])];
         $this->storageBotName=Helpers\RuntimeConfig::botName($config);
         $this->legacyStatePath = $statePath
             ?? (string)($config['babymetalFeedState'] ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/babymetal-feed-state.json');
@@ -185,18 +174,26 @@ final class BabymetalFeed
         return sha1($base);
     }
 
-    public static function isRelevantVideo(string $title, string $author): bool
+    /** Filter names and phrases are literal. Only uploader IDs can grant priority. */
+    public static function isRelevantVideo(string $title, string $author, array $feed): bool
     {
         $channel = mb_strtolower(trim($author));
-        if (in_array($channel, self::EXCLUDED_CHANNELS, true)) {
+        if (in_array($channel, array_map('mb_strtolower', $feed['excluded_channels'] ?? []), true)
+            || self::containsTerm($title, $feed['excluded_video_terms'] ?? [])) {
             return false;
         }
-        $relevant = preg_match('/\b(babymetal|baby\s+metal|metalverse)\b|ベビーメタル/iu', $title) === 1
-            || in_array($channel, self::RELEVANT_CHANNELS, true);
-        if (!$relevant) {
-            return false;
+        return self::containsTerm($title, $feed['terms'])
+            || in_array($channel, array_map('mb_strtolower', $feed['relevant_channels'] ?? []), true);
+    }
+
+    private static function containsTerm(string $value, array $terms): bool
+    {
+        foreach ($terms as $term) {
+            if ($term !== '' && mb_stripos($value, $term) !== false) {
+                return true;
+            }
         }
-        return preg_match('/(^|\s)🔴|live\s*\||reaction|reacts|reaktion|unboxing|live evolution|2013|2014|2018|2023|2024|2025/iu', $title) !== 1;
+        return false;
     }
 
     public static function formatItem(array $item): string
@@ -246,14 +243,14 @@ final class BabymetalFeed
             // Unavailable API, quota or persistence must not disable page search.
             $this->log('youtube_api=error type=' . $error::class);
         }
-        foreach (self::SEARCH_QUERIES as $query) {
+        foreach ($this->feed['search_queries'] as $query) {
             foreach (self::SEARCH_FILTERS as $window => $sp) {
                 $page = $this->collect("youtube_{$window}", function () use ($query, $window, $sp): array {
                     $url = 'https://www.youtube.com/results?search_query=' . rawurlencode($query) . '&hl=en&sp=' . $sp;
                     $data = self::extractYouTubeData($this->get($url));
                     $parsed = [];
                     foreach (self::findVideoRenderers($data) as $video) {
-                        $item = self::parseYouTubeSearchVideo($video, $window, $query);
+                        $item = self::parseYouTubeSearchVideo($video, $window, $query, $this->feed);
                         if ($item !== null) {
                             $parsed[] = $item;
                         }
@@ -269,21 +266,22 @@ final class BabymetalFeed
         return $items;
     }
 
-    public static function isPriorityYouTubeChannel(string $channelId): bool
+    public static function isPriorityYouTubeChannel(string $channelId, array $feed): bool
     {
-        return in_array(trim($channelId), self::PRIORITY_YOUTUBE_CHANNEL_IDS, true);
+        return trim($channelId) !== '' && in_array(trim($channelId), $feed['priority_channel_ids'] ?? [], true);
     }
 
     public static function parseYouTubeSearchVideo(
         array $video,
         string $window,
-        string $query
+        string $query,
+        array $feed
     ): ?array
     {
         $id = trim((string)($video['videoId'] ?? ''));
         $title = self::runsText($video['title']['runs'] ?? []);
         $author = self::runsText($video['ownerText']['runs'] ?? []) ?: 'YouTube';
-        if ($id === '' || !self::isRelevantVideo($title, $author)) {
+        if ($id === '' || !self::isRelevantVideo($title, $author, $feed)) {
             return null;
         }
         $channelId = '';
@@ -311,7 +309,7 @@ final class BabymetalFeed
             'author' => $author, 'channel_id' => $channelId,
             'image' => $lastThumb['url'] ?? null,
             'published' => $video['publishedTimeText']['simpleText'] ?? '',
-            'priority' => self::isPriorityYouTubeChannel($channelId) ? 'priority' : '',
+            'priority' => self::isPriorityYouTubeChannel($channelId, $feed) ? 'priority' : '',
             'window' => $window, 'query' => $query,
         ];
     }
@@ -357,7 +355,7 @@ final class BabymetalFeed
         } else {
             $search = [
                 'part' => 'snippet',
-                'q' => self::YOUTUBE_API_QUERY,
+                'q' => $this->feed['api_query'] ?? implode('|', $this->feed['terms']),
                 'type' => 'video',
                 'order' => 'date',
                 'videoDuration' => 'short',
@@ -371,7 +369,7 @@ final class BabymetalFeed
             // Never overwrite one with an earlier pending cleanup.
             $pendingApiProgress = null;
             $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
-            $currentItems = self::parseYouTubeApiItems($decoded, $limit, 'api_incremental');
+            $currentItems = self::parseYouTubeApiItems($decoded, $this->feed, $limit);
             $state['last_success_by_bot'][$this->storageBotName] = $now;
             $state['last_success_at'] = $now;
             $pendingApiProgress = [$statePath, $state];
@@ -393,7 +391,7 @@ final class BabymetalFeed
     {
         $key = trim((string)($this->config['youtubeApiKey'] ?? ''));
         $keyPath = (string)($this->config['youtubeApiKeyFile'] ?? __DIR__ . '/.youtube-api-key');
-        if ($key === '' && is_readable($keyPath)) {
+        if (($this->config['_platformVersion'] ?? 1) !== 2 && $key === '' && is_readable($keyPath)) {
             $key = trim((string)file_get_contents($keyPath));
         }
         return $key !== '' ? $key : null;
@@ -481,6 +479,7 @@ final class BabymetalFeed
 
     public static function parseYouTubeApiItems(
         array $response,
+        array $feed,
         int $limit = 50,
         string $window = 'api_incremental'
     ): array
@@ -491,7 +490,7 @@ final class BabymetalFeed
             $snippet = is_array($entry['snippet'] ?? null) ? $entry['snippet'] : [];
             $title = html_entity_decode(trim((string)($snippet['title'] ?? '')), ENT_QUOTES | ENT_HTML5);
             $author = html_entity_decode(trim((string)($snippet['channelTitle'] ?? '')), ENT_QUOTES | ENT_HTML5);
-            if ($id === '' || $title === '' || !self::isRelevantVideo($title, $author)) {
+            if ($id === '' || $title === '' || !self::isRelevantVideo($title, $author, $feed)) {
                 continue;
             }
             $thumbnails = is_array($snippet['thumbnails'] ?? null) ? $snippet['thumbnails'] : [];
@@ -516,9 +515,9 @@ final class BabymetalFeed
                 'channel_id' => $channelId,
                 'image' => $image,
                 'published' => (string)($snippet['publishedAt'] ?? ''),
-                'priority' => self::isPriorityYouTubeChannel($channelId) ? 'priority' : '',
+                'priority' => self::isPriorityYouTubeChannel($channelId, $feed) ? 'priority' : '',
                 'window' => $window,
-                'query' => self::YOUTUBE_API_QUERY,
+                'query' => $feed['api_query'] ?? implode('|', $feed['terms']),
             ];
             if (count($items) >= $limit) {
                 break;
@@ -560,7 +559,7 @@ final class BabymetalFeed
 
     private function fetchNews(int $limit = 20): array
     {
-        $query = rawurlencode('babymetal OR metalverse');
+        $query = rawurlencode($this->feed['query'] ?? implode(' OR ', $this->feed['terms']));
         return array_merge(
             $this->readRss("https://news.google.com/rss/search?q={$query}", 'Google News', $limit),
             $this->readRss("https://www.bing.com/news/search?q={$query}&format=rss", 'Bing News', $limit),
@@ -592,10 +591,8 @@ final class BabymetalFeed
                     $author = trim(substr(self::cleanText($rawTitle), $last + 3));
                 }
             }
-            $lowerTitle = mb_strtolower($title);
-            if (str_contains($title, '2024') || str_contains($title, '2025')
-                || in_array(mb_strtolower(trim($author)), self::BLOCKED_NEWS_AUTHORS, true)
-                || str_contains($lowerTitle, 'dork')) {
+            if (self::containsTerm($title, $this->feed['excluded_news_terms'] ?? [])
+                || in_array(mb_strtolower(trim($author)), array_map('mb_strtolower', $this->feed['excluded_news_authors'] ?? []), true)) {
                 continue;
             }
             if ($source === 'Google News' && preg_match('/href=["\'](https?:\/\/[^"\']+)/i', $description, $match)) {
@@ -614,7 +611,8 @@ final class BabymetalFeed
 
     private function fetchWeb(int $limit = 20): array
     {
-        $html = $this->get('https://duckduckgo.com/html/?q=' . rawurlencode('babymetal OR metalverse'));
+        $query = $this->feed['query'] ?? implode(' OR ', $this->feed['terms']);
+        $html = $this->get('https://duckduckgo.com/html/?q=' . rawurlencode($query));
         $dom = new DOMDocument();
         if (!@$dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
             return [];
@@ -625,9 +623,8 @@ final class BabymetalFeed
             $url = self::queryParameter($url, 'uddg') ?: $url;
             $title = trim(preg_replace('/\s+/u', ' ', $anchor->textContent) ?? '');
             $host = mb_strtolower((string)parse_url($url, PHP_URL_HOST));
-            $lower = mb_strtolower($title);
-            if ($url === '' || in_array($host, self::BLOCKED_WEB_DOMAINS, true)
-                || preg_match('/dork|lyrics|chord|tab/u', $lower)) {
+            if ($url === '' || in_array($host, array_map('mb_strtolower', $this->feed['excluded_web_domains'] ?? []), true)
+                || self::containsTerm($title, $this->feed['excluded_web_terms'] ?? [])) {
                 continue;
             }
             $items[] = ['id' => 'web:' . $url, 'url' => $url, 'text' => $title,

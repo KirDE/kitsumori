@@ -24,7 +24,7 @@ return [
     'treat' => 'Invitaciones',
     'word_jojo' => 'Menciones de JoJo',
     'word_frieren' => 'Menciones de Frieren',
-    'word_babymetal' => 'Menciones de BABYMETAL',
+    'word_babymetal' => 'Menciones del tema',
     'pinned_message' => 'Mensajes fijados',
     'video_chat_started' => 'Videochats iniciados',
     'video_chat_ended' => 'Videochats finalizados',

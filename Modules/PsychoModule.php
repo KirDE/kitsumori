@@ -6,6 +6,7 @@ use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\BabymetalSongs;
+use kirde\KobametalBot\Helpers\BotProfile;
 
 class PsychoModule extends Module
 {
@@ -28,18 +29,24 @@ class PsychoModule extends Module
     public function handle(IncomingMessage $message, array $params): void
     {
         if (!$this->requireAiText()) { return; }
-        if (empty($params)) {
-             $params = explode(' ', BabymetalSongs::randomSongName());
+        $profile = $this->bot->themeProfile();
+        if (trim(implode(' ', $params)) === '') {
+            $song = BabymetalSongs::randomSongName($profile);
+            if ($song === null) {
+                $this->bot->sendMessage($this->bot->t('common.music_unavailable'), ['reply' => true]);
+                return;
+            }
+            $params = [$song];
         }
 
-        $fixed = 'Ты психолог, который специализируется на BABYMETAL. 
-        Тебе назовут примерно песню BABYMETAL или ту, где они принимали участие, и ты должен проанализировать её содержимое и составить психологический портрет того, кому она нравится.
-        Отвечай обращаясь к человеку на ты, не упоминай, что ты ИИ. 
-        Если песня не имеет отношения к BABYMETAL, то скажи о том, что не видишь связи этой песни с BABYMETAL и не анализируй. 
-        Не предлагай дополнительных действий.
-        Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
-        Вот список песен BABYMETAL (включая те, что вышли после тренировки модели): ' . implode(', ', BabymetalSongs::allSongNames());
-        
+        $fixed = BotProfile::choice($profile, 'psycho',
+            'Offer a playful interpretation of what a listener might enjoy about this song. '
+            . 'Avoid diagnoses. Respond in the language of the request using Markdown.');
+        $songs = BabymetalSongs::allSongNames($profile);
+        if ($songs) {
+            $fixed .= "\nSong titles: " . implode(', ', $songs);
+        }
+
         $response = AiResult::attempt(fn() => $this->bot->getModule('ai')->query(implode(' ', $params), $fixed));
         if ($response === null) {
             $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);

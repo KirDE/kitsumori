@@ -27,7 +27,7 @@ foreach($p['bots'] as $id=>$record){
 }
 $violation=PublicEntrypoints::firstViolation($p['deployment']['webhookUrl']);
 if($violation!==null)throw new RuntimeException('Internal script is publicly reachable: '.$violation);
-// The existing collectors still work without profile content during the transition.
+// Report configuration gaps without revealing any profile values.
 echo 'theme_job_preflight=' . ($missing ? 'missing_' . implode(',', array_keys($missing)) : 'ready') . PHP_EOL;
 echo 'database_name=' . (empty($p['shared']['dbName']) ? 'legacy' : 'configured') . PHP_EOL;
 echo 'health=ok bot_instances='.$count.PHP_EOL;
