@@ -87,6 +87,19 @@ function setupEventListeners() {
         loadEntries();
     });
 
+    // Entry actions. The page's CSP forbids inline handlers.
+    DOM.logsListWrapper.addEventListener('click', (e) => {
+        const copyButton = e.target.closest('.copy-btn');
+        if (copyButton) {
+            copyLogContent(copyButton, copyButton.dataset.idx);
+            return;
+        }
+        const header = e.target.closest('.log-header');
+        if (header && (e.target.closest('.toggle-arrow') || !e.target.closest('.log-header-actions'))) {
+            toggleEntry(header.dataset.idx);
+        }
+    });
+
     // Pagination buttons
     DOM.prevPage.addEventListener('click', () => {
         if (state.currentPage > 1) {
@@ -141,6 +154,7 @@ async function submitLogin(password) {
     if (data && data.success) {
         showAppLayout();
     } else {
+        DOM.loginError.textContent = data && data.error ? data.error : 'Incorrect password. Please try again.';
         DOM.loginError.style.display = 'block';
         DOM.passwordInput.classList.add('error');
         setTimeout(() => DOM.passwordInput.classList.remove('error'), 400);
@@ -379,18 +393,18 @@ function renderEntries(entries) {
         else if (entry.badge === 'error') badgeColorsClass = 'bg-error shadow-[0_0_10px_rgba(239,68,68,0.5)]';
 
         card.innerHTML = `
-            <div class="log-header p-5 flex items-center gap-4 cursor-pointer select-none" onclick="toggleEntry(${idx})">
+            <div class="log-header p-5 flex items-center gap-4 cursor-pointer select-none" data-idx="${idx}">
                 <span class="log-badge w-2.5 h-2.5 rounded-full flex-shrink-0 ${badgeColorsClass}"></span>
                 <div class="log-title-group flex-1 flex flex-col gap-1 min-w-0">
                     <span class="log-title text-[15px] font-semibold text-textPrimary truncate" title="${escapeHTML(entry.title)}">${escapeHTML(entry.title)}</span>
                     ${subtitleHTML}
                 </div>
                 <span class="log-time text-xs md:text-sm text-textMuted font-medium tabular-nums">${escapeHTML(entry.timestamp)}</span>
-                <div class="log-header-actions flex items-center gap-3" onclick="event.stopPropagation()">
-                    <button class="log-btn copy-btn bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary" title="Copy Content" onclick="copyLogContent(this, ${idx})">
+                <div class="log-header-actions flex items-center gap-3">
+                    <button class="log-btn copy-btn bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary" title="Copy Content" data-idx="${idx}">
                         <i data-lucide="copy" class="w-4 h-4"></i>
                     </button>
-                    <button class="log-btn toggle-arrow bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary" onclick="toggleEntry(${idx})">
+                    <button class="log-btn toggle-arrow bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary">
                         <i data-lucide="chevron-down" class="chevron-icon w-4.5 h-4.5 transition-transform duration-300 ease-out" style="width: 18px; height: 18px;"></i>
                     </button>
                 </div>
@@ -442,15 +456,15 @@ function renderDetailsGrid(details) {
 // Mock Telegram bubble if sender and message text is detected
 function renderTelegramPreview(entry) {
     if (entry.details && entry.details['Sender'] && (entry.details['Message Text'] || entry.details['Callback Data'])) {
-        const name = entry.details['Sender'];
-        const letter = name.charAt(0).toUpperCase();
+        const name = String(entry.details['Sender']);
+        const letter = [...name][0].toUpperCase();
         const contentText = entry.details['Message Text'] || `Button clicked: ${entry.details['Callback Data']}`;
         const isCallback = !!entry.details['Callback Data'];
         
         return `
             <div class="telegram-preview bg-[#0e1621]/80 border border-white/5 rounded-2xl p-4 max-w-[550px] mb-2.5">
                 <div class="tg-header flex items-center gap-2 mb-2">
-                    <div class="tg-avatar w-7 h-7 rounded-full bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white text-xs font-bold">${letter}</div>
+                    <div class="tg-avatar w-7 h-7 rounded-full bg-gradient-to-tr from-indigo-600 to-cyan-500 flex items-center justify-center text-white text-xs font-bold">${escapeHTML(letter)}</div>
                     <span class="tg-sender-name text-xs font-bold text-[#5288c1]">@${escapeHTML(name)}</span>
                 </div>
                 <div class="tg-msg-bubble bg-[#182533] rounded-r-xl rounded-bl-xl px-3.5 py-2.5 text-slate-100 text-[14px] leading-relaxed shadow-[0_1px_2px_rgba(0,0,0,0.2)] break-words" style="${isCallback ? 'font-style: italic; opacity: 0.8; background: #1f2a36;' : ''}">
@@ -484,6 +498,8 @@ function renderMediaPreview(content) {
             if (decodedUrl.match(/^[a-zA-Z0-9+/=]+$/)) {
                 finalUrl = atob(decodedUrl);
             }
+            // Log content is untrusted: never link to javascript: or data: URLs.
+            if (!/^https?:\/\//i.test(finalUrl)) continue;
             
             previewHTML += `
                 <div class="image-preview-container flex flex-col gap-2 max-w-[400px] bg-black/20 rounded-2xl p-3 border border-borderGlass">
@@ -523,7 +539,7 @@ function formatContent(content) {
     if (content.startsWith('{') && content.endsWith('}')) {
         try {
             const parsed = JSON.parse(content);
-            return JSON.stringify(parsed, null, 4);
+            return escapeHTML(JSON.stringify(parsed, null, 4));
         } catch (e) {}
     }
     return escapeHTML(content);
@@ -595,8 +611,8 @@ function showToast() {
 
 // Simple HTML Escaper
 function escapeHTML(str) {
-    if (!str) return '';
-    return str
+    if (str === null || str === undefined) return '';
+    return String(str)
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')

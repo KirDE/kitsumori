@@ -4,15 +4,22 @@
  * Handles authentication and log file scanning / parsing.
  */
 
-// Start session with secure settings if possible
 if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+    session_name('engine_log_viewer');
+    session_start([
+        'use_strict_mode' => true,
+        'cookie_httponly' => true,
+        'cookie_samesite' => 'Strict',
+        'cookie_secure' => !in_array(strtolower($_SERVER['HTTPS'] ?? ''), ['', 'off'], true),
+    ]);
 }
 
 header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
 
 // The viewer shares the application's immutable instance configuration.
 require_once dirname(__DIR__).'/Helpers/RuntimeConfig.php';
+require_once dirname(__DIR__).'/Helpers/LoginThrottle.php';
 $config=\kirde\KobametalBot\Helpers\RuntimeConfig::shared();
 $savedPassword=$config['logViewerPassword']??null;
 $authKey=isset($config['instanceId'])?'log_viewer_auth_'.hash('sha256',$config['instanceId']):'log_viewer_auth';
@@ -44,11 +51,19 @@ if ($action === 'login') {
     $payload = json_decode($rawInput, true);
     $password = $payload['password'] ?? '';
     
-    if (empty($password)) {
+    if (!is_string($password) || $password === '') {
         sendError('Password is required');
     }
     
-    if (hash_equals($savedPassword,(string)$password)) {
+    $throttle = new \kirde\KobametalBot\Helpers\LoginThrottle(
+        \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('data').'/log-viewer-logins.json'
+    );
+    $result = $throttle->attempt($_SERVER['REMOTE_ADDR'] ?? '', hash_equals($savedPassword, $password));
+    if ($result === null) {
+        sendError('Too many attempts. Try again in 15 minutes.', 429);
+    }
+    if ($result) {
+        session_regenerate_id(true);
         $_SESSION[$authKey] = true;
         echo json_encode(['success' => true]);
         exit;

@@ -41,6 +41,7 @@ class MusicModule extends Module
             if ($matches !== []) {
                 $track = $matches[array_rand($matches)];
             } else {
+                if (!$this->requireAiText()) { return; }
                 $fixed = 'Select a song from the supplied file list. Output only one exact filepath, '
                     . 'without quotes or commentary. If none matches, output an empty string. File list: '
                     . json_encode($songList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

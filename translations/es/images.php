@@ -11,6 +11,8 @@ return [
     'album_unavailable' => 'No se pudieron reunir las imágenes del álbum. Vuelve a intentarlo respondiendo a una imagen del álbum con el comando.',
     'no_image' => 'El mensaje al que respondes no contiene ninguna imagen.',
     'fetch_failed' => 'No se pudo obtener la imagen. Inténtalo de nuevo.',
+    'too_large' => 'Las imágenes son demasiado grandes. El máximo es {each} MB por archivo y {total} MB en total.',
+    'payment_failed' => 'No se pudieron cobrar los FoxCoins, así que no se creó ninguna imagen. Inténtalo más tarde.',
     'wallet_missing' => 'Todavía no tienes una cartera. ¡Escribe algo en el chat para ganar tus primeros FoxCoins!',
     'insufficient' => 'No tienes suficientes FoxCoins. {emoji} Coste: <b>{cost}</b> FoxCoins.
 Saldo: <b>{balance}</b>',

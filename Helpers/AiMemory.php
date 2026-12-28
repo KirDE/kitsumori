@@ -55,6 +55,13 @@ Never store passwords, tokens, private keys, financial credentials, authenticati
 PROMPT;
     }
 
+    /** Whether the user's own message asks to forget something. */
+    public static function deletionRequested(string $text): bool
+    {
+        return preg_match('/(?<!не )(?:забудь|забыть)|не запоминай|(?<!not )(?<!n\'t )forget|olvida'
+            . '|(?:удали|стереть|сотри|очисти|erase|delete|clear|wipe|remove|borra|elimina).{0,40}(?:памят|воспоминан|обо мне|memor|about me|sobre mí)/iu', $text) === 1;
+    }
+
     public static function normalizeResponse(array $payload): array
     {
         $reply = trim(is_string($payload['reply'] ?? null) ? $payload['reply'] : '');

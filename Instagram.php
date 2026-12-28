@@ -1155,8 +1155,4 @@ class Instagram
     }
 
 }
-if(!empty($_GET['url'])) {
-    echo '<pre>';
-    $inst = new Instagram($_GET['url']);
-    $inst->download();
-}
+

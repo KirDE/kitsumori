@@ -32,6 +32,7 @@ final class EphemeralPanelBot extends SpamPanelBot
     }
 
     public function getUserId($username) { return 20; }
+    public function confirmedUserId(string $username): int|false { return 20; }
     public function getSettings($id) { return $this->permissions[$id] ?? []; }
     public function updateSettings($id, $settings) { return $this->permissions[$id] = $settings; }
     public function chatSettingsCapabilities(int $chatId): array
