@@ -38,6 +38,7 @@ $root=sys_get_temp_dir().'/lyrics-test-'.bin2hex(random_bytes(5));mkdir($root,07
 try{
  $c=new LyricsClient(['runtimeRoot'=>$root,'lrclibApiKey'=>'SYNTHETIC_KEY'],function($path,$params,$headers)use(&$calls,&$seen){$calls++;$seen=$headers;return ['http'=>200,'data'=>[record()]];});
  $c->find(args());$c->find(args());ck($calls===1,'successful lookup cached');ck(in_array('Lrclib-Api-Key: SYNTHETIC_KEY',$seen,true),'registered key travels only in request header');
+ ck(in_array('User-Agent: KitsuMori/1.0 (https://github.com/KirDE/kitsumori)',$seen,true),'client identifies the KitsuMori repository');
  foreach(glob($root.'/cache/lyrics/*') as $f){ck((fileperms($f)&0777)===0600,'cache file is private');ck(!str_contains(file_get_contents($f),'SYNTHETIC_KEY'),'key absent from cache');unlink($f);}
  $calls=0;$c=new LyricsClient(['runtimeRoot'=>$root],function()use(&$calls){$calls++;return ['http'=>429,'headers'=>['retry-after'=>'120']];});$one=$c->find(args());$two=$c->find(args(['title'=>'Other']));ck($one['retry_after']===120&&$two['status']==='rate_limited'&&$calls===1,'Retry-After enforced across different queries');
  foreach(glob($root.'/cache/lyrics/*') as $f)unlink($f);

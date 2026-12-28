@@ -224,7 +224,7 @@ final class LyricsClient
         if($cache!==null&&is_file($cache)){$v=json_decode((string)@file_get_contents($cache),true);if(is_array($v)&&($v['until']??0)>time())return $v['result'];}
         // Expired cache entries are disposable, never an unbounded permanent lyrics archive.
         if($dir!==null){foreach(array_slice(glob($dir.'/*.json')?:[],0,32) as $old){$v=json_decode((string)@file_get_contents($old),true);if(is_array($v)&&($v['until']??0)<time())@unlink($old);}}
-        $headers=['User-Agent: UniversalBotLyrics/1.0 (https://gitlab.com/kirillde/kobametal-bot)','Accept: application/json'];
+        $headers=['User-Agent: KitsuMori/1.0 (https://github.com/KirDE/kitsumori)','Accept: application/json'];
         if($key!=='')$headers[]='Lrclib-Api-Key: '.$key;
         try{
             if($this->transport!==null)$r=($this->transport)($path,$params,$headers);

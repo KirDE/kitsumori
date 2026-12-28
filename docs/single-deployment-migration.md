@@ -71,6 +71,24 @@ in a separate PHP process with `BOT_ID` and the same configuration file; there a
 no per-bot launcher files. Interrupted jobs are retryable, not an exactly-once
 external-delivery guarantee. The maintenance lease fences HTTP and CLI writers.
 
+## Retired migrations
+
+Versions 009 and 010 were one-time data changes. Their filenames remain the
+migration keys. Each replacement contains one SQL comment, so a fresh install
+records the new SHA-256 without touching bot state or messages.
+
+`cli_migrate.php` checks the exact file bytes against the replacement digest
+even on first use. For each of these two versions, the ledger may contain
+either its original digest or its replacement digest. Existing rows keep their
+checksum and application time. `SharedTableMerger` accepts the same two digests
+for that version when comparing histories. All other applied migrations still
+require an exact checksum match.
+
+Keep the replacement files unchanged, including their LF line endings. On a
+mismatch, verify the release files and migration ledger before retrying.
+Never clear the ledger or rerun the retired operations. Run
+`php tests/test_migration_checksums.php` to check compatibility offline.
+
 ## Transition from separate namespaces
 
 1. Inventory all columns, keys, duplicate natural keys, auto-ID references, runtime

@@ -15,7 +15,7 @@ fallback. Historical source and reply-parent timestamps are retained. Day-count
 answers use the latest relevant counter plus calendar-day difference, not the
 number of retrieved messages. Regression: `scratch/test_q_duration_counters.php`.
 
-Koba answers `/q` and optional Koba mentions with a bounded evidence bundle
+The bot answers `/q` and optional mentions with a bounded evidence bundle
 instead of sending the complete group history to the model.
 
 ## Retrieval flow
