@@ -1712,7 +1712,7 @@ class Bot
 			fwrite($fp, str_replace(",{", ",\n{", $text));
 			fclose($fp);
 			//$file_name_with_full_path = realpath($filename);
-			$responses[] = $this->sendDocument($filename);
+			$responses[] = $this->sendDocument($filename, $param);
 		}
 		$this->log($this->db->log());
 		if(!empty($this->db->pdo->errorInfo()[1])) {
@@ -1839,10 +1839,10 @@ class Bot
 
     public function sendDocument($path, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
         if(!empty($param['reply_to_message_id'])) {
             $post['reply_to_message_id'] = $param['reply_to_message_id'];
-        } elseif(!empty($param['reply'])) {
+        } elseif(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1862,8 +1862,8 @@ class Bot
 
     public function sendPhoto($path, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1879,7 +1879,8 @@ class Bot
             $this->rememberOriginalImage(
                 (int)$response['result']['message_id'],
                 (string)$path,
-                (string)($param['source_kind'] ?? OriginalMediaRepository::inferSourceKind((string)$path))
+                (string)($param['source_kind'] ?? OriginalMediaRepository::inferSourceKind((string)$path)),
+                $post['chat_id']
             );
         }
         return $response;
@@ -1904,8 +1905,8 @@ class Bot
 
     public function sendVideo($video, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1969,8 +1970,8 @@ class Bot
 
     public function sendMediaGroup(array $paths, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         $media = [];
@@ -2010,7 +2011,7 @@ class Bot
         $response = $this->send($url, $this->withTopic($post, $param));
         if (!empty($response['ok']) && is_array($response['result'] ?? null)) {
             try {
-                $this->rememberSentAlbumCaption($response['result']);
+                $this->rememberSentAlbumCaption($response['result'], $post['chat_id']);
             } catch (\Throwable $error) {
                 // A failed lookup index must not trigger a duplicate delivery.
                 $this->log('Unable to record sent album caption');
@@ -2025,7 +2026,7 @@ class Bot
                 $sourceKind = is_array($pathData)
                     ? (string)($pathData['source_kind'] ?? OriginalMediaRepository::inferSourceKind($path))
                     : OriginalMediaRepository::inferSourceKind($path);
-                $this->rememberOriginalImage((int)$sentMessage['message_id'], $path, $sourceKind);
+                $this->rememberOriginalImage((int)$sentMessage['message_id'], $path, $sourceKind, $post['chat_id']);
             }
         }
         return $response;
@@ -2033,18 +2034,18 @@ class Bot
 
     // Telegram does not send our own album back as incoming updates.
     // Index only the confirmed caption and its uncaptioned siblings.
-    private function rememberSentAlbumCaption(array $messages): void
+    private function rememberSentAlbumCaption(array $messages, int|string $chatId): void
     {
         $first = $messages[0] ?? [];
         $group = (string)($first['media_group_id'] ?? '');
         $caption = (string)($first['caption'] ?? '');
         if ($group === '' || trim($caption) === '' || empty($first['message_id'])
-            || (string)($first['chat']['id'] ?? '') !== (string)$this->chatId) {
+            || (string)($first['chat']['id'] ?? '') !== (string)$chatId) {
             return;
         }
         $siblings = [];
         foreach (array_slice($messages, 1) as $item) {
-            if ((string)($item['chat']['id'] ?? '') === (string)$this->chatId
+            if ((string)($item['chat']['id'] ?? '') === (string)$chatId
                 && (string)($item['media_group_id'] ?? '') === $group
                 && (int)($item['message_id'] ?? 0) > (int)$first['message_id']
                 && trim((string)($item['caption'] ?? '')) === '') {
@@ -2052,7 +2053,7 @@ class Bot
             }
         }
         if ($siblings) {
-            $this->setState("sent_album:{$this->chatId}:{$group}", json_encode([
+            $this->setState("sent_album:{$chatId}:{$group}", json_encode([
                 'caption' => $caption, 'siblings' => $siblings,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         }
@@ -2082,13 +2083,13 @@ class Bot
         }
     }
 
-    private function rememberOriginalImage(int $messageId, string $path, string $sourceKind): void
+    private function rememberOriginalImage(int $messageId, string $path, string $sourceKind, int|string $chatId): void
     {
         try {
             $repository = $this->getOriginalMediaRepository();
             if ($repository !== null && !$repository->remember(
                 (string)$this->botName,
-                $this->chatId,
+                $chatId,
                 $messageId,
                 $path,
                 $sourceKind
@@ -2120,8 +2121,8 @@ class Bot
 
     public function sendAudio($audio, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {

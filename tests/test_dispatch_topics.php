@@ -79,13 +79,15 @@ foreach ($bot->requests as $request) {
 }
 $bot->requests = [];
 $bot->sendMessage('elsewhere', ['chatId'=>-43]);
+$bot->sendPhoto(__FILE__, ['chatId'=>-43, 'reply'=>true]);
+check($bot->requests[1]['chat_id'] === -43 && !isset($bot->requests[1]['reply_to_message_id']), 'Cross-chat media destination');
 $bot->sendMessage('override', ['message_thread_id'=>72]);
 $bot->sendPhoto(__FILE__, ['message_thread_id'=>null]);
 $bot->incomingMessage->data = ['callback_query'=>['message'=>$topic]];
 $bot->sendMessage('callback');
 $bot->incomingMessage->data = ['message'=>['is_topic_message'=>false]+$topic];
 $bot->sendMessage('ordinary reply');
-check(array_map(fn($r)=>$r['message_thread_id']??null, $bot->requests) === [null,72,null,71,null], 'Topic scope');
+check(array_map(fn($r)=>$r['message_thread_id']??null, $bot->requests) === [null,null,72,null,71,null], 'Topic scope');
 
 foreach ([8, 32, 4040] as $limit) {
     $parts = StringsHelper::splitMarkdownMessage($fence.$body.$fence, $limit);

@@ -62,6 +62,8 @@ $checkJobs = [kirde\KobametalBot\Helpers\BotProfile::class,'missingJobSettings']
 $cfg = ['babymetalFeedEnabled'=>true, 'botProfile'=>'fixture'];
 platformCheck($checkJobs($cfg, $jobs) === ['feed.terms','shop.group_code'], 'missing scheduled profile content');
 platformCheck($checkJobs([], ['b'=>false]+$jobs) === [], 'disabled jobs need no special content');
+platformCheck($checkJobs([], [['script'=>'cli_alert.php','args'=>['--alert','hanabie']]]) === ['shop.group_code'],
+    'separate shop argument also requires a profile group');
 $cfg['profiles']['fixture'] = ['feed'=>['terms'=>['Example']], 'shop'=>['group_code'=>'G001']];
 platformCheck($checkJobs($cfg, $jobs) === [], 'configured jobs pass the upgrade check');
 echo 'platform_config_checks='.$n.' passed'.PHP_EOL;
