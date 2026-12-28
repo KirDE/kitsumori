@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f3e278a9480e3fc9b703534c4cf38101",
+    "content-hash": "e847f8ef93698efa714b643e4190e949",
     "packages": [
         {
             "name": "catfan/medoo",
@@ -1057,12 +1057,13 @@
     "stability-flags": {
         "catfan/medoo": 20,
         "james-heinrich/getid3": 20,
-        "league/commonmark": 0
+        "league/commonmark": 0,
+        "symfony/translation": 0
     },
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
-        "php": ">=8.3",
+        "php": ">=8.4.1",
         "ext-curl": "*",
         "ext-json": "*",
         "ext-pdo": "*",
@@ -1074,5 +1075,8 @@
         "ext-intl": "*"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "platform-overrides": {
+        "php": "8.4.1"
+    },
+    "plugin-api-version": "2.11.0"
 }

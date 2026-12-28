@@ -22,6 +22,7 @@ php scratch/test_antispam.php
 php tests/test_ephemeral_admin_replies.php
 php tests/test_security_hardening.php
 sh tests/test_public_entrypoints.sh
+php tests/test_deploy_runtime.php
 php scratch/test_profile_spam.php
 php scratch/test_message_cleanup.php
 php scratch/test_q_provider_fallback.php

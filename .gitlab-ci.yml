@@ -4,7 +4,7 @@ stages:
 
 php_lint:
   stage: validate
-  image: php:8.3-cli-alpine
+  image: php:8.4-cli-alpine
   script:
     - find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
   rules:
@@ -18,7 +18,7 @@ feed_tests:
   variables:
     TEST_QDRANT_URL: http://memory-vectors:6333
   stage: validate
-  image: php:8.3-cli-alpine
+  image: php:8.4-cli-alpine
   before_script:
     - apk add --no-cache $PHPIZE_DEPS oniguruma-dev sqlite-dev icu-dev ffmpeg unzip curl
     - docker-php-ext-install mbstring pdo_sqlite intl
@@ -140,9 +140,9 @@ deploy_production:
         cli_deploy_package.php "$DEPLOY_USER@$DEPLOY_HOST:/tmp/engine-deploy-$CI_PIPELINE_ID.php"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.3/bin/php /tmp/engine-deploy-$CI_PIPELINE_ID.php --package=/tmp/engine-package-$CI_PIPELINE_ID.tar.gz --root='$DEPLOY_PATH'"
+        "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE='$BOT_PLATFORM_CONFIG_FILE' /opt/plesk/php/8.4/bin/php /tmp/engine-deploy-$CI_PIPELINE_ID.php --package=/tmp/engine-package-$CI_PIPELINE_ID.tar.gz --root='$DEPLOY_PATH'"
     - |
       ssh -i "$DEPLOY_SSH_KEY" -p "$DEPLOY_PORT" -o IdentitiesOnly=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-        "rm /tmp/engine-deploy-$CI_PIPELINE_ID.php && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
+        "rm /tmp/engine-deploy-$CI_PIPELINE_ID.php && /opt/plesk/php/8.4/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'

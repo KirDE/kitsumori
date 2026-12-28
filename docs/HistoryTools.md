@@ -78,7 +78,7 @@ literal wildcards, exact counts, pagination and media selection.
 reasoning retention, errors and real multimodal input placement.
 `scratch/test_archived_media.php` uses actual downloaded fixture bytes and
 ffmpeg/ffprobe, including a legacy silent video without metadata.
-CI runs these together with the existing regression suite on PHP 8.3.
+CI runs these together with the existing regression suite on PHP 8.4.
 
 ## Explicit day counters
 

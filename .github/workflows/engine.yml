@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           coverage: none
       - run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
   secret-audit:
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: mbstring, pdo_sqlite, intl, gd, curl, dom
           tools: composer:v2
           coverage: none
@@ -127,9 +127,9 @@ jobs:
           transport="ssh -i $key -p $DEPLOY_PORT -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
           rsync -az --chmod=F600 -e "$transport" "$package.gz" "$DEPLOY_USER@$DEPLOY_HOST:$remote_package"
           rsync -az --chmod=F600 -e "$transport" cli_deploy_package.php "$DEPLOY_USER@$DEPLOY_HOST:$remote_helper"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.3/bin/php $remote_helper --package=$remote_package --root=$target"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.3/bin/php $target/cli_ci_health.php"
-          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "unlink $remote_helper && /opt/plesk/php/8.3/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null && command -v timeout >/dev/null && BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.4/bin/php $remote_helper --package=$remote_package --root=$target"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "BOT_PLATFORM_CONFIG_FILE=$config /opt/plesk/php/8.4/bin/php $target/cli_ci_health.php"
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "unlink $remote_helper && /opt/plesk/php/8.4/bin/php -r 'exit(extension_loaded(\"intl\") && extension_loaded(\"gd\") ? 0 : 1);'"
       - name: Check unauthenticated webhook access is denied
         if: steps.current.outputs.eligible == 'true'
         env:
