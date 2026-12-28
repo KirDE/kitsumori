@@ -825,7 +825,7 @@ class QuestionModule extends Module
         if ($memoryCommand === 'forget' && count($params) > 1) {
             if (count($params) !== 2 || !preg_match('/^[a-f0-9]{64}$/D', (string)$params[1])) {
                 $this->sendServiceDialogResponse($message,
-                    'Чтобы удалить одну запись, отправь /q forget <ID> с 64-значным шестнадцатеричным ID из /q memory. Чтобы удалить всю свою память, отправь /q forget.');
+                    'Чтобы удалить одну запись, отправь /q forget ID с 64-значным шестнадцатеричным ID из /q memory. Чтобы удалить всю свою память, отправь /q forget.');
                 return;
             }
             $ok=$this->bot->memoryResearch($chatId)?->forgetEntry((string)$userId,(string)$params[1],(int)$message->data['message']['message_id'])??false;

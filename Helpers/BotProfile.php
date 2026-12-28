@@ -107,9 +107,13 @@ final class BotProfile
                 && !self::strings($profile['feed']['terms'] ?? [])) {
                 $missing['feed.terms'] = true;
             }
-            if ($script === 'cli_alert.php'
-                && in_array('--alert=hanabie', $job['args'] ?? [], true)
-                && !preg_match('/^[A-Z0-9]{1,32}$/D', (string)($profile['shop']['group_code'] ?? ''))) {
+            $args = array_values($job['args'] ?? []);
+            $index = array_search('--alert', $args, true);
+            $shopAlert = in_array('--alert=hanabie', $args, true)
+                || ($index !== false && ($args[$index + 1] ?? '') === 'hanabie');
+            $group = $profile['shop']['group_code'] ?? '';
+            if ($script === 'cli_alert.php' && $shopAlert
+                && (!is_string($group) || !preg_match('/^[A-Z0-9]{1,32}$/D', $group))) {
                 $missing['shop.group_code'] = true;
             }
         }
