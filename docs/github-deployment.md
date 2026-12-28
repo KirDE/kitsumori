@@ -54,6 +54,20 @@ identity partitions, activation, settings and common scheduler are unchanged.
 HTTP response without publishing messages or replaying moderation. Unauthenticated
 webhook requests must remain denied (HTTP 403).
 
+The deployment helper writes the root `.htaccess`. It denies every PHP file whose
+name is not listed in `public-entrypoints.json`, and all files whose names start
+with a dot. To publish a new script, add it to that list. The rules only deny, so
+an additional restriction such as `log-viewer/.htaccess` keeps working.
+`cli_ci_health.php` fails if the web server still answers for an internal script.
+
+## Repository protection
+
+- `main` accepts changes only through pull requests that are up to date and have
+  green `lint`, `tests` and `secret-audit` checks. This includes administrators.
+  Force pushes and deletion are blocked, and review threads must be resolved.
+- Secret scanning with push protection, private vulnerability reporting and
+  Dependabot alerts and updates are enabled. See [SECURITY.md](../SECURITY.md).
+
 ## Cutover and recovery
 
 Keep GitLab CI available until a GitHub `main` deployment is green and installed
