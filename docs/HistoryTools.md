@@ -1,6 +1,6 @@
 # Model-selected archive and media tools
 
-`/q`, Koba mentions, and continued `/q` conversations use `gpt-6.3-astra`
+`/q`, bot mentions, and continued `/q` conversations use `gpt-6.3-astra`
 through the Responses API. The model chooses whether to call six local
 read-only functions; a separate MCP endpoint is not needed.
 
@@ -27,7 +27,7 @@ read-only functions; a separate MCP endpoint is not needed.
 Ordinary questions no longer eagerly retrieve archive examples or run the
 claim-planner/extractor models. Initial context contains the question clock,
 current author, bounded continuation/reply context and existing user memory.
-Koba's optional group comments retain a small surrounding-chat window.
+Optional group comments retain a small surrounding-chat window.
 The existing Structured Outputs memory decision, current/replied attachment
 handling and Gemini/Qwen failure fallbacks remain intact. The fallback path
 explicitly states that archive tools are unavailable rather than inventing

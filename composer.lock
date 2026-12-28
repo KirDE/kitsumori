@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "eaa669a71dc6b363648e21d28f709f42",
+    "content-hash": "9f4b9e0b4233bb706b43a57b551ead50",
     "packages": [
         {
             "name": "catfan/medoo",

@@ -1,6 +1,9 @@
 <?php
 
 declare(strict_types=1);
+use kirde\KobametalBot\Helpers\MigrationChecksums;
+
+require_once __DIR__.'/Helpers/MigrationChecksums.php';
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
@@ -35,14 +38,15 @@ foreach ($files as $file) {
     }
 
     $checksum = hash('sha256', $sql);
-    $check = $pdo->prepare("SELECT checksum FROM {$migrationTable} WHERE version = ?");
+    $check = $pdo->prepare("SELECT version, checksum FROM {$migrationTable} WHERE version = ?");
     $check->execute([$version]);
-    $existing = $check->fetchColumn();
+    $existing = $check->fetch(PDO::FETCH_ASSOC);
+    if ($existing !== false && $existing['version'] !== $version) {
+        throw new RuntimeException("Migration version mismatch for {$version}.");
+    }
+    MigrationChecksums::verify($version, $checksum, $existing === false ? false : $existing['checksum']);
 
     if ($existing !== false) {
-        if (!hash_equals((string)$existing, $checksum)) {
-            throw new RuntimeException("Checksum mismatch for applied migration {$version}.");
-        }
         echo "Already applied: {$version}\n";
         continue;
     }

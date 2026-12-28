@@ -1,13 +1,15 @@
-# GitHub repository and deployment
+# KitsuMori repository and deployment
 
 ## Migration and history
 
-The active private repository is `KirDE/kobametal-bot`. All 41 source branches
-and 409 commits were imported with credential literals removed from historical
-blobs and commit-message data. This intentionally rewrites commit IDs. The
-current application tree is identical to the final GitLab application tree;
-legacy branches retain their names. Do not merge or force-push the old unsanitized
-history back into GitHub. Work from the sanitized GitHub repository.
+The target repository is [KirDE/kitsumori](https://github.com/KirDE/kitsumori).
+Keep branch names when sanitizing history. Rewriting commits changes their IDs.
+Use the sanitized history as the base for new work. Never merge or force-push
+unsanitized history back into GitHub.
+
+Keep the [retired migrations](single-deployment-migration.md#retired-migrations)
+byte-for-byte identical wherever those versions occur. The repository rename
+leaves the PHP namespace, storage keys and deployment configuration unchanged.
 
 The original private GitLab project remains an audit/reference source. Do not
 publish it or mirror its old objects into another repository. Historical API
@@ -17,7 +19,7 @@ not revoke a key. No key values belong in issues, logs, commits or this document
 ## Actions
 
 `.github/workflows/engine.yml` replaces the GitLab pipeline. Pull requests run
-PHP 8.3 lint, all 76 existing engine suites (including the real Qdrant service),
+PHP 8.3 lint, the engine suites (including the real Qdrant service),
 and Gitleaks over all fetched refs plus a separate redacted stdin scan of all
 commit messages. Action revisions and the downloaded scanner
 are pinned by commit/checksum. `scripts/ci-tests.sh` is the shared test inventory.

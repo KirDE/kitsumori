@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-KobaMetal Bot is a PHP Telegram bot (BABYMETAL-themed community bot) that receives Telegram webhook updates, dispatches them through a module system, and replies via a local Telegram Bot API server. It also has a small virtual-currency ("FoxCoin") economy, an admin log viewer web UI, and integrations with several third-party APIs (OpenAI/ChatGPT, Gemini, Perplexity, Spotify, Instagram/RapidAPI downloaders).
+[KitsuMori](https://github.com/KirDE/kitsumori) is a shared PHP engine for Telegram bots. One webhook URL serves all configured bots. Each request selects a bot by its webhook secret and keeps that identity through dispatch. See [the deployment contract](docs/single-deployment-migration.md) for configuration, storage isolation and background jobs.
 
 There is no build step — this is plain PHP served directly by a web server via `index.php`.
 
@@ -12,16 +12,15 @@ There is no build step — this is plain PHP served directly by a web server via
 
 - Install dependencies: `composer install` (PHP >= 8.3 required; requires ext-curl, ext-json, ext-pdo, ext-mbstring, ext-zlib, ext-libxml, ext-dom, ext-gd)
 - There is no test framework (no PHPUnit) and no lint/build scripts configured in `composer.json`.
-- "Tests" are ad-hoc manual scripts in `scratch/` (e.g. `scratch/test_bot.php`, `scratch/test_module_meme.php`, `scratch/test_gemini_query.php`). Run them directly with `php scratch/<script>.php`. Most of these bootstrap the bot by including `config.php` and `Bot.php` and feeding a synthetic Telegram JSON payload — follow the pattern already in an existing scratch script when adding a new one rather than inventing a new harness.
-- To manually trigger a bot run against a live/test payload, `index.php` supports `?test=1`, which invokes `new Bot($message, -1009000000002)` against a hardcoded test chat ID.
-- `config.php` is git-ignored and must exist locally (it holds live API keys/DB credentials — see "Configuration" below). Without it, nothing in the bot will run.
+- `scripts/ci-tests.sh` lists the regression suites. Use isolated fixtures for local checks. Never publish test messages or replay historical moderation.
+- Keep the operator configuration outside the repository and select it with `BOT_PLATFORM_CONFIG_FILE`.
 
 ## Architecture
 
 ### Request flow
 
-1. Telegram (or a local Bot API server at `http://127.0.0.1:8081`) POSTs an update to `index.php`, which instantiates `Bot`.
-2. `Bot::__construct` loads `config.php`, wraps the raw POST body in `IncomingMessage` (`IncomingMessage.php`), and branches on `IncomingMessage::type` (`callback_query`, `edited_message`, `bot_command`, `text`, `emoji`, `rich_message`, or media types like `photo`/`voice`/`video`).
+1. `index.php` validates the webhook secret against the external configuration, selects the bot and enters the maintenance gate.
+2. `Bot::__construct` wraps the raw POST body in `IncomingMessage` (`IncomingMessage.php`), and branches on `IncomingMessage::type` (`callback_query`, `edited_message`, `bot_command`, `text`, `emoji`, `rich_message`, or media types like `photo`/`voice`/`video`).
 3. For normal messages: the message is deduped/recorded into `bot_messages`, the user is upserted via `Bot::register()`, `ChatActions` is instantiated, and all `Modules/*` classes are auto-registered via `Bot::registerModules()` (reflection + `glob()` over `Modules/*.php` — dropping a new `Module` subclass into that directory is enough to wire it up, no manual registration list needed).
 4. `Bot::work()` is the central dispatcher: it runs `ChatActions` checks (combo/streak detection, profanity filter, emoji/keyword/string triggers) on every text message, then calls `Bot::dispatchToModules()` to match `/command` text (parsed by splitting on space or underscore) against each module's `getCommands()`, then gives every module a chance to passively handle the message via `Module::shouldHandle()` (used by e.g. `InstagramModule` and `SpotifyModule` to auto-detect links with no explicit command) and `Module::handlePassive()`/`handle()`.
 5. `fastcgi_finish_request()` is called before the heavier `work()` logic runs, so Telegram gets an immediate HTTP response while processing continues in the background.

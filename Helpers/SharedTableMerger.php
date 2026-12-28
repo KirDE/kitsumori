@@ -60,7 +60,12 @@ final class SharedTableMerger
                     foreach($rows as $input){
                         $stats['source_rows']++;
                         if($suffix==='bot_schema_migrations'){
-                            $target=$this->matching($dest,$input,['version']);if(count($target)!==1||$target[0]['checksum']!==$input['checksum'])throw new \RuntimeException('Migration history mismatch');$stats['identical']++;$stats['verified']++;continue;
+                            $target=$this->matching($dest,$input,['version']);
+                            if(count($target)!==1 || $target[0]['version']!==$input['version'] ||
+                                !MigrationChecksums::historiesMatch($input['version'],$target[0]['checksum'],$input['checksum'])){
+                                throw new \RuntimeException('Migration history mismatch');
+                            }
+                            $stats['identical']++;$stats['verified']++;continue;
                         }
                         $row=$input;if(!array_key_exists('bot_name',$row)&&in_array('bot_name',$cols,true))$row['bot_name']=$owner;
                         if(isset($row['bot_name'])&&$row['bot_name']!==$owner)throw new \RuntimeException('Unexpected source bot identity');

@@ -1,6 +1,6 @@
 {
-  "name": "kirde/kobametal-bot",
-  "description": "Telegram Bot KOBA METAL",
+  "name": "kirde/kitsumori",
+  "description": "KitsuMori — a shared PHP engine for Telegram bots",
   "type": "project",
   "require": {
     "php": ">=8.3",
@@ -26,8 +26,7 @@
   },
   "authors": [
     {
-      "name": "KirDE",
-      "email": "KirDE@users.noreply.github.com"
+      "name": "KirDE"
     }
   ],
   "minimum-stability": "dev",

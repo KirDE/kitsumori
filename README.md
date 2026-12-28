@@ -1,9 +1,15 @@
-# Universal Telegram bot engine
+# KitsuMori
+
+KitsuMori is a PHP engine for running multiple Telegram bots from one deployment.
+Bots share a webhook URL, an external configuration file, a scheduler and a set
+of database tables. Each bot keeps its own history and settings under `bot_name`.
+See [Single deployment migration](docs/single-deployment-migration.md) for setup
+and the [migration checksum policy](docs/single-deployment-migration.md#retired-migrations).
 
 ## Per-chat settings
 
 Use `/chatsettings` in the target chat. Current Telegram administrators/owners
-and bot super administrators listed in `config.php` under `superAdminIds` may
+and bot super administrators listed under `superAdminIds` in the external configuration may
 manage that chat. Every button press rechecks authority and binds the panel to
 its actual chat. Existing `/settings` remains a separate bot-wide permission tool.
 
@@ -34,9 +40,11 @@ counters under the same per-chat lock; re-enabling processes new admissions only
 The panel edits one message. Stale buttons refresh instead of overwriting newer
 changes. Run `php scratch/test_chat_settings.php` for isolated regression checks.
 
-The BABYMETAL feed collector is part of this repository. It gathers fresh
+## Optional BABYMETAL feed
+
+The feed collector runs for enabled profiles. It gathers fresh
 YouTube, Google News, Bing News, and web mentions and publishes them through
-the Kobametal Telegram bot.
+the configured bot.
 
 Run it from CLI (normally every ten minutes):
 
@@ -46,9 +54,8 @@ php cli_babymetal_feed.php --dry-run
 php cli_babymetal_feed.php --prime # seed current results without publishing
 ```
 
-Optional `config.php` keys are `babymetalFeedChatId` (defaults to
-`@babymetalfeed`), `babymetalFeedState`, and `botApiHost` (defaults to the
-existing local Telegram Bot API at `http://127.0.0.1:8081`). Deduplication is
+Configure the destination with `babymetalFeedChatId` in the external configuration.
+Optional keys include `babymetalFeedState` and `botApiHost`. Deduplication is
 stored in the prefixed MySQL table `bot_babymetal_feed_seen`. A legacy JSON
 state file is imported automatically when present. `ViktorMusic` and
 `Jesse Cochran AKA El Jesso` are explicitly blocked by the YouTube filter.
@@ -73,12 +80,9 @@ and missing IDs never grant priority. Relevant fan videos remain eligible as
 ordinary feed items. The former `BABYKLOK` display-name alias has no verified
 dedicated channel and therefore is not an identity allowlist entry.
 
-
-
-
 ## Repository and CI/CD
 
-The active repository is [KirDE/kobametal-bot](https://github.com/KirDE/kobametal-bot).
+The project repository is [KirDE/kitsumori](https://github.com/KirDE/kitsumori).
 See [GitHub migration and deployment](docs/github-deployment.md) for the CI,
 production environment, secret handling, history rewrite and cutover contract.
 
