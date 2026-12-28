@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/vendor/autoload.php';
-use kirde\KobametalBot\Helpers\{PlatformDeployment,PlatformConfig,RuntimeConfig,PlatformGate,SharedPlatform};
+use kirde\KobametalBot\Helpers\{PlatformDeployment,PlatformDatabase,PlatformGate,SharedPlatform};
 $p=PlatformDeployment::read();$mode=$argv[1]??'';
 $execute=static function(string $id,string $script,array $args=[])use($p):int{
  if(!preg_match('/^cli_[a-z0-9_]+\.php$/D',$script)||in_array($script,['cli_platform.php','cli_single_deployment.php'],true)||!is_file(__DIR__.'/'.$script))throw new InvalidArgumentException('Invalid platform task');
@@ -11,15 +11,18 @@ $execute=static function(string $id,string $script,array $args=[])use($p):int{
 };
 if(in_array($mode,['--tick','--work','--reconcile'],true)){
  if($p['version']!==2)throw new RuntimeException('Unified configuration required');PlatformGate::enter($p['shared']);
- $db=new PDO('mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',$p['shared']['dbUser'],$p['shared']['dbPass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$service=new SharedPlatform($p,$db);
+ $db=PlatformDatabase::connect($p['shared']);$service=new SharedPlatform($p,$db);
  $data=$p['shared']['runtimeRoot'].'/data';if(!is_dir($data)&&!mkdir($data,0700,true))throw new RuntimeException('Shared data unavailable');
  if($mode==='--work'){
   $lock=fopen($data.'/platform-worker.lock','c');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit;
   try{echo json_encode($service->work($execute)).PHP_EOL;}finally{flock($lock,LOCK_UN);fclose($lock);}exit;
  }
  $lock=fopen($data.'/platform-tick.lock','c');if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))exit;
- echo json_encode(['webhooks'=>$service->reconcile()]).PHP_EOL;
- if($mode==='--reconcile')exit;
+ $webhooks=$service->reconcile();
+ echo json_encode(['webhooks'=>$webhooks]).PHP_EOL;
+ // Deployment checks must still report failure after inspecting every bot.
+ // A periodic tick continues with the queue even when a webhook failed.
+ if($mode==='--reconcile')exit(array_column($webhooks,'error') ? 1 : 0);
  echo 'enqueued='.$service->enqueue().PHP_EOL;
  $log=$p['shared']['runtimeRoot'].'/logs/platform-worker.log';if(!is_dir(dirname($log)))mkdir(dirname($log),0700,true);
  // Detached workers inherit open descriptors. Release the tick lease explicitly

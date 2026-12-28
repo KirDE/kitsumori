@@ -13,6 +13,8 @@ function check(bool $ok, string $name): void { if (!$ok) { throw new RuntimeExce
 $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $pdo->sqliteCreateFunction('LOWER', static fn(?string $s): string => mb_strtolower($s ?? ''));
 $pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, type TEXT, message TEXT, date TEXT, reply_to_message_id INTEGER, raw TEXT)');
+require_once __DIR__.'/../tests/fixtures/message_edits.php';
+createMessageEditsFixture($pdo,'test_');
 $pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
 $pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
 $pdo->exec("INSERT INTO test_bot_users VALUES ('@default','1','counter_user','Counter',''),('@default','2','other','Other',''),('@default','3','private','Secret',''),('@other','1','leak','Wrong bot','')");
@@ -139,3 +141,24 @@ check(count($listing['messages'])===8, 'author-only listing requires no filler s
 $contexts=$tools->execute('get_context_batch',['message_ids'=>['1','2']]);
 check(count($contexts['contexts'])===2 && $contexts['contexts'][0]['message']['message_id']==='1', 'batch context retains scoped source identity');
 $tools->execute('begin_research',[]);check($tools->researchMode(),'model-selected research activates distinct budget');
+
+// Keep the original text in bot_messages, matching the webhook's append-only edit history.
+$edit=$pdo->prepare('INSERT INTO test_bot_message_edits VALUES (?,?,?,?,?,?,?,?)');
+$edit->execute([1,'@default',-1001,2,1,'original','intermediate','2026-10-16 13:00:00']);
+$edit->execute([2,'@default',-1001,2,1,'original','final correction','2026-10-16 13:00:00']);
+$edit->execute([3,'@other',-1001,2,1,'original','foreign correction','2026-10-16 14:00:00']);
+$edit->execute([4,'@default',-1002,2,1,'original','foreign correction','2026-10-16 14:00:00']);
+$edit->execute([5,'@default',-1001,4,1,'original',json_encode(['_format'=>'telegram_message_v1','file_id'=>'replacement','text'=>'']),'2026-10-16 15:00:00']);
+$count=$tools->execute('count_mentions',$args);
+check($count['message_count']===1 && $count['occurrence_count']===1,'counts exclude superseded text and removed captions');
+$result=$tools->execute('search_messages',array_replace($searchArgs,['query'=>'correction','limit'=>20]));
+check(array_column($result['messages'],'text')===['final correction'],'latest edit selected once with same-second ties and scoped IDs');
+$context=$tools->execute('get_message_context',['message_id'=>'8','before'=>5,'after'=>0]);
+check($context['reply_parents'][0]['text']==='final correction','history reply parents reflect edits');
+$edit->execute([6,'@default',-1003,100,2,'original','нет упоминания','2026-10-16 15:00:00']);
+$aliasMatches=$aliasTools->execute('search_messages',array_replace($searchArgs,['query'=>'','participant_id'=>'1','limit'=>20,'date_from'=>null,'date_to'=>null]));
+check(!in_array('100',array_column($aliasMatches['messages'],'message_id'),true),'removed profile alias cannot match participant filter');
+$pdo->exec("UPDATE test_bot_messages SET raw='{\"message_id\":4,\"chat\":{\"id\":-1001},\"photo\":[{\"file_id\":\"stale\"}]}' WHERE message_id=4");
+$freshTools=new HistoryTools($db,'test_','@default','-1001',12,mediaLoader:$loader);
+$editedMedia=$freshTools->execute('get_media',['message_id'=>'4','analyze_music'=>false]);
+check(end($downloads)==='replacement' && $editedMedia['source']['text']==='','edited attachment never falls back to original raw media or caption');

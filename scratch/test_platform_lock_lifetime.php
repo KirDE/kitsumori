@@ -5,18 +5,17 @@ declare(strict_types=1);
 $root=sys_get_temp_dir().'/platform-lock-'.bin2hex(random_bytes(6));
 mkdir($root.'/vendor',0700,true);mkdir($root.'/data',0700,true);mkdir($root.'/logs',0700,true);
 $cli=file_get_contents(dirname(__DIR__).'/cli_platform.php');
-$cli=preg_replace('/\$db=new PDO\(.*?;\$service=/', '$db=new PDO("sqlite::memory:");$service=', $cli,1,$replaced);
-if($replaced!==1)throw new RuntimeException('CLI database boundary changed');
 file_put_contents($root.'/cli_platform.php',$cli);
 file_put_contents($root.'/vendor/autoload.php', <<<'STUB'
 <?php
 namespace kirde\KobametalBot\Helpers;
 class PlatformDeployment {public static function read(){return ['version'=>2,'shared'=>['runtimeRoot'=>dirname(__DIR__)],'_registryFile'=>__FILE__];}}
 class PlatformGate {public static function enter($c){}}
+class PlatformDatabase {public static function connect($c){return new \PDO('sqlite::memory:');}}
 class SharedPlatform {
  public function __construct($p,$db){}
- public function reconcile(){return [];}
- public function enqueue(){return 0;}
+ public function reconcile(){return ['fixture'=>['error'=>'webhook_inspection']];}
+ public function enqueue(){file_put_contents(dirname(__DIR__).'/enqueued','yes');return 0;}
  public function work($execute){
   // Preserve inherited descriptors in a real detached process, not a mocked flock.
   $root=dirname(__DIR__);
@@ -31,8 +30,10 @@ STUB);
 file_put_contents($root.'/descendant.php','<?php file_put_contents(__DIR__."/ready",getmypid());$until=microtime(true)+5;while(!is_file(__DIR__."/stop")&&microtime(true)<$until)usleep(10000);');
 $handles=[];
 try{
+ exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/cli_platform.php').' --reconcile',$out,$rc);
+ if($rc!==1||is_file($root.'/enqueued'))throw new RuntimeException('Deployment must fail on a webhook error without starting jobs');
  exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg($root.'/cli_platform.php').' --tick',$out,$rc);
- if($rc!==0)throw new RuntimeException('Tick failed');
+ if($rc!==0||!is_file($root.'/enqueued'))throw new RuntimeException('Webhook error blocked tick');
  $deadline=microtime(true)+3;
  while(!is_file($root.'/ready')&&microtime(true)<$deadline)usleep(10000);
  if(!is_file($root.'/ready'))throw new RuntimeException('Missing detached descendant');

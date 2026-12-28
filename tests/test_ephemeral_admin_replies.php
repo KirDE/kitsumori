@@ -15,7 +15,7 @@ $originalChecks = $checks;
 final class EphemeralPanelBot extends SpamPanelBot
 {
     public array $requests = [], $cleanups = [], $permissions = [];
-    public bool $fail = false, $ordinary = false, $loadError = false;
+    public bool $fail = false, $rejectRich = false, $ordinary = false, $loadError = false;
 
     public function __construct(PDO $pdo)
     {
@@ -44,6 +44,9 @@ final class EphemeralPanelBot extends SpamPanelBot
     protected function send($url, $postString, $retries = 0)
     {
         $this->requests[] = [basename($url), $postString];
+        if ($this->rejectRich && str_ends_with($url, '/sendRichMessage')) {
+            return ['ok' => false, 'error_code' => 400];
+        }
         if ($this->fail) { return ['ok' => false, 'error_code' => 403]; }
         if (str_ends_with($url, '/editEphemeralMessageText')) { return ['ok' => true, 'result' => true]; }
         $ephemeral = !$this->ordinary && isset($postString['ephemeral_message_parameters']);
@@ -92,11 +95,15 @@ foreach (['/settings_allow_c_fixture', '/settings_deny_c_fixture'] as $text) {
         'only the persistent group command expires after 15 seconds');
 }
 onlyInitiator($bot->runCommand(msg(100, '/settings_query_permissions', 800)), 800);
-$bot->fail = true;
+$bot->rejectRich = true;
 onlyInitiator($bot->runCommand(msg(100, '/settings_query_user', 800)), 800);
 $methods = array_column($bot->requests, 0);
 spCheck(in_array('sendRichMessage', $methods, true) && count(array_keys($methods, 'sendMessage')) > 1,
     'every part of the rich-to-plain fallback was checked');
+$bot->rejectRich = false;
+$bot->fail = true;
+onlyInitiator($bot->runCommand(msg(100, '/settings_query_user', 800)), 800);
+spCheck(count($bot->requests) === 1, 'a forbidden send stops before fallback or further chunks');
 $bot->fail = false;
 spCheck(!$bot->runCommand(msg(100, '/settings_allow_c', 800, SP_CHAT - 1)) && !isset($bot->permissions[SP_CHAT]),
     'foreign settings command cannot change permissions or send a panel');

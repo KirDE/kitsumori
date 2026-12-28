@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+use kirde\KobametalBot\Helpers\PlatformDatabase;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+if (!getenv('TEST_MARIADB_HOST') || !getenv('TEST_MARIADB_DATABASE')) {
+    throw new RuntimeException('An isolated test database is required');
+}
+$root = dirname(__DIR__);
+$shared = [
+    'dbHost' => getenv('TEST_MARIADB_HOST'),
+    'dbPort' => getenv('TEST_MARIADB_PORT') ?: 3306,
+    'dbName' => getenv('TEST_MARIADB_DATABASE'),
+    'dbUser' => getenv('TEST_MARIADB_USER'),
+    'dbPass' => (string)getenv('TEST_MARIADB_PASSWORD'),
+    'dbPrefix' => 'ci_',
+    'runtimeRoot' => sys_get_temp_dir(),
+];
+$platform = [
+    'version' => 2,
+    'shared' => $shared,
+    'deployment' => ['engineRoot' => $root, 'backupRoot' => sys_get_temp_dir(), 'webhookUrl' => 'https://example.invalid'],
+    'bots' => ['fixture' => [
+        'botName' => 'fixture', 'botApiToken' => 'fixture', 'webhookSecret' => 'fixture',
+        'runtimeSettingsSource' => 'database',
+    ]],
+];
+$db = PlatformDatabase::connect($shared);
+if ($db->query('SHOW TABLES')->fetchColumn() !== false) {
+    throw new RuntimeException('Clean install test requires an empty database');
+}
+$file = tempnam(sys_get_temp_dir(), 'schema-');
+try {
+    file_put_contents($file, '<?php return ' . var_export($platform, true) . ';');
+    $migrate = static function () use ($root, $file, $db): void {
+        $process = proc_open([PHP_BINARY, $root . '/cli_platform.php', '--schema'],
+            [STDIN, STDOUT, STDERR], $pipes, $root, ['BOT_PLATFORM_CONFIG_FILE' => $file]);
+        if (!is_resource($process) || proc_close($process) !== 0) {
+            throw new RuntimeException('Schema command failed');
+        }
+        $versions = $db->query('SELECT version FROM ci_bot_schema_migrations ORDER BY version')->fetchAll(PDO::FETCH_COLUMN);
+        if ($versions !== array_map('basename', glob($root . '/migrations/*.sql'))) {
+            throw new RuntimeException('Migration history incomplete');
+        }
+    };
+    $migrate();
+    $insert = $db->prepare('INSERT INTO ci_bot_messages
+        (bot_name,chat_id,user_id,message_id,type,message,sender_tag,media_group_id) VALUES (?,-5000000000,6000000000,1,?,?,?,?)');
+    foreach (['fixture-a', 'fixture-b'] as $name) {
+        $insert->execute([$name, 'text', 'saved 📎', null, null]);
+        $db->prepare('INSERT INTO ci_bot_users (bot_name,user_id) VALUES (?,6000000000)')->execute([$name]);
+        $db->prepare("INSERT INTO ci_bot_settings (bot_name,user_id,setting,value) VALUES (?,6000000000,'settings','1')")->execute([$name]);
+        $db->prepare("INSERT INTO ci_bot_state (bot_name,state,value) VALUES (?,'test','saved')")->execute([$name]);
+        $db->prepare("INSERT INTO ci_bot_ai_dialogs (bot_name,chat_id,conversation_id,user_id,message_id,role,content)
+            VALUES (?,-5000000000,1,6000000000,1,'user','saved')")->execute([$name]);
+        $db->prepare("INSERT INTO ci_bot_message_edits (bot_name,chat_id,message_id,user_id,edited_message)
+            VALUES (?,-5000000000,1,6000000000,'edited')")->execute([$name]);
+    }
+    $db->exec("INSERT INTO ci_bot_messages (bot_name,chat_id,user_id,message_id,type,raw)
+        VALUES ('fixture-a',-5000000000,6000000000,2,NULL,'{}')");
+    // A site that already has these tables but no baseline record must retain all rows.
+    $db->exec("DELETE FROM ci_bot_schema_migrations WHERE version='000_baseline.sql'");
+    $migrate();
+    $migrate();
+    if ((int)$db->query("SELECT COUNT(*) FROM ci_bot_messages WHERE message='saved 📎'")->fetchColumn() !== 2) {
+        throw new RuntimeException('Schema rerun changed the archive');
+    }
+    try {
+        $insert->execute(['fixture-a', 'text', 'duplicate', null, null]);
+        throw new RuntimeException('Duplicate message accepted');
+    } catch (PDOException $error) {
+        if (($error->errorInfo[1] ?? null) !== 1062) { throw $error; }
+    }
+    echo "Shared schema installed and reapplied successfully.\n";
+} finally {
+    unlink($file);
+}

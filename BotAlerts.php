@@ -21,6 +21,8 @@ class BotAlerts
      */
     private $text = '';
     private $alert = 'alert';
+    private bool $deliveryFailed = false;
+    private bool $deliveryStarted = false;
 
     public function __construct()
     {
@@ -32,8 +34,22 @@ class BotAlerts
     /**
      * Process the alert based on the GET parameter
      */
-    public function processAlert()
+    public function processAlert(): bool
     {
+        $this->deliveryStarted = false;
+        try {
+            return $this->dispatchAlert();
+        } catch (\Throwable $error) {
+            if (!$this->deliveryStarted) { throw $error; }
+            // Replaying the job could duplicate a completed send to an earlier recipient.
+            error_log('alert_after_delivery_error=' . $error::class);
+            return false;
+        }
+    }
+
+    private function dispatchAlert(): bool
+    {
+        $this->deliveryFailed = false;
         if (isset($_GET['alert'])) {
             $nopreview = 1;
             if ($_GET['alert'] == 'hanabie') {
@@ -63,6 +79,7 @@ class BotAlerts
 
             $this->sendNotifications($nopreview);
         }
+        return !$this->deliveryFailed;
     }
 
     /**
@@ -84,7 +101,8 @@ class BotAlerts
     private function handleEvaAlert()
     {
         $eva = new Eva($this->bot);
-        $eva->pickEva((int)(Helpers\RuntimeConfig::load()['alertChatId']??0));
+        $this->deliveryStarted = true;
+        $this->deliveryFailed = !$eva->pickEva((int)(Helpers\RuntimeConfig::load()['alertChatId']??0));
     }
 
     /**
@@ -173,11 +191,17 @@ class BotAlerts
             'expand' => $this->alert === 'stats',
         ];
 
-        $this->bot->sendMessage($text, $sendParams);
+        $this->deliveryStarted = true;
+        $result = $this->bot->sendMessage($text, $sendParams);
+        if (empty($result['ok'])) {
+            $this->deliveryFailed = true;
+            return $result;
+        }
 
         // Log the message
         $logFile = Helpers\RuntimeConfig::path('logs',__DIR__.'/logs').'/alerts_log_' . date("Y-m") . ".txt";
         $logMessage = date("Y-m-d H:i:s") . "; Alert: " . ($_GET['alert'] ?? 'unknown') . "; Chat: " . ($param['chat_id'] ?? 'N/A') . "; " . $text . "\n";
         file_put_contents($logFile, $logMessage, FILE_APPEND);
+        return $result;
     }
 }

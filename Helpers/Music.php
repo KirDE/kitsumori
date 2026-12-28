@@ -3,7 +3,7 @@
 
 namespace kirde\KobametalBot\Helpers;
 
-use JamesHeinrich\GetID3\GetID3;
+use getID3;
 
 class Music
 {

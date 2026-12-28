@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
+use kirde\KobametalBot\Helpers\MessageArchive;
 use kirde\KobametalBot\IncomingMessage;
 
 class SummaryModule extends Module
@@ -76,7 +77,11 @@ class SummaryModule extends Module
                 "user_id" => "user_id",
                 "bot_name" => "bot_name"
             ]
-        ], "*", array_merge($condition, [
+        ], [
+            'bot_messages.message_id', 'bot_messages.reply_to_message_id', 'bot_messages.type',
+            'bot_users.user_first_name', 'bot_users.user_last_name', 'bot_users.user_username',
+            'message'=>MessageArchive::bodyColumn($this->bot->botName),
+        ], array_merge($condition, [
             "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => $limit + 1
         ]));

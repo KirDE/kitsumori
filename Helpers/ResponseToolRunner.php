@@ -31,6 +31,17 @@ final class ResponseToolRunner
             }
             $response = $transport($request);
             if (!is_array($response)) { return ['error' => 'Invalid Responses result']; }
+            // Only completed model turns can be asked to supply missing evidence.
+            if (isset($response['error'])) { return $response; }
+            if (($response['status'] ?? 'completed') !== 'completed') {
+                return ['error' => 'Responses request did not complete', 'status' => $response['status'] ?? 'failed'];
+            }
+            $output = $response['output'] ?? [];
+            if (!is_array($output) || !array_is_list($output)
+                || array_any($output, static fn($item) => !is_string($item['type'] ?? null))
+                || ($output === [] && (!is_string($response['output_text'] ?? null) || trim($response['output_text']) === ''))) {
+                return ['error' => 'Invalid Responses output'];
+            }
             foreach (['input_tokens', 'output_tokens'] as $key) { $usage[$key] += (int)($response['usage'][$key] ?? 0); }
             $usage['cached_tokens'] += (int)($response['usage']['input_tokens_details']['cached_tokens'] ?? 0);
             $functionCalls = array_values(array_filter($response['output'] ?? [], static fn(array $item): bool => ($item['type'] ?? '') === 'function_call'));

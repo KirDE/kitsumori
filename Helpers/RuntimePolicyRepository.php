@@ -32,7 +32,10 @@ final class RuntimePolicyRepository
     }
     public function write(int $chatId,array $settings,int $actorId,int $revision):bool
     {
-        if($actorId<=0||$revision<0)throw new \InvalidArgumentException('Invalid policy writer');
+        // Only the first bot-wide policy can be seeded by the platform. The
+        // locked revision check below also fences two simultaneous first loads.
+        $systemSeed=$actorId===0 && $chatId===0 && $revision===0;
+        if(($actorId<=0&&!$systemSeed)||$revision<0)throw new \InvalidArgumentException('Invalid policy writer');
         RuntimePolicy::validate($settings,$chatId===0);
         $mysql=$this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql';
         $this->pdo->beginTransaction();

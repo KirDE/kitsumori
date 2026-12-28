@@ -17,7 +17,7 @@ final class MemoryModel
         $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
         if($status!==200||!is_string($raw))throw new \RuntimeException('Memory provider request failed HTTP '.(int)$status);
         $data=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
-        if(!is_array($data)||isset($data['error']))throw new \RuntimeException('Invalid memory provider result');
+        if(!is_array($data)||isset($data['error'])||($data['status']??null)==='failed')throw new \RuntimeException('Invalid memory provider result');
         return $data;
     }
     public function extract(array $messages): array
@@ -26,9 +26,40 @@ final class MemoryModel
             'instructions'=>MemoryExtractor::instructions(),
             'input'=>json_encode($messages,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),
             'max_output_tokens'=>6000,'text'=>['format'=>['type'=>'json_schema','name'=>'social_memory_batch','strict'=>true,'schema'=>MemoryExtractor::schema()]]]);
-        $text='';foreach($r['output']??[] as $item)foreach($item['content']??[] as $c)if(($c['type']??'')==='output_text')$text.=$c['text'];
-        $v=json_decode($text,true,512,JSON_THROW_ON_ERROR);if(!is_array($v)||!isset($v['entries']))throw new \RuntimeException('Incomplete memory extraction');
-        return ['entries'=>$v['entries'],'usage'=>$r['usage']??[],'model'=>$this->model()];
+        return ['entries'=>self::decodeExtraction($r),'usage'=>$r['usage']??[],'model'=>$this->model()];
+    }
+    public static function decodeExtraction(array $response): array
+    {
+        $status=$response['status']??'completed';
+        $usage=$response['usage']??[];
+        if (isset($response['error']) || !is_array($usage)) {
+            throw new \RuntimeException('Invalid memory provider response');
+        }
+        if ($status==='incomplete' && ($response['incomplete_details']['reason']??'')==='max_output_tokens') {
+            throw new MemoryExtractionException('Truncated memory extraction',$usage);
+        }
+        if ($status!=='completed' || !is_array($response['output']??null)) {
+            throw new \RuntimeException('Invalid memory provider response');
+        }
+        $text=null;
+        foreach ($response['output'] as $item) {
+            foreach ($item['content']??[] as $part) {
+                if (($part['type']??'')==='output_text' && is_string($part['text']??null)) {
+                    $text=($text??'').$part['text'];
+                }
+            }
+        }
+        if ($text===null)throw new \RuntimeException('Missing memory provider output');
+        $data=json_decode($text);
+        if (!is_array($data->entries??null)) {
+            throw new MemoryExtractionException('Malformed memory extraction',$usage);
+        }
+        $entries=[];
+        foreach ($data->entries as $entry) {
+            if (!is_object($entry))throw new MemoryExtractionException('Invalid memory entry',$usage);
+            $entries[]=(array)$entry;
+        }
+        return $entries;
     }
     public function embeddings(array $texts): array
     {

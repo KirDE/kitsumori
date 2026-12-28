@@ -5,6 +5,8 @@ use kirde\KobametalBot\Helpers\{HistoryTools,ResponseToolRunner};
 function ensure(bool $ok,string $label):void {if(!$ok)throw new RuntimeException('FAIL '.$label);echo "PASS $label\n";}
 $p=new PDO('sqlite::memory:',options:[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$p->sqliteCreateFunction('LOWER',static fn(?string $s)=>mb_strtolower($s??''));
 $p->exec('CREATE TABLE t_bot_messages(bot_name TEXT,chat_id TEXT,message_id INTEGER,user_id TEXT,type TEXT,message TEXT,date TEXT,reply_to_message_id INTEGER)');
+require_once __DIR__.'/../tests/fixtures/message_edits.php';
+createMessageEditsFixture($p,'t_');
 $p->exec('CREATE TABLE t_bot_users(bot_name TEXT,user_id TEXT,user_username TEXT,user_first_name TEXT,user_last_name TEXT)');
 $p->exec('CREATE TABLE t_bot_ai_dialogs(bot_name TEXT,chat_id TEXT,message_id INTEGER,user_id TEXT,role TEXT,content TEXT,created_at TEXT,reply_to_message_id INTEGER)');
 $p->exec("INSERT INTO t_bot_users VALUES('@fixture','7','fablelyandia','別名',''),('@fixture','55','inviter','Inviter',''),('@fixture','8','different','Different',''),('@fixture','99','fablelandia','Private','')");

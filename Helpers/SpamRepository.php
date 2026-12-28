@@ -138,6 +138,15 @@ final class SpamRepository
     {
         return (bool)$this->query('SELECT 1 FROM '.$this->table('bot_moderation_events')." WHERE bot_name=? AND chat_id=? AND user_id=? AND kind IN ('profile_check','profile') AND event_at>=? LIMIT 1",[$this->botName,$chat,$user,$since])->fetchColumn();
     }
+    /** A successful undo is the durable correction, including across worker restarts. */
+    public function profileCorrection(int $chat, int $user): ?array
+    {
+        $details = $this->query('SELECT details_json FROM '.$this->table('bot_moderation_events')."
+            WHERE bot_name=? AND chat_id=? AND user_id=? AND kind='profile' AND ban_state='done'
+              AND JSON_EXTRACT(details_json, '$.ban_undone_at') IS NOT NULL
+            ORDER BY event_at DESC, message_id DESC LIMIT 1", [$this->botName, $chat, $user])->fetchColumn();
+        return $details === false ? null : json_decode($details, true, 32, JSON_THROW_ON_ERROR);
+    }
     public function event(string $key): ?array
     {
         return $this->query('SELECT * FROM '.$this->table('bot_moderation_events').' WHERE event_key=? AND bot_name=?',[$key,$this->botName])->fetch(PDO::FETCH_ASSOC)?:null;

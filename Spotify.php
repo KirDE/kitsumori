@@ -3,7 +3,7 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
-use JamesHeinrich\GetID3\GetID3;
+use getID3;
 
 class Spotify
 {

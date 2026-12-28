@@ -51,13 +51,11 @@ final class RuntimeConfig
         if (!is_array($config)) { throw new \RuntimeException('Invalid runtime configuration'); }
         if (($config['runtimeSettingsSource']??null)==='database') {
             require_once __DIR__.'/RuntimePolicyRepository.php';
-            $pdo=new \PDO('mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',$config['dbUser'],$config['dbPass']);
-            $identity=(string)($config['storageBotName']??('@'.($config['botName']??'')));
-            $repository=new RuntimePolicyRepository($pdo,$config['dbPrefix'],$identity);
-            if(($config['_platformVersion']??1)===2 && $repository->get(0)===null){
-                $initial=$config['initialRuntimePolicy']??null;
-                if(!is_array($initial))throw new \RuntimeException('New bot needs initialRuntimePolicy in the single configuration');
-                $repository->write(0,$initial,0,0);
+            require_once __DIR__.'/PlatformDatabase.php';
+            $repository=new RuntimePolicyRepository(PlatformDatabase::connect($config),$config['dbPrefix'],self::botName($config));
+            if(($config['_platformVersion']??1)===2){
+                require_once __DIR__.'/SharedPlatform.php';
+                SharedPlatform::seedPolicy($repository,$config);
             }
             $config['runtimePolicies']=$repository->all();
             $config=RuntimePolicy::forChat($config,0);

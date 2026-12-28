@@ -22,8 +22,10 @@ final class MemoryResearch
         $backfill = array_values(array_filter($this->repo->cursors(), static fn($c) => $c['lane'] === 'backfill'));
         if (!$backfill) return ['historical_complete' => null, 'status' => 'unknown'];
         $c = $backfill[0];
-        $complete = (int)$c['cursor_id'] >= (int)$c['ceiling_id'];
-        return ['historical_complete' => $complete, 'status' => $complete ? 'historical_complete' : 'historical_in_progress',
+        $finished = (int)$c['cursor_id'] >= (int)$c['ceiling_id'];
+        $skipped = (int)$c['skipped_messages'];
+        return ['historical_complete' => $finished && !$skipped, 'skipped_messages' => $skipped,
+            'status' => !$finished ? 'historical_in_progress' : ($skipped ? 'historical_with_gaps' : 'historical_complete'),
             'historical_ceiling_id' => (string)$c['ceiling_id'], 'processed_through_id' => (string)$c['cursor_id'],
             'note' => 'Captured saved-archive ceiling only; live processing is separate and Telegram gaps are unknown.'];
     }

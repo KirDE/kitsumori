@@ -52,6 +52,11 @@ when defaults must not be derived from the configured profile. No manual schema,
 filesystem, cron, provisioner or code step is needed. Validate configuration before
 atomic replacement; duplicate identities or secrets are rejected.
 
+For `runtimeSettingsSource=database`, the scheduler and the first authenticated
+request use the same initialization path. A system write (actor 0) is permitted
+only for the first bot-wide revision. The audit records that write. Existing
+policies, activation settings and chat overrides survive later reconciliations.
+
 ## Data and background jobs
 
 All bots use the original shared table family. Repository queries scope mutable
@@ -65,11 +70,45 @@ Cache filenames include a bot_name hash. Cleanup JSON contains bot_name and each
 worker processes only its own tasks. Worker mutexes have scoped filenames in the
 same directory. Monthly application logs tag each entry with bot_name.
 
-One global cron runs `cli_platform.php --tick`. Configuration defines schedules.
-The tick reconciles webhooks and enqueues jobs. A common worker launches each task
-in a separate PHP process with `BOT_ID` and the same configuration file; there are
-no per-bot launcher files. Interrupted jobs are retryable, not an exactly-once
-external-delivery guarantee. The maintenance lease fences HTTP and CLI writers.
+One global cron runs `cli_platform.php --tick`. The tick reports webhook errors
+by bot and stage, continues registration for other bots and starts the queue
+worker even if Telegram is unavailable. An explicit `--reconcile` checks all
+registrations and exits nonzero on any failure so deployment checks can detect it.
+
+The scheduler saves the last examined minute in each bot's `bot_state`. The
+first tick starts with the current minute. Subsequent ticks check up to 60
+missed minutes in the configured job timezone. For each bot and job, only
+the latest matching slot remains pending. Earlier pending slots become
+`cancelled`. A running task keeps its own slot until it exits.
+
+The shared worker launches each task in a separate PHP process with `BOT_ID`
+and the same configuration file. A job has up to three attempts with delays
+of one and two minutes. A newer slot for the same script and arguments
+inherits its pending retry budget and delay. An interrupted worker consumes
+an attempt. Commands that may already have published output should exit with
+`SharedPlatform::EXIT_UNSAFE_TO_RETRY` (70) to fail that slot immediately.
+External delivery cannot be guaranteed exactly once after a process crash.
+
+On terminal failure the worker writes a log entry and, when configured,
+attempts one notice to `developerNoticeRecipient` for the affected bot.
+It omits command arguments and transport errors. Rows marked `done`, `failed`
+or `cancelled` expire after seven days. The maintenance lease fences HTTP and
+CLI writers.
+
+## New databases
+
+Run `php cli_platform.php --schema` with the external registry and an empty
+MariaDB database before starting workers. Migration 000 defines the nine
+original tables, including the archive, edit history and wallet keys.
+It only creates missing tables. The migration command uses the shared
+connection before loading database policies. The normal reconciliation
+step then seeds missing policies and checks webhooks.
+
+CI runs the installation on MariaDB 11.4, inserts synthetic rows for
+two storage identities and repeats the migration with those rows in place.
+On an existing installation, migration 027 requires unique wallet owners
+and ledger keys. Resolve any conflicts from a verified backup before
+retrying a failed migration. No rows are automatically reconciled.
 
 ## Retired migrations
 
@@ -140,6 +179,8 @@ per-bot stores. Never expose a backup under the public document root.
 CI runs the complete engine suite. `scratch/test_single_deployment.php` creates
 20 arbitrary identities in one file and exercises header routing, common table
 keys, one URL, auto-registration, one scheduler and cleanup isolation.
+`tests/test_shared_platform.php` exercises onboarding, webhook failures,
+catch-up, overlapping ticks, retry limits and retention with a stubbed Bot API.
 `scratch/test_shared_table_merger.php` exercises overlapping IDs/natural keys,
 ledger deduplication, reference/summary remapping, rollback and repeat imports.
 Use temporary MySQL tables to rehearse actual source data without live writes.
@@ -152,6 +193,12 @@ Daily and monthly statistics are sent as fully visible ordinary Telegram HTML
 messages. Long reports are split without collapse blocks or continuation buttons;
 mention links remain attached to their names and notifications are not suppressed.
 The daily job schedule/timezone is operator configuration, not engine code.
+
+Bot API sends allow five seconds to connect and 30 seconds in total, or
+180 seconds for uploads. There are at most three attempts. Explicit 429
+responses can consume up to ten seconds of combined waiting. A lost
+acknowledgement never triggers an automatic resend or a plain-text fallback.
+Alert jobs report failed or partial delivery to the scheduler with exit 70.
 
 ### Shared music library
 

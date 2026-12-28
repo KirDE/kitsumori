@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../vendor/autoload.php';
 
 foreach (['Helpers/StringsHelper.php', 'Bot.php', 'IncomingMessage.php', 'Modules/Module.php',
     'Modules/AiModule.php', 'Modules/UserModule.php'] as $file) {

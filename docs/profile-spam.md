@@ -8,4 +8,12 @@ An explicit deterministic policy treats the surname phrases Образовани
 
 Checks are scoped to bot/chat/user and cached for one hour. Pending checks and model failures use the existing moderation queue/lease/retry recovery, without new cron entries or tables. Decisions revalidate settings, newcomer eligibility, target roles and bot capabilities before effects. A ban requires acquaintance of less than 24 hours or fewer than 20 authored messages. Successful profile moderation never learns a normal message as a spam template. Private debug notices include the quoted profile evidence.
 
+After an administrator successfully undoes a profile ban, the same profile is
+allowed for that bot, group and user. The hourly lookup compares a fingerprint
+of the fields supplied to the classifier before invoking it again. When a
+private lookup is unavailable, the comparison uses the visible name and username.
+Older decisions retain only quoted evidence, which is checked when available.
+Pending moderation retries also check the correction. Message rules and manual
+moderation continue to apply independently.
+
 A linked personal channel, its title or URL, or a generic invitation to subscribe is not evidence of spam. The classifier must cite the concrete spam offer, if any, in the supplied profile. Known bare invitation and link patterns are additionally rejected as sole evidence even if the classifier returns high confidence. An invitation does not exempt a concrete offer elsewhere in the profile.

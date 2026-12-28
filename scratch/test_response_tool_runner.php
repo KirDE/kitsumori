@@ -24,6 +24,22 @@ verify(!$requests[0]['store'] && $requests[2]['model'] === 'gpt-6.3-astra' && $r
 $ordinaryCalls = 0; $ordinaryTools = 0;
 ResponseToolRunner::run($base, static function(array $request) use (&$ordinaryCalls): array { $ordinaryCalls++; return answer(); }, static function() use (&$ordinaryTools): array { $ordinaryTools++; return []; });
 verify($ordinaryCalls === 1 && $ordinaryTools === 0, 'ordinary query has one model call and zero archive reads');
+foreach ([
+    ['error' => ['code' => 429]],
+    ['error' => ['code' => 503], 'output' => [callItem('must-not-run')]],
+    ['status' => 'failed', 'error' => null],
+    ['status' => 'incomplete', 'output' => []],
+    ['output' => []],
+    ['output' => [null]],
+    [],
+] as $failure) {
+    $attempts = $toolCalls = 0;
+    $result = ResponseToolRunner::run($base,
+        static function () use (&$attempts, $failure): array { $attempts++; return $failure; },
+        static function () use (&$toolCalls): array { $toolCalls++; return []; },
+        null, static fn() => true, static fn() => 'search_messages');
+    verify($attempts === 1 && $toolCalls === 0 && isset($result['error']), 'provider failure ends mandatory research immediately');
+}
 $badRequests=[];
 ResponseToolRunner::run($base, static function(array $r) use (&$badRequests): array { $badRequests[]=$r; return count($badRequests) === 1 ? ['output' => [callItem('bad','{bad')]] : answer(); }, static fn(): array => throw new RuntimeException('must not execute'));
 verify(str_contains($badRequests[1]['input'][2]['output'], 'invalid_arguments'), 'malformed arguments return recoverable tool error');

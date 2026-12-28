@@ -4,17 +4,18 @@
   "type": "project",
   "require": {
     "php": ">=8.4.1",
-    "james-heinrich/getid3": "2.0.x-dev",
+    "james-heinrich/getid3": "^1.9.29",
     "ext-curl": "*",
     "ext-json": "*",
     "ext-pdo": "*",
+    "ext-pdo_mysql": "*",
     "ext-mbstring": "*",
     "ext-zlib": "*",
     "ext-libxml": "*",
     "ext-dom": "*",
     "ext-gd": "*",
-    "catfan/medoo": "dev-master",
-    "league/commonmark": "^2.7@stable",
+    "catfan/medoo": "^2.6.1",
+    "league/commonmark": "^2.11.5",
     "symfony/translation": "^8.2@stable",
     "ext-intl": "*"
   },
@@ -33,7 +34,5 @@
     {
       "name": "KirDE"
     }
-  ],
-  "minimum-stability": "dev",
-  "prefer-stable": true
+  ]
 }
