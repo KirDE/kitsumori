@@ -10,8 +10,8 @@ jobs:
   lint:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
         with:
           php-version: '8.3'
           coverage: none
@@ -19,7 +19,7 @@ jobs:
   secret-audit:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
       - name: Scan all fetched Git history with pinned Gitleaks
@@ -42,8 +42,8 @@ jobs:
     env:
       TEST_QDRANT_URL: http://127.0.0.1:6333
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: shivammathur/setup-php@d52fc211a0436f8839a587b3b5b8efddab4744ea
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
         with:
           php-version: '8.3'
           extensions: mbstring, pdo_sqlite, intl, gd, curl, dom
@@ -56,7 +56,7 @@ jobs:
           composer install --no-dev --no-interaction --prefer-dist
       - run: scripts/ci-tests.sh
       - name: Preserve tested dependencies for this exact commit
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: engine-vendor-${{ github.sha }}
           path: vendor/
@@ -94,9 +94,9 @@ jobs:
             echo 'eligible=false' >> "$GITHUB_OUTPUT"
             echo 'Skipping superseded production candidate.'
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: steps.current.outputs.eligible == 'true'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         if: steps.current.outputs.eligible == 'true'
         with:
           name: engine-vendor-${{ github.sha }}
