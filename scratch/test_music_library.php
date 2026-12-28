@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
-namespace JamesHeinrich\GetID3 { class GetID3 { public function analyze($path) { return ['playtime_seconds'=>123]; } } }
 namespace {
+class getID3 { public function analyze($path) { return ['playtime_seconds'=>123]; } }
 $base=dirname(__DIR__);
 foreach (['Helpers/StringsHelper.php','Helpers/RuntimeConfig.php','BabymetalSongs.php','Bot.php','IncomingMessage.php','Helpers/Music.php','Modules/Module.php','Modules/MusicModule.php'] as $f) require_once $base.'/'.$f;
 use kirde\KobametalBot\BabymetalSongs;

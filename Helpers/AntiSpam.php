@@ -221,6 +221,32 @@ final class AntiSpam
         $this->resolveProfile($key,$now);$event=$this->repo->event($key);
         return $event && $event['kind']==='profile' && in_array($event['state'],['pending','done'],true);
     }
+
+    private function profileWasCleared(int $chat, int $user, array $metadata, array $profile): bool
+    {
+        $correction = $this->repo->profileCorrection($chat, $user);
+        if ($correction === null) { return false; }
+        $original = $correction['profile_fetch'] ?? [];
+        // A private profile becoming unavailable is not evidence that the user changed it.
+        $fallback = ($metadata['source'] ?? '') === 'update_fallback'
+            || ($original['source'] ?? '') === 'update_fallback';
+        $field = $fallback ? 'visible_hash' : 'profile_hash';
+        if (isset($original[$field], $metadata[$field])) {
+            return hash_equals($original[$field], $metadata[$field]);
+        }
+        // Older decisions retained only a quote. Never act on a queued decision
+        // whose profile cannot be compared after an administrator's correction.
+        if (!isset($metadata['profile_hash'])) { return true; }
+        if (($metadata['source'] ?? '') === 'update_fallback' && ($original['source'] ?? '') !== 'update_fallback') {
+            return true;
+        }
+        $quote = $correction['profile_evidence'] ?? '';
+        foreach ($profile as $value) {
+            if (str_contains($value, $quote)) { return true; }
+        }
+        return false;
+    }
+
     private function resolveProfile(string $key,int $now):void
     {
         $event=$this->repo->event($key);
@@ -249,22 +275,38 @@ final class AntiSpam
         $profile=[];foreach(['first_name','last_name','username','bio'] as $field){$profile[$field]=is_string($data[$field]??null)?mb_substr($data[$field],0,1200):'';}
         $profile['personal_channel_title']=is_string($data['personal_chat']['title']??null)?mb_substr($data['personal_chat']['title'],0,1200):'';
         $profileMetadata=['source'=>$profileSource,'bio_status'=>$profileSource==='update_fallback'?'unavailable':(array_key_exists('bio',$data)?'present':'absent'),'fields_present'=>array_keys(array_filter($profile,fn($value)=>$value!==''))];
-        try{$answer=($this->profileMatcher)($profile);}catch(\Throwable){$answer=['available'=>false,'error_code'=>0];}
-        $this->repo->locked($chat,function()use($key,$event,$answer,$profile,$profileMetadata,$chat,$user,$now){
+        $profileMetadata['profile_hash'] = hash('sha256', json_encode($profile, JSON_THROW_ON_ERROR));
+        $profileMetadata['visible_hash'] = hash('sha256', json_encode([
+            $profile['first_name'], $profile['last_name'], $profile['username'],
+        ], JSON_THROW_ON_ERROR));
+        $cleared = $this->profileWasCleared($chat, $user, $profileMetadata, $profile);
+        $answer = null;
+        if (!$cleared) {
+            try{$answer=($this->profileMatcher)($profile);}catch(\Throwable){$answer=['available'=>false,'error_code'=>0];}
+        }
+        $this->repo->locked($chat,function()use($key,$event,$answer,$profile,$profileMetadata,$chat,$user,$now,$cleared){
             $current=$this->repo->event($key);$config=$this->settings->get($chat);
             if(!$current || $current['state']!=='pending' || $current['kind']!=='profile_check'){return;}
             if(!$config['features']['antispam'] || (int)$event['event_at']<(int)($config['active_since']['antispam']??0)
                 || !$this->repo->semanticEligible($user,$now,$chat,(int)$event['message_id'])){
                 $this->repo->update($key,['state'=>'cancelled','result_code'=>'profile_disabled']);return;
             }
+            $details=json_decode($current['details_json'],true);unset($details['from']);
+            // Only a positive profile decision can be undone.
+            $details['profile_fetch'] = array_diff_key($profileMetadata, ['profile_hash'=>true, 'visible_hash'=>true]);
+            if ($cleared) {
+                $this->repo->update($key, ['state'=>'done', 'ban_state'=>'skipped', 'delete_state'=>'skipped',
+                    'result_code'=>'profile_approved', 'details_json'=>json_encode($details, JSON_THROW_ON_ERROR)]);
+                return;
+            }
             if(empty($answer['available'])){$this->retry($current,$answer,$now,'profile_model');return;}
-            $details=json_decode($current['details_json'],true);unset($details['from']);$details['profile_fetch']=$profileMetadata;
             $details['decision']=['spam'=>($answer['spam']??false)===true,'score'=>$answer['score']??null,'reason'=>mb_substr((string)($answer['reason']??''),0,400),'model'=>(string)($answer['model']??''),'policy'=>(string)($answer['policy']??'')];
             $evidence=$answer['evidence']??'';$grounded=false;
             foreach($profile as $value){if(is_string($evidence) && mb_strlen($evidence)>=12 && str_contains($value,$evidence)){$grounded=true;}}
             if(($answer['spam']??false)!==true || !is_numeric($answer['score']??null) || $answer['score']<0.98 || $answer['score']>1 || !$grounded){
                 $this->repo->update($key,['state'=>'done','ban_state'=>'skipped','delete_state'=>'skipped','result_code'=>'profile_clear','details_json'=>json_encode($details,JSON_THROW_ON_ERROR)]);return;
             }
+            $details['profile_fetch']=$profileMetadata;
             $details['method']='profile';$details['score']=$answer['score'];
             $details['profile_evidence']=mb_substr($evidence,0,500);$details['reason']=mb_substr((string)($answer['reason']??''),0,400);
             $this->repo->update($key,['kind'=>'profile','details_json'=>json_encode($details,JSON_THROW_ON_ERROR),'retry_at'=>0,'attempts'=>0]);
@@ -390,7 +432,16 @@ final class AntiSpam
             || ($event['kind']==='similar' && (!$config['features']['spam_fuzzy'] || (int)$event['event_at']<(int)($config['active_since']['spam_fuzzy']??0)))){
             $this->repo->update($key,['state'=>'cancelled','result_code'=>'disabled']);return;
         }
-        $user=(int)$event['user_id'];$member=$this->member($chat,$user);
+        $user=(int)$event['user_id'];
+        // The moderator can undo a prior ban during classification or before a worker retry.
+        if ($event['kind'] === 'profile') {
+            $details = json_decode($event['details_json'], true, 32, JSON_THROW_ON_ERROR);
+            if ($this->profileWasCleared($chat, $user, $details['profile_fetch'] ?? [], [$details['profile_evidence'] ?? ''])) {
+                $this->repo->update($key, ['state'=>'cancelled', 'result_code'=>'profile_approved']);
+                return;
+            }
+        }
+        $member=$this->member($chat,$user);
         if($this->protected($user,$member)){$this->repo->update($key,['state'=>'cancelled','result_code'=>'protected']);return;}
         if($member===null || !$this->capable($chat)){$this->retry($event,['error_code'=>403],$now,'rights_unknown');return;}
         if($event['ban_state']==='pending'){

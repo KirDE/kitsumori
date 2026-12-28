@@ -90,7 +90,7 @@ class Perplex
             'Authorization: Bearer ' . self::$apiKey
         );
 
-        return static::call(self::$imageURL.'/edits', $data);
+        return static::call(self::$imageURL.'/edits', $data, 300);
     }
 
     public static function imageCreate($prompt = '')
@@ -104,11 +104,11 @@ class Perplex
             "size" => "1024x1024"
         );
         self::log($data);
-        $response = static::call(self::$imageURL.'/generations', $data);
+        $response = static::call(self::$imageURL.'/generations', $data, 300);
         return $response['data'][0]['url'];
     }
 
-    private static function call($url, $data)
+    private static function call($url, $data, int $timeoutSeconds = 90)
     {
 
 		$headers = array(
@@ -117,6 +117,8 @@ class Perplex
 		);
 
 		$ch = curl_init($url);
+		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+		curl_setopt($ch, CURLOPT_TIMEOUT, $timeoutSeconds);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
 		curl_setopt($ch, CURLOPT_POST, true);
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));

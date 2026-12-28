@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
+use kirde\KobametalBot\Helpers\MessageArchive;
 use kirde\KobametalBot\IncomingMessage;
 
 class UserModule extends Module
@@ -41,7 +42,7 @@ class UserModule extends Module
         if ($user) {
             // This admin-only report spans all chats stored by this bot. Do not
             // cap the oldest records: that can hide every newer chat entirely.
-            $messages = $this->bot->db->select("bot_messages", ["message", "type"], [
+            $messages = $this->bot->db->select("bot_messages", ['message'=>MessageArchive::bodyColumn($this->bot->botName), "type"], [
                 "AND" => [
                     "bot_name"   => $this->bot->botName,
                     "user_id"    => $user['user_id']

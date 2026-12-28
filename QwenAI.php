@@ -141,7 +141,8 @@ class QwenAI
                     'prompt_extend' => true,
                     'watermark' => false,
                 ],
-            ]
+            ],
+            600
         );
 
         if (isset($response['error']) || isset($response['code'])) {
@@ -161,7 +162,7 @@ class QwenAI
         return ['data' => base64_encode($image)];
     }
 
-    private static function callJson(string $url, array $data): array
+    private static function callJson(string $url, array $data, int $timeoutSeconds = 90): array
     {
         self::log(self::sanitizeForLog($data));
 
@@ -175,7 +176,7 @@ class QwenAI
                 'Authorization: Bearer ' . self::$apiKey,
             ],
             CURLOPT_CONNECTTIMEOUT => 10,
-            CURLOPT_TIMEOUT => 600,
+            CURLOPT_TIMEOUT => $timeoutSeconds,
         ]);
 
         $raw = curl_exec($ch);

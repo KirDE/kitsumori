@@ -19,6 +19,63 @@ $event=$db->query("SELECT * FROM bot_moderation_events WHERE kind='profile'")->f
 pc($event['state']==='done' && $event['rule_id']==='' && (json_decode($event['details_json'],true)['profile_evidence']??null)===PROFILE_PITCH,'independent event and evidence');
 $service->handle(msg(501,'Ещё привет'),501,false,SP_TIME+1);$service->tick(SP_CHAT,SP_TIME+2);
 pc(count($api->calls('getChat'))===1 && count($api->calls('banChatMember'))===1,'hourly per-user caching and worker idempotency');
+
+// The private undo button corrects only the profile decision in the originating group.
+$classifications = 0;
+$classify = function (array $profile) use (&$classifications): array {
+    $classifications++;
+    return ['available'=>true, 'spam'=>true, 'score'=>1, 'evidence'=>PROFILE_PITCH];
+};
+[$db,$repo,$settings,$api,$service] = pf($classify);
+semDebugEnable($db);
+$profileResponse = $api->responses['getChat:0'][0];
+$service->handle(msg(502, 'hello'), 502, false, SP_TIME);
+$notice = $db->query("SELECT event_key FROM bot_moderation_events WHERE kind='debug_notice'")->fetchColumn();
+$source = $db->query("SELECT * FROM bot_moderation_events WHERE kind='profile'")->fetch(PDO::FETCH_ASSOC);
+$api->fail['unbanChatMember'] = ['ok'=>false,'error_code'=>500];
+pc($service->undoBan($notice, 800, 800) === 'spam.undo_failed' && $repo->profileCorrection(SP_CHAT, 20) === null,
+    'a failed undo grants no exemption');
+unset($api->fail['unbanChatMember']);
+pc($service->undoBan($notice, 800, 800) === 'spam.ban_undone', 'profile ban undone');
+$api->roles[SP_CHAT.':20'] = ['status'=>'member'];
+$repo = new kirde\KobametalBot\Helpers\SpamRepository($db, '', '@SpamTest');
+$other = new kirde\KobametalBot\Helpers\SpamRepository($db, '', '@OtherFixture');
+pc($other->profileCorrection(SP_CHAT, 20) === null && $repo->profileCorrection(SP_CHAT-1, 20) === null
+    && $repo->profileCorrection(SP_CHAT, 21) === null, 'correction is scoped to the same bot, group and user');
+$service = new AntiSpam($repo, $settings, $api, 99, [800], '@SpamTest', profileMatcher:$classify);
+$retry = hash('sha256', 'retry-fixture');
+$repo->record(SP_CHAT, 503, 20, '', 'profile', SP_TIME, json_decode($source['details_json'], true), $retry);
+$service->tick(SP_CHAT, SP_TIME+1);
+pc($repo->event($retry)['state'] === 'cancelled', 'queued profile enforcement rechecks the correction');
+$api->responses['getChat:0'][] = $profileResponse;
+pc(!$service->handle(msg(504, 'normal message', 20, SP_CHAT, SP_TIME+3601), 504, false, SP_TIME+3601),
+    'same profile is allowed after the cooldown');
+pc($classifications === 1 && count($api->calls('banChatMember')) === 1 && count($api->calls('deleteMessage')) === 1,
+    'restart and cooldown do not reclassify, reban or delete');
+$profileResponse['result']['bio'] .= ' changed';
+$api->responses['getChat:0'][] = $profileResponse;
+$service->handle(msg(505, 'hello', 20, SP_CHAT, SP_TIME+7202), 505, false, SP_TIME+7202);
+pc($classifications === 2 && count($api->calls('banChatMember')) === 2, 'changed profile is checked again');
+
+// Old audit events are retained. The corrected quote still protects an unchanged profile.
+[$db,$repo,$settings,$api,$service] = pf();
+semDebugEnable($db);
+$profileResponse = $api->responses['getChat:0'][0];
+$service->handle(msg(506, 'hello'), 506, false, SP_TIME);
+$event = $db->query("SELECT * FROM bot_moderation_events WHERE kind='profile'")->fetch(PDO::FETCH_ASSOC);
+$details = json_decode($event['details_json'], true);
+unset($details['profile_fetch']['profile_hash'], $details['profile_fetch']['visible_hash']);
+$repo->update($event['event_key'], ['details_json'=>json_encode($details)]);
+$notice = $db->query("SELECT event_key FROM bot_moderation_events WHERE kind='debug_notice'")->fetchColumn();
+$service->undoBan($notice, 800, 800);
+$api->roles[SP_CHAT.':20'] = ['status'=>'member'];
+$api->responses['getChat:0'][] = $profileResponse;
+$service->handle(msg(507, 'welcome', 20, SP_CHAT, SP_TIME+3601), 507, false, SP_TIME+3601);
+pc(count($api->calls('banChatMember')) === 1, 'undo of a legacy decision respects the saved quote');
+$repo->learn(SP_CHAT, kirde\KobametalBot\Helpers\SpamMatcher::sample(msg(508)), 800, 508, SP_TIME+3601);
+$service->handle(msg(509, SP_TEXT, 20, SP_CHAT, SP_TIME+3602), 509, false, SP_TIME+3602);
+pc(count($api->calls('banChatMember')) === 2, 'profile correction does not bypass message rules');
+
 foreach([
  ['available'=>true,'spam'=>false,'score'=>1,'evidence'=>''],
  ['available'=>true,'spam'=>true,'score'=>0.97,'evidence'=>PROFILE_PITCH],

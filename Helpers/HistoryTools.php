@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 require_once __DIR__.'/LyricsClient.php';
 require_once __DIR__.'/ParticipantNameMatcher.php';
+require_once __DIR__.'/MessageArchive.php';
 
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -14,6 +15,7 @@ use PDO;
 final class HistoryTools
 {
     private string $messages;
+    private string $archiveSelect;
     private string $users;
     private string $dialogs;
     private ?\Closure $mediaLoader;
@@ -168,6 +170,7 @@ final class HistoryTools
             throw new InvalidArgumentException('Invalid archive scope');
         }
         $this->messages = '`' . $prefix . 'bot_messages`';
+        $this->archiveSelect = MessageArchive::select($prefix, named:true);
         $this->users = '`' . $prefix . 'bot_users`';
         $this->dialogs = '`' . $prefix . 'bot_ai_dialogs`';
         $this->scanLimit = max(1, min(50000, $scanLimit));
@@ -583,7 +586,7 @@ final class HistoryTools
             $parts = ['m.user_id = :related_author', "EXISTS (SELECT 1 FROM {$this->messages} p WHERE p.bot_name=m.bot_name
                 AND p.chat_id=m.chat_id AND p.message_id=m.reply_to_message_id AND p.message_id<m.message_id AND p.user_id=:related_parent)"];
             foreach ($participant['terms'] as $i => $term) {
-                $parts[] = "LOWER(m.message) LIKE :related_term$i ESCAPE '!'";
+                $parts[] = "LOWER(" . MessageArchive::BODY . ") LIKE :related_term$i ESCAPE '!'";
                 $params[':related_term' . $i] = $this->like($term);
             }
             $where .= ' AND (' . implode(' OR ', $parts) . ')';
@@ -747,7 +750,7 @@ final class HistoryTools
         $this->loadedMedia[$key] = true;
         $envelope = json_decode((string)$row['message'], true);
         $descriptor = is_array($envelope['media'] ?? null) ? QuestionMedia::detect($envelope['media']) : null;
-        if ($descriptor === null) {
+        if ($descriptor === null && $row['edit_id'] === null) {
             $rawRows = $this->rows("SELECT m.raw FROM {$this->messages} m WHERE " . $this->scopeWhere() . ' AND m.message_id = :anchor LIMIT 1', $this->scopeParams() + [':anchor' => $id]);
             $raw = json_decode((string)($rawRows[0]['raw'] ?? ''), true);
             $original = $raw['message'] ?? $raw;
@@ -830,8 +833,8 @@ final class HistoryTools
     {
         // Do not join the unindexed historical bot_users table before LIMIT:
         // MariaDB otherwise sorts the entire message archive with a block join.
-        return $this->rows("SELECT m.message_id, m.user_id, m.type, m.message, m.date, m.reply_to_message_id FROM {$this->messages} m
-            WHERE $where ORDER BY m.message_id $order LIMIT $limit", $params);
+        return $this->rows("{$this->archiveSelect}
+            WHERE $where ORDER BY m.message_id $order LIMIT $limit", $params+[':edit_bot'=>$this->botName]);
     }
 
     private function rows(string $sql, array $params): array

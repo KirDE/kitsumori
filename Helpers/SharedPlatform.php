@@ -5,6 +5,11 @@ namespace kirde\KobametalBot\Helpers;
 /** One config, one database namespace, one scheduler for every configured identity. */
 final class SharedPlatform
 {
+    /** A task may already have published part of its output. Never replay that slot. */
+    public const EXIT_UNSAFE_TO_RETRY = 70;
+    private const MAX_ATTEMPTS = 3;
+    private const RETENTION_SECONDS = 7 * 86400;
+    private const CATCH_UP_MINUTES = 60;
     private string $table;private string $state;private \Closure $api;
     public function __construct(private array $platform,private \PDO $db,?callable $api=null)
     {
@@ -24,29 +29,46 @@ final class SharedPlatform
     {
         $out=[];
         foreach($this->platform['bots'] as $id=>$_){
-            $c=PlatformConfig::forBot($this->platform,$id);$name=RuntimeConfig::botName($c);
-            if(($c['runtimeSettingsSource']??null)==='database'){
-                $repo=new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name);
-                if($repo->get(0)===null){
-                    $initial=$c['initialRuntimePolicy']??self::initialPolicy($c);$repo->write(0,$initial,0,0);
+            $stage='policy_initialization';
+            try {
+                $c=PlatformConfig::forBot($this->platform,$id);
+                $name=RuntimeConfig::botName($c);
+                if(($c['runtimeSettingsSource']??null)==='database'){
+                    self::seedPolicy(new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name),$c);
                 }
+                $stage='webhook_inspection';
+                $params=['url'=>$this->platform['deployment']['webhookUrl'],'secret_token'=>$c['webhookSecret'],'drop_pending_updates'=>false,
+                    'allowed_updates'=>$c['allowedUpdates']??['message','edited_message','channel_post','edited_channel_post','inline_query','chosen_inline_result','callback_query','my_chat_member','chat_member','chat_join_request','message_reaction']];
+                $fingerprint=hash('sha256',json_encode($params,JSON_THROW_ON_ERROR));
+                $info=($this->api)($c,'getWebhookInfo',[]);
+                if(empty($info['ok']))throw new \RuntimeException('Webhook inspection failed');
+                $changed=$this->marker($name,'platform_webhook_fingerprint')!==$fingerprint||($info['result']['url']??null)!==$params['url'];
+                if($changed){
+                    $stage='webhook_registration';
+                    $reply=($this->api)($c,'setWebhook',$params);
+                    if(empty($reply['ok']))throw new \RuntimeException('Webhook registration failed');
+                    $stage='webhook_confirmation';
+                    $after=($this->api)($c,'getWebhookInfo',[]);
+                    if(empty($after['ok'])||($after['result']['url']??null)!==$params['url'])throw new \RuntimeException('Webhook registration not confirmed');
+                    $this->remember($name,'platform_webhook_fingerprint',$fingerprint);
+                }
+                $out[$id]=['changed'=>$changed,'url'=>$params['url']];
+            } catch (\Throwable) {
+                // A transport exception can include a URL containing the token.
+                $out[$id]=['error'=>$stage];
             }
-            $params=['url'=>$this->platform['deployment']['webhookUrl'],'secret_token'=>$c['webhookSecret'],'drop_pending_updates'=>false,
-                'allowed_updates'=>$c['allowedUpdates']??['message','edited_message','channel_post','edited_channel_post','inline_query','chosen_inline_result','callback_query','my_chat_member','chat_member','chat_join_request','message_reaction']];
-            $fingerprint=hash('sha256',json_encode($params,JSON_THROW_ON_ERROR));$info=($this->api)($c,'getWebhookInfo',[]);
-            if(empty($info['ok']))throw new \RuntimeException('Webhook inspection failed');
-            $changed=$this->marker($name,'platform_webhook_fingerprint')!==$fingerprint||($info['result']['url']??null)!==$params['url'];
-            if($changed){
-                $reply=($this->api)($c,'setWebhook',$params);if(empty($reply['ok']))throw new \RuntimeException('Webhook registration failed');
-                $after=($this->api)($c,'getWebhookInfo',[]);if(empty($after['ok'])||($after['result']['url']??null)!==$params['url'])throw new \RuntimeException('Webhook registration not confirmed');
-                $this->remember($name,'platform_webhook_fingerprint',$fingerprint);
-            }
-            $out[$id]=['changed'=>$changed,'url'=>$params['url']];
         }
         return $out;
     }
+    public static function seedPolicy(RuntimePolicyRepository $repo,array $config):void
+    {
+        if($repo->get(0)===null){
+            $repo->write(0,$config['initialRuntimePolicy']??self::initialPolicy($config),0,0);
+        }
+    }
     public static function initialPolicy(array $c):array
     {
+        require_once __DIR__.'/ChatAiPolicy.php';
         $profile=BotProfile::resolve($c);$ai=ChatAiPolicy::resolve($c,-1);unset($ai['active']);
         return ['modules'=>$profile['modules'],'features'=>array_replace(ChatSettings::defaults(0,ChatSettings::superAdmins($c)),$profile['features']),
             'ai'=>$ai,'activation_required'=>$profile['activation_required']];
@@ -68,32 +90,176 @@ final class SharedPlatform
     }
     public function enqueue(?int $now=null):int
     {
-        $now??=time();$count=0;
-        foreach($this->platform['bots'] as $id=>$record){$c=PlatformConfig::forBot($this->platform,$id);$name=RuntimeConfig::botName($c);
-            foreach(array_replace($this->platform['shared']['jobs']??[],$record['jobs']??[]) as $key=>$job){
-                if($job===false)continue;
-                if(!preg_match('/^[a-z0-9_-]+$/D',(string)$key)||!preg_match('/^cli_[a-z0-9_]+\.php$/D',$job['script']??'')||!is_array($job['args']??[]))throw new \InvalidArgumentException('Invalid configured job');
-                $time=(new \DateTimeImmutable('@'.$now))->setTimezone(new \DateTimeZone($job['timezone']??$c['timezone']??'UTC'));
-                if(!self::scheduled($job['schedule'],$time))continue;$slot=intdiv($now,60);
-                $exists=$this->query('SELECT state FROM '.$this->table.' WHERE bot_name=? AND job_key=? AND slot=?',[$name,$key,$slot])->fetchColumn();if($exists!==false)continue;
-                $this->query('INSERT INTO '.$this->table.' (bot_name,job_key,slot,script,args_json) VALUES (?,?,?,?,?)',[$name,$key,$slot,$job['script'],json_encode($job['args']??[],JSON_THROW_ON_ERROR)]);$count++;
+        $now ??= time();
+        $slot = intdiv($now, 60);
+        $count = 0;
+        foreach ($this->platform['bots'] as $id=>$record) {
+            $config = PlatformConfig::forBot($this->platform, $id);
+            $name = RuntimeConfig::botName($config);
+            $last = $this->marker($name, 'platform_schedule_slot');
+            // New identities start now. Never replay a deployment's past jobs for them.
+            $first = $last === null ? $slot : max((int)$last + 1, $slot - self::CATCH_UP_MINUTES);
+            if ($first > $slot) continue;
+
+            foreach (array_replace($this->platform['shared']['jobs']??[], $record['jobs']??[]) as $key=>$job) {
+                if ($job === false) continue;
+                if (!preg_match('/^[a-z0-9_-]+$/D',(string)$key) || !preg_match('/^cli_[a-z0-9_]+\.php$/D',$job['script']??'') || !is_array($job['args']??[])) {
+                    throw new \InvalidArgumentException('Invalid configured job');
+                }
+                $timezone = new \DateTimeZone($job['timezone']??$config['timezone']??'UTC');
+                // Work backwards: only the newest match can remain pending.
+                for ($candidate=$slot; $candidate >= $first; --$candidate) {
+                    $time = (new \DateTimeImmutable('@'.($candidate*60)))->setTimezone($timezone);
+                    if (!self::scheduled($job['schedule'], $time)) continue;
+                    if ($this->queueLatest($name, (string)$key, $candidate, $job, $now)) ++$count;
+                    break;
+                }
             }
+            // A crash before this write rechecks slots safely using the queue's primary key.
+            $this->remember($name, 'platform_schedule_slot', (string)$slot);
         }
         return $count;
     }
+
+    /** Both the tick and the worker hold this row lock when transferring retry state. */
+    private function latest(string $name, string $key): array|false
+    {
+        $lock = $this->db->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql' ? ' FOR UPDATE' : '';
+        return $this->query("SELECT * FROM {$this->table} WHERE bot_name=? AND job_key=? ORDER BY slot DESC LIMIT 1".$lock,
+            [$name,$key])->fetch(\PDO::FETCH_ASSOC);
+    }
+
+    private function atomic(callable $change): mixed
+    {
+        $this->db->beginTransaction();
+        try {
+            $result = $change();
+            $this->db->commit();
+            return $result;
+        } catch (\Throwable $e) {
+            if ($this->db->inTransaction()) $this->db->rollBack();
+            throw $e;
+        }
+    }
+
+    private function queueLatest(string $name, string $key, int $slot, array $job, int $now): bool
+    {
+        return $this->atomic(function () use ($name,$key,$slot,$job,$now): bool {
+            $last = $this->latest($name, $key);
+            if ($last && $last['slot'] >= $slot) return false;
+
+            // A fresh minute must not reset a failing every-minute job's backoff.
+            $args = json_encode($job['args']??[], JSON_THROW_ON_ERROR);
+            $carry = $last && $last['state']==='pending' && $last['script']===$job['script'] && $last['args_json']===$args;
+            $this->cancelOlder($name, $key, $slot, $now);
+            $this->query("INSERT INTO {$this->table} (bot_name,job_key,slot,script,args_json,attempts,retry_at) VALUES (?,?,?,?,?,?,?)",
+                [$name,$key,$slot,$job['script'],$args,$carry?$last['attempts']:0,$carry?$last['retry_at']:0]);
+            return true;
+        });
+    }
+
+    private function cancelOlder(string $name, string $key, int $slot, int $now): void
+    {
+        $this->query("UPDATE {$this->table} SET state='cancelled',finished_at=?,retry_at=0
+            WHERE bot_name=? AND job_key=? AND slot<? AND state='pending'", [$now,$name,$key,$slot]);
+    }
+
+    private function alertFailure(string $id, array $row): void
+    {
+        $text = sprintf('Platform job failed: bot=%s job=%s slot=%d attempts=%d', $id, $row['job_key'], $row['slot'], $row['attempts']);
+        error_log($text);
+        $config = PlatformConfig::forBot($this->platform, $id);
+        if (empty($config['developerNoticeRecipient'])) return;
+        try {
+            $response = ($this->api)($config, 'sendMessage', ['chat_id'=>(int)$config['developerNoticeRecipient'], 'text'=>$text]);
+            if (!empty($response['ok'])) return;
+        } catch (\Throwable) {
+            // A rejected token can also prevent delivery of the operator notice.
+        }
+        error_log('Platform job failure notice undelivered for bot='.$id);
+    }
+
+    private function setState(array $row, string $state, int $now, int $retry=0): bool
+    {
+        $updated = $this->query("UPDATE {$this->table} SET state=?,retry_at=?,finished_at=?
+            WHERE bot_name=? AND job_key=? AND slot=? AND state=?",
+            [$state,$retry,$state==='pending'?null:$now,$row['bot_name'],$row['job_key'],$row['slot'],$row['state']]);
+        return $updated->rowCount()===1;
+    }
+
+    private function retry(array $row, int $now): string
+    {
+        return $this->atomic(function () use ($row,$now): string {
+            $retry = $now + 60 * (2 ** max(0,(int)$row['attempts']-1));
+            $last = $this->latest($row['bot_name'], $row['job_key']);
+            if ($last['slot'] > $row['slot']) {
+                // A tick can enqueue the next minute while this process runs.
+                // Keep its newer slot, but carry the failed attempt and delay.
+                if ($last['state']==='pending' && $last['script']===$row['script'] && $last['args_json']===$row['args_json']) {
+                    $this->query("UPDATE {$this->table} SET attempts=?,retry_at=? WHERE bot_name=? AND job_key=? AND slot=?",
+                        [$row['attempts'],$retry,$last['bot_name'],$last['job_key'],$last['slot']]);
+                }
+                $this->setState($row,'cancelled',$now);
+                return 'cancelled';
+            }
+            $this->setState($row,'pending',$now,$retry);
+            return 'pending';
+        });
+    }
+
     public function work(callable $execute,?int $now=null):array
     {
-        // The caller holds the one shared worker mutex. A running row is then an interrupted prior worker.
-        $this->query("UPDATE ".$this->table." SET state='pending' WHERE state='running'");$now??=time();$out=[];
-        $names=[];foreach(array_keys($this->platform['bots']) as $id){$c=PlatformConfig::forBot($this->platform,$id);$names[RuntimeConfig::botName($c)]=$id;}
-        $rows=$this->query("SELECT * FROM ".$this->table." WHERE state='pending' AND retry_at<=? ORDER BY slot,bot_name,job_key",[$now])->fetchAll(\PDO::FETCH_ASSOC);
-        foreach($rows as $row){
-            $key=[$row['bot_name'],$row['job_key'],$row['slot']];
-            if(!isset($names[$row['bot_name']])){$this->query("UPDATE ".$this->table." SET state='cancelled' WHERE bot_name=? AND job_key=? AND slot=?",$key);continue;}
-            $this->query("UPDATE ".$this->table." SET state='running',attempts=attempts+1 WHERE bot_name=? AND job_key=? AND slot=?",$key);
-            try{$rc=$execute($names[$row['bot_name']],$row['script'],json_decode($row['args_json'],true,512,JSON_THROW_ON_ERROR));}catch(\Throwable){$rc=1;}
-            $done=$rc===0;$this->query('UPDATE '.$this->table.' SET state=?,retry_at=?,finished_at=? WHERE bot_name=? AND job_key=? AND slot=?',array_merge([$done?'done':'pending',$done?0:$now+60,$done?$now:null],$key));
-            $out[]=['bot'=>$names[$row['bot_name']],'job'=>$row['job_key'],'success'=>$done];
+        $start = $now ?? time();
+        $cutoff = $start - self::RETENTION_SECONDS;
+        $this->query("DELETE FROM {$this->table} WHERE state IN ('done','failed','cancelled')
+            AND (finished_at<? OR (finished_at IS NULL AND slot<?))", [$cutoff,intdiv($cutoff,60)]);
+        // Compact pre-upgrade backlogs before reading the runnable rows.
+        $duplicates = $this->query("SELECT bot_name,job_key,MAX(slot) AS slot FROM {$this->table}
+            WHERE state='pending' GROUP BY bot_name,job_key HAVING COUNT(*)>1")->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($duplicates as $row) {
+            $this->cancelOlder($row['bot_name'], $row['job_key'], (int)$row['slot'], $start);
+        }
+
+        $names = [];
+        foreach (array_keys($this->platform['bots']) as $id) {
+            $names[RuntimeConfig::botName(PlatformConfig::forBot($this->platform,$id))] = $id;
+        }
+        $out = [];
+        $rows = $this->query("SELECT * FROM {$this->table} WHERE state='running'
+            OR (state='pending' AND (retry_at<=? OR attempts>=?)) ORDER BY slot,bot_name,job_key",
+            [$start,self::MAX_ATTEMPTS])->fetchAll(\PDO::FETCH_ASSOC);
+        foreach ($rows as $row) {
+            $id = $names[$row['bot_name']]??null;
+            if ($id === null) {
+                $this->setState($row,'cancelled',$start);
+                continue;
+            }
+
+            // The caller holds the worker mutex. Any running row is therefore
+            // an interrupted prior attempt which already consumed its budget.
+            $rc = 1;
+            if ($row['state']==='pending' && $row['attempts'] < self::MAX_ATTEMPTS) {
+                $claim = $this->query("UPDATE {$this->table} SET state='running',attempts=attempts+1
+                    WHERE bot_name=? AND job_key=? AND slot=? AND state='pending' AND retry_at<=?",
+                    [$row['bot_name'],$row['job_key'],$row['slot'],$start]);
+                if ($claim->rowCount()!==1) continue; // superseded or delayed since the SELECT
+                ++$row['attempts'];
+                $row['state'] = 'running';
+                try {
+                    $rc = $execute($id,$row['script'],json_decode($row['args_json'],true,512,JSON_THROW_ON_ERROR));
+                } catch (\Throwable) {
+                    $rc = 1;
+                }
+            }
+
+            if ($rc===0 || $rc===self::EXIT_UNSAFE_TO_RETRY || $row['attempts']>=self::MAX_ATTEMPTS) {
+                $state = $rc===0 ? 'done' : 'failed';
+                if (!$this->setState($row,$state,$now??time())) continue;
+                if ($state==='failed') $this->alertFailure($id, $row);
+            } else {
+                $state = $this->retry($row,$now??time());
+            }
+            $out[] = ['bot'=>$id,'job'=>$row['job_key'],'success'=>$rc===0,'state'=>$state,'attempts'=>(int)$row['attempts']];
         }
         return $out;
     }

@@ -54,9 +54,10 @@ class Eva
      * 
      * @param int|string $chatId
      */
-    public function pickEva($chatId)
+    public function pickEva($chatId): bool
     {
-        $this->bot->sendMessage($this->bot->t('eva.searching', [], $chatId), ['chatId' => $chatId]);
+        $announce = fn(string $text): bool => !empty($this->bot->sendMessage($text, ['chatId' => $chatId])['ok']);
+        $delivered = $announce($this->bot->t('eva.searching', [], $chatId));
         sleep(3);
 
         // 1. Get all unique users from this chat
@@ -69,8 +70,7 @@ class Eva
         ]);
         
         if (empty($userIds)) {
-            $this->bot->sendMessage($this->bot->t('eva.no_messages', [], $chatId), ['chatId' => $chatId]);
-            return;
+            return $announce($this->bot->t('eva.no_messages', [], $chatId)) && $delivered;
         }
         
         // Shuffle users to randomly pick 10
@@ -104,8 +104,7 @@ class Eva
         }
         
         if (empty($validUserIds)) {
-            $this->bot->sendMessage($this->bot->t('eva.no_members', [], $chatId), ['chatId' => $chatId]);
-            return;
+            return $announce($this->bot->t('eva.no_members', [], $chatId)) && $delivered;
         }
 
         // Load data for formatting mentions
@@ -133,7 +132,7 @@ class Eva
 
         // Announce 10 users
         $msg10 = $this->bot->t('eva.detecting', ['names' => implode("\n", $mentions10)], $chatId);
-        $this->bot->sendMessage($msg10, ['chatId' => $chatId]);
+        $delivered = $announce($msg10) && $delivered;
         sleep(15);
 
         // Pick up to 3 users from the 10 (shuffle for true randomness)
@@ -151,7 +150,7 @@ class Eva
 
         if ($countFor3 > 1) {
             $msg3 = $this->bot->t('eva.checking', ['names' => implode("\n", $mentions3)], $chatId);
-            $this->bot->sendMessage($msg3, ['chatId' => $chatId]);
+            $delivered = $announce($msg3) && $delivered;
             sleep(3);
         }
 
@@ -163,7 +162,11 @@ class Eva
         $dailyTitle = $this->getNextDailyTitle($chatId);
         $safeDailyTitle = htmlspecialchars($dailyTitle === self::DEFAULT_DAILY_TITLE ? $this->bot->t('eva.daily_title', [], $chatId) : $dailyTitle, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
         $message = $this->bot->t('eva.selected', ['title' => $safeDailyTitle, 'name' => $finalMention], $chatId);
-        $this->bot->sendMessage($message, ['chatId' => $chatId]);
+        $result = $this->bot->sendMessage($message, ['chatId' => $chatId]);
+        if (empty($result['ok']) && empty($result['delivery_uncertain']) && empty($result['partial_delivery'])) {
+            return false;
+        }
+        $delivered = !empty($result['ok']) && $delivered;
 
         // Record the pick in bot_state: {userId: ["YYYY-MM-DD", ...]}
         $stateKey = "eva_picks_" . $chatId;
@@ -186,6 +189,7 @@ class Eva
         // The override applies to one successful pick only. An empty value makes
         // subsequent picks fall back to DEFAULT_DAILY_TITLE.
         $this->bot->setState(self::nextDailyTitleStateKey($chatId), '');
+        return $delivered;
     }
 
 }

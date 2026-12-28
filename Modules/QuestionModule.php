@@ -6,6 +6,7 @@ require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 use kirde\KobametalBot\Helpers\AiMemory;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\Helpers\HistoryTools;
+use kirde\KobametalBot\Helpers\MessageArchive;
 use kirde\KobametalBot\Helpers\ArchivedMedia;
 use kirde\KobametalBot\Helpers\SocialContextRetriever;
 use kirde\KobametalBot\IncomingMessage;
@@ -125,7 +126,7 @@ class QuestionModule extends Module
         $replyMessageId = $reply['message_id'] ?? null;
         $storedReply = $replyMessageId ? $this->bot->db->get('bot_messages', [
             'user_id',
-            'message',
+            'message'=>MessageArchive::bodyColumn($this->bot->botName),
             'type',
             'reply_to_message_id'
         ], [
@@ -167,7 +168,7 @@ class QuestionModule extends Module
             $storedParent = $this->bot->db->get('bot_messages', [
                 'message_id',
                 'user_id',
-                'message',
+                'message'=>MessageArchive::bodyColumn($this->bot->botName),
                 'type',
                 'reply_to_message_id'
             ], [
@@ -223,7 +224,8 @@ class QuestionModule extends Module
         $messages = $this->bot->db->select('bot_messages', [
             'message_id',
             'user_id',
-            'message'
+            'type',
+            'message'=>MessageArchive::bodyColumn($this->bot->botName),
         ], [
             'AND' => [
                 'bot_name' => $this->bot->botName,

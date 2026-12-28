@@ -49,6 +49,8 @@ php scratch/test_memory_worker_schedule.php
 php scratch/test_memory_qdrant.php
 php scratch/test_archived_media.php
 php scratch/test_response_tool_runner.php
+php tests/test_transport_limits.php
+php tests/test_shared_platform.php
 php scratch/test_c_history_tools.php
 php scratch/test_user_all_chats.php
 php scratch/test_long_rich_delivery.php

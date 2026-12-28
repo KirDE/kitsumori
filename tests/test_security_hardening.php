@@ -189,6 +189,9 @@ secure($bot->lastText() === 'common.ai_chat_disabled', '/p follows the chat poli
 
 // --- Summary limits
 $bot = new FixtureBot();
+require_once __DIR__.'/fixtures/message_edits.php';
+createMessageEditsFixture($bot->db->pdo,'');
+$bot->db->insert('bot_message_edits',['id'=>1,'bot_name'=>'@Fixture','chat_id'=>-100,'message_id'=>501,'edited_message'=>'corrected']);
 for ($i = 1; $i <= 1500; $i++) {
     $bot->db->insert('bot_messages', ['bot_name' => '@Fixture', 'chat_id' => -100, 'user_id' => 20, 'message_id' => $i, 'type' => 'text', 'message' => "m$i"]);
 }
@@ -197,6 +200,7 @@ $command = $bot->incoming('/s', 2000, ['reply_to_message' => ['message_id' => 1]
 $summary->handle($command, []);
 $lines = explode("\n", $bot->fixtureModules['ai']->queries[0]);
 secure(count($lines) === 1000 && str_starts_with($lines[0], '501 |') && str_starts_with(end($lines), '1500 |'), 'a summary covers the newest 1000 messages in order');
+secure(str_contains($lines[0],'corrected') && !str_contains($lines[0],'m501'),'summary reads edited content');
 secure(str_contains(end($bot->requests)[1]['rich_message'], 'summary_truncated'), 'the reader learns that messages were left out');
 $summary->handle($command, []);
 secure(count($bot->fixtureModules['ai']->queries) === 1 && $bot->lastText() === 'common.summary_cooldown', 'summaries have a cooldown');

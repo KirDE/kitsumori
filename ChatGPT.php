@@ -18,6 +18,7 @@ class ChatGPT
     const CURRENT_IMAGE_MODEL = 'gpt-image-2.6-sunburst';
     const CURRENT_IMAGE_EDIT_MODEL = 'gpt-image-2.6-sunburst';
     const MAX_OUTPUT_TOKENS = 10000;
+    private const IMAGE_TIMEOUT = 300;
     private static string $apiKey = '';
     private static ?array $operationalPolicy = null;
 
@@ -474,7 +475,7 @@ class ChatGPT
                 'Authorization: Bearer ' . self::$apiKey,
                 'Content-Type: application/json',
             ],
-            CURLOPT_TIMEOUT => 90,
+            CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 90,
         ]);
         $response = curl_exec($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -521,6 +522,8 @@ class ChatGPT
         self::log($logData);
 
         $ch = curl_init(self::$imageURL.'/edits');
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, self::IMAGE_TIMEOUT);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
@@ -572,7 +575,7 @@ class ChatGPT
             //"size" => "auto",
         );
         self::log($data);
-        $response = static::call(self::$imageURL.'/generations', $data);
+        $response = static::call(self::$imageURL.'/generations', $data, self::IMAGE_TIMEOUT);
         if (!empty($response['data'][0]['b64_json'])) {
             return ['data' => $response['data'][0]['b64_json']];
         } elseif (!empty($response['error'])) {
@@ -587,7 +590,7 @@ class ChatGPT
         }
     }
 
-    private static function call($url, $data, int $timeoutSeconds = 0)
+    private static function call($url, $data, int $timeoutSeconds = 90)
     {
 
 		$headers = array(
@@ -597,15 +600,14 @@ class ChatGPT
 
 		$ch = curl_init($url);
 		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        if ($timeoutSeconds > 0) {
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
-            curl_setopt($ch, CURLOPT_TIMEOUT, $timeoutSeconds);
-        }
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $timeoutSeconds > 0 ? $timeoutSeconds : 90);
 		curl_setopt($ch, CURLOPT_POST, true);
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
 		$response = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);
 		if ($response === false) {
@@ -614,6 +616,9 @@ class ChatGPT
 			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
             if(StringsHelper::isJson($response)) {
                 $responseLog = $response = json_decode($response, true);
+                if ($status >= 400 && !isset($response['error'])) {
+                    return ['error' => 'Provider request failed', 'status' => 'failed'];
+                }
                 if (isset($responseLog['data'][0]['b64_json'])) {
                     $responseLog['data'][0]['b64_json'] = '';
                 }

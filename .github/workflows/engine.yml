@@ -35,6 +35,16 @@ jobs:
   tests:
     runs-on: ubuntu-24.04
     services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_DATABASE: engine_test
+          MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: '1'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
       memory-vectors:
         image: qdrant/qdrant:v1.16.2
         ports:
@@ -46,7 +56,7 @@ jobs:
       - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
         with:
           php-version: '8.4'
-          extensions: mbstring, pdo_sqlite, intl, gd, curl, dom
+          extensions: mbstring, pdo_sqlite, pdo_mysql, intl, gd, curl, dom
           tools: composer:v2
           coverage: none
       - name: Install media tools and locked dependencies
@@ -54,6 +64,19 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg unzip
           composer install --no-dev --no-interaction --prefer-dist
+          composer audit --locked
+      - name: Install the shared schema and test MariaDB transactions
+        env:
+          TEST_MARIADB_HOST: 127.0.0.1
+          TEST_MARIADB_PORT: ${{ job.services.mariadb.ports[3306] }}
+          TEST_MARIADB_DATABASE: engine_test
+          TEST_MARIADB_USER: root
+          TEST_MARIADB_PASSWORD: ''
+        run: |
+          php tests/test_clean_install.php
+          TEST_MEMORY_MYSQL=1 php scratch/test_layered_memory.php
+          php tests/test_shared_platform.php
+          php tests/test_wallet_integrity.php
       - run: scripts/ci-tests.sh
       - name: Preserve tested dependencies for this exact commit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

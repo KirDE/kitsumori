@@ -5,6 +5,7 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\StringsHelper;
+use kirde\KobametalBot\Helpers\WalletLedger;
 use PDO;
 
 class WalletModule extends Module
@@ -404,7 +405,7 @@ class WalletModule extends Module
                 $idem, $eventKey
             ) {
                 if ($db->has('bot_reaction_events', ['event_key' => $eventKey])) return;
-                $db->delete('bot_message_reactions', $where);
+                if ($db->delete('bot_message_reactions', $where)->rowCount() !== 1) return;
                 $db->insert('bot_reaction_events', [
                     'event_key' => $eventKey, 'update_id' => $updateId,
                     'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
@@ -432,19 +433,8 @@ class WalletModule extends Module
             'ref_id' => $refId, 'idem_key' => $idem,
             'meta' => json_encode($meta, JSON_UNESCAPED_UNICODE),
         ]);
-        $wallet = $db->get('bot_wallets', ['balance_milli'], ['AND' => [
-            'bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'user_id' => $userId,
-        ]]);
-        if ($wallet) {
-            $db->update('bot_wallets', ['balance_milli' => (int)$wallet['balance_milli'] + $amountMilli], ['AND' => [
-                'bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'user_id' => $userId,
-            ]]);
-        } else {
-            $db->insert('bot_wallets', [
-                'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-                'user_id' => $userId, 'balance_milli' => $amountMilli, 'reserved_milli' => 0,
-            ]);
-        }
+        (new WalletLedger($db->pdo, $this->bot->getDbPrefix(), $this->bot->botName))
+            ->add($chatId, $userId, $amountMilli);
     }
 
     /**
@@ -1022,53 +1012,13 @@ class WalletModule extends Module
                     "meta" => json_encode($meta)
                 ]);
 
-                // Upsert wallet
-                $walletExists = $db->has("bot_wallets", [
-                    "AND" => [
-                        "bot_name" => $botName,
-                        "chat_id" => $chatId,
-                        "user_id" => $userId
-                    ]
-                ]);
-
-                if (!$walletExists) {
-                    $newBalance = $rewardMilli;
-                    $db->insert("bot_wallets", [
-                        "bot_name" => $botName,
-                        "chat_id" => $chatId,
-                        "user_id" => $userId,
-                        "balance_milli" => $newBalance,
-                        "reserved_milli" => 0
-                    ]);
-                    $result['balance'] = $newBalance;
-                } else {
-                    // Update balance (can be negative)
-                    $current = (int)$db->get("bot_wallets", "balance_milli", [
-                        "AND" => [
-                            "bot_name" => $botName,
-                            "chat_id" => $chatId,
-                            "user_id" => $userId
-                        ]
-                    ]);
-                    $newBalance = $current + $rewardMilli;
-                    
-                    $db->update("bot_wallets", [
-                        "balance_milli" => $newBalance
-                    ], [
-                        "AND" => [
-                            "bot_name" => $botName,
-                            "chat_id" => $chatId,
-                            "user_id" => $userId
-                        ]
-                    ]);
-                    $result['balance'] = $newBalance;
-                }
-
+                $result['balance'] = (new WalletLedger($db->pdo, $this->bot->getDbPrefix(), $botName))
+                    ->add($chatId, $userId, $rewardMilli);
                 $result['awarded'] = true;
             });
         } catch (\Exception $e) {
-            // Log error or handle
             $this->bot->log("awardForMessage Error: " . $e->getMessage());
+            return ['awarded' => false, 'balance' => 0];
         }
 
         return $result;

@@ -2,23 +2,26 @@
 
 declare(strict_types=1);
 use kirde\KobametalBot\Helpers\MigrationChecksums;
+use kirde\KobametalBot\Helpers\PlatformDatabase;
+use kirde\KobametalBot\Helpers\PlatformGate;
+use kirde\KobametalBot\Helpers\RuntimeConfig;
 
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/Helpers/MigrationChecksums.php';
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/PlatformDatabase.php';
+require_once __DIR__.'/Helpers/PlatformGate.php';
 
-$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+// The runtime policy tables may not exist yet, even for an active database-backed bot.
+$config = RuntimeConfig::raw();
+PlatformGate::enter($config);
 $prefix = (string)($config['dbPrefix'] ?? '');
 
-if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
+if (!preg_match('/^[A-Za-z0-9_]*$/D', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');
 }
 
-$pdo = new PDO(
-    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',
-    $config['dbUser'],
-    $config['dbPass'],
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+$pdo = PlatformDatabase::connect($config);
 
 $migrationTable = '`' . $prefix . 'bot_schema_migrations`';
 $pdo->exec("CREATE TABLE IF NOT EXISTS {$migrationTable} (

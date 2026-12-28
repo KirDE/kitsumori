@@ -566,7 +566,7 @@ class Bot
             'username' => $this->config['dbUser'],
             'password' => $this->config['dbPass'],
             'charset' => 'utf8mb4',
-            'port' => $this->config['dbPort'],
+            'port' => $this->config['dbPort'] ?? 3306,
             'prefix' => $this->config['dbPrefix'],
             'option' => [
                 PDO::ATTR_CASE => PDO::CASE_NATURAL
@@ -847,9 +847,6 @@ class Bot
             return;
         }
 
-        // Remove the used button so the same page is not emitted repeatedly.
-        $this->editMessageReplyMarkup($chatId, $messageId);
-
         $nextPage = $pageIndex + 1;
         $params = ['chatId' => $chatId];
         if (isset($pages[$nextPage])) {
@@ -867,7 +864,15 @@ class Bot
         if ($format === 'html') {
             $page = StringsHelper::preserveHtmlLineBreaksForRichMessage($page);
         }
-        $this->sendRichMessage([$format => $page], $params);
+        $result = $this->sendRichMessage([$format => $page], $params);
+        if (empty($result['ok'])) {
+            if (!empty($result['delivery_uncertain']) || !empty($result['partial_delivery'])) {
+                $this->editMessageReplyMarkup($chatId, $messageId);
+            }
+            $this->answerCallbackQuery($callbackQuery['id'], $this->t('common.page_failed'), true);
+            return;
+        }
+        $this->editMessageReplyMarkup($chatId, $messageId);
         $this->answerCallbackQuery(
             $callbackQuery['id'],
             $this->t('common.page', ['page' => $pageIndex + 1, 'total' => count($pages)], $chatId)
@@ -1234,50 +1239,72 @@ class Bot
 
     protected function send($url, $postString, $retries = 0)
     {
-        $this->log("Request: " . $url . "\nPayload: " . (is_array($postString) || is_object($postString) ? print_r($postString, true) : $postString));
-        
-        $ch = curl_init();
-        curl_setopt ($ch, CURLOPT_URL, $url);
-        curl_setopt ($ch, CURLOPT_CONNECTTIMEOUT, 5);
-        curl_setopt ($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt ($ch, CURLOPT_POST, true);
-        curl_setopt ($ch, CURLOPT_POSTFIELDS, $postString);
-        if (strpos($url, 'https://') === 0) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        }
-        $response = curl_exec($ch);
-        
-        $this->log("Response: " . $response);
+        $upload = is_array($postString) && array_any($postString,
+            static fn($value) => $value instanceof CURLFile || $value instanceof \CURLStringFile);
+        $waitBudget = 10;
+        for ($attempt = max(0, (int)$retries); ; $attempt++) {
+            $method = basename((string)parse_url($url, PHP_URL_PATH));
+            $this->log("Request: /" . $method . "\nPayload: " . (is_array($postString) || is_object($postString) ? print_r($postString, true) : $postString));
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => $upload ? 180 : 30,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $postString,
+            ]);
+            $raw = curl_exec($ch);
+            $errno = curl_errno($ch);
+            $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+            $this->log("Response: " . $raw);
 
-        if(empty($response)) {
-            if($retries < 3) {
-                $this->log("Empty response, retrying...");
-                sleep(10);
-                $retries ++;
-                return $this->send($url, $postString, $retries);
+            // A timeout or a lost response may follow a successful publication.
+            // Only DNS and connection failures prove the POST never reached Telegram.
+            $unconnected = in_array($errno, [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_CONNECT], true);
+            if ($raw === false && $unconnected && $attempt < 2) {
+                sleep($attempt + 1);
+                continue;
+            }
+
+            $reply = is_string($raw) ? json_decode($raw, true) : null;
+            if (!is_bool($reply['ok'] ?? null) || ($reply['ok'] && $http >= 400)) {
+                return ['ok' => false, 'error_code' => $http, 'curl_errno' => $errno,
+                    'description' => 'Telegram returned no valid confirmation', 'delivery_uncertain' => !$unconnected];
+            }
+            if ($reply['ok']) { return $reply; }
+
+            $code = (int)($reply['error_code'] ?? $http);
+            if ($code !== 0) { $reply['error_code'] = $code; }
+            if ($attempt >= 2) { return $reply; }
+            $delay = $reply['parameters']['retry_after'] ?? null;
+            if ($code === 429 && is_int($delay) && $delay > 0 && $delay <= $waitBudget) {
+                $waitBudget -= $delay;
+                sleep($delay);
+                continue;
+            }
+            // Only an explicit local method rejection permits switching transports.
+            $segment = '/bot' . $this->botApiToken . '/';
+            if ($code === 404 && parse_url($url, PHP_URL_HOST) !== 'api.telegram.org'
+                && ($pos = strpos($url, $segment)) !== false) {
+                $url = 'https://api.telegram.org' . substr($url, $pos);
+                continue;
+            }
+            return $reply;
+        }
+    }
+
+    /** Preserve successful return conventions, but never hide a failed part. */
+    private static function deliveryResult(array $responses, array $params, bool $last = false): mixed
+    {
+        if (!empty($params['return_all'])) { return $responses; }
+        foreach ($responses as $index => $response) {
+            if (empty($response['ok'])) {
+                if ($index > 0 && is_array($response)) { $response['partial_delivery'] = true; }
+                return $response;
             }
         }
-        curl_close($ch);
-
-        $responseDecoded = json_decode($response, true);
-        if (isset($responseDecoded['ok']) && $responseDecoded['ok'] === false) {
-            // Check for 404 Not Found on local server and fallback to official API
-            if (isset($responseDecoded['error_code']) && $responseDecoded['error_code'] == 404 && strpos($url, 'api.telegram.org') === false) {
-                $botTokenSegment = '/bot' . $this->botApiToken;
-                $pos = strpos($url, $botTokenSegment);
-                if ($pos !== false) {
-                    $officialUrl = 'https://api.telegram.org' . substr($url, $pos);
-                } else {
-                    $officialUrl = str_replace('http://127.0.0.1:8081', 'https://api.telegram.org', $url);
-                }
-                
-                $this->log("Method 404 Not Found on local server. Retrying with official Telegram API: " . $officialUrl);
-                return $this->send($officialUrl, $postString, $retries);
-            }
-        }
-
-        return $responseDecoded;
+        return $last && $responses ? end($responses) : ($responses[0] ?? null);
     }
 
     public function sendChatAction($action = 'typing', $param = [])
@@ -1342,6 +1369,11 @@ class Bot
         $response = $this->sendTextRequest('sendRichMessage', $post, $param);
 
         if (empty($response['ok'])) {
+            // A plain fallback is a second publication too. Only retry format/method rejections.
+            if (!is_array($response) || isset($response['delivery_uncertain'])
+                || !in_array($response['error_code'] ?? 400, [400, 404], true)) {
+                return !empty($param['return_all']) ? [$response] : $response;
+            }
             $this->log('sendRichMessage failed; falling back to sendMessage: ' . json_encode($response, JSON_UNESCAPED_UNICODE));
             $html = $richMessage['html'] ?? '';
             if (str_contains($richMessage['markdown'] ?? '', '||')) {
@@ -1428,12 +1460,10 @@ class Bot
                 $post['disable_web_page_preview'] = 1;
             }
             $responses[] = $this->sendTextRequest('sendMessage', $post, $param);
+            if (empty(end($responses)['ok'])) { break; }
         }
 
-        if (!empty($param['return_all'])) {
-            return $responses;
-        }
-        return $responses[0] ?? null;
+        return self::deliveryResult($responses, $param);
     }
 
     private function sendRichTextParts(array $parts, string $format, array $param = [])
@@ -1460,12 +1490,10 @@ class Bot
             } else {
                 $responses[] = $sent;
             }
+            if (empty(end($responses)['ok'])) { break; }
         }
 
-        if (!empty($param['return_all'])) {
-            return $responses;
-        }
-        return $responses[0] ?? null;
+        return self::deliveryResult($responses, $param);
     }
 
     private function sendPaginatedRichText(array $pages, string $format, array $param = [])
@@ -1571,8 +1599,9 @@ class Bot
                 elseif (!empty($param['reply']) && isset($this->messageId)) { $post['reply_to_message_id']=$this->messageId; }
             }
             $responses[]=$this->sendTextRequest('sendMessage', $post, $param);
+            if (empty(end($responses)['ok'])) { break; }
         }
-        return !empty($param['return_all']) ? $responses : ($responses[0] ?? null);
+        return self::deliveryResult($responses, $param);
     }
 
     public function sendMessage($text, $param = [])
@@ -1686,6 +1715,7 @@ class Bot
 				if(!empty($param['nopreview'])) $post_string["disable_web_page_preview"] = 1;
 				if(!empty($param['reply_markup'])) $post_string["reply_markup"] = $param['reply_markup'];
                 $responses[] = $this->sendTextRequest('sendMessage', $post_string, $param);
+                if (empty(end($responses)['ok'])) { break; }
 			}
 		} else {
 			$filename = Helpers\RuntimeConfig::path('temp',__DIR__.'/temp') . "/dump_".bin2hex(random_bytes(8)).".txt";
@@ -1699,10 +1729,7 @@ class Bot
 		if(!empty($this->db->pdo->errorInfo()[1])) {
 			$this->log($this->db->pdo->errorInfo());
 		}
-		if (!empty($param['return_all'])) {
-			return $responses;
-		}
-		return !empty($responses) ? end($responses) : null;
+        return self::deliveryResult($responses, $param, true);
 	}
 
     /**
@@ -1928,8 +1955,7 @@ class Bot
             $count = count($paths);
             if ($count === 0) return;
             if ($count === 1) {
-                $this->sendPhoto($paths[0], $param);
-                return;
+                return $this->sendPhoto($paths[0], $param);
             }
             // Split into chunks of 10 (Telegram sendMediaGroup limit)
             $chunks = array_chunk($paths, 10);
@@ -1940,13 +1966,15 @@ class Bot
                     unset($chunkParam['caption']);
                 }
                 if (count($chunk) === 1) {
-                    $this->sendPhoto($chunk[0], $chunkParam);
+                    $sent = $this->sendPhoto($chunk[0], $chunkParam);
                 } else {
-                    $this->sendMediaGroup($chunk, $chunkParam);
+                    $sent = $this->sendMediaGroup($chunk, $chunkParam);
                 }
+                if (empty($sent['ok'])) { return $sent; }
             }
+            return $sent;
         } else if (is_string($paths)) {
-            $this->sendPhoto($paths, $param);
+            return $this->sendPhoto($paths, $param);
         }
     }
 
@@ -2313,6 +2341,8 @@ class Bot
         
         $ch = curl_init();
         curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, $post);

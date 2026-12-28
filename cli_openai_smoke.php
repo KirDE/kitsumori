@@ -62,7 +62,7 @@ $ch = curl_init('https://api.openai.com/v1/models/' . $imageModel);
 curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey],
-    CURLOPT_TIMEOUT => 30,
+    CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 30,
 ]);
 $response = curl_exec($ch);
 $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -82,7 +82,7 @@ $ch = curl_init('https://api.openai.com/v1/models/' . $audioModel);
 curl_setopt_array($ch, [
     CURLOPT_RETURNTRANSFER => true,
     CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey],
-    CURLOPT_TIMEOUT => 30,
+    CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 30,
 ]);
 $response = curl_exec($ch);
 $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);

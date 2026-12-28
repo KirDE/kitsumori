@@ -14,6 +14,14 @@ chat and question-cutoff filters. SQL rechecks all returned records and source
 fingerprints. Missing/deleted/edited sources cannot substantiate an answer.
 Text matching remains available, explicitly labelled if semantic search fails.
 
+Migration 026 indexes the append-only edit history. Archive reads, summaries,
+reply context and extraction use the newest edit for the same bot, chat and
+message, ordered by Telegram edit time and then row ID. An empty edit clears
+the old body. Each saved edit changes the source fingerprint. The next retrieval
+excludes outdated facts and the vector audit queues their removal. The original
+message remains available for combo accounting. A past edit does not by itself
+start a new extraction or rewrite earlier replies.
+
 `MemoryExtractor` separates self-reported facts from reported/joking/planned or
 uncertain episodes. The inexpensive background default is `gpt-6-luna`, independent
 of the chat's foreground model; there is no expensive-model fallback. Embeddings
@@ -61,11 +69,25 @@ history use separate transactional checkpoints. Each batch has bounded overlappi
 context; a provider/embedding failure does not advance it. Repeated indexing is
 idempotent. Qdrant failures leave committed vectors pending for the next run.
 
-Monitor worker exit/results, `bot_memory_cursors` (including accumulated actual
-extraction and embedding token usage), unindexed records and deletion outbox size.
-Backfill is complete only when each historical cursor reaches its saved ceiling;
-new messages continue independently. Coverage of saved messages does not establish
+Monitor worker exit/results, `bot_memory_cursors` (including token usage,
+`parse_failures` and `skipped_messages`), unindexed records and deletion outbox size.
+Backfill is complete when each historical cursor reaches its saved ceiling with
+no skipped messages. A finished backfill with gaps reports `historical_with_gaps`.
+New messages continue independently. Coverage of saved messages does not establish
 coverage of Telegram messages the bot never received.
+
+### Recovering from malformed extraction output
+
+Migration 026 also records failures per bot, chat and lane at the current cursor.
+When the provider returns malformed extraction JSON or exhausts its output limit,
+the next dispatch retries up to 25 new messages, then 5, then one message twice.
+Retries omit overlap and reply parents. A successful batch resets the counter.
+If the fifth extraction still fails, the worker records the isolated message
+ID, lane, attempts and time in `bot_memory_skipped` in the same transaction that
+advances the cursor. Skipped messages remain in the SQL archive and stay out
+of extraction context. The worker logs the gap without storing failed prompts
+or outputs. Transport errors, failed provider requests and embedding failures
+leave both the cursor and retry count unchanged.
 
 ## Retrieval and user controls
 
@@ -114,7 +136,9 @@ Shard locks prevent overlapping invocations. Chat locks prevent duplicate batche
 while an operator changes the worker count. A shared compatibility lock excludes
 older exclusive-lock workers during a rolling deployment. A batch already in
 flight may finish after the run budget; future dispatches cannot overlap it.
-Provider failures stop only that shard until the next dispatch, retaining cursors.
+On a chat error, the shard reports the failure and continues with other chats
+within its budget. It defers that chat until the next dispatch and exits with a
+nonzero status after the pass.
 The API request timeout and extraction/output bounds still apply. Empty shards or
 an entirely idle pass exit without polling. Start with a small worker count and
 measure successful cursor advances, API errors, SQL/Qdrant consistency and webhook
