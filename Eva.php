@@ -56,6 +56,33 @@ class Eva
      */
     public function pickEva($chatId): bool
     {
+        // The command and the scheduler use separate DB sessions. Reserve the
+        // whole chat before announcing, even when the draw crosses midnight.
+        // No transaction or wallet row lock is held during Telegram calls.
+        $pdo = $this->bot->db->pdo;
+        $key = hash('sha256', 'eva:' . $this->bot->botName . ':' . (int)$chatId);
+        $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+        $lock->execute([$key]);
+        $acquired = $lock->fetchColumn();
+        if ($acquired === null || $acquired === false) {
+            throw new \RuntimeException('Eva draw lock unavailable');
+        }
+        if ((int)$acquired !== 1) {
+            return true; // Another worker is already announcing the draw.
+        }
+        try {
+            $current = json_decode((string)$this->bot->getState('eva_current_' . $chatId), true);
+            if (!empty($current['user_id']) && date('Y-m-d', (int)($current['timestamp'] ?? 0)) === date('Y-m-d')) {
+                return true;
+            }
+            return $this->draw($chatId);
+        } finally {
+            $pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$key]);
+        }
+    }
+
+    private function draw($chatId): bool
+    {
         $announce = fn(string $text): bool => !empty($this->bot->sendMessage($text, ['chatId' => $chatId])['ok']);
         $delivered = $announce($this->bot->t('eva.searching', [], $chatId));
         sleep(3);
@@ -176,19 +203,22 @@ class Eva
         if (!isset($picks[$finalUserId]) || !is_array($picks[$finalUserId])) {
             $picks[$finalUserId] = [];
         }
-        $picks[$finalUserId][] = date('Y-m-d');
-        $this->bot->setState($stateKey, json_encode($picks));
-        
-        // Store current Eva in bot_state with timestamp for 24h expiry check
-        $this->bot->setState("eva_current_" . $chatId, json_encode([
-            'user_id' => $finalUserId,
-            'timestamp' => time(),
-            'title' => $dailyTitle,
-        ], JSON_UNESCAPED_UNICODE));
-
-        // The override applies to one successful pick only. An empty value makes
-        // subsequent picks fall back to DEFAULT_DAILY_TITLE.
-        $this->bot->setState(self::nextDailyTitleStateKey($chatId), '');
+        $timestamp = time();
+        $picks[$finalUserId][] = date('Y-m-d', $timestamp);
+        $this->bot->db->action(function () use ($chatId, $finalUserId, $dailyTitle, $timestamp, $stateKey, $picks) {
+            $this->bot->setState($stateKey, json_encode($picks, JSON_THROW_ON_ERROR));
+            $this->bot->setState("eva_current_" . $chatId, json_encode([
+                'user_id' => $finalUserId,
+                'timestamp' => $timestamp,
+                'title' => $dailyTitle,
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+            // Do not consume a new override set during the announcement.
+            $this->bot->db->update('bot_state', ['value'=>''], [
+                'bot_name'=>$this->bot->botName,
+                'state'=>self::nextDailyTitleStateKey($chatId),
+                'value'=>$dailyTitle,
+            ]);
+        });
         return $delivered;
     }
 

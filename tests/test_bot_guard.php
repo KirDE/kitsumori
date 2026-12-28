@@ -252,6 +252,32 @@ $update=admission([101,102]);$update['message']['from']['is_bot']=true;
 $guard->handle($update,GUARD_TIME);
 check($api->bans()===[101,102],'anonymous/system identity never treated as a bannable person');
 
+[$db,$repo,$api,$guard] = fixture();
+$anonymous=admission([101,102]);
+$anonymous['message']['from']['is_bot']=true;
+$anonymous['message']['sender_chat']=$anonymous['message']['chat'];
+$guard->handle($anonymous,GUARD_TIME);
+$guard->handle(membership(101),GUARD_TIME);
+$guard->tick(GUARD_CHAT,GUARD_TIME+61);
+check($api->bans()===[] && (int)$db->query("SELECT COUNT(*) FROM bot_guard_joins WHERE decision='approved'")->fetchColumn()===2,
+    'anonymous group administrator admits bots, including a companion membership event');
+
+foreach ([['id'=>GUARD_CHAT-1,'type'=>'supergroup'], ['id'=>GUARD_CHAT,'type'=>'channel'], ['id'=>(string)GUARD_CHAT]] as $sender) {
+    [$db,$repo,$api,$guard] = fixture();
+    $wrongSender=$anonymous;
+    $wrongSender['message']['sender_chat']=$sender;
+    $guard->handle($wrongSender,GUARD_TIME);
+    check($api->bans()===[101,102],'only the exact originating group may act anonymously');
+}
+
+[$db,$repo,$api,$guard] = fixture();
+$api->failures['banChatMember:101']=[['ok'=>false,'error_code'=>500]];
+$guard->handle(membership(101),GUARD_TIME);
+$guard->handle($anonymous,GUARD_TIME);
+$guard->tick(GUARD_CHAT,GUARD_TIME+61);
+check($api->bans()===[101] && $db->query("SELECT state FROM bot_guard_actions")->fetchColumn()==='cancelled',
+    'anonymous approval prevents queued removal from a companion membership event');
+
 $file=tempnam(sys_get_temp_dir(),'guard-test-');
 try {
     [$db,$repo,$api,$guard]=fixture($file);
@@ -301,6 +327,12 @@ function guest(int $bot=201,int $actor=10,int $message=501,int $at=GUARD_TIME): 
 function deletions(GuardFakeApi $api): array { return array_values(array_filter($api->calls,fn($c)=>$c[0]==='deleteMessage')); }
 [$db,$repo,$api,$guard]=fixture();
 check(BotGuard::supports(guest()),'recorded guest message path is supported');
+$guestAsGroup = guest();
+$guestAsGroup['message']['sender_chat'] = $guestAsGroup['message']['chat'];
+$guestAsGroup['message']['new_chat_members'] = [['id'=>101,'is_bot'=>true]];
+check($guard->handle($guestAsGroup,GUARD_TIME) && $api->bans()===[201] && count(deletions($api))===1,
+    'sender_chat cannot grant anonymous service privileges on a guest invocation');
+[$db,$repo,$api,$guard]=fixture();
 check($guard->handle(guest(),GUARD_TIME),'unauthorized guest consumed before ordinary handlers');
 check($api->bans()===[201] && count(deletions($api))===1,'guest bot blocked and message deleted without join');
 $guard->handle(guest(),GUARD_TIME+1);

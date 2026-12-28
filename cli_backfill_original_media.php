@@ -15,12 +15,7 @@ $marker = \kirde\KobametalBot\Helpers\RuntimeConfig::path('data',__DIR__.'/data'
 $backfillSchema = 2;
 
 $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-$pdo = new PDO(
-    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
-    (string)$config['dbUser'],
-    (string)$config['dbPass'],
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+$pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
 $repository = new OriginalMediaRepository($pdo, (string)($config['dbPrefix'] ?? ''), $config['runtimeRoot']??__DIR__);
 $botName = \kirde\KobametalBot\Helpers\RuntimeConfig::botName($config);
 $markerState='original_media_backfill_done';

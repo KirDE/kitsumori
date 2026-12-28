@@ -9,7 +9,7 @@ use kirde\KobametalBot\Modules\{ChatSettingsModule, ImageEditModule, SettingsMod
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 // Reuse the synthetic SQLite fixtures, role checks and Telegram double.
-require dirname(__DIR__) . '/scratch/test_antispam.php';
+require __DIR__ . '/test_antispam.php';
 $originalChecks = $checks;
 
 final class EphemeralPanelBot extends SpamPanelBot

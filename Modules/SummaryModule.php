@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\MessageArchive;
@@ -133,7 +135,11 @@ class SummaryModule extends Module
             - The output must contain ONLY the formatted summary.
             ';
             
-            $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
+            $summary = AiResult::attempt(fn() => $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed));
+            if ($summary === null) {
+                $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+                return;
+            }
             if ($truncated && trim((string)$summary) !== '') {
                 $summary .= "\n\n_" . $this->bot->t('common.summary_truncated', ['count' => count($formattedMessages)]) . '_';
             }

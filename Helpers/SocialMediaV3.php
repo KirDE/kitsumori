@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
+require_once __DIR__.'/MediaLink.php';
 
 /** Adapter for the provider's v3 extraction envelope; credentials never enter URLs. */
 final class SocialMediaV3
@@ -9,8 +10,8 @@ final class SocialMediaV3
 
     public static function requestUrl(string $url): ?string
     {
-        if (!in_array(strtolower((string)parse_url($url, PHP_URL_SCHEME)), ['http','https'], true)
-            || parse_url($url, PHP_URL_USER) !== null || parse_url($url, PHP_URL_PASS) !== null || parse_url($url, PHP_URL_PORT) !== null) { return null; }
+        $url = MediaLink::normalize($url);
+        if ($url === null) { return null; }
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));
         $path = (string)parse_url($url, PHP_URL_PATH);
         $query = [];

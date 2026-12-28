@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\MessageArchive;
@@ -75,7 +77,11 @@ class UserModule extends Module
                     Если информация не доступна напрямую, то предположи исходя из косвенных признаков.
                     Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
                     ';
-                $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
+                $summary = AiResult::attempt(fn() => $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed));
+                if ($summary === null) {
+                    $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+                    return;
+                }
                 $this->bot->sendMessage($summary, ['reply' => true, 'parse_mode' => 'markdown']);
             } else {
                 $this->bot->sendMessage($this->bot->t('common.user_messages_missing'), ['reply' => true]);

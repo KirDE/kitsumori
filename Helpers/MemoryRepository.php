@@ -14,7 +14,7 @@ final class MemoryRepository
     public function __construct(private \PDO $db, string $prefix, private string $bot, private int|string $chat)
     {
         if(!preg_match('/^[A-Za-z0-9_]*$/D',$prefix))throw new \InvalidArgumentException('Invalid prefix');
-        $this->archiveSelect=MessageArchive::select($prefix);
+        $this->archiveSelect=MessageArchive::select($prefix, ingestion: true);
         $this->skipped='`'.$prefix.'bot_memory_skipped`';
         $this->suppressedSources='`'.$prefix.'bot_memory_suppressed_sources`';
         $this->suppressed='`'.$prefix.'bot_memory_suppressed`';
@@ -37,15 +37,24 @@ final class MemoryRepository
             'text'=>mb_substr($text,0,2400),'hash'=>hash('sha256',$revision.(string)$r['user_id'].'|'.$r['date'].'|'.($r['reply_to_message_id']??'').'|'.$text)];
     }
     public function ceiling():int {return (int)$this->query("SELECT MAX(message_id) FROM {$this->messages} WHERE bot_name=? AND chat_id=?",$this->scope())->fetchColumn();}
-    public function initialize():void
+    public function initialize(): void
     {
-        $ceiling=$this->ceiling();
-        foreach(['backfill'=>0,'live'=>$ceiling] as $lane=>$cursor){
-            if(!$this->query("SELECT lane FROM {$this->cursors} WHERE bot_name=? AND chat_id=? AND lane=?",[...$this->scope(),$lane])->fetchColumn())
-                $this->query("INSERT INTO {$this->cursors} (bot_name,chat_id,lane,cursor_id,ceiling_id,updated_at) VALUES (?,?,?,?,?,?)",[...$this->scope(),$lane,$cursor,$lane==='backfill'?$ceiling:null,date('Y-m-d H:i:s')]);
+        $lanes = $this->query("SELECT lane FROM {$this->cursors} WHERE bot_name=? AND chat_id=?",
+            $this->scope())->fetchAll(\PDO::FETCH_COLUMN);
+        if (in_array('backfill', $lanes, true) && in_array('live', $lanes, true)) return;
+
+        // Both lanes start from the same archive snapshot, even during concurrent inserts.
+        [$ceiling, $row] = $this->query("SELECT COALESCE(MAX(message_id),0), COALESCE(MAX(id),0)
+            FROM {$this->messages} WHERE bot_name=? AND chat_id=?", $this->scope())->fetch(\PDO::FETCH_NUM);
+        foreach (['backfill' => 0, 'live' => $ceiling] as $lane => $cursor) {
+            if (!in_array($lane, $lanes, true)) {
+                $this->query("INSERT INTO {$this->cursors} (bot_name,chat_id,lane,cursor_id,ceiling_id,row_cursor,updated_at)
+                    VALUES (?,?,?,?,?,?,?)", [...$this->scope(), $lane, $cursor,
+                        $lane === 'backfill' ? $ceiling : null, $row, date('Y-m-d H:i:s')]);
+            }
         }
     }
-    public function cursors():array {return $this->query("SELECT lane,cursor_id,ceiling_id,batches,updated_at,usage_json,input_tokens,output_tokens,embedding_tokens,parse_failures,skipped_messages FROM {$this->cursors} WHERE bot_name=? AND chat_id=?",$this->scope())->fetchAll(\PDO::FETCH_ASSOC);}
+    public function cursors():array {return $this->query("SELECT lane,cursor_id,row_cursor,ceiling_id,batches,updated_at,usage_json,input_tokens,output_tokens,embedding_tokens,parse_failures,skipped_messages FROM {$this->cursors} WHERE bot_name=? AND chat_id=?",$this->scope())->fetchAll(\PDO::FETCH_ASSOC);}
     private function sourceRows(string $where, array $params): array
     {
         return $this->query("{$this->archiveSelect} WHERE m.bot_name=? AND m.chat_id=? AND $where",
@@ -58,17 +67,41 @@ final class MemoryRepository
         $end=$lane==='backfill'?(int)$c['ceiling_id']:PHP_INT_MAX;
         $failures=(int)$c['parse_failures'];
         $size=max(1,min(200,$size,self::RETRY_SIZES[$failures-1]??200));
-        $rows=$this->sourceRows("m.message_id>? AND m.message_id<=? ORDER BY m.message_id LIMIT $size",[$c['cursor_id'],$end]);
-        if(!$rows)return ['sources'=>[],'cursor'=>(int)$c['cursor_id'],'next'=>$lane==='backfill'?max((int)$c['cursor_id'],$end):(int)$c['cursor_id'],'complete'=>true];
+        $cursor = (int)$c['cursor_id'];
+        $row = (int)$c['row_cursor'];
+        // Backfill is frozen at initialization. On upgrade, drain the pending Telegram-ID
+        // tail from the migration snapshot before switching to insertion order.
+        $rows = $this->sourceRows("m.message_id>? AND m.message_id<=? AND m.id<=?
+            ORDER BY m.message_id LIMIT $size", [$cursor, $end, $row]);
+        if ($lane === 'live' && !$rows) {
+            $rows = $this->sourceRows("m.id>? ORDER BY m.id LIMIT $size", [$row]);
+        }
+        $position = ['cursor'=>$cursor, 'row'=>$row, 'parse_failures'=>$failures];
+        if (!$rows) {
+            return $position + ['sources'=>[], 'fresh_ids'=>[], 'next_row'=>$row,
+                'next'=>$lane === 'backfill' ? max($cursor, $end) : $cursor, 'complete'=>true];
+        }
+
         // Retries remove context, so a failed parent cannot poison an unrelated message.
-        // Bind the tenant to avoid cross-collation comparisons with older archive tables.
         $context="NOT EXISTS (SELECT 1 FROM {$this->skipped} s WHERE s.bot_name=? AND s.chat_id=m.chat_id AND s.message_id=m.message_id)";
-        $prior=$failures ? [] : $this->sourceRows("m.message_id<=? AND $context ORDER BY m.message_id DESC LIMIT 8",[$c['cursor_id'],$this->bot]);
-        $sources=[];$chars=0;$next=(int)$c['cursor_id'];
-        foreach(array_merge(array_reverse($prior),$rows) as $r){
-            $s=self::source($r);if($chars+mb_strlen($s['text'])>36000&&(int)$s['message_id']>$next)break;
-            $chars+=mb_strlen($s['text']);$next=max($next,(int)$s['message_id']);
-            if($s['text']!==''&&preg_match('/^[1-9][0-9]*$/D',$s['user_id'])&&!self::containsSecret($s['text']))$sources[]=$s;
+        $prior = $failures ? [] : $this->sourceRows("m.message_id<=? AND m.id<=? AND $context
+            ORDER BY m.message_id DESC LIMIT 8", [$cursor, $row, $this->bot]);
+        $sources = $fresh = [];
+        $chars = 0;
+        $next = $cursor;
+        $nextRow = $row;
+        foreach (array_merge(array_reverse($prior), $rows) as $index => $r) {
+            $s = self::source($r);
+            $chars += mb_strlen($s['text']);
+            if ($chars > 36000) break;
+            if ($index >= count($prior)) {
+                $fresh[] = $s['message_id'];
+                $next = max($next, (int)$s['message_id']);
+                $nextRow = max($nextRow, (int)$r['ingestion_id']);
+            }
+            if ($s['text'] !== '' && preg_match('/^[1-9][0-9]*$/D', $s['user_id']) && !self::containsSecret($s['text'])) {
+                $sources[] = $s;
+            }
         }
         $known=array_fill_keys(array_column($sources,'message_id'),true);$parents=[];
         foreach($sources as $s)if($s['reply_to_message_id']!==null&&!isset($known[$s['reply_to_message_id']])&&(int)$s['reply_to_message_id']<$next)$parents[$s['reply_to_message_id']]=true;
@@ -78,7 +111,8 @@ final class MemoryRepository
                 $s=self::source($row);if($s['text']!==''&&!self::containsSecret($s['text'])){$s['text']=mb_substr($s['text'],0,1000);$s['context_only']=true;$sources[]=$s;}
             }
         }
-        return ['sources'=>$sources,'cursor'=>(int)$c['cursor_id'],'next'=>$next,'complete'=>$next>=$end,'parse_failures'=>$failures];
+        return $position + ['sources'=>$sources, 'fresh_ids'=>$fresh, 'next'=>$next,
+            'next_row'=>$nextRow, 'complete'=>$next >= $end];
     }
     private static function containsSecret(string $text):bool
     { return preg_match('/(?:sk-[a-zA-Z0-9_-]{16,}|[0-9]{7,}:[A-Za-z0-9_-]{25,}|-----BEGIN .*PRIVATE KEY|(?:password|пароль|api.?key|token)\s*[:=]\s*\S+)/iu',$text)===1; }
@@ -100,12 +134,12 @@ final class MemoryRepository
         $params=$this->scope();foreach($columns as $k){$v=$e[$k]??null;$params[]=is_array($v)?json_encode($v,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):$v;}
         $this->query("INSERT INTO {$this->entries} (bot_name,chat_id,".implode(',',$columns).') VALUES ('.implode(',',array_fill(0,count($params),'?')).')',$params);
     }
-    private function lockCursor(string $lane, int $oldCursor): int
+    private function lockCursor(string $lane, array $batch): int
     {
         $lock=$this->db->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
-        $current=$this->query("SELECT cursor_id,parse_failures FROM {$this->cursors} WHERE bot_name=? AND chat_id=? AND lane=?$lock",
+        $current=$this->query("SELECT cursor_id,row_cursor,parse_failures FROM {$this->cursors} WHERE bot_name=? AND chat_id=? AND lane=?$lock",
             [...$this->scope(),$lane])->fetch(\PDO::FETCH_ASSOC);
-        if(!$current || (int)$current['cursor_id']!==$oldCursor)throw new \RuntimeException('Cursor changed');
+        if(!$current || (int)$current['cursor_id']!==$batch['cursor'] || (int)$current['row_cursor']!==$batch['row'])throw new \RuntimeException('Cursor changed');
         return (int)$current['parse_failures'];
     }
 
@@ -114,24 +148,24 @@ final class MemoryRepository
     {
         $this->db->beginTransaction();
         try {
-            $failures=$this->lockCursor($lane,$batch['cursor']);
+            $failures=$this->lockCursor($lane,$batch);
             if($failures!==$batch['parse_failures'])throw new \RuntimeException('Retry state changed');
             $attempts=$failures+1;
             $skip=$attempts>count(self::RETRY_SIZES);
             $now=date('Y-m-d H:i:s');
             $cursor=$batch['cursor'];
             if ($skip) {
-                if (count($batch['sources'])!==1 || (int)$batch['sources'][0]['message_id']!==$batch['next']) {
+                if (count($batch['sources'])!==1 || $batch['fresh_ids'] !== [$batch['sources'][0]['message_id']]) {
                     throw new \RuntimeException('Cannot skip multiple sources');
                 }
                 $cursor=$batch['next'];
                 $this->query("INSERT INTO {$this->skipped} (bot_name,chat_id,lane,message_id,attempts,skipped_at)
-                              VALUES (?,?,?,?,?,?)",[...$this->scope(),$lane,$cursor,$attempts,$now]);
+                              VALUES (?,?,?,?,?,?)",[...$this->scope(),$lane,$batch['fresh_ids'][0],$attempts,$now]);
             }
-            $this->query("UPDATE {$this->cursors} SET cursor_id=?,parse_failures=?,skipped_messages=skipped_messages+?,updated_at=?,
+            $this->query("UPDATE {$this->cursors} SET cursor_id=?,row_cursor=?,parse_failures=?,skipped_messages=skipped_messages+?,updated_at=?,
                           input_tokens=input_tokens+?,output_tokens=output_tokens+?
                           WHERE bot_name=? AND chat_id=? AND lane=?",
-                [$cursor,$skip?0:$attempts,(int)$skip,$now,(int)($usage['input_tokens']??0),
+                [$cursor,$skip?$batch['next_row']:$batch['row'],$skip?0:$attempts,(int)$skip,$now,(int)($usage['input_tokens']??0),
                     (int)($usage['output_tokens']??0),...$this->scope(),$lane]);
             $this->db->commit();
             return ['lane'=>$lane,'cursor'=>$cursor,'attempts'=>$attempts,'status'=>$skip?'skipped':'retry'];
@@ -141,15 +175,16 @@ final class MemoryRepository
         }
     }
 
-    public function commitBatch(string $lane,int $oldCursor,int $next,array $entries,array $usage):void
+    public function commitBatch(string $lane,array $batch,array $entries,array $usage):void
     {
         $this->resetCache();
         $this->db->beginTransaction();
         try{
-            $this->lockCursor($lane,$oldCursor);
+            $failures = $this->lockCursor($lane, $batch);
+            if ($failures !== $batch['parse_failures']) throw new \RuntimeException('Retry state changed');
             $forgotten=$this->exclusions();
             foreach($entries as $e)if(!$this->excluded($e,$forgotten))$this->write($e);
-            $this->query("UPDATE {$this->cursors} SET cursor_id=?,parse_failures=0,batches=batches+1,updated_at=?,usage_json=?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,embedding_tokens=embedding_tokens+? WHERE bot_name=? AND chat_id=? AND lane=? AND cursor_id=?",[$next,date('Y-m-d H:i:s'),json_encode($usage,JSON_THROW_ON_ERROR),(int)($usage['tokens']['input_tokens']??0),(int)($usage['tokens']['output_tokens']??0),(int)($usage['embedding_usage']['total_tokens']??0),...$this->scope(),$lane,$oldCursor]);
+            $this->query("UPDATE {$this->cursors} SET cursor_id=?,row_cursor=?,parse_failures=0,batches=batches+1,updated_at=?,usage_json=?,input_tokens=input_tokens+?,output_tokens=output_tokens+?,embedding_tokens=embedding_tokens+? WHERE bot_name=? AND chat_id=? AND lane=? AND cursor_id=?",[$batch['next'],$batch['next_row'],date('Y-m-d H:i:s'),json_encode($usage,JSON_THROW_ON_ERROR),(int)($usage['tokens']['input_tokens']??0),(int)($usage['tokens']['output_tokens']??0),(int)($usage['embedding_usage']['total_tokens']??0),...$this->scope(),$lane,$batch['cursor']]);
             $this->db->commit();
         }catch(\Throwable $e){$this->db->rollBack();throw $e;}
     }
@@ -232,7 +267,7 @@ final class MemoryRepository
     }
     public function forgetEntry(string $user,string $key,int $cutoff):bool
     {
-        if(!preg_match('/^[a-f0-9]{64}$/D',$key))throw new \InvalidArgumentException('Invalid memory ID');
+        if (!preg_match('/^[a-f0-9]{64}$/D', $key)) return false;
         $entries=$this->byKeys([$key],$cutoff);$e=$entries[0]??null;
         if(!$e||!in_array($user,$e['participants'],true))return false;
         $this->resetCache();

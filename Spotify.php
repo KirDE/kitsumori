@@ -2,32 +2,32 @@
 
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/MediaLink.php';
 
 use getID3;
 
 class Spotify
 {
+    private const MAX_AUDIO_BYTES = 50_000_000;
     public $url = '';
     private $meta;
 
     private $apiKey = '';
     private ?int $downloadedDuration = null;
+    private ?string $downloadedPath = null;
 
     public function __construct($url = '')
     {
-        require_once __DIR__.'/Helpers/RuntimeConfig.php';
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         $this->apiKey = $config['rapidApiSpotifyKey'] ?? '';
 
-        if(stripos($url, 'link') !== false) {
-            $this->url = 'https://open.spotify.com/track/' . $this->getSpotifyTrackId($url);
-        } else {
-            $this->url = $url;
-        }
+        $id = $this->getSpotifyTrackId($url);
+        $this->url = $id === null ? '' : 'https://open.spotify.com/track/'.$id;
     }
 
     public function getMeta()
     {
+        if ($this->url === '') { return $this->meta = ['success' => false, 'message' => 'Invalid Spotify track link']; }
         if ($this->apiKey === '') { return $this->meta = ['success' => false, 'message' => 'Spotify API key is not configured']; }
         Helpers\ApiRateLimiter::throttle('spotify', 2.0);
         $ch = curl_init('https://spotify-downloader9.p.rapidapi.com/downloadSong?songId='.urlencode($this->url));
@@ -59,39 +59,83 @@ class Spotify
 
     public function download()
     {
+        $this->deleteDownload();
+        $this->downloadedDuration = null;
         $trackUrl = $this->getUrl();
-        if(!empty($trackUrl)) {
-            $track = @file_get_contents($trackUrl);
-            if ($track === false) {
-                $message = 'Unknown error';
-                if (isset($http_response_header) && isset($http_response_header[0])) {
-                    $message = $http_response_header[0];
-                } else {
-                    $error = error_get_last();
-                    $msg = $error['message'] ?? '';
-                    if (preg_match('/HTTP\/\d\.\d \d{3} .*/', $msg, $matches)) {
-                        $message = $matches[0];
-                    } else {
-                        $message = 'Connection failed'; 
-                    }
+        if (!$trackUrl) { return false; }
+        $directory = Helpers\RuntimeConfig::path('temp', sys_get_temp_dir());
+        $path = tempnam($directory, 'spotify_');
+        if ($path === false) { throw new \RuntimeException('Audio storage is unavailable'); }
+        $this->downloadedPath = $path;
+        try {
+            $output = fopen($path, 'w+b');
+            if (!$output) { throw new \RuntimeException('Could not open the audio file'); }
+            try {
+                $this->streamTrack($trackUrl, $output);
+                rewind($output);
+                $prefix = fread($output, 4096);
+                if (!$prefix || preg_match('/^\s*(?:[\[{]|<!doctype|<html)/i', $prefix)) {
+                    throw new \RuntimeException('Provider returned an error document instead of audio');
                 }
-                throw new \Exception($message);
+            } finally {
+                fclose($output);
             }
-            if ($track === '' || preg_match('/^\s*(?:[\[{]|<!doctype|<html)/i', $track)) {
-                throw new \RuntimeException('Provider returned an error document instead of audio');
-            }
-            $name = ($this->meta['data']['artist'] ?? 'Spotify').' - '.($this->meta['data']['title'] ?? 'track');
-            $name = preg_replace('~[\\\\/\x00-\x1f]~u', '_', $name);
-            $directory = Helpers\RuntimeConfig::path('images', __DIR__.'/images');
-            if (!is_dir($directory) && !mkdir($directory, 0700, true)) { throw new \RuntimeException('Audio storage is unavailable'); }
-            $localPath = $directory.'/'.mb_substr($name, 0, 150).'.mp3';
-            if (file_put_contents($localPath, $track) === false) { throw new \RuntimeException('Could not save the audio file'); }
-            $this->downloadedDuration = self::getMp3Duration($localPath);
+            $this->downloadedDuration = self::getMp3Duration($path);
             $this->meta['data']['duration'] = $this->downloadedDuration;
-            return $localPath;
-        } else {
-            return false;
+            return $path;
+        } catch (\Throwable $error) {
+            $this->deleteDownload();
+            throw $error;
         }
+    }
+
+    /** @param resource $output */
+    protected function streamTrack(string $url, $output): void
+    {
+        $ch = curl_init($url);
+        $bytes = 0;
+        curl_setopt_array($ch, [
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
+            CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 120,
+            CURLOPT_MAXFILESIZE => self::MAX_AUDIO_BYTES,
+            // Count actual bytes too, including responses without Content-Length.
+            CURLOPT_WRITEFUNCTION => static function ($handle, string $chunk) use ($output, &$bytes): int {
+                $bytes += strlen($chunk);
+                if ($bytes > self::MAX_AUDIO_BYTES) { return 0; }
+                return (int)fwrite($output, $chunk);
+            },
+        ]);
+        $ok = curl_exec($ch);
+        $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $error = curl_errno($ch);
+        curl_close($ch);
+        if ($bytes > self::MAX_AUDIO_BYTES || $error === CURLE_FILESIZE_EXCEEDED) {
+            throw new \RuntimeException('Audio exceeds the download size limit');
+        }
+        if (!$ok) { throw new \RuntimeException('cURL '.$error.': '.curl_strerror($error)); }
+        if ($http < 200 || $http >= 300) { throw new \RuntimeException('HTTP '.$http.' while downloading audio'); }
+    }
+
+    public function deleteDownload(): void
+    {
+        if ($this->downloadedPath !== null && is_file($this->downloadedPath)) {
+            unlink($this->downloadedPath);
+        }
+        $this->downloadedPath = null;
+    }
+
+    public function __destruct()
+    {
+        $this->deleteDownload();
+    }
+
+    public static function uploadFilename(string $performer, string $title): string
+    {
+        $name = ($performer ?: 'Spotify').' - '.($title ?: 'track');
+        $name = preg_replace('~[\\\\/:"*?<>|\x00-\x1f\x7f]~u', '_', $name);
+        return mb_strcut($name ?: 'track', 0, 200, 'UTF-8').'.mp3';
     }
 
     public static function getId3($localPath)
@@ -123,22 +167,28 @@ class Spotify
         return is_numeric($seconds) && (float)$seconds > 0 ? max(1, (int)round((float)$seconds)) : null; // Return null if duration is unavailable
     }
 
-    public function getSpotifyTrackId($shortUrl)
+    public function getSpotifyTrackId($url)
+    {
+        $url = Helpers\MediaLink::spotify($url);
+        if ($url !== null && Helpers\MediaLink::isSpotifyShortLink($url)) {
+            $url = Helpers\MediaLink::spotify($this->resolveShortLink($url));
+        }
+        return $url !== null && !Helpers\MediaLink::isSpotifyShortLink($url) ? basename($url) : null;
+    }
+
+    protected function resolveShortLink(string $shortUrl): string
     {
         $ch = curl_init($shortUrl);
-        curl_setopt($ch, CURLOPT_HEADER, true);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_NOBODY, true);
-        curl_exec($ch);
-        $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+        curl_setopt_array($ch, [
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
+            CURLOPT_RETURNTRANSFER => true, CURLOPT_NOBODY => true,
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => 10,
+        ]);
+        $finalUrl = curl_exec($ch) === false ? '' : curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
         curl_close($ch);
-
-        // Check if the link contains a track ID
-        if (preg_match('/open\.spotify\.com\/track\/([A-Za-z0-9]+)/', $finalUrl, $matches)) {
-            return $matches[1];
-        }
-        return null;
+        return (string)$finalUrl;
     }
 
     public function log($text)

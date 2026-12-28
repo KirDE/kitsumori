@@ -63,7 +63,7 @@ complete catalog coverage is implied by a successful request.
 
 Provider reference: https://lrclib.net/docs.md
 
-Regression: `php scratch/test_lyrics.php`; CI also covers shared dialogue routing,
+Regression: `php tests/test_lyrics.php`; CI also covers shared dialogue routing,
 locales, tools and platform configuration.
 
 ## Attachment metadata and discovery

@@ -24,9 +24,7 @@ if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
     exit;
 }
 try {
-    $pdo = new PDO('mysql:host=localhost;port=' . (int)($config['dbPort'] ?? 3306)
-        . ';dbname=ingress_missions;charset=utf8mb4', $config['dbUser'], $config['dbPass'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
     $name = $config['storageBotName'] ?? ('@' . ltrim((string)$config['botName'], '@'));
     $repo = new BotGuardRepository($pdo, $prefix, $name);
     $api = new BotGuardApi(rtrim($config['botApiHost']??'http://127.0.0.1:8081','/').'/bot'.$config['botApiToken']);

@@ -72,11 +72,7 @@ jobs:
           TEST_MARIADB_DATABASE: engine_test
           TEST_MARIADB_USER: root
           TEST_MARIADB_PASSWORD: ''
-        run: |
-          php tests/test_clean_install.php
-          TEST_MEMORY_MYSQL=1 php scratch/test_layered_memory.php
-          php tests/test_shared_platform.php
-          php tests/test_wallet_integrity.php
+        run: scripts/ci-tests.sh --mariadb
       - run: scripts/ci-tests.sh
       - name: Preserve tested dependencies for this exact commit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

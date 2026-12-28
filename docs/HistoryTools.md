@@ -71,12 +71,12 @@ whole-request usage, not only the initial question text.
 
 ## Verification
 
-`scratch/test_history_tools.php` runs real SQL fixture queries against SQLite
+`tests/test_history_tools.php` runs real SQL fixture queries against SQLite
 (with Unicode LOWER), covering scope, date boundaries, Unicode captions,
 literal wildcards, exact counts, pagination and media selection.
-`scratch/test_response_tool_runner.php` covers iterative calls, budgets,
+`tests/test_response_tool_runner.php` covers iterative calls, budgets,
 reasoning retention, errors and real multimodal input placement.
-`scratch/test_archived_media.php` uses actual downloaded fixture bytes and
+`tests/test_archived_media.php` uses actual downloaded fixture bytes and
 ffmpeg/ffprobe, including a legacy silent video without metadata.
 CI runs these together with the existing regression suite on PHP 8.4.
 

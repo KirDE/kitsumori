@@ -44,6 +44,24 @@ try{
  $starts=array_filter($d->logs,fn($line)=>is_array($line)&&($line['event']??'')==='video_start');
  latencyCheck(count($starts)===1 && !str_contains(json_encode($d->logs),'https://'),'diagnostics contain trace/timing, not signed source URLs');
 
+ // A silent first clip must not borrow a later slide's explicitly indexed track.
+ $carousel=new class extends LatencyFixture {
+  public array $links=[];
+  public function getMeta(){return ['links'=>$this->links];}
+ };
+ $carousel->files=['clip0'=>$video,'clip1'=>$video,'sound1'=>$audio,'generic'=>$audio];
+ $carousel->links=[
+  ['link'=>'clip0','quality'=>'only_video_240p','slide'=>0],
+  ['link'=>'clip1','quality'=>'only_video_240p','slide'=>1],
+  ['link'=>'sound1','quality'=>'only_audio','slide'=>1],
+ ];
+ $clips=$carousel->downloadAllMedia();
+ $hasAudio=static fn($clip)=>trim((string)shell_exec('ffprobe -v error -select_streams a -show_entries stream=codec_type -of csv=p=0 '.escapeshellarg($clip['path'])))==='audio';
+ latencyCheck(count($clips)===2&&!$hasAudio($clips[0])&&$hasAudio($clips[1]),'silent first clip and sound on the second slide are preserved');
+ $carousel->links[]=['link'=>'generic','quality'=>'only_audio'];
+ $clips=$carousel->downloadAllMedia();
+ latencyCheck(count($clips)===2&&$hasAudio($clips[0])&&$hasAudio($clips[1]),'an unindexed audio stream remains available for the first clip');
+
  // Real curl against a local response which sends headers but no media bytes.
  $socket=stream_socket_server('tcp://127.0.0.1:0');$address=stream_socket_get_name($socket,false);fclose($socket);
  $router=$root.'/router.php';file_put_contents($router,'<?php if ($_SERVER["REQUEST_URI"]==="/health") {echo "ok";return;} header("Content-Type: video/mp4");header("Content-Length: 100");flush();usleep(4000000);echo str_repeat("x",100);');

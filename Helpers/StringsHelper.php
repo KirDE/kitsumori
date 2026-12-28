@@ -347,7 +347,14 @@ PROMPT;
 
         $parts = [];
         $remaining = $text;
-        $workingLimit = max(256, $limit - 16);
+        if ($limit < 1) {
+            throw new \InvalidArgumentException('Markdown chunk limit must be positive');
+        }
+        // Very small chunks have no room for balanced fences and content.
+        if ($limit < 32) {
+            return mb_str_split($text, $limit, 'UTF-8');
+        }
+        $workingLimit = $limit - 4;
 
         while (mb_strlen($remaining, 'UTF-8') > $limit) {
             $candidate = mb_substr($remaining, 0, $workingLimit, 'UTF-8');
@@ -377,7 +384,11 @@ PROMPT;
             preg_match_all('/```([^\r\n`]*)/', $chunk, $fences);
             if (count($fences[0]) % 2 === 1) {
                 $languages = $fences[1];
-                $language = trim((string)end($languages));
+                $language = self::fenceLanguage((string)end($languages));
+                // Reopen with less than the minimum consumed length, even at small limits.
+                if (strlen($language) + 4 >= $minimumBreak) {
+                    $language = '';
+                }
                 $chunk .= "\n```";
                 $remaining = '```' . $language . "\n" . $remaining;
             }
@@ -392,6 +403,12 @@ PROMPT;
         }
 
         return $parts;
+    }
+
+    private static function fenceLanguage(string $info): string
+    {
+        $info = trim($info);
+        return preg_match('/^[\w+-]{0,30}$/D', $info) ? $info : '';
     }
 
     public static function splitMarkdownResponsePages(
@@ -426,7 +443,7 @@ PROMPT;
             $current[] = $line;
             if (preg_match('/^```([^`]*)\s*$/', trim($line), $match)) {
                 $openFenceLanguage = $openFenceLanguage === null
-                    ? trim($match[1])
+                    ? self::fenceLanguage($match[1])
                     : null;
             }
             if (count($current) >= max(1, $linesPerPage)) {

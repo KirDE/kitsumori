@@ -9,12 +9,8 @@ if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');
 }
 
-$pdo = new PDO(
-    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
-    (string)$config['dbUser'],
-    (string)$config['dbPass'],
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+require_once __DIR__.'/Helpers/PlatformDatabase.php';
+$pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
 $table = $prefix . 'bot_messages';
 $statement = $pdo->query("SHOW INDEX FROM `{$table}` WHERE `Key_name` = 'ft_bot_messages_message'");
 $index = $statement?->fetch(PDO::FETCH_ASSOC);

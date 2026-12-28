@@ -19,12 +19,7 @@ $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');
 }
-$pdo = new PDO(
-    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',
-    (string)$config['dbUser'],
-    (string)$config['dbPass'],
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+$pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
 $db = new class($pdo) {
     public function __construct(private PDO $pdo)
     {

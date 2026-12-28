@@ -13,7 +13,7 @@ The prompt carries the current question's stored timestamp on the same clock as
 historical messages, with an explicit timezone-labelled Telegram timestamp
 fallback. Historical source and reply-parent timestamps are retained. Day-count
 answers use the latest relevant counter plus calendar-day difference, not the
-number of retrieved messages. Regression: `scratch/test_q_duration_counters.php`.
+number of retrieved messages. Regression: `tests/test_q_duration_counters.php`.
 
 The bot answers `/q` and optional mentions with a bounded evidence bundle
 instead of sending the complete group history to the model.

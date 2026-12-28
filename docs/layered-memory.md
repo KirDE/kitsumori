@@ -14,6 +14,13 @@ chat and question-cutoff filters. SQL rechecks all returned records and source
 fingerprints. Missing/deleted/edited sources cannot substantiate an answer.
 Text matching remains available, explicitly labelled if semantic search fails.
 
+Migration 028 records the archive insertion position in `row_cursor`. Backfill
+uses the snapshot at initialization. Live processing drains any pending messages
+above the old Telegram cursor at migration time, then consumes newly inserted
+rows in database ID order. A delayed lower Telegram ID can supply evidence once.
+Only entries citing at least one fresh source are saved. The Telegram high-water
+mark still determines reply context and historical coverage.
+
 Migration 026 indexes the append-only edit history. Archive reads, summaries,
 reply context and extraction use the newest edit for the same bot, chat and
 message, ordered by Telegram edit time and then row ID. An empty edit clears

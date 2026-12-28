@@ -27,12 +27,7 @@ if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');
 }
 
-$pdo = new PDO(
-    'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',
-    $config['dbUser'],
-    $config['dbPass'],
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
-);
+$pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
 
 $table = '`' . $prefix . 'bot_state`';
 $state = Eva::nextDailyTitleStateKey($chatId);

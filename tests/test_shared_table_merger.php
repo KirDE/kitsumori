@@ -55,4 +55,13 @@ check($db3->query("SELECT ref_id FROM c_bot_token_ledger WHERE reason='CHAT_REWA
 check($db3->query("SELECT ref_id FROM c_bot_token_ledger WHERE reason='AI_CHAT'")->fetchColumn()==5,'Telegram ref IDs are not mistaken for internal IDs');
 $merger->merge('c_',[['prefix'=>'s_','bot_name'=>'@A']],['bot_token_ledger','bot_messages']);
 check($db3->query('SELECT SUM(amount_milli) FROM c_bot_token_ledger')->fetchColumn()==400,'reward remapping remains idempotent without double credit');
+foreach (['c_','s_'] as $prefix) {
+    $db3->exec("CREATE TABLE {$prefix}bot_memory_cursors (bot_name TEXT,chat_id INTEGER,lane TEXT,cursor_id INTEGER,
+        row_cursor INTEGER,PRIMARY KEY(bot_name,chat_id,lane))");
+}
+$db3->exec("INSERT INTO s_bot_messages VALUES(7,'@A',1,4);
+    INSERT INTO s_bot_memory_cursors VALUES('@A',1,'live',5,5),('@A',1,'backfill',3,5)");
+$merger->merge('c_',[['prefix'=>'s_','bot_name'=>'@A']],['bot_memory_cursors','bot_messages']);
+check($db3->query('SELECT COUNT(*) FROM c_bot_memory_cursors WHERE row_cursor=101')->fetchColumn()==2,
+    'memory snapshots follow remapped insertion IDs and leave the delayed row pending');
 echo 'shared_merger_complete='.$n." passed\n";

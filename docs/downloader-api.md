@@ -53,6 +53,13 @@ TikTok photo-mode images are separate photos. Video covers are not sent as
 extra photos. Ready files and assembled streams still undergo H.264/AAC,
 size and ffprobe validation before sending to Telegram.
 
+The trigger and provider adapter use the same normalized source URL.
+Instagram mirrors and YouTube's privacy-enhanced embed host map to their
+original domains. Facebook watch URLs accept a trailing slash and TikTok
+accepts both video and photo posts. Audio streams with a slide index belong
+only to that slide. A first clip without its own audio can use an unindexed
+stream. It stays silent if the only audio belongs to later slides.
+
 YouTube requests proxied links plus a high-resolution render fallback (at most
 two provider credits per details call under the documented current contract).
 Returned signed render execution/SSE URLs are opaque, never logged, and watched
@@ -61,7 +68,7 @@ with bounded timeouts. Failed direct streams can fall back to a server render.
 For a supported media URL, documented `not_found`, `unavailable`,
 `signin_required` and `age_restricted` failures retain an error notice and Retry,
 just like route/auth/transport errors. HTTP 200 without media is not success.
-Instagram stories have no supported endpoint in the documented v3 API; these are skipped rather than sent to the retired endpoint.
+Instagram stories use the [single-media lookup](instagram-stories.md).
 
 References:
 - https://docs.smvd.xyz/api/
@@ -108,6 +115,29 @@ Telegram on initial send and retries. If the measurement is unavailable, omit
 the parameter and let Telegram inspect the file. The Spotify client also uses
 only the shared configured credential, with no embedded fallback key or verbose
 credential-bearing cURL logs.
+
+Spotify track URLs use the canonical track ID, including localized links with
+tracking parameters. Only recognized short-link hosts trigger resolution.
+Downloads stream to unique files in the runtime temporary directory with a
+50,000,000-byte limit, a 10-second connection timeout and a 120-second total
+timeout. The upload filename uses the artist and title and limits the stem to
+200 UTF-8 bytes. The local file is removed after upload, rejection, cancellation
+or transfer failure.
+
+## Edits, retries and quota recovery
+
+The social and Spotify modules reserve each normalized link for the original
+bot, chat and message before requesting the provider. Confirmed deliveries
+keep their reservations across edits. A Retry button covers all outstanding
+links for its module in that message, including hidden links in captions.
+Overlapping taps share a nonblocking lock. A retry tries every remaining link
+and keeps its warning if any delivery fails.
+
+Monthly quota recovery retains the source claim while the work is queued.
+After handling a normal incoming message, the bot can retry one queued source
+using its original chat, message and forum topic. Continued quota rejection
+keeps the existing five-minute cooldown unless the configured key changes.
+Once the queue can advance, subsequent updates can process the next item.
 
 ## Recoverable Instagram post processing
 

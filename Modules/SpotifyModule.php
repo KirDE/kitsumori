@@ -5,6 +5,9 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Spotify;
 use kirde\KobametalBot\Helpers\DownloadError;
+use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\MediaLink;
+require_once __DIR__.'/../Helpers/MediaLink.php';
 
 class SpotifyModule extends Module
 {
@@ -32,7 +35,7 @@ class SpotifyModule extends Module
         // Detection must be local: short-link resolution belongs to the download
         // path, after the silent chat restriction has been checked.
         foreach ($this->extractCandidateUrls($text, $message) as $url) {
-            if ($this->isSpotifyTrackUrl($url) || $this->isShortSpotifyUrl($url)) {
+            if (MediaLink::spotify($url) !== null) {
                 return true;
             }
         }
@@ -49,26 +52,36 @@ class SpotifyModule extends Module
 
     public function spotifyDownload($text, ?IncomingMessage $incomingMessage = null)
     {
+        $failure = null;
         foreach ($this->extractUrls($text, $incomingMessage) as $url) {
-            $result = $this->downloadTrack($url);
+            $result = $this->deliverTrack($url);
             if (!empty($result['disabled'])) { return; }
-            if (isset($result['error'])) {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.spotify_failed'), $result['error']),
-                    ['reply' => true, 'parse_mode' => 'html', 'reply_markup' => $keyboard]);
-                continue;
-            }
-            if (!$this->sendTrack($result)) {
-                $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
-                $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $this->lastDownloadError), ['reply' => true, 'parse_mode' => 'html', 'reply_markup' => $keyboard]);
-            }
+            if (isset($result['error'])) { $failure = $result; }
+        }
+        // One callback retries the entire source, so only one warning is needed.
+        if ($failure !== null && $this->bot->chatFeatureEnabled('media_spotify')) {
+            $keyboard = json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_spotify']]]]);
+            $heading = $this->bot->t(!empty($failure['upload']) ? 'downloads.failed' : 'downloads.spotify_failed');
+            $this->bot->sendMessage(DownloadError::notice($this->bot, $heading, $failure['error']),
+                ['reply' => true, 'parse_mode' => 'html', 'reply_markup' => $keyboard]);
         }
     }
 
-    private function downloadTrack(string $url): array
+    /** Keep source claims only after a confirmed upload. Short URLs are reserved before resolution. */
+    private function deliverTrack(string $url): array
     {
+        if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
+        if (!$this->bot->claimSourceMessageAction('media_download', $url)) { return []; }
+        $reserved = [$url];
+        $spotify = null;
+        $upload = false;
         try {
             $spotify = $this->createSpotify($url);
+            // A short URL and the direct URL can occur in the same source.
+            if (MediaLink::isSpotifyShortLink($url) && $spotify->url !== '') {
+                if (!$this->bot->claimSourceMessageAction('media_download', $spotify->url)) { return []; }
+                $reserved[] = $spotify->url;
+            }
             $meta = $spotify->getMeta();
             if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
             if (!is_array($meta) || (int)($meta['success'] ?? 0) !== 1) {
@@ -80,30 +93,31 @@ class SpotifyModule extends Module
             $track = $spotify->download();
             if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
             if (!$track) { return ['error' => $this->bot->t('downloads.failed')]; }
-            $params = ['reply' => true, 'title' => $meta['data']['title'] ?? '', 'performer' => $meta['data']['artists'] ?? $meta['data']['artist'] ?? ''];
-            // The API's duration can be milliseconds or stale. Only send seconds
-            // measured from the downloaded file; otherwise let Telegram probe it.
+            $title = (string)($meta['data']['title'] ?? '');
+            $performer = $meta['data']['artists'] ?? $meta['data']['artist'] ?? '';
+            if (is_array($performer)) { $performer = implode(', ', $performer); }
+            $params = ['reply' => true, 'title' => $title, 'performer' => $performer,
+                'filename' => Spotify::uploadFilename($performer, $title), 'mime_type' => 'audio/mpeg'];
+            // Only use seconds measured from this file. Otherwise let Telegram probe it.
             $duration = $spotify->getDownloadedDuration();
             if ($duration !== null && $duration > 0) { $params['duration'] = $duration; }
-            return ['track' => $track, 'params' => $params];
-        } catch (\Throwable $e) {
-            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
-            return ['error' => DownloadError::text($e, $this->bot->t('downloads.unknown_error'))];
-        }
-    }
-
-    private function sendTrack(array $result): bool
-    {
-        try {
-            $reply = $this->bot->sendAudio($result['track'], $result['params']);
+            $upload = true;
+            $reply = $this->bot->sendAudio($track, $params);
             if (!is_array($reply) || empty($reply['ok'])) {
-                $this->lastDownloadError = DownloadError::text(is_array($reply) ? ($reply['description'] ?? '') : '', $this->bot->t('downloads.telegram_failed'));
-                return false;
+                return ['upload' => true, 'error' => DownloadError::text(
+                    is_array($reply) ? ($reply['description'] ?? '') : '', $this->bot->t('downloads.telegram_failed'))];
             }
-            return true;
+            $reserved = [];
+            return [];
         } catch (\Throwable $error) {
-            $this->lastDownloadError = DownloadError::text($error, $this->bot->t('downloads.telegram_failed'));
-            return false;
+            if (!$this->bot->chatFeatureEnabled('media_spotify')) { return ['disabled' => true]; }
+            $fallback = $this->bot->t($upload ? 'downloads.telegram_failed' : 'downloads.unknown_error');
+            return ['upload' => $upload, 'error' => DownloadError::text($error, $fallback)];
+        } finally {
+            $spotify?->deleteDownload();
+            foreach ($reserved as $claim) {
+                $this->bot->releaseSourceMessageAction('media_download', $claim);
+            }
         }
     }
 
@@ -120,9 +134,17 @@ class SpotifyModule extends Module
         if (strpos($callbackData, 'retry_spotify') !== 0) {
             return false;
         }
-        $this->lastDownloadError = '';
         if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
+        $message = $callbackQuery['message'] ?? [];
+        $key = 'retry_spotify_'.$this->bot->chatId.'_'.($message['reply_to_message']['message_id'] ?? '');
+        (new CacheHelper())->withLock($key, fn() => $this->retryCallback($callbackData, $callbackQuery), false);
+        return true;
+    }
+
+    private function retryCallback(string $callbackData, array $callbackQuery): bool
+    {
+        $this->lastDownloadError = '';
 
         $message = $callbackQuery['message'] ?? [];
         $errorMsgId = $message['message_id'] ?? null;
@@ -194,13 +216,17 @@ class SpotifyModule extends Module
     public function retryDownload(string $text): bool
     {
         $this->lastDownloadError = '';
-        foreach ($this->extractUrls($text) as $url) {
-            $result = $this->downloadTrack($url);
+        $urls = $this->extractUrls($text);
+        $failed = false;
+        foreach ($urls as $url) {
+            $result = $this->deliverTrack($url);
             if (!empty($result['disabled'])) { return false; }
-            if (isset($result['error'])) { $this->lastDownloadError = $result['error']; continue; }
-            if ($this->sendTrack($result)) { return true; }
+            if (isset($result['error'])) {
+                $this->lastDownloadError = $result['error'];
+                $failed = true;
+            }
         }
-        return false;
+        return $urls !== [] && !$failed;
     }
 
     /**
@@ -212,7 +238,7 @@ class SpotifyModule extends Module
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return []; }
         $normalizedUrls = [];
         foreach ($this->extractCandidateUrls($text, $incomingMessage) as $url) {
-            $normalizedUrl = $this->normalizeDownloadableUrl($url);
+            $normalizedUrl = MediaLink::spotify($url);
             if ($normalizedUrl !== null) {
                 $normalizedUrls[] = $normalizedUrl;
             }
@@ -239,98 +265,6 @@ class SpotifyModule extends Module
         }
 
         return array_values(array_unique($urls));
-    }
-
-    /**
-     * Check if the URL is downloadable by this module.
-     */
-    private function normalizeDownloadableUrl(string $url): ?string
-    {
-        if (!$this->isSpotifyUrl($url)) {
-            return null;
-        }
-
-        if ($this->isSpotifyTrackUrl($url)) {
-            return $url;
-        }
-
-        if (!$this->isShortSpotifyUrl($url)) {
-            return null;
-        }
-
-        $resolvedUrl = $this->resolveFinalUrl($url);
-        if ($resolvedUrl === null || !$this->isSpotifyTrackUrl($resolvedUrl)) {
-            return null;
-        }
-
-        return $resolvedUrl;
-    }
-
-    private function isSpotifyUrl(string $url): bool
-    {
-        $host = $this->getUrlHost($url);
-        if ($host === null) {
-            return false;
-        }
-
-        return str_contains($host, 'spotify.com')
-            || $host === 'spotify.link'
-            || str_ends_with($host, '.spotify.link')
-            || $host === 'spotify.app.link'
-            || str_ends_with($host, '.spotify.app.link')
-            || $host === 'spoti.fi';
-    }
-
-    private function isSpotifyTrackUrl(string $url): bool
-    {
-        $host = $this->getUrlHost($url);
-        $path = parse_url($url, PHP_URL_PATH) ?? '';
-
-        if ($host !== 'open.spotify.com' && $host !== 'play.spotify.com') {
-            return false;
-        }
-
-        return preg_match('~^/(?:intl-[a-z]{2}/)?track/[A-Za-z0-9]+/?$~i', $path) === 1;
-    }
-
-    private function isShortSpotifyUrl(string $url): bool
-    {
-        $host = $this->getUrlHost($url);
-        if ($host === null) {
-            return false;
-        }
-
-        return $host === 'spotify.link'
-            || str_ends_with($host, '.spotify.link')
-            || $host === 'spotify.app.link'
-            || str_ends_with($host, '.spotify.app.link')
-            || $host === 'spoti.fi';
-    }
-
-    private function getUrlHost(string $url): ?string
-    {
-        $host = parse_url($url, PHP_URL_HOST);
-        if (!is_string($host) || $host === '') {
-            return null;
-        }
-
-        return strtolower($host);
-    }
-
-    private function resolveFinalUrl(string $url): ?string
-    {
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_HEADER, true);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_NOBODY, true);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-        curl_exec($ch);
-        $finalUrl = curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
-        curl_close($ch);
-
-        return is_string($finalUrl) && $finalUrl !== '' ? $finalUrl : null;
     }
 
     /**

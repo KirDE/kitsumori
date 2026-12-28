@@ -9,7 +9,8 @@ require_once __DIR__.'/Helpers/ChatAiPolicy.php';
 // Bootstrap deliberately reads the private file, not the DB overlay being initialized.
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 $c=kirde\KobametalBot\Helpers\RuntimeConfig::raw();
-$pdo=new PDO('mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4',$c['dbUser'],$c['dbPass']);
+require_once __DIR__.'/Helpers/PlatformDatabase.php';
+$pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($c);
 $identity=(string)($c['storageBotName']??('@'.$c['botName']));
 $r=new kirde\KobametalBot\Helpers\RuntimePolicyRepository($pdo,$c['dbPrefix'],$identity);
 $options=getopt('',['seed','show','file:','chat-id:','revision:','actor:']);

@@ -6,6 +6,7 @@ use DOMDocument;
 use DOMXPath;
 use PDO;
 use RuntimeException;
+use kirde\KobametalBot\Helpers\PlatformDatabase;
 
 final class BabymetalFeed
 {
@@ -49,8 +50,12 @@ final class BabymetalFeed
     private string $storageBotName;
     private float $lastTelegramSendAt = 0.0;
 
-    public function __construct(array $config, ?string $statePath = null)
-    {
+    public function __construct(
+        array $config,
+        ?string $statePath = null,
+        ?PDO $database = null,
+        private readonly ?\Closure $transport = null,
+    ) {
         $this->config = $config;
         $this->storageBotName=Helpers\RuntimeConfig::botName($config);
         $this->legacyStatePath = $statePath
@@ -71,26 +76,23 @@ final class BabymetalFeed
             throw new RuntimeException('Invalid database prefix');
         }
         $this->seenTable = '`' . $prefix . 'bot_babymetal_feed_seen`';
-        $this->database = new PDO(
-            'mysql:host=localhost;dbname=ingress_missions;charset=utf8mb4;port=' . (int)($config['dbPort'] ?? 3306),
-            (string)($config['dbUser'] ?? ''),
-            (string)($config['dbPass'] ?? ''),
-            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
-        );
+        $this->database = $database ?? PlatformDatabase::connect($config);
         $this->importLegacyState();
     }
 
     public function run(bool $dryRun = false, bool $prime = false): array
     {
         $this->log('run_start=1 dry_run=' . ($dryRun ? '1' : '0') . ' prime=' . ($prime ? '1' : '0'));
+        $pendingApiProgress = null;
         $items = array_merge(
-            $this->collect('youtube', fn() => $this->fetchYouTube(100, !$dryRun)),
+            $this->fetchYouTube(100, $pendingApiProgress),
             $this->collect('news', fn() => $this->fetchNews()),
             $this->collect('web', fn() => $this->fetchWeb()),
         );
         usort($items, fn(array $a, array $b) => $this->sortKey($a) <=> $this->sortKey($b));
 
-        $seen = array_fill_keys($this->loadSeenKeys(), true);
+        $previous = array_fill_keys($this->loadSeenKeys(), true);
+        $seen = $previous;
         $posted = 0;
         $candidates = 0;
         $newKeys = [];
@@ -99,9 +101,25 @@ final class BabymetalFeed
             if (isset($seen[$key])) {
                 continue;
             }
+            $legacy = self::itemKey($item, true);
+            // Old ASCII-only keys can describe multiple different titles. Migrate
+            // the current batch once per collision, then compare Unicode keys only.
+            $marker = 'unicode:' . $legacy;
+            if ($legacy !== $key && isset($previous[$legacy]) && !isset($previous[$marker])) {
+                $seen[$key] = true;
+                $newKeys[] = $key;
+                $newKeys[] = $marker;
+                continue;
+            }
+            $seen[$key] = true;
             $candidates++;
             if ($dryRun) {
                 continue;
+            }
+            // New ASCII news keys must never be treated as pre-upgrade keys.
+            $keys = [$key];
+            if ($legacy === $key && ($item['source'] !== 'YouTube' || empty($item['id']))) {
+                $keys[] = $marker;
             }
             if (!$prime) {
                 $this->waitForTelegramSendSlot();
@@ -116,11 +134,9 @@ final class BabymetalFeed
                 // Persist each successful delivery immediately. If Telegram
                 // rate-limits a later item, the next run will not duplicate the
                 // items that were already accepted.
-                $this->saveSeenKeys([$key]);
-            }
-            $seen[$key] = true;
-            if ($prime) {
-                $newKeys[] = $key;
+                $this->saveSeenKeys($keys);
+            } else {
+                array_push($newKeys, ...$keys);
             }
             if (!$prime) {
                 $this->log(json_encode([
@@ -132,7 +148,11 @@ final class BabymetalFeed
             }
         }
         if (!$dryRun) {
-            $this->saveSeenKeys($newKeys);
+            $this->saveSeenKeys(array_unique($newKeys));
+            if ($pendingApiProgress !== null) {
+                [$path, $state] = $pendingApiProgress;
+                $this->saveYouTubeApiState($path, $state);
+            }
         }
         $this->log("posted={$posted} candidates={$candidates}");
         return ['fetched' => count($items), 'candidates' => $candidates,
@@ -140,6 +160,11 @@ final class BabymetalFeed
     }
 
     public static function stableItemKey(array $item): string
+    {
+        return self::itemKey($item, false);
+    }
+
+    private static function itemKey(array $item, bool $legacy): string
     {
         $source = mb_strtolower(self::decodeDisplayText($item['source'] ?? ''));
         // YouTube result metadata can occasionally expose a different owner label
@@ -150,7 +175,7 @@ final class BabymetalFeed
         $title = mb_strtolower(self::decodeDisplayText($item['title'] ?? $item['text'] ?? ''));
         $title = preg_replace('/\s+/u', ' ', $title) ?? $title;
         // Match the legacy Python key exactly for ASCII titles and retain Unicode words.
-        $title = preg_replace('/[^a-z0-9\s]+/u', '', $title) ?? $title;
+        $title = preg_replace($legacy ? '/[^a-z0-9\s]+/u' : '/[^\p{L}\p{N}\p{M}\s]+/u', '', $title) ?? $title;
         if (in_array($source, ['google news', 'bing news', 'web'], true)) {
             $base = $source . '|' . $title;
         } else {
@@ -212,45 +237,32 @@ final class BabymetalFeed
         ));
     }
 
-    private function fetchYouTube(int $limit = 100, bool $commitApiProgress = true): array
+    private function fetchYouTube(int $limit, ?array &$pendingApiProgress): array
     {
         $items = [];
         try {
-            $items = $this->fetchYouTubeApi(min(50, $limit), $commitApiProgress);
+            $items = $this->fetchYouTubeApi(min(50, $limit), $pendingApiProgress);
         } catch (\Throwable $error) {
-            // API quota, credentials, or state persistence must never disable
-            // the existing web-search fallback.
+            // Unavailable API, quota or persistence must not disable page search.
             $this->log('youtube_api=error type=' . $error::class);
-        }
-        $seen = [];
-        foreach ($items as $item) {
-            $id = preg_replace('/^youtube:/', '', (string)($item['id'] ?? ''));
-            if ($id !== '') {
-                $seen[$id] = true;
-            }
         }
         foreach (self::SEARCH_QUERIES as $query) {
             foreach (self::SEARCH_FILTERS as $window => $sp) {
-                $url = 'https://www.youtube.com/results?search_query=' . rawurlencode($query) . '&hl=en&sp=' . $sp;
-                $html = $this->get($url);
-                $data = self::extractYouTubeData($html);
-                if ($data === null) {
-                    continue;
-                }
-                foreach (self::findVideoRenderers($data) as $video) {
-                    $id = (string)($video['videoId'] ?? '');
-                    if ($id === '' || isset($seen[$id])) {
-                        continue;
+                $page = $this->collect("youtube_{$window}", function () use ($query, $window, $sp): array {
+                    $url = 'https://www.youtube.com/results?search_query=' . rawurlencode($query) . '&hl=en&sp=' . $sp;
+                    $data = self::extractYouTubeData($this->get($url));
+                    $parsed = [];
+                    foreach (self::findVideoRenderers($data) as $video) {
+                        $item = self::parseYouTubeSearchVideo($video, $window, $query);
+                        if ($item !== null) {
+                            $parsed[] = $item;
+                        }
                     }
-                    $seen[$id] = true;
-                    $item = self::parseYouTubeSearchVideo($video, $window, $query);
-                    if ($item === null) {
-                        continue;
-                    }
-                    $items[] = $item;
-                    if (count($items) >= $limit) {
-                        return $items;
-                    }
+                    return $parsed;
+                });
+                $items = self::mergeYouTubeApiItems($items, $page);
+                if (count($items) >= $limit) {
+                    return array_slice($items, 0, $limit);
                 }
             }
         }
@@ -309,7 +321,7 @@ final class BabymetalFeed
      * The current search.list quota is 100 calls/day. Poll every 30 minutes for
      * newly published short videos; relevance filtering is applied locally.
      */
-    private function fetchYouTubeApi(int $limit, bool $commitProgress): array
+    private function fetchYouTubeApi(int $limit, ?array &$pendingApiProgress): array
     {
         $key = $this->youtubeApiKey();
         if ($key === null) {
@@ -321,22 +333,22 @@ final class BabymetalFeed
             ?? Helpers\RuntimeConfig::path('data',__DIR__.'/data') . '/youtube-api-fetch.json');
         $now = time();
         $state = $this->loadYouTubeApiState($statePath, $now);
-        if ($commitProgress && self::discardYouTubeApiBackfillState($state)) {
-            $this->saveYouTubeApiState($statePath, $state);
-            $this->log('youtube_api_backfill=disabled discarded_state=1');
+        // Quota is shared, but a successful poll must not move any other
+        // bot's cursor. The first existing job inherits the historical cursor.
+        $inherited = !isset($state['last_success_by_bot']) && isset($state['last_success_at']);
+        if ($inherited) {
+            $state['last_success_by_bot'] = [$this->storageBotName => $state['last_success_at']];
         }
-
-        $lastFetch = (int)($state['last_success_at'] ?? 0);
-        // A missing/reset state must start from now instead of replaying the
-        // newest API page as history.
+        if (self::discardYouTubeApiBackfillState($state) || $inherited) {
+            $pendingApiProgress = [$statePath, $state];
+        }
+        $lastFetch = (int)($state['last_success_by_bot'][$this->storageBotName] ?? 0);
         if ($lastFetch <= 0) {
-            if ($commitProgress) {
-                $state['last_success_at'] = $now;
-                $this->saveYouTubeApiState($statePath, $state);
-                $this->log('youtube_api=primed reason=incremental_only');
-                return [];
-            }
-            $lastFetch = $now;
+            $state['last_success_by_bot'][$this->storageBotName] = $now;
+            $state['last_success_at'] = $now;
+            $pendingApiProgress = [$statePath, $state];
+            $this->log('youtube_api=primed reason=incremental_only');
+            return [];
         }
         if ($lastFetch > 0 && $now - $lastFetch < self::YOUTUBE_API_INTERVAL_SECONDS) {
             $this->log('youtube_api=skipped reason=interval');
@@ -355,12 +367,14 @@ final class BabymetalFeed
             if ($publishedAfter > 0) {
                 $search['publishedAfter'] = gmdate('Y-m-d\TH:i:s\Z', $publishedAfter);
             }
+            // Quota reservations are durable immediately, including failures.
+            // Never overwrite one with an earlier pending cleanup.
+            $pendingApiProgress = null;
             $decoded = $this->requestYouTubeApiSearch($search, $key, $state, $statePath);
             $currentItems = self::parseYouTubeApiItems($decoded, $limit, 'api_incremental');
-            if ($commitProgress) {
-                $state['last_success_at'] = $now;
-                $this->saveYouTubeApiState($statePath, $state);
-            }
+            $state['last_success_by_bot'][$this->storageBotName] = $now;
+            $state['last_success_at'] = $now;
+            $pendingApiProgress = [$statePath, $state];
             $this->log('youtube_api=success items=' . count($currentItems) . ' calls=1');
             return $currentItems;
         }
@@ -415,8 +429,8 @@ final class BabymetalFeed
             ['X-Goog-Api-Key: ' . $key, 'Accept: application/json']
         );
         $decoded = json_decode($response, true);
-        if (!is_array($decoded)) {
-            throw new RuntimeException('YouTube Data API returned invalid JSON');
+        if (!is_array($decoded['items'] ?? null) || isset($decoded['error'])) {
+            throw new RuntimeException('YouTube Data API returned invalid search results');
         }
         return $decoded;
     }
@@ -602,7 +616,7 @@ final class BabymetalFeed
     {
         $html = $this->get('https://duckduckgo.com/html/?q=' . rawurlencode('babymetal OR metalverse'));
         $dom = new DOMDocument();
-        if (!@$dom->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
+        if (!@$dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
             return [];
         }
         $items = [];
@@ -682,6 +696,9 @@ final class BabymetalFeed
 
     private function request(string $url, ?array $payload = null, array $headers = []): string
     {
+        if ($this->transport !== null) {
+            return ($this->transport)($url, $payload, $headers);
+        }
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 30,
