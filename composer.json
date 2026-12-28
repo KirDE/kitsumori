@@ -15,7 +15,7 @@
     "ext-gd": "*",
     "catfan/medoo": "dev-master",
     "league/commonmark": "^2.7@stable",
-    "symfony/translation": "^7.4@stable",
+    "symfony/translation": "^8.2@stable",
     "ext-intl": "*"
   },
   "license": "GPL",
