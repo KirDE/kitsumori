@@ -7,12 +7,14 @@ use kirde\KobametalBot\Instagram;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\DownloadError;
+use kirde\KobametalBot\Helpers\MediaLink;
+require_once __DIR__.'/../Helpers/MediaLink.php';
 
 class InstagramModule extends Module
 {
     private const RETRY_LIMIT = 5;
-    private bool $lastDownloadUnsupported = false;
     private string $lastDownloadError = '';
+    private array $pendingReplyParams = [];
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
 
@@ -52,8 +54,18 @@ class InstagramModule extends Module
         if (strpos($callbackData, 'retry_insta') !== 0) {
             return false;
         }
-        $this->lastDownloadError = '';
         if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
+        // A second tap must not mistake the first worker's reservations for
+        // completed deliveries and remove the error while work is in flight.
+        $message = $callbackQuery['message'] ?? [];
+        $key = 'retry_insta_'.$this->bot->chatId.'_'.($message['reply_to_message']['message_id'] ?? '');
+        (new CacheHelper())->withLock($key, fn() => $this->retryCallback($callbackData, $callbackQuery), false);
+        return true;
+    }
+
+    private function retryCallback(string $callbackData, array $callbackQuery): bool
+    {
+        $this->lastDownloadError = '';
         $original = $callbackQuery['message']['reply_to_message'] ?? [];
         $candidateText = ($original['text'] ?? $original['caption'] ?? '') . ' '
             . implode(' ', $this->extractTextLinkUrls($original));
@@ -103,7 +115,7 @@ class InstagramModule extends Module
         if ($success === null) { return true; }
         if ($this->extractUrls($originalText) === []) { return true; }
 
-        if ($success || $this->lastDownloadUnsupported) {
+        if ($success) {
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
         } else {
             $nextRetry = $retryCount + 1;
@@ -121,40 +133,36 @@ class InstagramModule extends Module
     // Logic from Bot::instaDownload
     public function instaDownload($message, ?IncomingMessage $incomingMessage = null)
     {
-        $urls = $this->extractUrls($message, $incomingMessage);
-        foreach ($urls as $url) {
+        $failure = null;
+        foreach ($this->extractUrls($message, $incomingMessage) as $url) {
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if (!$this->bot->claimSourceMessageAction('media_download', $url)) {
-                $this->bot->log('Duplicate media download suppressed for message ' . $this->bot->messageId . ': ' . $url);
+                $this->bot->log('Duplicate media download suppressed for message ' . $this->bot->messageId);
                 continue;
             }
 
-            $download = $this->downloadMediaForUrl($url);
-            if (!$this->bot->chatMediaEnabled($url)) {
-                $this->bot->releaseSourceMessageAction('media_download', $url);
-                continue;
+            $keep = false;
+            try {
+                $download = $this->downloadMediaForUrl($url);
+                if (!$this->bot->chatMediaEnabled($url) || $download['status'] === 'unsupported') { continue; }
+                if ($download['status'] === 'quota') {
+                    $this->queuePendingDownload($url);
+                    $keep = true;
+                } elseif ($download['status'] !== 'success') {
+                    $failure = [$url, $download['message']];
+                } elseif ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                    $keep = true;
+                } else {
+                    $failure = [$url, $this->lastDownloadError];
+                }
+            } finally {
+                if (!$keep) { $this->bot->releaseSourceMessageAction('media_download', $url); }
             }
-
-            if ($download['status'] === 'quota') {
-                $this->queuePendingDownload($url);
-                continue;
-            }
-
-            if ($download['status'] === 'unsupported') {
-                $this->bot->releaseSourceMessageAction('media_download', $url);
-                continue;
-            }
-
-            if ($download['status'] !== 'success') {
-                $this->bot->releaseSourceMessageAction('media_download', $url);
-                $this->sendRetryMessage($download['message']);
-                continue;
-            }
-
-            if (!$this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
-                $this->bot->releaseSourceMessageAction('media_download', $url);
-                if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
-            }
+        }
+        // The retry button operates on the whole source. Publish it only once,
+        // after all foreground deliveries have settled.
+        if ($failure !== null && $this->bot->chatMediaEnabled($failure[0])) {
+            $this->sendRetryMessage($failure[1]);
         }
     }
 
@@ -169,37 +177,46 @@ class InstagramModule extends Module
      */
     public function retryDownload(string $text, ?callable $onStart = null): ?bool
     {
-        $this->lastDownloadUnsupported = false;
         $this->lastDownloadError = '';
         $urls = $this->extractUrls($text);
-        if (array_filter($urls, $this->isInstagramMediaUrl(...))) {
-            $admitted = Instagram::tryRetryDelay(function (int $seconds) use ($onStart): void {
-                if ($onStart) { $onStart(); }
-                $this->waitBeforeRetry($seconds);
-            });
-            if (!$admitted) { return null; }
-        } elseif ($onStart) {
-            $onStart();
-        }
-
-        $unsupportedCount = 0;
-        foreach ($urls as $url) {
-            $download = $this->downloadMediaForUrl($url);
-            if ($download['status'] === 'unsupported') { $this->bot->releaseSourceMessageAction('media_download', $url); $unsupportedCount++; continue; }
-            if (!$this->bot->chatMediaEnabled($url)) { continue; }
-            if ($download['status'] !== 'success') {
-                $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
-                continue;
+        if (!$urls) { return null; }
+        $reserved = [];
+        try {
+            foreach ($urls as $url) {
+                if ($this->bot->claimSourceMessageAction('media_download', $url)) {
+                    $reserved[$url] = $url;
+                }
             }
-
-            if ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
-                $this->bot->claimSourceMessageAction('media_download', $url);
-                return true;
+            if (!$reserved) { return true; }
+            if (array_filter($reserved, $this->isInstagramMediaUrl(...))) {
+                $admitted = Instagram::tryRetryDelay(function (int $seconds) use ($onStart): void {
+                    if ($onStart) { $onStart(); }
+                    $this->waitBeforeRetry($seconds);
+                });
+                if (!$admitted) { return null; }
+            } elseif ($onStart) {
+                $onStart();
             }
-            $this->bot->releaseSourceMessageAction('media_download', $url);
+            $failed = false;
+            foreach ($reserved as $url) {
+                if (!$this->bot->chatMediaEnabled($url)) { continue; }
+                $download = $this->downloadMediaForUrl($url);
+                if ($download['status'] === 'unsupported' || !$this->bot->chatMediaEnabled($url)) { continue; }
+                if ($download['status'] !== 'success') {
+                    $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
+                    $failed = true;
+                } elseif ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                    unset($reserved[$url]);
+                } else {
+                    $failed = true;
+                }
+            }
+            return !$failed;
+        } finally {
+            foreach ($reserved as $url) {
+                $this->bot->releaseSourceMessageAction('media_download', $url);
+            }
         }
-        $this->lastDownloadUnsupported = $urls !== [] && $unsupportedCount === count($urls);
-        return false;
     }
 
     /**
@@ -238,9 +255,8 @@ class InstagramModule extends Module
      */
     private function normalizeDownloadableUrl(string $url): ?string
     {
-        $url = trim($url, " \t\n\r\0\x0B.,!?;:)]}>\"'");
-
-        if (!$this->hasSupportedHost($url)) {
+        $url = MediaLink::normalize($url);
+        if ($url === null || !$this->hasSupportedHost($url)) {
             return null;
         }
 
@@ -301,7 +317,7 @@ class InstagramModule extends Module
         }
 
         $path = $this->getUrlPath($url);
-        if ($path === '/watch' || $path === '/video.php') {
+        if (rtrim($path, '/') === '/watch' || $path === '/video.php') {
             parse_str((string)(parse_url($url, PHP_URL_QUERY) ?? ''), $query);
             return !empty($query['v']);
         }
@@ -322,7 +338,7 @@ class InstagramModule extends Module
         }
 
         $path = $this->getUrlPath($url);
-        return preg_match('~^/@[^/]+/video/\d+/?$~i', $path) === 1
+        return preg_match('~^/@[^/]+/(?:video|photo)/\d+/?$~i', $path) === 1
             || preg_match('~^/t/[^/?#]+/?$~i', $path) === 1
             || preg_match('~^/embed/v2/\d+/?$~i', $path) === 1;
     }
@@ -362,19 +378,13 @@ class InstagramModule extends Module
     private function isInstagramHost(string $host): bool
     {
         return $host === 'instagram.com'
-            || str_ends_with($host, '.instagram.com')
-            || $host === 'ddinstagram.com'
-            || str_ends_with($host, '.ddinstagram.com')
-            || $host === 'kkinstagram.com'
-            || str_ends_with($host, '.kkinstagram.com');
+            || str_ends_with($host, '.instagram.com');
     }
 
     private function isYoutubeHost(string $host): bool
     {
         return $host === 'youtube.com'
             || str_ends_with($host, '.youtube.com')
-            || $host === 'youtube-nocookie.com'
-            || str_ends_with($host, '.youtube-nocookie.com')
             || $host === 'youtu.be'
             || str_ends_with($host, '.youtu.be');
     }
@@ -435,15 +445,7 @@ class InstagramModule extends Module
     }
 
     /**
-     * Called on every incoming message. Triggers pending download processing if there are cached items.
-     */
-    public function preProcess(IncomingMessage $message): void
-    {
-        $this->processPendingDownloads();
-    }
-
-    /**
-     * Retries any pending downloads cached during quota limitation.
+     * Retry at most one queued source after the foreground message is handled.
      */
     public function processPendingDownloads(): void
     {
@@ -491,24 +493,21 @@ class InstagramModule extends Module
             return $items;
         });
 
-        foreach ($pending as $item) {
-            $success = $this->retryPendingItem($item);
-            if ($success) {
-                // Acknowledge only this source against the latest queue, never
-                // overwrite new arrivals with the worker's stale snapshot.
-                $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item): void {
-                    $latest = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
-                    $latest = array_filter($latest, static fn(array $queued): bool =>
-                        (string)$queued['chat_id'] !== (string)$item['chat_id']
-                        || (string)$queued['message_id'] !== (string)$item['message_id']
-                        || $queued['url'] !== $item['url']);
-                    $this->updatePendingCache($cache, array_values($latest));
-                });
-            } else {
-                // If it failed due to quota (returned false), stop processing the rest
-                break;
-            }
-        }
+        $item = $pending[0] ?? null;
+        if (!$item || !$this->retryPendingItem($item)) { return; }
+        // Acknowledge only this source against the latest queue, never
+        // overwrite new arrivals with the worker's stale snapshot.
+        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item): void {
+            $latest = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
+            $latest = array_filter($latest, static fn(array $queued): bool =>
+                (string)$queued['chat_id'] !== (string)$item['chat_id']
+                || (string)$queued['message_id'] !== (string)$item['message_id']
+                || $queued['url'] !== $item['url']);
+            $this->updatePendingCache($cache, array_values($latest));
+            // Only a quota rejection needs a cooldown. Let the next webhook
+            // pick up the next item if the provider has recovered.
+            if ($latest) { $cache->delete('last_quota_retry_time'); }
+        });
     }
 
     /**
@@ -555,7 +554,7 @@ class InstagramModule extends Module
                 $this->bot->releaseSourceMessageAction('media_download', $url);
                 if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
             }
-        });
+        }, $item['message_thread_id'] ?? null);
 
         return true;
     }
@@ -640,12 +639,14 @@ class InstagramModule extends Module
                 }
             }
 
+            $source = $this->bot->incomingMessage->data['message'] ?? [];
             $pending[] = [
                 'chat_id' => $this->bot->chatId,
                 'message_id' => $this->bot->messageId,
+                'message_thread_id' => !empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,
                 'url' => $url,
                 'time' => time(),
-                'download_source' => array_intersect_key($this->bot->incomingMessage->data['message'] ?? [], array_flip(['chat','sender_chat','is_automatic_forward'])),
+                'download_source' => array_intersect_key($source, array_flip(['chat','sender_chat','is_automatic_forward'])),
             ];
 
             $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
@@ -654,7 +655,7 @@ class InstagramModule extends Module
 
     private function sendRetryMessage(string $message): void
     {
-        $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $message), [
+        $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $message), $this->pendingReplyParams + [
             'parse_mode' => 'html',
             'reply' => true,
             'reply_markup' => $this->buildRetryKeyboard(),
@@ -687,9 +688,9 @@ class InstagramModule extends Module
             if (count($media) === 1) { return $this->sendSingleMedia($media[0], $caption); }
             foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
                 if (!$this->bot->chatMediaEnabled($sourceUrl)) { return false; }
-                $params = ['reply' => true];
+                $params = $this->pendingReplyParams + ['reply' => true];
                 if ($chunkIdx === 0) { $params['caption'] = $caption; $params['parse_mode'] = 'html'; }
-                $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo');
+                $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo', $this->pendingReplyParams);
                 if (!$this->confirmedMediaDelivery($this->bot->sendMediaGroup($chunk, $params))) { return false; }
             }
             return true;
@@ -709,15 +710,15 @@ class InstagramModule extends Module
     private function sendSingleMedia(array $item, string $caption): bool
     {
         if ($item['type'] === 'video') {
-            $this->bot->sendChatAction('upload_video');
-            return $this->confirmedMediaDelivery($this->bot->sendVideo($item['path'], [
+            $this->bot->sendChatAction('upload_video', $this->pendingReplyParams);
+            return $this->confirmedMediaDelivery($this->bot->sendVideo($item['path'], $this->pendingReplyParams + [
                 'reply' => true, 'caption' => $caption, 'parse_mode' => 'html', 'supports_streaming' => 'true',
                 'width' => (string)($item['width'] ?? ''), 'height' => (string)($item['height'] ?? ''),
                 'duration' => (string)($item['duration'] ?? ''),
             ]));
         }
-        $this->bot->sendChatAction('upload_photo');
-        return $this->confirmedMediaDelivery($this->bot->sendPhoto($item['path'], [
+        $this->bot->sendChatAction('upload_photo', $this->pendingReplyParams);
+        return $this->confirmedMediaDelivery($this->bot->sendPhoto($item['path'], $this->pendingReplyParams + [
             'reply' => true, 'caption' => $caption, 'parse_mode' => 'html', 'source_kind' => 'instagram',
         ]));
     }
@@ -733,19 +734,22 @@ class InstagramModule extends Module
         return false;
     }
 
-    private function withBotContext($chatId, $messageId, callable $callback): void
+    private function withBotContext($chatId, $messageId, callable $callback, ?int $threadId = null): void
     {
         $origChatId = $this->bot->chatId;
         $origMessageId = $this->bot->messageId;
+        $origParams = $this->pendingReplyParams;
 
         $this->bot->chatId = $chatId;
         $this->bot->messageId = $messageId;
+        $this->pendingReplyParams = ['message_thread_id' => $threadId];
 
         try {
             $callback();
         } finally {
             $this->bot->chatId = $origChatId;
             $this->bot->messageId = $origMessageId;
+            $this->pendingReplyParams = $origParams;
         }
     }
 

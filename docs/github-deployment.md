@@ -23,6 +23,10 @@ PHP 8.4 lint, the engine suites (including the real Qdrant service),
 and Gitleaks over all fetched refs plus a separate redacted stdin scan of all
 commit messages. Action revisions and the downloaded scanner
 are pinned by commit/checksum. `scripts/ci-tests.sh` is the shared test inventory.
+Add PHP regression tests under `tests/test_*.php` and list each with a separate
+`php tests/test_example.php` command in the script. Its `--check` mode checks
+the inventory against Git. Use `--mariadb` only with a disposable test database
+configured through the workflow's `TEST_MARIADB_*` variables.
 The legacy `.gitlab-ci.yml` is retained for reference, not the active release path.
 
 The test job uploads only locked Composer dependencies for its exact commit.

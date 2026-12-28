@@ -931,29 +931,28 @@ class Stats
     {
         $where = [
             "AND" => [
-                "bot_token_ledger.bot_name" => $this->botName(),
-                "bot_token_ledger.reason" => 'TREAT_SPEND',
-                "bot_token_ledger.user_id[!]" => self::TELEGRAM_SYSTEM_USER_ID,
+                "bot_name" => $this->botName(),
+                "reason" => 'TREAT_SPEND',
+                "user_id[!]" => self::TELEGRAM_SYSTEM_USER_ID,
             ]
         ];
 
+        // TREAT_SPEND.ref_id is a Telegram message id, not a local row id.
         if ($dateFrom && $dateTo) {
-            $where["AND"]["bot_messages.date[<>]"] = [$dateFrom, $dateTo];
+            $where["AND"]["created_at[<>]"] = [$dateFrom, $dateTo];
         } else {
             $timeThreshold = time() - ($hours * 3600);
-            $where["AND"]["bot_messages.date[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
+            $where["AND"]["created_at[>=]"] = date('Y-m-d H:i:s', $timeThreshold);
         }
 
         if ($chatId !== null) {
-            $where["AND"]["bot_token_ledger.chat_id"] = $chatId;
+            $where["AND"]["chat_id"] = $chatId;
         }
 
-        $where["GROUP"] = ["bot_token_ledger.user_id"];
+        $where["GROUP"] = ["user_id"];
 
         $result = $this->db()->select("bot_token_ledger", [
-            "[>]bot_messages" => ["ref_id" => "id"]
-        ], [
-             "bot_token_ledger.user_id",
+             "user_id",
              "count" => \Medoo\Medoo::raw("COUNT(*)")
         ], $where);
 

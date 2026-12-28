@@ -29,7 +29,7 @@ Use `BOT_PLATFORM_CONFIG_FILE` in the web-server environment and global cron.
 Never commit the file, put it in the public document root, or print its contents.
 Restrict it to the service account. Version 2 contains:
 
-- `shared`: service credentials, one `dbPrefix`, one `runtimeRoot`, migration
+- `shared`: service credentials, `dbName`, one `dbPrefix`, one `runtimeRoot`, migration
   gate/marker paths, and default jobs.
 - `profiles`: arbitrary named profile records; prompt file contents are inline
   under `prompts`, keyed by their logical filename.
@@ -39,7 +39,16 @@ Restrict it to the service account. Version 2 contains:
   optional job overrides. No per-bot path/prefix/host/resource roots.
 - `deployment`: one `engineRoot`, private `backupRoot`, one `webhookUrl`.
 
-Keep `storageBotName` stable: it is the data partition key, not a display name.
+Set `shared.dbName` explicitly. All SQL clients use the same `dbHost` (default
+`localhost`), `dbPort` (default 3306), credentials and database. A custom port
+on localhost uses TCP. A legacy registry with a migration gate and no `dbName`
+can only reconnect if exactly one accessible database contains the prefixed
+migration ledger and message archive. New or ambiguous installations require
+the name. Each connection uses the configured PHP timezone. When MariaDB lacks
+named timezone tables the session uses the current UTC offset at connection
+time. Existing timestamps are preserved.
+
+Keep `storageBotName` stable. It is the data partition key.
 The original installation-wide table prefix may remain; it is not multiplied by
 the number of bots. Runtime policy overrides remain in common tables by bot_name.
 Profiles and translations are reusable entries in the same file, not extra files.
@@ -176,12 +185,12 @@ per-bot stores. Never expose a backup under the public document root.
 
 ## Verification
 
-CI runs the complete engine suite. `scratch/test_single_deployment.php` creates
+CI runs the complete engine suite. `tests/test_single_deployment.php` creates
 20 arbitrary identities in one file and exercises header routing, common table
 keys, one URL, auto-registration, one scheduler and cleanup isolation.
 `tests/test_shared_platform.php` exercises onboarding, webhook failures,
 catch-up, overlapping ticks, retry limits and retention with a stubbed Bot API.
-`scratch/test_shared_table_merger.php` exercises overlapping IDs/natural keys,
+`tests/test_shared_table_merger.php` exercises overlapping IDs/natural keys,
 ledger deduplication, reference/summary remapping, rollback and repeat imports.
 Use temporary MySQL tables to rehearse actual source data without live writes.
 Operational acceptance must also inspect installed artifact hashes, actual webhook

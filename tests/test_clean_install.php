@@ -28,6 +28,25 @@ $platform = [
         'runtimeSettingsSource' => 'database',
     ]],
 ];
+foreach (['dbName'=>'', 'dbPort'=>65536, 'dbHost'=>'db;dbname=other'] as $setting=>$invalid) {
+    try {
+        PlatformDatabase::connect([$setting=>$invalid]+$shared);
+        throw new RuntimeException("Invalid $setting accepted");
+    } catch (InvalidArgumentException) {}
+}
+$missing = $shared;
+unset($missing['dbName']);
+try {
+    PlatformDatabase::connect($missing);
+    throw new RuntimeException('Missing dbName accepted on new installation');
+} catch (InvalidArgumentException) {}
+$webhook = (new ReflectionClass(\kirde\KobametalBot\Bot::class))->newInstanceWithoutConstructor();
+(new ReflectionProperty($webhook, 'config'))->setValue($webhook, ['timezone'=>'Asia/Kathmandu']+$shared);
+$medoo = $webhook->initDatabase();
+if ($medoo->pdo->query('SELECT DATABASE()')->fetchColumn() !== $shared['dbName']
+    || (int)$medoo->pdo->query('SELECT TIMESTAMPDIFF(MINUTE, UTC_TIMESTAMP(), NOW())')->fetchColumn() !== 345) {
+    throw new RuntimeException('Webhook connection ignored database settings or configured zone');
+}
 $db = PlatformDatabase::connect($shared);
 if ($db->query('SHOW TABLES')->fetchColumn() !== false) {
     throw new RuntimeException('Clean install test requires an empty database');
@@ -61,6 +80,16 @@ try {
     }
     $db->exec("INSERT INTO ci_bot_messages (bot_name,chat_id,user_id,message_id,type,raw)
         VALUES ('fixture-a',-5000000000,6000000000,2,NULL,'{}')");
+    // Simulate the upgrade with a non-empty legacy live backlog and reapply the migration.
+    $db->exec("INSERT INTO ci_bot_memory_cursors (bot_name,chat_id,lane,cursor_id,updated_at)
+        VALUES ('fixture-a',-5000000000,'live',1,NOW())");
+    $db->exec("DELETE FROM ci_bot_schema_migrations WHERE version='028_memory_ingestion.sql'");
+    $migrate();
+    $memory = new \kirde\KobametalBot\Helpers\MemoryRepository($db, 'ci_', 'fixture-a', -5000000000);
+    $pending = $memory->batch('live');
+    if ($pending['fresh_ids'] !== ['2']) throw new RuntimeException('Legacy pending message skipped');
+    $memory->commitBatch('live', $pending, [], []);
+    if ($memory->batch('live')['fresh_ids']) throw new RuntimeException('Legacy pending message replayed');
     // A site that already has these tables but no baseline record must retain all rows.
     $db->exec("DELETE FROM ci_bot_schema_migrations WHERE version='000_baseline.sql'");
     $migrate();

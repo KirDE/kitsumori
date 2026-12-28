@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 
 use kirde\KobametalBot\Helpers\AiMemory;
@@ -820,7 +822,12 @@ class QuestionModule extends Module
                 : 'У меня пока нет сохранённой долгосрочной памяти о тебе.');
             return;
         }
-        if ($memoryCommand === 'forget' && count($params) === 2) {
+        if ($memoryCommand === 'forget' && count($params) > 1) {
+            if (count($params) !== 2 || !preg_match('/^[a-f0-9]{64}$/D', (string)$params[1])) {
+                $this->sendServiceDialogResponse($message,
+                    'Чтобы удалить одну запись, отправь /q forget ID с 64-значным шестнадцатеричным ID из /q memory. Чтобы удалить всю свою память, отправь /q forget.');
+                return;
+            }
             $ok=$this->bot->memoryResearch($chatId)?->forgetEntry((string)$userId,(string)$params[1],(int)$message->data['message']['message_id'])??false;
             $this->sendServiceDialogResponse($message,$ok?'Эта запись удалена из памяти.':'Не найдена доступная тебе запись с таким ID.');
             return;
@@ -1289,11 +1296,7 @@ class QuestionModule extends Module
 
     private function isAiFailureResponse($response): bool
     {
-        if (!is_string($response) || trim($response) === '') {
-            return true;
-        }
-
-        return preg_match('/^(?:API Error:|No response\.?$)/iu', trim($response)) === 1;
+        return AiResult::failed($response);
     }
 
     private static function questionTimeContext(int $timestamp, ?string $storedDate = null): string

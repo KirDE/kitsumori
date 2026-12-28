@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require __DIR__.'/../vendor/autoload.php';
-require_once __DIR__.'/../tests/fixtures/message_edits.php';
+require_once __DIR__.'/fixtures/message_edits.php';
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\PlatformDatabase;
 use kirde\KobametalBot\Helpers\MessageArchive;
@@ -18,10 +18,12 @@ if ($mysql && getenv('TEST_MARIADB_HOST') && getenv('TEST_MARIADB_DATABASE')) {
 }
 elseif($mysql){$platform=require getenv('BOT_PLATFORM_CONFIG_FILE');$db=PlatformDatabase::connect($platform['shared']);}
 else $db=new PDO('sqlite::memory:',options:[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-$db->exec(($mysql?'CREATE TEMPORARY TABLE':'CREATE TABLE').' t_bot_messages (bot_name TEXT,chat_id TEXT,message_id INTEGER,user_id TEXT,type TEXT,message TEXT,date TEXT,reply_to_message_id INTEGER)'
+$idColumn = $mysql ? 'BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY' : 'INTEGER PRIMARY KEY AUTOINCREMENT';
+$db->exec(($mysql?'CREATE TEMPORARY TABLE':'CREATE TABLE')." t_bot_messages (id $idColumn,bot_name VARCHAR(100),chat_id BIGINT,message_id INTEGER,user_id TEXT,type TEXT,message TEXT,date TEXT,reply_to_message_id INTEGER)"
     .($mysql?' CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci':''));
 createMessageEditsFixture($db,'t_');
 $sql=file_get_contents(__DIR__.'/../migrations/024_layered_memory.sql')."\n".file_get_contents(__DIR__.'/../migrations/026_memory_recovery.sql');
+$sql.="\n".file_get_contents(__DIR__.'/../migrations/028_memory_ingestion.sql');
 $sql=str_replace('{{prefix}}','t_',$sql);
 if(!$mysql){
 $sql=str_replace('ADD COLUMN IF NOT EXISTS','ADD COLUMN',$sql);
@@ -30,7 +32,7 @@ $sql=preg_replace('/,\s*UNIQUE KEY memory_identity \(bot_name,chat_id,entry_key\
 $sql=preg_replace('/\) ENGINE=InnoDB[^;]+;/s',');',$sql);
 }else $sql=str_replace('CREATE TABLE','CREATE TEMPORARY TABLE',$sql);
 $db->exec($sql);
-$put=$db->prepare('INSERT INTO t_bot_messages VALUES (?,?,?,?,?,?,?,?)');
+$put=$db->prepare('INSERT INTO t_bot_messages (bot_name,chat_id,message_id,user_id,type,message,date,reply_to_message_id) VALUES (?,?,?,?,?,?,?,?)');
 foreach([
  ['@fixture','-1001',1,'7','I collect vinyl records.','2025-01-10 12:00:00',null],
  ['@fixture','-1001',2,'8','He promised to become a drummer.','2025-01-11 12:00:00',1],
@@ -94,7 +96,7 @@ ensure(!str_contains($research->personal('7',20),'vinyl'),'personal lookup canno
 ensure($repo->auditVectors()['invalidated']===1,'audit invalidates vector derived from edited source');
 $research->forget('7',7);ensure(count($repo->entries(20)['entries'])===0&&$research->map('7',20,'month')['periods']===[],'forget removes facts/episodes and all derived maps');
 ensure((int)$db->query('SELECT COUNT(*) FROM t_bot_memory_vector_deletes')->fetchColumn()===3,'forget enqueues physical vector deletion durably');
-$new=MemoryExtractor::normalize([$fact,$episode,$plan],$batch['sources']);$repo->commitBatch('backfill',4,4,$new,[]);
+$new=MemoryExtractor::normalize([$fact,$episode,$plan],$batch['sources']);$repo->commitBatch('backfill',$repo->batch('backfill'),$new,[]);
 ensure(count($repo->entries(20)['entries'])===0,'historical retries cannot resurrect forgotten material');
 ensure(count((new MemoryRepository($db,'t_','@fixture','-1002'))->entries(20)['entries'])===0,'memory tenant and chat isolation');
 $filter=MemoryVectorIndex::filter('@fixture','-1001',100,'7','episode','2026-01-01','2027-01-01');
@@ -115,9 +117,10 @@ ensure($calls===8&&$metrics['research']&&$requests===9,'research may exceed ordi
 // A different batch composition must not regenerate a selectively erased source.
 $put->execute(['@fixture','-1001',8,'7','text','Another durable hobby','2026-11-02 12:00:00',null]);
 $base=$repo->batch('live');$f=$fact;$f['source_ids']=['8'];$f['title']='New hobby';
-$n=MemoryExtractor::normalize([$f],$base['sources']);$repo->commitBatch('live',4,8,$n,[]);
+$n=MemoryExtractor::normalize([$f],$base['sources']);$repo->commitBatch('live',$base,$n,[]);
+ensure(!$repo->forgetEntry('7','everything',20),'invalid memory ID is a safe no-op');
 $key=$n[0]['entry_key'];ensure(!$repo->forgetEntry('8',$key,20)&&$repo->forgetEntry('7',$key,20),'selective forgetting requires an actual participant');
-$f['source_ids']=['7','8'];$n=MemoryExtractor::normalize([$f],$base['sources']);$repo->commitBatch('live',8,8,$n,[]);
+$f['source_ids']=['7','8'];$n=MemoryExtractor::normalize([$f],$base['sources']);$repo->commitBatch('live',$repo->batch('live'),$n,[]);
 ensure(count($repo->entries(20)['entries'])===0,'selectively suppressed source cannot return under a new entry key');
 
 // Each dispatch reconstructs the worker and reads its failures from SQL.
@@ -177,4 +180,35 @@ $badLive=new MemoryWorker($scope(),$poison,$embed);
 ensure($badLive->run('live')['attempts']===1 && $ok->run('live')['cursor']===41,'fresh lane retries independently then recovers');
 $put->execute(['@fixture','-2000',42,'7','text','next item','2026-01-02 01:00:00',null]);
 ensure($badLive->run('live')['attempts']===1,'successful extraction clears the per-position retry state');
+// A slow moderation check may archive an earlier Telegram message after a later one.
+$late = new MemoryRepository($db, 't_', '@fixture', '-3000');
+$put->execute(['@fixture','-3000',9,'7','text','initial message','2026-01-02 01:00:00',null]);
+$late->initialize();
+$put->execute(['@fixture','-3000',11,'7','text','later message','2026-01-02 01:00:02',null]);
+$extractLate = static function (array $sources) use ($fact): array {
+    $items = [];
+    foreach ($sources as $source) {
+        $items[] = ['source_ids'=>[$source['message_id']]] + $fact;
+    }
+    return ['entries'=>$items];
+};
+$lateWorker = new MemoryWorker($late, $extractLate, $embed);
+ensure($lateWorker->run('live')['cursor']===11, 'first arrival advances the Telegram high water mark');
+$put->execute(['@fixture','-3000',10,'7','text','late source','2026-01-02 01:00:01',null]);
+$stale = $late->batch('live');
+ensure($stale['fresh_ids']===['10'] && $stale['next']===11, 'late source is fresh independently of overlap');
+ensure($lateWorker->run('live')['usage']['entries']===1 && $lateWorker->run('live')['idle'], 'late source is extracted exactly once');
+ensure(count($late->entries(20)['entries'])===2 && $late->batch('backfill')['fresh_ids']===['9'], 'live and historical snapshots do not overlap');
+try {
+    $late->commitBatch('live', $stale, [], []);
+    throw new RuntimeException('stale insertion cursor committed');
+} catch (RuntimeException $error) {
+    ensure($error->getMessage()==='Cursor changed', 'insertion position prevents stale replay');
+}
+$put->execute(['@fixture','-3000',8,'7','text','late malformed source','2026-01-02 01:00:00',null]);
+$lateBad = new MemoryWorker($late, $poison, $embed);
+for ($attempt=0; $attempt<5; $attempt++) $result = $lateBad->run('live');
+ensure($result['status']==='skipped' && $lateWorker->run('live')['idle']
+    && (int)$db->query("SELECT message_id FROM t_bot_memory_skipped WHERE chat_id=-3000")->fetchColumn()===8,
+    'quarantine records the late ID without rewinding the Telegram position');
 echo 'layered_memory_checks='.$count." passed\n";

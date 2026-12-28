@@ -9,4 +9,4 @@ Expired/private stories remain subject to upstream availability and access.
 The same existing configured key pool, retries, media validation, chat controls,
 and source-message deduplication apply. No new provider or credentials are needed.
 
-Regression: `php scratch/test_social_media_v3.php`.
+Regression: `php tests/test_social_media_v3.php`.

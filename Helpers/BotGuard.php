@@ -84,8 +84,16 @@ final class BotGuard
             $joins = [$event['new_chat_member']['user'] ?? []];
         }
         if ($guest) { $joins=[$event['from']]; }
+        // Telegram identifies an anonymous administrator by the group itself.
+        // Only accept that identity on a service join, never a guest invocation,
+        // linked channel post, or a bot-shaped "from" without sender_chat.
+        $anonymousAdmin = !$guest && isset($update['message']['new_chat_members'])
+            && !isset($update['chat_member']) && !isset($update['my_chat_member'])
+            && ($event['sender_chat']['id'] ?? null) === $chatId
+            && ($event['sender_chat']['type'] ?? $event['chat']['type']) === $event['chat']['type']
+            && empty($event['is_automatic_forward']);
         $actor = $guest ? ($event['guest_bot_caller_user'] ?? []) : ($event['from'] ?? []);
-        $actorId = empty($actor['is_bot']) ? max(0,(int)($actor['id'] ?? 0)) : 0;
+        $actorId = !$anonymousAdmin && empty($actor['is_bot']) ? max(0,(int)($actor['id'] ?? 0)) : 0;
         $eventAt = (int)($event['date'] ?? 0);
         // Missing/implausible timestamps must not manufacture a one-minute offence.
         if ($eventAt <= 0 || $eventAt > $now + 30) {
@@ -97,13 +105,13 @@ final class BotGuard
         if (!$bots && !isset($update['my_chat_member'])) {
             return $terminal;
         }
-        $this->repo->locked($chatId, function () use ($chatId, $bots, $actorId, $eventAt, $now, $guest, $event): void {
+        $this->repo->locked($chatId, function () use ($chatId, $bots, $actorId, $eventAt, $now, $guest, $event, $anonymousAdmin): void {
             $this->repo->ensureChat($chatId);
             if ($guest) {
                 $this->repo->guest($chatId,(int)$event['message_id'],(int)$event['from']['id'],$actorId,$eventAt);
             }
             foreach ($bots as $bot) {
-                $this->repo->join($chatId, (int)$bot['id'], $actorId, $eventAt);
+                $this->repo->join($chatId, (int)$bot['id'], $actorId, $eventAt, $anonymousAdmin);
             }
             $this->processLocked($chatId, $now);
         });

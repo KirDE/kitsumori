@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/MediaLink.php';
 
 use RuntimeException;
 
@@ -26,8 +27,7 @@ class Instagram
 
     public function __construct($url = '', ?object $bot = null)
     {
-        $this->url = str_replace('ddinstagram', 'instagram', $url);
-        $this->url = str_replace('kkinstagram', 'instagram', $this->url);
+        $this->url = Helpers\MediaLink::normalize($url) ?? '';
         $this->bot = $bot;
 
         require_once __DIR__.'/Helpers/RuntimeConfig.php';
@@ -681,7 +681,7 @@ class Instagram
         // thumbnails so carousel covers are not emitted as duplicate photos.
         $videoLinksBySlide = [];
         $audioLinksBySlide = [];
-        $allAudioLinks = [];
+        $unindexedAudio = [];
         $videoThumbs = [];
         if (!empty($meta['links']) && is_array($meta['links'])) {
             foreach ($meta['links'] as $link) {
@@ -691,8 +691,11 @@ class Instagram
                 $slideIndex = self::linkSlideIndex($link);
 
                 if ($streamKind === 'audio') {
-                    $audioLinksBySlide[$slideIndex][] = $link;
-                    $allAudioLinks[] = $link;
+                    if ($slideIndex === null) {
+                        $unindexedAudio[] = $link;
+                    } else {
+                        $audioLinksBySlide[$slideIndex][] = $link;
+                    }
                     continue;
                 }
 
@@ -702,7 +705,7 @@ class Instagram
                     || str_starts_with($mime, 'video/')
                     || preg_match('/\d{3,4}p/i', $quality) === 1;
                 if ($looksLikeVideo) {
-                    $videoLinksBySlide[$slideIndex][] = $link;
+                    $videoLinksBySlide[$slideIndex ?? 0][] = $link;
 
                     if (!empty($link['thumb'])) {
                         $videoThumbs[] = $link['thumb'];
@@ -719,7 +722,7 @@ class Instagram
         foreach ($videoIndices as $vIndex) {
             $candidateLinks = array_merge(
                 $videoLinksBySlide[$vIndex],
-                $audioLinksBySlide[$vIndex] ?? ($vIndex === 0 ? $allAudioLinks : [])
+                $audioLinksBySlide[$vIndex] ?? ($vIndex === 0 ? $unindexedAudio : [])
             );
             $filename = ($meta['r_id'] ?? uniqid('ig_', true)) . '_v_' . $vIndex . '.mp4';
             $path = $this->downloadBestVideoFile($candidateLinks, $filename);
@@ -790,7 +793,7 @@ class Instagram
         return $media;
     }
 
-    private static function linkSlideIndex(array $link): int
+    private static function linkSlideIndex(array $link): ?int
     {
         foreach (['slide', 'slideIndex', 'index'] as $key) {
             if (isset($link[$key]) && is_numeric($link[$key])) {
@@ -802,7 +805,7 @@ class Instagram
         if (preg_match('/_(\d{1,2})$/', $quality, $matches)) {
             return (int)$matches[1];
         }
-        return 0;
+        return null;
     }
 
     /**

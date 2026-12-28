@@ -84,15 +84,19 @@ final class BotGuardRepository
         return $previous['status'] !== $status || (bool)$previous['can_restrict'] !== $canRestrict;
     }
 
-    public function join(int $chatId, int $botId, int $actorId, int $eventAt): void
+    public function join(int $chatId, int $botId, int $actorId, int $eventAt, bool $anonymousAdmin = false): void
     {
         $this->ensureChat($chatId);
         $this->insert('joins', ['bot_name' => $this->botName, 'chat_id' => $chatId,
-            'bot_id' => $botId, 'actor_id' => $actorId, 'event_at' => $eventAt]);
-        if ($actorId > 0) {
+            'bot_id' => $botId, 'actor_id' => $actorId, 'event_at' => $eventAt,
+            'decision' => $anonymousAdmin ? 'approved' : 'pending']);
+        if ($anonymousAdmin) {
+            // A companion membership event may already have queued a removal.
+            $this->decision(['chat_id'=>$chatId, 'bot_id'=>$botId, 'event_at'=>$eventAt], 'approved');
+        } elseif ($actorId > 0) {
             // A companion chat_member event can supply identity absent from the service message.
             $this->query('UPDATE ' . $this->table('joins')
-                . " SET actor_id=?, decision='pending', retry_at=0 WHERE bot_name=? AND chat_id=? AND bot_id=? AND event_at=? AND actor_id=0",
+                . " SET actor_id=?, decision='pending', retry_at=0 WHERE bot_name=? AND chat_id=? AND bot_id=? AND event_at=? AND actor_id=0 AND decision<>'approved'",
                 [$actorId, $this->botName, $chatId, $botId, $eventAt]);
         }
     }

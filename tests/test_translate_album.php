@@ -14,13 +14,15 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
 class AlbumTranslateAi extends AiModule
 {
     public array $queries = [];
+    public mixed $result = 'Rendered translation';
 
     public function __construct() {}
 
     public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
         $this->queries[] = [$prompt, $fixedPrompt];
-        return 'Rendered translation';
+        if ($this->result instanceof Throwable) throw $this->result;
+        return $this->result;
     }
 }
 
@@ -49,7 +51,8 @@ class AlbumTranslateBot extends Bot
     public function chatLocale(int|string|null $chatId = null): string { return 'en'; }
     public function t(string $key, array $parameters = [], int|string|null $chatId = null): string { return $key; }
     public function getModule(string $name): ?Module { return $name === 'ai' ? $this->ai : null; }
-    public function sendMessage($text, $param = []) { $this->sent[] = [$text, $param]; }
+    public bool $delivered = true;
+    public function sendMessage($text, $param = []) { $this->sent[] = [$text, $param]; return ['ok'=>$this->delivered]; }
     public function deleteMessage($chatId, $messageId) { $this->deleted[] = [$chatId, $messageId]; }
 }
 
@@ -137,4 +140,19 @@ checkAlbumTranslation($bot, $third, null, 'sent caption isolated by chat');
 $bot->chatId++;
 $bot->botName = '@Other';
 checkAlbumTranslation($bot, $third, null, 'sent caption isolated by bot');
-echo "translate_album_checks=18 status=passed\n";
+$update = new IncomingMessage($bot->botName, json_encode(['message'=>[
+    'message_id'=>40, 'text'=>'/t', 'reply_to_message'=>['message_id'=>39, 'text'=>'Translate me'],
+]]));
+foreach (['API Error: private details', 'Error: internal', 'No response.', '', null, [], new RuntimeException('transport')] as $error) {
+    $bot->sent = $bot->deleted = [];
+    $bot->ai->result = $error;
+    (new TranslateModule($bot))->handle($update, []);
+    if ($bot->deleted || $bot->sent !== [['common.model_failed', ['reply'=>true]]]) {
+        throw new RuntimeException('Failed translation must keep its command and hide provider errors');
+    }
+}
+$bot->ai->result = 'Valid translation';
+$bot->delivered = false;
+(new TranslateModule($bot))->handle($update, []);
+if ($bot->deleted) throw new RuntimeException('Failed Telegram delivery deleted the command');
+echo "Translation album, provider failure and delivery checks passed.\n";

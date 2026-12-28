@@ -95,6 +95,50 @@ final class BotProfile
         return self::asset($profile,$file);
     }
 
+    /** Read-only upgrade diagnostics. Return field names only, never profile values or bot IDs. */
+    public static function missingJobSettings(array $config, array $jobs): array
+    {
+        $profile = $config['profiles'][$config['botProfile'] ?? 'default'] ?? [];
+        $missing = [];
+        foreach ($jobs as $job) {
+            if (!$job) continue;
+            $script = $job['script'] ?? '';
+            if ($script === 'cli_babymetal_feed.php' && !empty($config['babymetalFeedEnabled'])
+                && !self::strings($profile['feed']['terms'] ?? [])) {
+                $missing['feed.terms'] = true;
+            }
+            $args = array_values($job['args'] ?? []);
+            $index = array_search('--alert', $args, true);
+            $shopAlert = in_array('--alert=hanabie', $args, true)
+                || ($index !== false && ($args[$index + 1] ?? '') === 'hanabie');
+            $group = $profile['shop']['group_code'] ?? '';
+            if ($script === 'cli_alert.php' && $shopAlert
+                && (!is_string($group) || !preg_match('/^[A-Z0-9]{1,32}$/D', $group))) {
+                $missing['shop.group_code'] = true;
+            }
+        }
+        return array_keys($missing);
+    }
+
+    /** Optional inline instructions or a list of alternatives for this chat. */
+    public static function choice(array $profile, string $key, string $fallback): string
+    {
+        $options = self::strings($profile['prompts'][$key] ?? []);
+        return $options ? $options[array_rand($options)] : $fallback;
+    }
+
+    public static function strings(mixed $value): array
+    {
+        $values = is_array($value) ? $value : [$value];
+        $result = [];
+        foreach ($values as $entry) {
+            if (is_string($entry) && trim($entry) !== '') {
+                $result[] = trim($entry);
+            }
+        }
+        return $result;
+    }
+
     public static function asset(array $profile,string $file): string
     {
         if (!preg_match('/^[a-z0-9_-]+\.txt$/D',$file)) { throw new \InvalidArgumentException('Invalid profile asset'); }

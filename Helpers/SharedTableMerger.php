@@ -72,6 +72,25 @@ final class SharedTableMerger
                         if($suffix==='bot_alerts'){
                             $oldId=$row['bot_user_id'];if(!isset($this->userIds[$prefix][$oldId]))throw new \RuntimeException('Unmapped alert user');$row['bot_user_id']=$this->userIds[$prefix][$oldId];
                         }
+                        if ($suffix === 'bot_memory_cursors' && in_array('row_cursor', $cols, true)) {
+                            $row['row_cursor'] = $row['row_cursor'] ?? null;
+                            if (in_array($row['lane'], ['backfill', 'live'], true)) {
+                                // The new archive assigns its own insertion IDs. Only the boundary
+                                // between consumed and pending rows must be preserved.
+                                $map = $this->idMaps[$prefix]['bot_messages'] ?? [];
+                                $floor = 0;
+                                $ceiling = PHP_INT_MAX;
+                                foreach ($map as $sourceId => $targetId) {
+                                    if ($row['row_cursor'] === null || $sourceId <= $row['row_cursor']) {
+                                        $floor = max($floor, (int)$targetId);
+                                    } else {
+                                        $ceiling = min($ceiling, (int)$targetId);
+                                    }
+                                }
+                                if ($floor >= $ceiling) throw new \RuntimeException('Memory insertion order requires reconciliation');
+                                $row['row_cursor'] = $floor;
+                            }
+                        }
                         if($suffix==='bot_ai_conversations'&&!empty($row['summarized_through_id'])){
                             $map=$this->idMaps[$prefix]['bot_ai_dialogs']??[];$cutoff=(int)$row['summarized_through_id'];$floor=[];$ceiling=[];
                             $last=-1;foreach($map as $mapped){if($mapped<=$last)throw new \RuntimeException('Dialog ordering requires explicit reconciliation');$last=$mapped;}

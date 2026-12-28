@@ -71,6 +71,7 @@ class ChatHistoryBot extends Bot {
     public array $sent = [];
     public array $deleted = [];
     public bool $allowed = true;
+    public function t(string $key, array $parameters = [], int|string|null $chatId = null): string { return $key; }
     public ChatHistoryAi $ai;
     public function __construct(object $db) {
         $this->db = $db; $this->botName = '@default'; $this->chatId = -1001; $this->messageId = 20;
@@ -81,7 +82,7 @@ class ChatHistoryBot extends Bot {
     public function getSettings($id) { return ['c' => (int)$this->allowed]; }
     public function checkPermissions($function, $userId = null) { return false; }
     public function sendChatAction($action = 'typing', $param = []) { return true; }
-    public function sendMessage($text, $param = []) { $this->sent[] = [$text, $param]; return []; }
+    public function sendMessage($text, $param = []) { $this->sent[] = [$text, $param]; return ['ok'=>true]; }
     public function deleteMessage($chatId, $messageId) { $this->deleted[] = [$chatId, $messageId]; }
     public function log($text) {}
 }
@@ -89,7 +90,7 @@ class ChatHistoryBot extends Bot {
 $pdo = new PDO('sqlite::memory:', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $pdo->sqliteCreateFunction('LOWER', static fn(?string $text): string => mb_strtolower($text ?? ''));
 $pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, type TEXT, message TEXT, date TEXT, reply_to_message_id INTEGER, raw TEXT)');
-require_once __DIR__.'/../tests/fixtures/message_edits.php';
+require_once __DIR__.'/fixtures/message_edits.php';
 createMessageEditsFixture($pdo,'test_');
 $pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
 $pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
@@ -169,7 +170,8 @@ try {
     check(ChatHistoryTransport::$requests === [], '/c access controls remain enforced');
     $bot->allowed = true; ChatHistoryTransport::$fail = true;
     $module->handle($message, ['Search history']);
-    check(str_starts_with(end($bot->sent)[0], 'API Error:'), 'provider failure is explicit, not an archive-free invented answer');
+    check(end($bot->sent)[0] === 'common.model_failed' && $bot->deleted === [[-1001, 20]],
+        'provider failure keeps the command and hides raw details');
     check($module->getCommands() === ['/chat', '/c'], '/chat alias uses the same handler');
 } finally {
     chdir($oldDir);

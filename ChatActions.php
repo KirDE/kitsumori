@@ -45,10 +45,10 @@ class ChatActions
             Если невозможно переписать, то напиши короткое милое предложение от первого лица, описывающее тебя.
             В сообщении может быть транслит, не являющийся оскорбительным, но пишущийся похоже.
             Если сообщение нормальное - напиши 'false'";
-            $reply = $this->bot->getModule('ai')->query($message, $fixed);
+            $reply = Helpers\AiResult::attempt(fn() => $this->bot->getModule('ai')?->query($message, $fixed));
             if (!$this->bot->chatFeatureEnabled('profanity_filter')) { return; }
             // Transport failures must not become moderation replies or coin penalties.
-            if (trim($reply) !== '' && trim($reply) !== 'false' && !str_starts_with($reply, 'API Error:')) {
+            if ($reply !== null && strcasecmp(trim($reply), 'false') !== 0) {
                 $deductionMessage = "";
                 $costMilli = 2000; // 2.0 FoxCoins
                 
@@ -69,9 +69,12 @@ class ChatActions
                         true // allowPartial
                     );
                     
-                    if ($spend['spent']) {
+                    if ($spend['already_processed']) {
+                        return;
+                    }
+                    if ($spend['spent'] && $spend['spent_milli'] > 0) {
                         $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                        $deductionMessage = "\n\n" . $this->bot->t('chat.deduction', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000]);
+                        $deductionMessage = "\n\n" . $this->bot->t('chat.deduction', ['emoji' => $spendEmoji, 'cost' => $spend['spent_milli'] / 1000]);
                     }
                 }
 
@@ -119,7 +122,8 @@ class ChatActions
 
     public function aliasCheck(string $textMessage): bool
     {
-        if (!self::containsAlias($textMessage,$this->bot->themeProfile()['alias_pattern']??null)) {
+        if (str_starts_with(ltrim($textMessage), '/') ||
+            !self::containsAlias($textMessage,$this->bot->themeProfile()['alias_pattern']??null)) {
             return false;
         }
 
@@ -191,7 +195,11 @@ class ChatActions
         // Exclude service events from streak detection
         $excludedTypes = Bot::SERVICE_EVENT_TYPES;
 
-        // Get up to 300 recent messages, excluding service events
+        // A later update may already have been persisted by another worker.
+        $breakerMsgId = (int)($this->bot->incomingMessage->data['message']['message_id'] ?? 0);
+        if ($breakerMsgId <= 0) {
+            return;
+        }
         $messages = $this->bot->db->select("bot_messages", [
             "message_id",
             "user_id",
@@ -201,13 +209,15 @@ class ChatActions
             "AND" => [
                 "bot_name" => $this->bot->botName,
                 "chat_id" => $this->bot->chatId,
+                "message_id[<=]" => $breakerMsgId,
                 "type[!]" => $excludedTypes
             ],
             "ORDER" => ["bot_messages.message_id" => "DESC"],
             "LIMIT" => 300
         ]);
 
-        if (count($messages) < 2) {
+        if (count($messages) < 2 || (int)$messages[0]['message_id'] !== $breakerMsgId
+            || (int)$messages[0]['user_id'] !== (int)$this->bot->userId) {
             return;
         }
 
@@ -279,7 +289,6 @@ class ChatActions
                 $breakerId = $this->bot->userId;
                 $chatId = $this->bot->chatId;
                 $botName = $this->bot->botName;
-                $breakerMsgId = (int)$this->bot->incomingMessage->data['message']['message_id'];
 
                 // Deduct from breaker
                 $penaltyMilli = $usersCount * 1000;
@@ -295,6 +304,10 @@ class ChatActions
                     true // allowPartial
                 );
 
+                if ($spend['already_processed']) {
+                    return;
+                }
+
                 // Get breaker info
                 $breakerName = !empty($this->bot->userName) ? "@" . $this->bot->userName : $this->bot->incomingMessage->data['message']['from']['first_name'];
                 $breakerName = htmlspecialchars($breakerName);
@@ -307,7 +320,7 @@ class ChatActions
                     $alertEmoji = "<tg-emoji emoji-id=\"5474302746398083206\">🚨</tg-emoji>";
                     
                     $transactionInfo .= "\n\n" . $alertEmoji . $this->bot->t('chat.penalty');
-                    $transactionInfo .= $spendEmoji . " <code>{$breakerName}</code> — <code>" . number_format($actualSpent, 2, '.', ' ') . "</code> FoxCoins";
+                    $transactionInfo .= $spendEmoji . " <code>{$breakerName}</code> — <code>" . number_format($actualSpent, $actualSpentMilli % 10 ? 3 : 2, '.', ' ') . "</code> FoxCoins";
                     if ($actualSpentMilli < $penaltyMilli) {
                         $transactionInfo .= $this->bot->t('chat.all_balance');
                     }
@@ -361,7 +374,7 @@ class ChatActions
                             );
                             
                             if ($award['awarded']) {
-                                $transactionInfo .= $starEmoji . " <code>{$pName}</code> + <code>" . number_format($rewardPerParticipantMilli / 1000, 2, '.', ' ') . "</code>\n";
+                                $transactionInfo .= $starEmoji . " <code>{$pName}</code> + <code>" . number_format($rewardPerParticipantMilli / 1000, $rewardPerParticipantMilli % 10 ? 3 : 2, '.', ' ') . "</code>\n";
                             }
                         }
                     }

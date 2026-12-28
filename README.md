@@ -62,7 +62,7 @@ work. Disabling admission protection cancels pending bans and clears old offence
 counters under the same per-chat lock; re-enabling processes new admissions only.
 
 The panel edits one message. Stale buttons refresh instead of overwriting newer
-changes. Run `php scratch/test_chat_settings.php` for isolated regression checks.
+changes. Run `php tests/test_chat_settings.php` for isolated regression checks.
 
 ## Optional BABYMETAL feed
 
@@ -139,7 +139,7 @@ New messages are checked before ordinary message deduplication, rewards, downloa
 
 Migration `017_learned_antispam.sql` creates isolated rule, rule-audit, moderation-event and newest-message-version tables. The existing marked minute worker (`cli_bot_guard.php`) also processes pending antispam work and expires seven-day version fingerprints; no additional cron entry is installed. Incoming automatic updates older than 48 hours are ignored. The worker never scans old messages or retroactively removes participants.
 
-CI includes `scratch/test_antispam.php`: exact/fuzzy/negative/quote/media cases, current-chat roles and bot capabilities, command/update idempotency, stale/cross-chat controls, corrected/out-of-order edits, feature/rule disable and reenable, durable restart/retry/partial effects, independent-process locking and isolated MySQL temporary-table acceptance. No synthetic live bans or Telegram test publications are required for verification.
+CI includes `tests/test_antispam.php`: exact/fuzzy/negative/quote/media cases, current-chat roles and bot capabilities, command/update idempotency, stale/cross-chat controls, corrected/out-of-order edits, feature/rule disable and reenable, durable restart/retry/partial effects, independent-process locking and isolated MySQL temporary-table acceptance. No synthetic live bans or Telegram test publications are required for verification.
 
 ## Deployment architecture
 

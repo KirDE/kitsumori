@@ -1030,26 +1030,33 @@ class WalletModule extends Module
      */
     public function spendTokens(string $botName, int $chatId, int $userId, $refId, int $costMilli, string $reason, string $refType = 'ORDER', array $meta = [], bool $allowPartial = false, string $idemSuffix = ''): array
     {
-        $idemKey = self::spendKey($botName, $chatId, $userId, $refId, $refType, $idemSuffix);
+        $legacyKey = self::spendKey($botName, $chatId, $userId, $refId, $refType, $idemSuffix);
+        // A message may incur independent fines. A paid order (including a
+        // specific edit) must retain its original identity for voidSpend().
+        $idemKey = strcasecmp($refType, 'MESSAGE') === 0
+            ? hash('sha256', $legacyKey . ':' . $reason, true)
+            : $legacyKey;
 
         $result = ['spent' => false, 'error' => null, 'spent_milli' => 0, 'already_processed' => false];
 
         try {
-            $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $refId, $costMilli, $reason, $refType, $idemKey, $meta, $allowPartial, &$result) {
-                // Idempotency check
-                if ($db->has("bot_token_ledger", ["idem_key" => $idemKey])) {
-                    $result['spent'] = true; // Already processed
-                    $result['already_processed'] = true;
-                    // We can't easily know the past spent_milli here without another query, 
-                    // but usually idempotency is for retries.
-                    return;
-                }
-
+            $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $refId, $costMilli, $reason, $refType, $idemKey, $legacyKey, $meta, $allowPartial, &$result) {
                 // Lock wallet row FOR UPDATE
                 $pdo = $db->pdo;
                 $stmt = $pdo->prepare("SELECT balance_milli, reserved_milli FROM " . $this->bot->getDbPrefix() . "bot_wallets WHERE bot_name = ? AND chat_id = ? AND user_id = ? FOR UPDATE");
                 $stmt->execute([$botName, $chatId, $userId]);
                 $wallet = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                // Read after acquiring the wallet lock so a concurrent debit
+                // is visible even under REPEATABLE READ. Older message keys
+                // lacked a reason and only settle their own recorded fine.
+                if ($db->has('bot_token_ledger', ['idem_key' => $idemKey])
+                    || ($legacyKey !== $idemKey && $db->has('bot_token_ledger', [
+                        'idem_key' => $legacyKey, 'reason' => $reason,
+                    ]))) {
+                    $result['already_processed'] = true;
+                    return;
+                }
 
                 $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
                 $reserved = $wallet ? (int)$wallet['reserved_milli'] : 0;
@@ -1095,7 +1102,7 @@ class WalletModule extends Module
             });
         } catch (\Exception $e) {
             $this->bot->log("spendTokens Error: " . $e->getMessage());
-            $result['error'] = 'DB_ERROR';
+            $result = ['spent' => false, 'error' => 'DB_ERROR', 'spent_milli' => 0, 'already_processed' => false];
         }
 
         return $result;

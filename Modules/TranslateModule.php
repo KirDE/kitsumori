@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\IncomingMessage;
@@ -70,10 +72,15 @@ class TranslateModule extends Module
             . "Add a title in the beginning: \"*Translated from <language> to <language>*\n\" (in italic markdown style). Replace <language> with the language you translated from and to.\n"
             . 'Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).';
 
-        $translation = $this->bot->getModule('ai')->query($source, $fixed);
+        $translation = AiResult::attempt(fn() => $this->bot->getModule('ai')->query($source, $fixed));
+        if ($translation === null) {
+            $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+            return;
+        }
 
         $originalMessageId = $reply['message_id'];
-        $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId, 'parse_mode' => 'markdown']);
+        $sent = $this->bot->sendMessage($translation, ['reply_to_message_id' => $originalMessageId, 'parse_mode' => 'markdown']);
+        if (empty($sent['ok'])) { return; }
 
         // Delete the command message (/t ...)
         try {

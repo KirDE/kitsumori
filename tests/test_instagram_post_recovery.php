@@ -54,7 +54,7 @@ $callbackMany=$callback;
 $callbackMany['message']['reply_to_message']['text'].=' https://instagram.com/reel/fixture/';
 $m->fixture=['success'=>false,'message'=>'missing'];
 $m->handleCallback('retry_insta',$callbackMany);
-recoveryCheck($m->steps===[['downloads.retrying count=1',30],'download','download'],'one pause per button press for multiple Instagram links');
+recoveryCheck($m->steps===[['downloads.retrying count=1',30],'download'] && $b->deleted===[2],'retry skips delivered link, waits once and keeps the failed link actionable');
 $b=new RecoveryBot();$m=new RecoveryModule($b);$m->fixture=['success'=>true,'title'=>''];$m->media=[['type'=>'video','path'=>'fixture.mp4','width'=>10,'height'=>10,'duration'=>1]];$b->reply=['ok'=>false,'description'=>'VIDEO_INVALID'];$m->instaDownload($url);
 recoveryCheck(count($b->videos)===1&&$b->claims===[]&&str_contains(end($b->sent),'VIDEO_INVALID'),'video upload failure preserved too');
 $m->media=[['type'=>'photo','path'=>'one.jpg'],['type'=>'photo','path'=>'two.jpg']];$b->reply=['ok'=>false,'description'=>'ALBUM_INVALID'];$m->instaDownload($url);
@@ -147,6 +147,7 @@ try{
  $module->instaDownload($url);
  recoveryCheck(count($alerts->photos)===1&&($alerts->notices[1]??null)===['RapidAPI: #2 (monthly quota) → #1 (success).',null],'successful rotation notifies and delivers');
  $module->responses=[$missing];
+ $alerts->messageId=2;
  $module->retryDownload($url);
  recoveryCheck(count($alerts->notices)===2,'content retries do not notify');
 
@@ -235,6 +236,8 @@ try{
  if (is_dir($root.'/logs')) { rmdir($root.'/logs'); }
  if (is_file($root.'/data/instagram-retry.lock')) { unlink($root.'/data/instagram-retry.lock'); }
  if (is_dir($root.'/data')) { rmdir($root.'/data'); }
+ foreach (glob($root.'/cache/*.lock') as $path) { unlink($path); }
+ if (is_dir($root.'/cache')) { rmdir($root.'/cache'); }
  unlink($config);
  rmdir($root);
 }

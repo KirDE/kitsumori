@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\BabymetalSongs;
@@ -38,7 +40,11 @@ class PsychoModule extends Module
         Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, таблицы, цитаты, спойлеры ||spoiler||, ссылки [text](url), код).
         Вот список песен BABYMETAL (включая те, что вышли после тренировки модели): ' . implode(', ', BabymetalSongs::allSongNames());
         
-        $response = $this->bot->getModule('ai')->query(implode(' ', $params), $fixed);
+        $response = AiResult::attempt(fn() => $this->bot->getModule('ai')->query(implode(' ', $params), $fixed));
+        if ($response === null) {
+            $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+            return;
+        }
         $this->bot->sendMessage($response, ['reply' => true, 'parse_mode' => 'markdown']);
     }
 }

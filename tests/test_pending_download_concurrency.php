@@ -59,8 +59,13 @@ try{
  foreach($processes as $p)if(proc_close($p)!==0)throw new RuntimeException('Worker failed');$processes=[];
  $sent=file($root.'/sent',FILE_IGNORE_NEW_LINES);if($sent!==['1'])throw new RuntimeException('Concurrent queue consumers uploaded source more than once');
  $pending=$cache->get('pending_quota_downloads');if(count($pending??[])!==1||$pending[0]['message_id']!==2)throw new RuntimeException('Worker acknowledgement lost new arrival');
- $cache->set('last_quota_retry_time',0,3600);$p=startRaceWorker('worker');if(proc_close($p)!==0)throw new RuntimeException('Next worker failed');
- if(file($root.'/sent',FILE_IGNORE_NEW_LINES)!==['1','2']||$cache->get('pending_quota_downloads')!==null)throw new RuntimeException('Remaining source not delivered exactly once');
+ $bot->messageId=3;
+ (new ReflectionMethod(InstagramModule::class,'queuePendingDownload'))->invoke($module,'https://www.instagram.com/reel/fixtureC/');
+ $p=startRaceWorker('worker');if(proc_close($p)!==0)throw new RuntimeException('Next worker failed');
+ $pending=$cache->get('pending_quota_downloads');
+ if(file($root.'/sent',FILE_IGNORE_NEW_LINES)!==['1','2']||count($pending??[])!==1||$pending[0]['message_id']!==3)throw new RuntimeException('Worker must only process one item per incoming update');
+ $p=startRaceWorker('worker');if(proc_close($p)!==0)throw new RuntimeException('Final worker failed');
+ if(file($root.'/sent',FILE_IGNORE_NEW_LINES)!==['1','2','3']||$cache->get('pending_quota_downloads')!==null)throw new RuntimeException('Remaining source not delivered exactly once');
  try{$cache->withLock('throw',fn()=>throw new RuntimeException('fixture'));}catch(RuntimeException){}
  if($cache->withLock('throw',fn()=>true,false)!==true)throw new RuntimeException('Exception retained lease');
  echo "pending_download_concurrency=5 passed (real processes, one upload/source, new arrivals retained, bot isolation, exception release)\n";

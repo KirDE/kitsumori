@@ -1,6 +1,8 @@
 <?php
 
 namespace kirde\KobametalBot\Modules;
+require_once dirname(__DIR__).'/Helpers/AiResult.php';
+use kirde\KobametalBot\Helpers\AiResult;
 require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 
 use kirde\KobametalBot\IncomingMessage;
@@ -119,8 +121,12 @@ class ChatModule extends Module
             'Current user metadata: ' . json_encode($identity, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) .
             "\n\n" . $query;
 
-        $response = $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools);
+        $response = AiResult::attempt(fn() => $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools));
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
+        if ($response === null) {
+            $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+            return;
+        }
         
         if (\kirde\KobametalBot\Helpers\LyricsCommand::deliverSelection($this->bot, $historyTools, null, $response)) {
             if($replyToMessageId){try{$this->bot->deleteMessage($this->bot->chatId,$this->bot->messageId);}catch(\Throwable){$this->bot->log('Chat command cleanup failed after catalog selection.');}}
@@ -129,7 +135,8 @@ class ChatModule extends Module
 
         // Reply to the original message if we're responding to a reply (and params were empty initially)
         if ($replyToMessageId) {
-            $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId, 'parse_mode' => 'markdown', 'expand'=>$historyTools->researchMode()]);
+            $sent = $this->bot->sendMessage($response, ['reply_to_message_id' => $replyToMessageId, 'parse_mode' => 'markdown', 'expand'=>$historyTools->researchMode()]);
+            if (empty($sent['ok'])) { return; }
             
             // Delete the command message (/c ...)
             try {

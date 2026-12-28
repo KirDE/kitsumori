@@ -7,6 +7,7 @@ $config=$root.'/config.php';file_put_contents($config,'<?php return '.var_export
 $file=$root.'/source.mp3';$cmd='ffmpeg -y -v error -f lavfi -i '.escapeshellarg('sine=frequency=440:duration=7.2').' -codec:a libmp3lame '.escapeshellarg($file).' 2>&1';exec($cmd,$lines,$status);if($status!==0)throw new RuntimeException('Audio fixture generation failed');
 class DurationSpotify extends Spotify {
  public function __construct(string $source){$this->url='fixture';$meta=['success'=>true,'data'=>['artist'=>'fixture','title'=>'duration','duration'=>86400000,'downloadLink'=>'file://'.$source]];(new ReflectionProperty(Spotify::class,'meta'))->setValue($this,$meta);}
+ protected function streamTrack(string $url,$output):void{$source=fopen($url,'rb');try{stream_copy_to_stream($source,$output);}finally{fclose($source);}}
 }
 try{
  foreach ([Spotify::getId3($file), (new \kirde\KobametalBot\Helpers\Music($file))->getId3()] as $metadata) {
@@ -19,7 +20,15 @@ try{
   public array $posts=[];public function __construct(){$this->chatId=-123;$this->messageId=1;$this->urlBase='https://fixture.invalid';}
   protected function send($url,$postString,$retries=0){$this->posts[]=$postString;return ['ok'=>true,'result'=>['audio'=>['duration'=>$postString['duration']??0]]];}
  };
- $response=$bot->sendAudio($path,['duration'=>$client->getDownloadedDuration()]);
+ $filename=Spotify::uploadFilename('fixture',str_repeat('音',150));
+ $response=$bot->sendAudio($path,['duration'=>$client->getDownloadedDuration(),'filename'=>$filename,'mime_type'=>'audio/mpeg']);
  if(($response['result']['audio']['duration']??null)!==$seconds||$bot->posts[0]['duration']!==$seconds)throw new RuntimeException('Telegram transport must receive measured seconds and return its result');
- echo 'spotify_duration_checks=6 passed'.PHP_EOL;
-}finally{foreach(glob($root.'/images/*')?:[] as $p)unlink($p);@rmdir($root.'/images');@unlink($file);@unlink($config);@rmdir($root);}
+ $upload=$bot->posts[0]['audio'];
+ if($upload->getPostFilename()!==$filename||$upload->getMimeType()!=='audio/mpeg'||strlen($filename)>255||!mb_check_encoding($filename,'UTF-8'))throw new RuntimeException('Track name must be readable, byte-limited and separate from the temporary filename');
+ $other=new DurationSpotify($file);$otherPath=$other->download();
+ if($otherPath===$path||!is_file($path)||!is_file($otherPath))throw new RuntimeException('Concurrent downloads share a path');
+ $client->deleteDownload();
+ if(is_file($path)||!is_file($otherPath))throw new RuntimeException('Cleanup should affect only the owned file');
+ $other->deleteDownload();
+ echo 'spotify_duration_checks=9 passed'.PHP_EOL;
+}finally{foreach(glob($root.'/temp/*')?:[] as $p)unlink($p);@rmdir($root.'/temp');@unlink($file);@unlink($config);@rmdir($root);}

@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\AiResult;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
@@ -140,6 +141,9 @@ class TreatModule extends Module
             'TREAT'
         );
 
+        if ($spendResult['already_processed']) {
+            return;
+        }
         if (!$spendResult['spent']) {
             $this->bot->sendMessage($this->bot->t('wallet.debit_failed'));
             return;
@@ -170,7 +174,7 @@ class TreatModule extends Module
         $this->addToSweetList($chatId, $activeUsers);
 
         // Final Output
-        $senderName = $message->data['message']['from']['username'] ? "@" . $message->data['message']['from']['username'] : $message->data['message']['from']['first_name'];
+        $senderName = !empty($message->data['message']['from']['username']) ? "@" . $message->data['message']['from']['username'] : $message->data['message']['from']['first_name'];
         $newBalance = ($balance - $totalCost) / WalletModule::FOX_SCALE;
         
         // Deduction Message
@@ -183,25 +187,23 @@ class TreatModule extends Module
         // Prepare AI Prompt based on a situation
         if ($isAlone) {
              $prompt = "Напиши короткое, смешное сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.  Контекст может быть связан с BABYMETAL.\n" .
+                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.\n" .
                       "Сделай акцент на одиночестве (forever alone), но с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         } else {
             $prompt = "Напиши короткое, веселое сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' угощает всех участников чата. Контекст может быть связан с BABYMETAL.\n" .
+                      "Ситуация: Пользователь '$senderName' угощает всех участников чата.\n" .
                       "Предмет угощения (или текст пользователя): '$text'.\n" .
                       "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
                       "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
         }
 
-        $aiModule = $this->bot->getModule('ai');
-        $aiMsg = '';
-        if ($aiModule) {
-             $aiMsg = $aiModule->query($prompt, '', AiModule::CHATGPT, ChatGPT::CURRENT_MODEL);
-        }
-        
-        if (!empty($aiMsg) && stripos($aiMsg, 'error') === false) {
-            $msg .= trim($aiMsg) . "\n\n";
+        // The treat is already paid for. A disabled provider must not suppress the receipt.
+        $aiMsg = AiResult::attempt(fn() => $this->bot->getModule('ai')?->query(
+            $prompt, '', AiModule::CHATGPT, ChatGPT::CURRENT_MODEL
+        ));
+        if ($aiMsg !== null) {
+            $msg .= htmlspecialchars(trim($aiMsg), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\n\n";
         } else {
             // Fallbacks
              if ($isAlone) {

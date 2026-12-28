@@ -18,7 +18,7 @@ final class MessageArchive
         ), <bot_messages.message>)", [':edit_bot'=>$bot]);
     }
 
-    public static function select(string $prefix, bool $named=false): string
+    public static function select(string $prefix, bool $named=false, bool $ingestion=false): string
     {
         if (!preg_match('/^[A-Za-z0-9_]*$/D', $prefix)) {
             throw new \InvalidArgumentException('Invalid archive prefix');
@@ -28,7 +28,8 @@ final class MessageArchive
         // same tenant in both scopes instead of comparing their string columns.
         $bot = $named ? ':edit_bot' : '?';
         // Telegram edit times are second-resolution. Break ties with the row ID.
-        return "SELECT m.message_id, m.user_id, m.type, m.date, m.reply_to_message_id,
+        $columns = $ingestion ? 'm.id AS ingestion_id, ' : '';
+        return "SELECT {$columns}m.message_id, m.user_id, m.type, m.date, m.reply_to_message_id,
                        e.id AS edit_id, " . self::BODY . " AS message
                 FROM `{$prefix}bot_messages` m
                 LEFT JOIN $edits e ON e.id = (

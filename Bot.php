@@ -333,6 +333,10 @@ class Bot
 
         $this->processPendingDeletions();
         $this->work(); // Let the baby dance!
+        $downloads = $this->getModule('instagram');
+        if ($downloads instanceof Modules\InstagramModule) {
+            $downloads->processPendingDownloads();
+        }
         return true;
     }
 
@@ -561,16 +565,8 @@ class Bot
     {
         return new Medoo([
             'type' => 'mysql',
-            'database' => $this->config['dbName'] ?? 'ingress_missions',
-            'host' => $this->config['dbHost'] ?? 'localhost',
-            'username' => $this->config['dbUser'],
-            'password' => $this->config['dbPass'],
-            'charset' => 'utf8mb4',
-            'port' => $this->config['dbPort'] ?? 3306,
+            'pdo' => Helpers\PlatformDatabase::connect($this->config),
             'prefix' => $this->config['dbPrefix'],
-            'option' => [
-                PDO::ATTR_CASE => PDO::CASE_NATURAL
-            ]
         ]);
     }
 
@@ -669,40 +665,7 @@ class Bot
                 $this->chatActions->suggestCommand($textMessage);
             }
 
-            // If not handled as command, run additional checks
-
-
-            // Passive modules check (Instagram, Spotify)
-             foreach ($this->modules as $module) {
-                 // A standalone configured alias trigger has already gone through QuestionModule.
-                 if ($aliasHandled && $module->getName() === 'question') {
-                     continue;
-                 }
-                 if ($module->shouldHandle($this->incomingMessage)) {
-                     // Pass logic handled in handle() if params not needed, 
-                     // OR we should call handle with empty params?
-                     // Modules expect handle to be called properly.
-                     // The passive modules (Insta/Spotify) implement shouldHandle.
-                     $module->handle($this->incomingMessage, []);
-                 }
-             }
-
-		} else if(isset($this->incomingMessage->data['message']['photo'])) {
-            // Already handled in dispatchToModules if caption? No, caption handling added above.
-            // Game logic for photo uploads
-            foreach ($this->modules as $module) {
-               // GameModule implements passive check for photos essentially 
-               // via shouldHandle or we invoke it here?
-               // GameModule currently checks for 'photo' in `shouldHandle`
-               if ($module->shouldHandle($this->incomingMessage)) {
-                   if (method_exists($module, 'handlePassive')) {
-                       $module->handlePassive($this->incomingMessage);
-                   } else {
-                       $module->handle($this->incomingMessage, []);
-                   }
-               }
-            }
-
+            $this->dispatchPassive($aliasHandled);
 		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
 			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
             $welcomeSettings = $this->chatSettingsRepository()->get((int)$this->chatId);
@@ -714,55 +677,60 @@ class Bot
                 if ($welcome !== null) { $this->sendMessage($welcome); }
 			}
 		} else {
-            // Passive logic for other message types (voice, video, audio, etc. without captions)
-            foreach ($this->modules as $module) {
-                if ($module->shouldHandle($this->incomingMessage)) {
-                    if (method_exists($module, 'handlePassive')) {
-                        $module->handlePassive($this->incomingMessage);
-                    } else {
-                        $module->handle($this->incomingMessage, []);
-                    }
+            $this->dispatchPassive();
+        }
+    }
+
+    private function dispatchPassive(bool $aliasHandled = false): void
+    {
+        foreach ($this->modules as $module) {
+            if ($aliasHandled && $module->getName() === 'question') {
+                continue;
+            }
+            if ($module->shouldHandle($this->incomingMessage)) {
+                if (method_exists($module, 'handlePassive')) {
+                    $module->handlePassive($this->incomingMessage);
+                } else {
+                    $module->handle($this->incomingMessage, []);
                 }
             }
         }
-
     }
-    
-    /**
-     * Core Dispatcher
-     */
-    private function dispatchToModules($textMessage)
-    {
-        if (substr($textMessage, 0, 1) == '/') {
-            require_once __DIR__ . '/Helpers/CommandRouter.php';
-            $textMessage = Helpers\CommandRouter::forBot($textMessage,$this->telegramUsername());
-            if ($textMessage === null) { return true; }
-            $param = array();
-            if (strpos($textMessage, ' ') === false) {
-                $tempArray = explode('_', $textMessage, 2);
-                $cmd = $tempArray[0];
-                if (isset($tempArray[1])) {
-                    $param = explode('_', $tempArray[1], 3);
-                }
-            } else {
-                $tempArray = explode(' ', $textMessage, 2);
-                $cmd = $tempArray[0];
-                if (isset($tempArray[1])) {
-                    $param = explode(' ', $tempArray[1]);
-                }
-            }
 
-            $cmdLower = strtolower($cmd);
-            
-            foreach ($this->modules as $module) {
-                if (in_array($cmdLower, $module->getCommands())) {
-                    if ($module->isEnabledForUser($this->userId)) {
-                         $this->function = $module->getName(); // For logging
-                         $module->handle($this->incomingMessage, $param);
-                    } 
-                    // Command exists! Return true even if disabled to avoid triggering wrong command suggestions.
-                    return true;
+    private function dispatchToModules($textMessage): bool
+    {
+        if (!str_starts_with($textMessage, '/')) {
+            return false;
+        }
+        require_once __DIR__ . '/Helpers/CommandRouter.php';
+        $text = Helpers\CommandRouter::forBot($textMessage, $this->telegramUsername());
+        if ($text === null) {
+            return true;
+        }
+
+        $parts = preg_split('/\s+/u', trim($text), -1, PREG_SPLIT_NO_EMPTY);
+        $token = array_shift($parts);
+        if ($this->dispatchCommand($token, $parts)) {
+            return true;
+        }
+        // Clickable legacy forms can encode parameters in the command itself.
+        $legacy = explode('_', $token, 2);
+        return isset($legacy[1]) && $this->dispatchCommand($legacy[0], [
+            ...explode('_', $legacy[1], 3), ...$parts,
+        ]);
+    }
+
+    private function dispatchCommand(string $token, array $params): bool
+    {
+        $command = strtolower($token);
+        foreach ($this->modules as $module) {
+            if (in_array($command, $module->getCommands(), true)) {
+                if ($module->isEnabledForUser($this->userId)) {
+                    $this->function = $module->getName();
+                    $module->handle($this->incomingMessage, $params);
                 }
+                // A disabled command is still known, including its full underscore form.
+                return true;
             }
         }
         return false;
@@ -1314,7 +1282,7 @@ class Bot
             'action' => $action
         ];
         $url = $this->urlBase . "/sendChatAction";
-        $this->send($url, $post);
+        $this->send($url, $this->withTopic($post, $param));
     }
 
     /**
@@ -1561,12 +1529,33 @@ class Bot
     }
 
     /** Every part, including a plain-text fallback, must keep the original recipient. */
+    private function withTopic(array $post, array $params): array
+    {
+        if (array_key_exists('message_thread_id', $params)) {
+            // Queued deliveries can explicitly opt out of the current update's topic.
+            if (!empty($params['message_thread_id'])) {
+                $post['message_thread_id'] = $params['message_thread_id'];
+            } else {
+                unset($post['message_thread_id']);
+            }
+            return $post;
+        }
+        $message = $this->incomingMessage->data['message']
+            ?? $this->incomingMessage->data['callback_query']['message']
+            ?? $this->incomingMessage->data['edited_message'] ?? [];
+        if (!empty($message['is_topic_message']) && ($message['message_thread_id'] ?? 0) > 0
+            && isset($message['chat']['id']) && (string)$message['chat']['id'] === (string)$post['chat_id']) {
+            $post['message_thread_id'] ??= $message['message_thread_id'];
+        }
+        return $post;
+    }
+
     private function sendTextRequest(string $method, array $post, array $params): mixed
     {
         if (isset($params['ephemeral_message_parameters'])) {
             $post += array_intersect_key($params, array_flip(['ephemeral_message_parameters', 'message_thread_id', 'reply_parameters']));
         }
-        return $this->send($this->urlBase . '/' . $method, $post);
+        return $this->send($this->urlBase . '/' . $method, $this->withTopic($post, $params));
     }
 
     /** Send the full answer without pagination; only rendered Markdown tables need rich delivery. */
@@ -1723,7 +1712,7 @@ class Bot
 			fwrite($fp, str_replace(",{", ",\n{", $text));
 			fclose($fp);
 			//$file_name_with_full_path = realpath($filename);
-			$responses[] = $this->sendDocument($filename);
+			$responses[] = $this->sendDocument($filename, $param);
 		}
 		$this->log($this->db->log());
 		if(!empty($this->db->pdo->errorInfo()[1])) {
@@ -1850,10 +1839,10 @@ class Bot
 
     public function sendDocument($path, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
         if(!empty($param['reply_to_message_id'])) {
             $post['reply_to_message_id'] = $param['reply_to_message_id'];
-        } elseif(!empty($param['reply'])) {
+        } elseif(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1868,13 +1857,13 @@ class Bot
             (string)($param['filename'] ?? basename((string)$path))
         );
         $url = $this->urlBase."/sendDocument";
-        return $this->send($url, $post);
+        return $this->send($url, $this->withTopic($post, $param));
     }
 
     public function sendPhoto($path, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1885,12 +1874,13 @@ class Bot
         }
         $post['photo'] = new CurlFile($path);
         $url = $this->urlBase."/sendPhoto";
-        $response = $this->send($url, $post);
+        $response = $this->send($url, $this->withTopic($post, $param));
         if (!empty($response['ok']) && !empty($response['result']['message_id'])) {
             $this->rememberOriginalImage(
                 (int)$response['result']['message_id'],
                 (string)$path,
-                (string)($param['source_kind'] ?? OriginalMediaRepository::inferSourceKind((string)$path))
+                (string)($param['source_kind'] ?? OriginalMediaRepository::inferSourceKind((string)$path)),
+                $post['chat_id']
             );
         }
         return $response;
@@ -1915,8 +1905,8 @@ class Bot
 
     public function sendVideo($video, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -1944,7 +1934,7 @@ class Bot
         }
 
         $url = $this->urlBase."/sendVideo";
-        return $this->send($url, $post);
+        return $this->send($url, $this->withTopic($post, $param));
     }
 
     // Send one or multiple images in a single message.
@@ -1980,8 +1970,8 @@ class Bot
 
     public function sendMediaGroup(array $paths, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         $media = [];
@@ -2018,10 +2008,10 @@ class Bot
         }
         $post['media'] = json_encode($media);
         $url = $this->urlBase . "/sendMediaGroup";
-        $response = $this->send($url, $post);
+        $response = $this->send($url, $this->withTopic($post, $param));
         if (!empty($response['ok']) && is_array($response['result'] ?? null)) {
             try {
-                $this->rememberSentAlbumCaption($response['result']);
+                $this->rememberSentAlbumCaption($response['result'], $post['chat_id']);
             } catch (\Throwable $error) {
                 // A failed lookup index must not trigger a duplicate delivery.
                 $this->log('Unable to record sent album caption');
@@ -2036,7 +2026,7 @@ class Bot
                 $sourceKind = is_array($pathData)
                     ? (string)($pathData['source_kind'] ?? OriginalMediaRepository::inferSourceKind($path))
                     : OriginalMediaRepository::inferSourceKind($path);
-                $this->rememberOriginalImage((int)$sentMessage['message_id'], $path, $sourceKind);
+                $this->rememberOriginalImage((int)$sentMessage['message_id'], $path, $sourceKind, $post['chat_id']);
             }
         }
         return $response;
@@ -2044,18 +2034,18 @@ class Bot
 
     // Telegram does not send our own album back as incoming updates.
     // Index only the confirmed caption and its uncaptioned siblings.
-    private function rememberSentAlbumCaption(array $messages): void
+    private function rememberSentAlbumCaption(array $messages, int|string $chatId): void
     {
         $first = $messages[0] ?? [];
         $group = (string)($first['media_group_id'] ?? '');
         $caption = (string)($first['caption'] ?? '');
         if ($group === '' || trim($caption) === '' || empty($first['message_id'])
-            || (string)($first['chat']['id'] ?? '') !== (string)$this->chatId) {
+            || (string)($first['chat']['id'] ?? '') !== (string)$chatId) {
             return;
         }
         $siblings = [];
         foreach (array_slice($messages, 1) as $item) {
-            if ((string)($item['chat']['id'] ?? '') === (string)$this->chatId
+            if ((string)($item['chat']['id'] ?? '') === (string)$chatId
                 && (string)($item['media_group_id'] ?? '') === $group
                 && (int)($item['message_id'] ?? 0) > (int)$first['message_id']
                 && trim((string)($item['caption'] ?? '')) === '') {
@@ -2063,7 +2053,7 @@ class Bot
             }
         }
         if ($siblings) {
-            $this->setState("sent_album:{$this->chatId}:{$group}", json_encode([
+            $this->setState("sent_album:{$chatId}:{$group}", json_encode([
                 'caption' => $caption, 'siblings' => $siblings,
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         }
@@ -2093,13 +2083,13 @@ class Bot
         }
     }
 
-    private function rememberOriginalImage(int $messageId, string $path, string $sourceKind): void
+    private function rememberOriginalImage(int $messageId, string $path, string $sourceKind, int|string $chatId): void
     {
         try {
             $repository = $this->getOriginalMediaRepository();
             if ($repository !== null && !$repository->remember(
                 (string)$this->botName,
-                $this->chatId,
+                $chatId,
                 $messageId,
                 $path,
                 $sourceKind
@@ -2131,8 +2121,8 @@ class Bot
 
     public function sendAudio($audio, $param = [])
     {
-        $post = array('chat_id' => $this->chatId);
-        if(!empty($param['reply'])) {
+        $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         if(!empty($param['caption'])) {
@@ -2153,11 +2143,15 @@ class Bot
         if (filter_var($audio, FILTER_VALIDATE_URL)) {
             $post['audio'] = $audio;
         } else {
-            $post['audio'] = new CurlFile($audio);
+            $post['audio'] = new CurlFile(
+                $audio,
+                (string)($param['mime_type'] ?? ''),
+                (string)($param['filename'] ?? basename((string)$audio))
+            );
         }
 
         $url = $this->urlBase."/sendAudio";
-        return $this->send($url, $post);
+        return $this->send($url, $this->withTopic($post, $param));
     }
 
     public function deleteMessage($chatId, $messageId)
