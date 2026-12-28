@@ -2,7 +2,15 @@
 /**
  * Log Viewer User Interface
  * Serves the responsive, premium dark-theme client interface.
+ *
+ * Log entries contain text written by chat members, so the page runs only its
+ * own local scripts and never inline ones.
  */
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; "
+    . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+    . "img-src 'self' https: data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -15,40 +23,10 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
     <!-- Lucide Icons -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="js/vendor/lucide-1.96.0.min.js"></script>
     <!-- Tailwind CSS v3 Play CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        bgPrimary: '#0a0812',
-                        bgSecondary: '#110e22',
-                        bgGlass: 'rgba(22, 18, 38, 0.7)',
-                        borderGlass: 'rgba(255, 255, 255, 0.08)',
-                        accentGlow: 'rgba(168, 85, 247, 0.35)',
-                        accentPrimary: '#a855f7',
-                        textPrimary: '#f8fafc',
-                        textSecondary: '#94a3b8',
-                        textMuted: '#64748b',
-                        success: '#10b981',
-                        successBg: 'rgba(16, 185, 129, 0.15)',
-                        successBorder: 'rgba(16, 185, 129, 0.3)',
-                        warning: '#f59e0b',
-                        warningBg: 'rgba(245, 158, 11, 0.15)',
-                        warningBorder: 'rgba(245, 158, 11, 0.3)',
-                        error: '#ef4444',
-                        errorBg: 'rgba(239, 68, 68, 0.15)',
-                        errorBorder: 'rgba(239, 68, 68, 0.3)',
-                        info: '#3b82f6',
-                        infoBg: 'rgba(59, 130, 246, 0.15)',
-                        infoBorder: 'rgba(59, 130, 246, 0.3)',
-                    }
-                }
-            }
-        }
-    </script>
+    <script src="js/vendor/tailwindcss-3.4.17.js"></script>
+    <script src="js/theme.js"></script>
     <style type="text/tailwindcss">
         @layer base {
             body {

@@ -150,7 +150,3 @@ class Spotify
     }
 
 }
-if(!empty($_GET['url'])) {
-    $inst = new Spotify($_GET['url']);
-    $inst->download();
-}

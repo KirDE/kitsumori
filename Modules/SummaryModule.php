@@ -7,6 +7,9 @@ use kirde\KobametalBot\IncomingMessage;
 
 class SummaryModule extends Module
 {
+    private const MAX_MESSAGES = 1000;
+    private const MAX_CHARACTERS = 200000;
+    private const COOLDOWN_SECONDS = 60;
 
     public function getName(): string
     {
@@ -45,8 +48,7 @@ class SummaryModule extends Module
 
         if ($replyToMessageId) {
             $condition["AND"]["bot_messages.message_id[>=]"] = $replyToMessageId;
-            $limit = 10000;
-             $orderBy = ["bot_messages.message_id" => "ASC"];
+            $limit = self::MAX_MESSAGES;
         } else {
             // Find user's last message in this chat as a "read marker"
             $userId = $message->data['message']['from']['id'];
@@ -62,31 +64,32 @@ class SummaryModule extends Module
 
             if ($lastUserMsgId) {
                 $condition["AND"]["bot_messages.message_id[>]"] = $lastUserMsgId;
-                $limit = 1000;
-                $orderBy = ["bot_messages.message_id" => "ASC"];
+                $limit = self::MAX_MESSAGES;
             } else {
                 $limit = 200;
-                $orderBy = ["bot_messages.message_id" => "DESC"];
             }
         }
 
-         // Medoo select
+        // The newest messages matter most, so an oversized range loses its oldest part.
         $messages = $this->bot->db->select("bot_messages", [
             "[>]bot_users" => [
                 "user_id" => "user_id",
                 "bot_name" => "bot_name"
             ]
         ], "*", array_merge($condition, [
-            "ORDER" => $orderBy,
-            "LIMIT" => $limit
+            "ORDER" => ["bot_messages.message_id" => "DESC"],
+            "LIMIT" => $limit + 1
         ]));
 
         if ($messages) {
-            // Sort by message_id ascending (old → new)
-            usort($messages, function($a, $b) {
-                return $a['message_id'] <=> $b['message_id'];
-            });
-            
+            if (!$this->bot->claimCooldown('summary', (int)$message->data['message']['from']['id'], self::COOLDOWN_SECONDS)) {
+                $this->bot->sendMessage($this->bot->t('common.summary_cooldown'), ['reply' => true]);
+                return;
+            }
+            // Without a starting point, 200 messages are the intended range, not a cut.
+            $truncated = count($messages) > $limit && ($replyToMessageId || !empty($lastUserMsgId));
+            $messages = array_slice($messages, 0, $limit);
+            $characters = 0;
             $formattedMessages = [];
             foreach ($messages as $msg) {
                 $username = trim($msg['user_first_name'] . ' ' . $msg['user_last_name']);
@@ -103,8 +106,14 @@ class SummaryModule extends Module
                 if (!empty($msg['reply_to_message_id'])) {
                     $line = $msg['message_id'] . ' | ' . $username . ' (→' . $msg['reply_to_message_id'] . '): ' . $messageText;
                 }
+                $characters += mb_strlen($line);
+                if ($characters > self::MAX_CHARACTERS) {
+                    $truncated = true;
+                    break;
+                }
                 $formattedMessages[] = $line;
             }
+            $formattedMessages = array_reverse($formattedMessages);
             
             $chatIdForLinks = str_replace('-100', '', $this->bot->chatId);
             $fixed = 'Here is a telegram group chat snippet. Each line format: "message_id | username: text" or "message_id | username (→reply_to_id): text" where →reply_to_id shows which message it replies to.
@@ -120,6 +129,9 @@ class SummaryModule extends Module
             ';
             
             $summary = $this->bot->getModule('ai')->query(implode("\n", $formattedMessages), $fixed);
+            if ($truncated && trim((string)$summary) !== '') {
+                $summary .= "\n\n_" . $this->bot->t('common.summary_truncated', ['count' => count($formattedMessages)]) . '_';
+            }
             $responses = $this->bot->sendMessage($summary, ['reply' => true, 'return_all' => true, 'parse_mode' => 'markdown']);
             
             // Schedule summary messages for deletion after 10 minutes

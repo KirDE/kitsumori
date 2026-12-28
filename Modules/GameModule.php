@@ -28,6 +28,7 @@ class GameModule extends Module
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
+        if (!$this->requireActivation()) { return; }
         $text = $message->data['message']['text'] ?? '';
 
         if (stripos($text, '/game_secret') === 0) {
@@ -52,7 +53,7 @@ class GameModule extends Module
     // We need to implement passive handling.
     public function shouldHandle(IncomingMessage $message): bool
     {
-        if (!$this->bot->chatAiPolicy()['image_analysis']) { return false; }
+        if (!$this->bot->chatAiPolicy()['image_analysis'] || !$this->bot->aiAccessAllowed()) { return false; }
         // Logic from Bot::work -> checks for photo and if game is running
         if (isset($message->data['message']['photo']) && $this->bot->getState('game') == 'running') {
             return true;
@@ -72,7 +73,8 @@ class GameModule extends Module
     public function handlePassive(IncomingMessage $message): void
     {
         if (!$this->bot->chatAiPolicy()['image_analysis']) { return; }
-        $photo = $this->getPhoto($message->data['message']['photo']);
+        $photos = $message->data['message']['photo'];
+        $photo = $this->bot->downloadImage(end($photos)['file_id']);
         if ($photo) {
             $this->gameCompare($photo);
         }
@@ -89,20 +91,5 @@ class GameModule extends Module
         if (trim($message) === 'ENGINE_GAME_MATCH') {
             $this->bot->sendMessage($this->bot->th('game.guessed', ['song' => $gameSecret]), ['reply' => true]);
         }
-    }
-    
-    private function getPhoto($photos)
-    {
-        $fileId = end($photos)['file_id'];
-
-        $filePath = $this->bot->getFilePath($fileId);
-        if ($filePath) {
-            $fileUrl = 'https://api.telegram.org/file/bot' . $this->bot->botApiToken . '/' . $filePath;
-            $localFilePath = 'images/' . basename($filePath);
-            $file = file_get_contents($fileUrl);
-            file_put_contents($localFilePath, $file);
-            return $file;
-        }
-        return false;
     }
 }

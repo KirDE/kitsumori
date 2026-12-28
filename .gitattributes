@@ -1,2 +1,3 @@
 migrations/009_arm_one_off_eva_title.sql text eol=lf
 migrations/010_backfill_community_chat_joined.sql text eol=lf
+log-viewer/js/vendor/*.js -text linguist-vendored

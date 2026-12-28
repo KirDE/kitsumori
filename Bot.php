@@ -28,6 +28,9 @@ class Bot
     private const RICH_MESSAGE_CHARACTER_LIMIT = 15000;
     private const LONG_RESPONSE_LINES_PER_PAGE = 200;
     private const LOCAL_FILE_READY_TIMEOUT_MS = 180000;
+    private const IMAGE_READY_TIMEOUT_MS = 2000;
+    /** Files read into memory; the same limit as Telegram's cloud Bot API. */
+    public const DOWNLOAD_MAX_BYTES = 20 * 1024 * 1024;
     private const LOCAL_FILE_READY_POLL_MICROSECONDS = 250000;
 
     /** Service event types that should be excluded from user stats and streak detection */
@@ -913,142 +916,34 @@ class Bot
         return $this->send($url, $post);
     }
 
-    public function getFilePath($fileId)
+    /** Returns the file contents, or false if it is unavailable or larger than $maxBytes. */
+    public function downloadImage($photoId, int $maxBytes = self::DOWNLOAD_MAX_BYTES)
     {
-        $url = $this->urlBase . '/getFile?file_id=' . $fileId;
-        $response = json_decode(file_get_contents($url), true);
-
-        if ($response['ok']) {
-            return $response['result']['file_path'];
-        }
-        return false;
-    }
-
-    public function downloadImage($photoId) 
-    {
-        $url = $this->urlBase . '/getFile?file_id=' . $photoId;
-        
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $res = curl_exec($ch);
-        curl_close($ch);
-        
-        $json = json_decode($res, true);
-        
-        // Fallback to official API if local fails
-        if (empty($json['ok'])) {
-            $this->log("Local getFile failed for photoId $photoId. Falling back to official API.");
-            $officialUrl = 'https://api.telegram.org/bot' . $this->botApiToken . '/getFile?file_id=' . $photoId;
-            
-            $ch = curl_init($officialUrl);
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-            $res = curl_exec($ch);
-            curl_close($ch);
-            
-            if (!$res) {
-                $this->log("Official getFile returned no response.");
-                return false;
-            }
-            
-            $json = json_decode($res, true);
-            if (empty($json['ok'])) {
-                $this->log("Official getFile returned ok=false: " . $res);
-                return false;
-            }
-        }
-        
-        $filePath = $json['result']['file_path'] ?? '';
-        if (!$filePath) {
-            $this->log("No file_path returned in getFile response.");
+        $path = tempnam(Helpers\RuntimeConfig::path('temp', sys_get_temp_dir()), 'engine_image_');
+        if ($path === false) {
             return false;
         }
-        
-        $this->log("Attempting download for file_path: " . $filePath);
-        
-        // 1. Check local file if it exists and we can read it
-        if (file_exists($filePath)) {
-            $bytes = @file_get_contents($filePath);
-            if ($bytes) {
-                $this->log("Successfully read file locally: " . $filePath);
-                return $bytes;
+        try {
+            if (!$this->downloadFileToPath($photoId, $path, $maxBytes, self::IMAGE_READY_TIMEOUT_MS)) {
+                return false;
             }
-            $this->log("File exists locally but could not be read: " . $filePath);
-        } else {
-            $this->log("File does not exist locally: " . $filePath);
+            $bytes = file_get_contents($path);
+            return $bytes === '' ? false : $bytes;
+        } finally {
+            @unlink($path);
         }
-        
-        // 2. Try HTTP download via local urlBase
-        $fileUrlContent = str_replace('/bot' . $this->botApiToken, '/file/bot' . $this->botApiToken, $this->urlBase) . '/' . $filePath;
-        $this->log("Trying local HTTP download: " . $fileUrlContent);
-        
-        $ch = curl_init($fileUrlContent);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        $bytes = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        
-        if ($bytes && $httpCode == 200) {
-            $this->log("Successfully downloaded via local HTTP.");
-            return $bytes;
-        }
-        $this->log("Local HTTP download failed with code " . $httpCode);
-        
-        // 3. Fallback to Official API download
-        // We must query the official API's getFile first, because the local server's file_path
-        // (even if relative) can have a local naming scheme (like photos/file_6.jpg) which will return 404 on the official API.
-        $officialUrl = 'https://api.telegram.org/bot' . $this->botApiToken . '/getFile?file_id=' . $photoId;
-        $this->log("Fetching official file path from official API for download: " . $officialUrl);
-        
-        $ch = curl_init($officialUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        $res = curl_exec($ch);
-        curl_close($ch);
-        
-        if ($res) {
-            $officialJson = json_decode($res, true);
-            if (!empty($officialJson['ok']) && !empty($officialJson['result']['file_path'])) {
-                $officialFilePath = $officialJson['result']['file_path'];
-                $fileUrlOfficial = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' . $officialFilePath;
-                $this->log("Trying official HTTP download: " . $fileUrlOfficial);
-                
-                $ch = curl_init($fileUrlOfficial);
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-                curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-                curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-                $bytes = curl_exec($ch);
-                $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-                curl_close($ch);
-                
-                if ($bytes && $httpCode == 200) {
-                    $this->log("Successfully downloaded via official HTTP.");
-                    return $bytes;
-                }
-                $this->log("Official HTTP download failed with code " . $httpCode);
-            } else {
-                $this->log("Official getFile failed or returned no relative path: " . $res);
-            }
-        } else {
-            $this->log("Official getFile request failed.");
-        }
-        
-        $this->log("All download methods failed for photoId $photoId.");
-        return false;
     }
 
     /**
      * Stream a Telegram file to disk instead of retaining the whole payload in
      * PHP memory. This is used for large video context in /q and /i.
      */
-    public function downloadFileToPath($fileId, string $destination, int $maxBytes = 0): bool
+    public function downloadFileToPath(
+        $fileId,
+        string $destination,
+        int $maxBytes = 0,
+        int $readyTimeoutMs = self::LOCAL_FILE_READY_TIMEOUT_MS
+    ): bool
     {
         $localFilePath = $this->requestTelegramFilePath(
             $this->urlBase . '/getFile?file_id=' . rawurlencode((string)$fileId)
@@ -1056,7 +951,7 @@ class Bot
         if ($localFilePath !== null) {
             if (
                 str_starts_with($localFilePath, '/') &&
-                $this->copyLocalFileWhenReady($localFilePath, $destination, $maxBytes)
+                $this->copyLocalFileWhenReady($localFilePath, $destination, $maxBytes, $readyTimeoutMs)
             ) {
                 $this->log('Successfully streamed local Telegram file to temporary storage.');
                 return true;
@@ -1132,6 +1027,9 @@ class Bot
 
         do {
             clearstatcache(true, $source);
+            if ($maxBytes > 0 && is_file($source) && filesize($source) > $maxBytes) {
+                break; // Waiting cannot make an oversized file acceptable.
+            }
             if (is_file($source) && is_readable($source) && $this->copyFileStream($source, $destination, $maxBytes)) {
                 return true;
             }
@@ -1310,6 +1208,28 @@ class Bot
         }
         return $getUserId;
 
+    }
+
+    /**
+     * Resolves a username for permission changes. Usernames can be released and
+     * taken by someone else, so Telegram must confirm that a stored match is current.
+     *
+     * @return int|false
+     */
+    public function confirmedUserId(string $username): int|false
+    {
+        $username = ltrim($username, '@');
+        if ($username === '') { return false; }
+        $candidates = $this->db->select('bot_users', 'user_id', ['AND' => [
+            'bot_name' => $this->botName, 'user_username' => $username,
+        ]]) ?: [];
+        foreach ($candidates as $candidate) {
+            $user = null;
+            $this->checkMemberStatus($this->chatId, $candidate, $user);
+            $user ??= $this->send($this->urlBase . '/getChat', ['chat_id' => $candidate])['result'] ?? null;
+            if (strcasecmp((string)($user['username'] ?? ''), $username) === 0) { return (int)$candidate; }
+        }
+        return false;
     }
 
     protected function send($url, $postString, $retries = 0)
@@ -1664,6 +1584,11 @@ class Bot
             $this->log('Duplicate edited-message response suppressed for message ' . $this->messageId);
             return;
         }
+        if (!empty($param['nohtml'])) {
+            // Literal text: send it escaped, so that no part of it becomes markup.
+            $text = htmlspecialchars((string)$text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            unset($param['nohtml'], $param['parse_mode']);
+        }
         if (!empty($param['expand'])) { return $this->sendExpandedMessage((string)$text, $param); }
         // Internally authored, escaped HTML (e.g. source-display cards). The caller
         // bounds each payload below the rich transport limit. Keep edit deduplication,
@@ -1746,7 +1671,7 @@ class Bot
                 $post_string = [];
                 if(!empty($param['parse_mode'])) {
                     $post_string["parse_mode"] = $param['parse_mode'];
-                } else if (empty($param['nohtml'])) {
+                } else {
                     $post_string["parse_mode"] = "html";
                 }
                 $post_string["chat_id"] = $chatId;
@@ -2337,6 +2262,22 @@ class Bot
         } else {
             $this->db->update("bot_state", ["value" => $value], ["AND" => ["bot_name" => $this->botName, "state" => $state]]);
         }
+    }
+
+    /**
+     * Atomically reserves a use of a costly action in the current chat.
+     *
+     * @return bool false if this user already used it within the last $seconds
+     */
+    public function claimCooldown(string $action, int $userId, int $seconds): bool
+    {
+        $state = "cooldown_{$action}_{$this->chatId}_{$userId}";
+        $repository = new Helpers\BotGuardRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName);
+        return $repository->locked($userId, function () use ($state, $seconds): bool {
+            if ((int)$this->getState($state) > time() - $seconds) { return false; }
+            $this->setState($state, (string)time());
+            return true;
+        });
     }
 
     public function getState($state)

@@ -285,13 +285,14 @@ class WalletModule extends Module
         $amountMilli = $this->rewardConfig['reaction_fixed_milli'];
         $meta = ['type' => 'reaction', 'base_milli' => $amountMilli];
 
-        $recentCount = $this->bot->db->count('bot_reaction_events', [
+        // Count reactions that still exist. Otherwise one person could remove and
+        // set the same reaction again until the recipient earns nothing.
+        $recentCount = $this->bot->db->count('bot_message_reactions', [
             'AND' => [
                 'bot_name' => $this->bot->botName,
                 'chat_id' => $chatId,
-                'recipient_user_id' => $recipientId,
-                'action' => 'add',
-                'amount_milli[>]' => 0,
+                'message_user_id' => $recipientId,
+                'awarded_milli[>]' => 0,
                 'created_at[>=]' => \Medoo\Medoo::raw('DATE_SUB(NOW(), INTERVAL 15 MINUTE)'),
             ],
         ]);
@@ -1077,19 +1078,18 @@ class WalletModule extends Module
      * 2) spendTokens
      * Lock wallet row FOR UPDATE, Verify funds, Insert Ledger, Update Wallet.
      */
-    public function spendTokens(string $botName, int $chatId, int $userId, $refId, int $costMilli, string $reason, string $refType = 'ORDER', array $meta = [], bool $allowPartial = false): array
+    public function spendTokens(string $botName, int $chatId, int $userId, $refId, int $costMilli, string $reason, string $refType = 'ORDER', array $meta = [], bool $allowPartial = false, string $idemSuffix = ''): array
     {
-        // idem_str = bot_name + ":" + refType + ":" + chat_id + ":" + refId + ":" + user_id
-        $idemStr = $botName . ":" . strtolower($refType) . ":" . $chatId . ":" . $refId . ":" . $userId;
-        $idemKey = hash('sha256', $idemStr, true);
+        $idemKey = self::spendKey($botName, $chatId, $userId, $refId, $refType, $idemSuffix);
 
-        $result = ['spent' => false, 'error' => null, 'spent_milli' => 0];
+        $result = ['spent' => false, 'error' => null, 'spent_milli' => 0, 'already_processed' => false];
 
         try {
             $this->bot->db->action(function($db) use ($botName, $chatId, $userId, $refId, $costMilli, $reason, $refType, $idemKey, $meta, $allowPartial, &$result) {
                 // Idempotency check
                 if ($db->has("bot_token_ledger", ["idem_key" => $idemKey])) {
                     $result['spent'] = true; // Already processed
+                    $result['already_processed'] = true;
                     // We can't easily know the past spent_milli here without another query, 
                     // but usually idempotency is for retries.
                     return;
@@ -1149,6 +1149,37 @@ class WalletModule extends Module
         }
 
         return $result;
+    }
+
+    private static function spendKey(string $botName, int $chatId, int $userId, $refId, string $refType, string $suffix): string
+    {
+        // idem_str = bot_name + ":" + refType + ":" + chat_id + ":" + refId + ":" + user_id
+        return hash('sha256', $botName . ":" . strtolower($refType) . ":" . $chatId . ":" . $refId . ":" . $userId . $suffix, true);
+    }
+
+    /**
+     * Cancel a charge whose order was not delivered. The ledger row disappears,
+     * as if the user had never paid, and the same order can be charged again.
+     */
+    public function voidSpend(string $botName, int $chatId, int $userId, $refId, string $refType = 'ORDER', string $idemSuffix = ''): bool
+    {
+        $idemKey = self::spendKey($botName, $chatId, $userId, $refId, $refType, $idemSuffix);
+        $voided = false;
+        try {
+            $this->bot->db->action(function ($db) use ($botName, $chatId, $userId, $idemKey, &$voided) {
+                $amount = $db->get('bot_token_ledger', 'amount_milli', ['idem_key' => $idemKey]);
+                // The row count decides which of two parallel calls returns the coins.
+                if ((int)$amount >= 0 || $db->delete('bot_token_ledger', ['idem_key' => $idemKey])->rowCount() !== 1) { return; }
+                $db->update('bot_wallets', ['balance_milli[+]' => -(int)$amount], ['AND' => [
+                    'bot_name' => $botName, 'chat_id' => $chatId, 'user_id' => $userId,
+                ]]);
+                $voided = true;
+            });
+        } catch (\Throwable $e) {
+            $this->bot->log('voidSpend Error: ' . $e->getMessage());
+            return false;
+        }
+        return $voided;
     }
 
     /**

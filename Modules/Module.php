@@ -66,6 +66,24 @@ abstract class Module
         return true; 
     }
 
+    /** Paid AI requests in private chats need an activated device if the profile says so. */
+    protected function requireActivation(): bool
+    {
+        if ($this->bot->aiAccessAllowed()) { return true; }
+        $this->bot->sendMessage($this->bot->t('activation.activation_required'), ['reply' => true]);
+        return false;
+    }
+
+    /** The same rules as for the other AI text commands: activation and the chat's AI policy. */
+    protected function requireAiText(): bool
+    {
+        if (!$this->requireActivation()) { return false; }
+        $policy = $this->bot->chatAiPolicy();
+        if (empty($policy['active']) || !empty($policy['enabled'])) { return true; }
+        $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply' => true]);
+        return false;
+    }
+
     /**
      * Handle a callback query. Return true if handled.
      * @param string $callbackData The callback_data from the pressed button

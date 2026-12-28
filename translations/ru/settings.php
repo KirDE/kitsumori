@@ -40,6 +40,7 @@ return [
     'media_pinterest' => '📌 Pinterest',
     'permission_granted' => 'Права для {name} на функцию {feature} были предоставлены.',
     'permission_revoked' => 'Права для {name} на функцию {feature} были отозваны.',
+    'user_unconfirmed' => 'Не удалось подтвердить, что {name} — текущее имя известного боту пользователя. Укажите числовой Telegram ID.',
     'user_permissions' => 'Права для {name}:
 
 ',

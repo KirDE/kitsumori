@@ -14,8 +14,9 @@ class FailureAi extends AiModule{
 }
 class FailureWallet extends WalletModule{
  public int $spent=0;
+ public function voidSpend(string $botName,int $chatId,int $userId,$refId,string $refType="ORDER",string $idemSuffix=""):bool{$this->spent--;return true;}
  public function __construct(Bot $b){Module::__construct($b);}
- public function spendTokens(string $botName,int $chatId,int $userId,$refId,int $costMilli,string $reason,string $refType='ORDER',array $meta=[],bool $allowPartial=false):array{$this->spent++;return ['spent'=>true];}
+ public function spendTokens(string $botName,int $chatId,int $userId,$refId,int $costMilli,string $reason,string $refType='ORDER',array $meta=[],bool $allowPartial=false,string $idemSuffix=""):array{$this->spent++;return ['spent'=>true];}
 }
 class FailureBot extends Bot{
  public bool $imageToolsEnabled=true,$imageToolsGranted=false,$legacyRestricted=false;public int $moduleLookups=0;
@@ -33,7 +34,7 @@ class FailureBot extends Bot{
  public function chatRestriction($reply=true):bool{return $this->legacyRestricted;}
  public function getSettings($id){return ['image_edit'=>(int)!$this->legacyRestricted];}
  public function checkPermissions($function,$userId=null){return false;}
- public function downloadImage($id){return 'fixture image';}
+ public function downloadImage($id,int $maxBytes=0){return 'fixture image';}
  public function sendMessage($text,$params=[]){$this->sent[]=$text;return ['ok'=>true,'result'=>['message_id'=>11]];}
  public function sendPhoto($path,$params=[]){throw new RuntimeException('Failure cannot publish media');}
  public function log($text){$this->diagnostics[]=$text;}

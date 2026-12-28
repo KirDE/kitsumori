@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\ImageError;
+use kirde\KobametalBot\Helpers\ImageOrder;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Helpers\MediaStorage;
@@ -10,6 +11,9 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 
 class ImageEditModule extends Module
 {
+    private const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    private const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
+
     public function getName(): string
     {
         return 'image_edit';
@@ -32,6 +36,7 @@ class ImageEditModule extends Module
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
+        if (!$this->requireActivation()) { return; }
         // Preserve the legacy edit scope until the chat explicitly opts in.
         if (empty($policy['image_access_granted'])) {
             $chatSettings = $this->bot->getSettings($this->bot->chatId);
@@ -45,28 +50,7 @@ class ImageEditModule extends Module
         }
 
         $costMilli = 15000;
-        $walletModule = $this->bot->getModule('wallet');
-
-        if ($walletModule) {
-            $currentBalanceMilli = (int)$this->bot->db->get("bot_wallets", "balance_milli", [
-                "AND" => [
-                    "bot_name" => $this->bot->botName,
-                    "chat_id" => $this->bot->chatId,
-                    "user_id" => $this->bot->userId
-                ]
-            ]);
-
-            if ($currentBalanceMilli < $costMilli) {
-                $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                if ($currentBalanceMilli === 0 && !$this->bot->db->has("bot_wallets", ["AND" => ["bot_name" => $this->bot->botName, "user_id" => $this->bot->userId]])) {
-                    $error = $this->bot->t('images.wallet_missing');
-                } else {
-                    $error = $this->bot->t('images.insufficient', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000, 'balance' => number_format($currentBalanceMilli / 1000, 2, '.', ' ')]);
-                }
-                $this->bot->sendMessage($error, ['reply' => true]);
-                return;
-            }
-        }
+        if (!ImageOrder::affordable($this->bot, $costMilli)) { return; }
 
         $source = $message->data['message'];
         $mediaGroupId = (string)($source['media_group_id'] ?? '');
@@ -92,6 +76,10 @@ class ImageEditModule extends Module
                 $this->bot->sendMessage($this->bot->t('images.no_image'), ['reply' => true]);
                 return;
             }
+            if (empty($reply['photo']) && ($reply['document']['file_size'] ?? 0) > self::MAX_IMAGE_BYTES) {
+                $this->sendTooLarge();
+                return;
+            }
 
             // Reply commands still use the explicitly selected image first.
             $photoIds = [$photoId];
@@ -102,8 +90,9 @@ class ImageEditModule extends Module
         }
 
         $images = [];
+        $totalBytes = 0;
         foreach ($photoIds as $photoId) {
-            $bytes = $this->bot->downloadImage($photoId);
+            $bytes = $this->bot->downloadImage($photoId, self::MAX_IMAGE_BYTES);
             if ($bytes === false || $bytes === null || $bytes === '') {
                 // In a caption command, skipping an image changes the meaning
                 // of every ordinal reference that follows it.
@@ -112,6 +101,11 @@ class ImageEditModule extends Module
                     return;
                 }
                 continue;
+            }
+            $totalBytes += strlen($bytes);
+            if ($totalBytes > self::MAX_TOTAL_BYTES) {
+                $this->sendTooLarge();
+                return;
             }
             $images[] = $bytes;
         }
@@ -184,6 +178,10 @@ class ImageEditModule extends Module
         If the user asks for a translation, text change, or similar, instruct the image generator to visually draw/overlay that text.
         Try to minimize changes to the original intent. Output ONLY the image generation prompt without any conversational text. Avoid any prohibited words.';
         
+        // Pay first: parallel requests must not share one balance check.
+        $order = ImageOrder::open($this->bot, $message, $costMilli, 'IMAGE_EDIT', ['prompt' => implode(' ', $params)]);
+        if ($order === null) { return; }
+
         $ai = $this->bot->getModule('ai');
         $prompt = $ai->query($request, $fixed);
         
@@ -212,20 +210,7 @@ class ImageEditModule extends Module
         }
 
         if (!empty($imageResponse['data'])) {
-            if ($walletModule) {
-                $orderId = (int)$message->data['message']['message_id'];
-                $walletModule->spendTokens(
-                    $this->bot->botName, 
-                    $this->bot->chatId, 
-                    $this->bot->userId, 
-                    $orderId, 
-                    $costMilli,
-                    'IMAGE_EDIT',
-                    'ORDER', 
-                    ['prompt' => implode(' ', $params)]
-                );
-            }
-
+            $order->complete();
             $localPath = MediaStorage::storeGeneratedImage(
                 time() . '_edit_' . $usedProvider . '_' . bin2hex(random_bytes(4)) . '.png',
                 base64_decode($imageResponse['data'])
@@ -233,8 +218,17 @@ class ImageEditModule extends Module
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_edited']);
         } else {
+            $order->cancel();
             $this->bot->sendMessage(ImageError::notice($this->bot, $imageResponse, $usedProvider), ['reply' => true]);
         }
+    }
+
+    private function sendTooLarge(): void
+    {
+        $this->bot->sendMessage($this->bot->t('images.too_large', [
+            'each' => intdiv(self::MAX_IMAGE_BYTES, 1024 * 1024),
+            'total' => intdiv(self::MAX_TOTAL_BYTES, 1024 * 1024),
+        ]), ['reply' => true]);
     }
 
     private static function imageFileId(array $message): ?string

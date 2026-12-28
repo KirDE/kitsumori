@@ -48,8 +48,8 @@ class PolicyBot extends Bot{
     public function sendChatAction($action='typing',$param=[]){return true;}
     public function sendMessage($text,$param=[]){$this->sent[]=[$text,$param];return [];}
     public function log($text,$filename=null):void{}
-    public function downloadImage($fileId){$this->downloads++;return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK9sAAAAASUVORK5CYII=');}
-    public function downloadFileToPath($id,string $path,int $maxBytes=0):bool{return file_put_contents($path,$this->downloadImage($id))!==false;}
+    public function downloadImage($fileId,int $maxBytes=0){$this->downloads++;return base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK9sAAAAASUVORK5CYII=');}
+    public function downloadFileToPath($id,string $path,int $maxBytes=0,int $readyTimeoutMs=0):bool{return file_put_contents($path,$this->downloadImage($id))!==false;}
     public function chatFeatureEnabled(string $feature,int|string|null $chatId=null):bool{return $this->flags[(string)($chatId??$this->chatId)][$feature]??parent::chatFeatureEnabled($feature,$chatId);}
 }
 $bot=new PolicyBot($config);$ai=$bot->ai;

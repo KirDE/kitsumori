@@ -59,8 +59,13 @@ class SettingsModule extends Module
                     $targetId = $target;
                     $targetName = $target;
                 } else {
-                    $targetId = $this->bot->getUserId($target);
+                    $targetId = $this->bot->confirmedUserId($target);
                     $targetName = $target;
+                    if ($targetId === false) {
+                        $this->bot->sendInitiatorReply($source,
+                            $this->bot->t('settings.user_unconfirmed', ['name' => $target]), ['nohtml' => 1]);
+                        return;
+                    }
                 }
 
                 if ($targetId !== false) {
