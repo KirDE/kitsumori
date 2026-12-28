@@ -5,12 +5,14 @@ umask(0077);
 $options=getopt('',['package:','root:']);$package=$options['package']??'';$root=$options['root']??'';$configFile=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
 if(!is_file($package)||!str_starts_with($root,'/')||!is_file($configFile))throw new RuntimeException('Invalid deployment input');
 $p=require $configFile;$unified=($p['version']??null)===2;$lock=null;
+if($unified&&($p['deployment']['engineRoot']??null)!==$root)throw new RuntimeException('Deployment target mismatch');
 // Composer refuses to load on an unsuitable PHP version, which would stop every bot.
 // Check the command line and the website before anything changes.
 exec('tar -xzOf '.escapeshellarg($package).' composer.json',$manifest,$rc);
 $require=$rc===0?(json_decode(implode("\n",$manifest),true)['require']??[]):[];
 if(preg_match('/^>=(\d+(?:\.\d+)*)$/D',$require['php']??'',$minimum)!==1)throw new RuntimeException('Package PHP requirement unavailable');
-$extensions=['pdo_mysql'];
+// symfony/polyfill-mbstring requires iconv even when mbstring is loaded.
+$extensions=['pdo_mysql','iconv'];
 foreach(array_keys($require) as $name)if(str_starts_with($name,'ext-'))$extensions[]=substr($name,4);
 $probe='<?php echo json_encode(["php"=>PHP_VERSION,"missing"=>array_values(array_filter('.var_export($extensions,true).',fn($name)=>!extension_loaded($name)))]);';
 $demand=static function(string $place,?array $runtime) use($minimum):void{
@@ -32,7 +34,6 @@ if($unified&&is_dir($root)){
  $runtime=json_decode((string)$body,true);$demand('Website',is_array($runtime)?$runtime:null);
 }
 if($unified){
- if($p['deployment']['engineRoot']!==$root)throw new RuntimeException('Deployment target mismatch');
  $marker=$p['shared']['migrationMarker'];file_put_contents($marker,'deployment');
  $lock=fopen($p['shared']['migrationGate'],'c');if(!$lock||!flock($lock,LOCK_EX))throw new RuntimeException('Deployment lock failed');
 }
