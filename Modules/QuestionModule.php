@@ -545,6 +545,11 @@ class QuestionModule extends Module
         }
         $action = $decision['memory_action'] ?? 'none';
         if ($action === 'delete' || ($action === 'replace' && ($decision['memory'] ?? '') === '')) {
+            // The model also reads other people's text. Only the user's own words may erase memory.
+            if (!$this->memoryDeletionRequested) {
+                $this->bot->log('QuestionModule: memory deletion ignored, the user did not ask for it.');
+                return;
+            }
             $this->bot->db->delete('bot_ai_user_memory', $where);
             if($action==='delete')$this->bot->memoryResearch($chatId)?->forget((string)$userId,(int)($this->bot->messageId??0));
             $this->bot->log('QuestionModule: long-term memory deleted for current user.');
@@ -997,7 +1002,8 @@ class QuestionModule extends Module
             : '';
 
         $rawQuery = implode(' ', $params);
-        $this->memoryDeletionRequested=preg_match('/(?:забудь|забыть|не запоминай|forget|erase.{0,30}memory)/iu',$rawQuery)===1;
+        // $rawQuery can contain the replied-to message, so check what the user wrote.
+        $this->memoryDeletionRequested=AiMemory::deletionRequested((string)($message->data['message']['text'] ?? $message->data['message']['caption'] ?? ''));
         $aiModule = $this->bot->getModule('ai');
 
         // The model requests archive evidence on demand. No lexical retrieval or

@@ -14,7 +14,8 @@ if(!is_dir($root)&&!mkdir($root,0755,true))throw new RuntimeException('Engine di
 chmod($root,0755);
 exec('tar -xzpf '.escapeshellarg($package).' -C '.escapeshellarg($root),$out,$rc);if($rc!==0)throw new RuntimeException('Package extraction failed');
 // Environment points at the ONE operator-owned file; no identity appears here.
-file_put_contents($root.'/.htaccess',"SetEnv BOT_PLATFORM_CONFIG_FILE ".$configFile."\n<FilesMatch \"^(cli_.*|register|retro_import|alerts)\\.php$\">\nRequire all denied\n</FilesMatch>\n");chmod($root.'/.htaccess',0644);
+require_once $root.'/Helpers/PublicEntrypoints.php';
+\kirde\KobametalBot\Helpers\PublicEntrypoints::install($root,$configFile);
 if($unified){
  $env=getenv();$env['BOT_PLATFORM_CONFIG_FILE']=$configFile;$env['BOT_MIGRATION_OWNER']='1';unset($env['BOT_ID'],$env['BOT_CONFIG_FILE']);
  foreach([['--schema'],['--reconcile']] as $args){$proc=proc_open(array_merge([PHP_BINARY,$root.'/cli_platform.php'],$args),[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,$root,$env);if(!is_resource($proc)||proc_close($proc)!==0)throw new RuntimeException('Shared deployment check failed');}

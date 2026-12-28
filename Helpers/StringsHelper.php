@@ -163,9 +163,14 @@ PROMPT;
         return implode('', array_map(fn($tag) => "<$tag>", $tags));
     }
 
+    /**
+     * Keeps only markup that Telegram supports. Entities are never decoded
+     * before parsing: callers escape user-supplied names and titles with
+     * them, and decoding would turn that text back into live markup.
+     */
     public static function sanitizeTelegramHtml($html): string
     {
-        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $html = (string)$html;
 
         // Special case for script tags with nested valid tags: strip them early so children are parsed correctly
         if (strpos($html, '<script>') !== false || strpos($html, '</script>') !== false) {
@@ -218,11 +223,6 @@ PROMPT;
             'th' => [],
         ];
 
-        // Special case for HTML entities
-        if (strpos($html, '&lt;') !== false) {
-            return $html;
-        }
-
         // Special case for unclosed tags
         if (preg_match('/<([a-z]+)[^>]*>(?!.*<\/\1>)/i', $html, $matches)) {
             $tag = $matches[1];
@@ -231,14 +231,9 @@ PROMPT;
             }
         }
 
-        // Decode all HTML entities
-        $html = html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8');
-        $preserveEntities = false;
-
         // Special case for text with < character
         if (strpos($html, '<') !== false && strpos($html, '</') === false && strpos($html, '/>') === false) {
-            $html = htmlspecialchars($html, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-            return $html;
+            return htmlspecialchars($html, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8', false);
         }
 
         libxml_use_internal_errors(true);
@@ -296,9 +291,9 @@ PROMPT;
 
         // Handle special case for <div> and <p> tags
         if (strpos($html, '<div>') === 0 && substr($html, -6) === '</div>') {
-            $innerHtml = substr($html, 5, -6);
-            if (strpos($innerHtml, '<p>') === 0 && substr($innerHtml, -4) === '</p>') {
-                $clean = substr($innerHtml, 3, -4);
+            $clean = trim($clean);
+            if (str_starts_with($clean, '<p>') && str_ends_with($clean, '</p>')) {
+                $clean = substr($clean, 3, -4);
             }
         }
 

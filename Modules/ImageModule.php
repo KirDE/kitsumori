@@ -5,6 +5,7 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\Helpers\MediaStorage;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\Helpers\ImageError;
+use kirde\KobametalBot\Helpers\ImageOrder;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\ImageHelper;
 use kirde\KobametalBot\Bot;
@@ -35,31 +36,11 @@ class ImageModule extends Module
             $this->bot->sendMessage($this->bot->t('common.ai_images_disabled'), ['reply'=>true]);
             return;
         }
+        if (!$this->requireActivation()) { return; }
         if (empty($policy['image_access_granted']) && $this->bot->chatRestriction()) { return; }
 
         $costMilli = 10000; // 10.0 tokens per image
-        $walletModule = $this->bot->getModule('wallet');
-
-        if ($walletModule) {
-            $currentBalanceMilli = (int)$this->bot->db->get("bot_wallets", "balance_milli", [
-                "AND" => [
-                    "bot_name" => $this->bot->botName,
-                    "chat_id" => $this->bot->chatId,
-                    "user_id" => $this->bot->userId
-                ]
-            ]);
-
-            if ($currentBalanceMilli < $costMilli) {
-                $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                if ($currentBalanceMilli === 0 && !$this->bot->db->has("bot_wallets", ["AND" => ["bot_name" => $this->bot->botName, "user_id" => $this->bot->userId]])) {
-                    $error = $this->bot->t('images.wallet_missing');
-                } else {
-                    $error = $this->bot->t('images.insufficient', ['emoji' => $spendEmoji, 'cost' => $costMilli / 1000, 'balance' => number_format($currentBalanceMilli / 1000, 2, '.', ' ')]);
-                }
-                $this->bot->sendMessage($error, ['reply' => true]);
-                return;
-            }
-        }
+        if (!ImageOrder::affordable($this->bot, $costMilli)) { return; }
 
         $command = $message->data['message']['text'] ?? '';
         $forcedProvider = null;
@@ -137,6 +118,10 @@ class ImageModule extends Module
 
         $fixed = \kirde\KobametalBot\Helpers\BotProfile::prompt($this->bot->themeProfile(), 'image');
         
+        // Pay first: parallel requests must not share one balance check.
+        $order = ImageOrder::open($this->bot, $message, $costMilli, 'IMAGE_GEN', ['prompt' => implode(' ', $params)]);
+        if ($order === null) { return; }
+
         $ai = $this->bot->getModule('ai');
         $prompt = !empty($preparedMedia['bytes'])
             ? $ai->uploadMedia(
@@ -170,20 +155,7 @@ class ImageModule extends Module
         }
 
         if (!empty($image['data'])) {
-            if ($walletModule) {
-                $orderId = (int)$message->data['message']['message_id'];
-                $walletModule->spendTokens(
-                    $this->bot->botName, 
-                    $this->bot->chatId, 
-                    $this->bot->userId, 
-                    $orderId, 
-                    $costMilli,
-                    'IMAGE_GEN',
-                    'ORDER', 
-                    ['prompt' => implode(' ', $params)]
-                );
-            }
-
+            $order->complete();
             $localPath = MediaStorage::storeGeneratedImage(
                 time() . '_' . $usedProvider . '_' . bin2hex(random_bytes(4)) . '.png',
                 base64_decode($image['data'])
@@ -191,6 +163,7 @@ class ImageModule extends Module
             ImageHelper::addWatermark($localPath);
             $this->bot->sendPhoto($localPath, ['reply' => true, 'source_kind' => 'ai_generated']);
         } else {
+            $order->cancel();
             $this->bot->sendMessage(ImageError::notice($this->bot, $image, $usedProvider), ['reply' => true]);
         }
     }

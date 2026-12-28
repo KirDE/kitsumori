@@ -675,7 +675,9 @@ class InstagramModule extends Module
             return '';
         }
 
-        return '<blockquote expandable>' . StringsHelper::sanitizeTelegramHtml($caption) . '</blockquote>';
+        // Titles are plain text from the source site, sometimes with entities.
+        $caption = html_entity_decode($caption, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        return '<blockquote expandable>' . htmlspecialchars($caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
     }
 
     private function sendDownloadedMedia(array $media, string $caption, string $sourceUrl): bool

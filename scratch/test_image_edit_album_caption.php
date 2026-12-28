@@ -9,7 +9,7 @@ namespace kirde\KobametalBot\Modules {
 }
 
 namespace {
-    foreach (['Helpers/StringsHelper', 'Helpers/ImageError', 'ChatActions', 'Bot', 'IncomingMessage',
+    foreach (['Helpers/StringsHelper', 'Helpers/ImageError', 'Helpers/ImageOrder', 'ChatActions', 'Bot', 'IncomingMessage',
         'Modules/Module', 'Modules/AiModule', 'Modules/ImageEditModule'] as $file) {
         require_once __DIR__ . '/../' . $file . '.php';
     }
@@ -78,7 +78,7 @@ namespace {
             $this->ai = new CaptureImageAi();
             (new ReflectionProperty(Bot::class, 'modules'))->setValue($this, [new ImageEditModule($this)]);
         }
-        public function themeProfile(int|string|null $chatId = null): array { return ['legacy_reactions' => false]; }
+        public function themeProfile(int|string|null $chatId = null): array { return ["legacy_reactions" => false, "activation_required" => false]; }
         public function chatAiPolicy(int|string|null $chatId = null): array { return ['images' => true]; }
         public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool { return false; }
         public function getSettings($userId) { return ['image_edit' => 1]; }
@@ -86,7 +86,7 @@ namespace {
         public function log($text) {}
         public function t(string $key, array $parameters = [], int|string|null $chatId = null): string { return $key; }
         public function getModule(string $name): ?Module { return $name === 'ai' ? $this->ai : null; }
-        public function downloadImage($photoId)
+        public function downloadImage($photoId, int $maxBytes = self::DOWNLOAD_MAX_BYTES)
         {
             $this->downloads[] = $photoId;
             return $photoId === $this->missingFileId ? false : 'bytes:' . $photoId;

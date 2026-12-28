@@ -15,6 +15,8 @@ class QuestionMedia
     public const AUDIO_MAX_DURATION = 600;
     public const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
     public const DOCUMENT_MAX_CHARACTERS = 100000;
+    /** Unpacked size of the text part of a DOCX file. */
+    public const DOCX_XML_MAX_BYTES = 16 * 1024 * 1024;
     public const PDF_MAX_PAGES = 50;
     public const VIDEO_FRAME_COUNT = 12;
     public const SONG_AUDIO_SECONDS = 30;
@@ -352,6 +354,9 @@ class QuestionMedia
 
         if ($mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || $extension === 'docx') {
             $text = self::extractDocxText($bytes);
+            if ($text === null) {
+                return ['note' => self::unavailableNote($media, 'its unpacked size limit was exceeded', $isCurrentMessage)];
+            }
         } elseif (in_array($extension, ['txt', 'md', 'csv', 'json'], true) ||
             str_starts_with($mime, 'text/') || $mime === 'application/json') {
             $text = self::normalizeText($bytes);
@@ -371,7 +376,8 @@ class QuestionMedia
         ];
     }
 
-    private static function extractDocxText(string $bytes): string
+    /** Returns null when the unpacked text part is too large. */
+    private static function extractDocxText(string $bytes): ?string
     {
         if (!class_exists(\ZipArchive::class)) {
             return '';
@@ -382,9 +388,13 @@ class QuestionMedia
             @unlink($path);
             return '';
         }
-        $xml = (string)$zip->getFromName('word/document.xml');
+        // The declared size can be forged, so limit the read itself.
+        $xml = (string)$zip->getFromName('word/document.xml', self::DOCX_XML_MAX_BYTES + 1);
         $zip->close();
         @unlink($path);
+        if (strlen($xml) > self::DOCX_XML_MAX_BYTES) {
+            return null;
+        }
         $xml = str_replace(['</w:p>', '</w:tr>', '<w:tab/>'], ["\n", "\n", "\t"], $xml);
         return self::normalizeText(html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1, 'UTF-8'));
     }

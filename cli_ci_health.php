@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/vendor/autoload.php';
-use kirde\KobametalBot\Helpers\{PlatformConfig,BotGuardApi};
+use kirde\KobametalBot\Helpers\{PlatformConfig,BotGuardApi,PublicEntrypoints};
 $file=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
 if(!is_file($file))throw new RuntimeException('External platform configuration required');
 $p=PlatformConfig::readFile($file);
@@ -20,4 +20,6 @@ foreach($p['bots'] as $id=>$record){
     if($response===false||$status!==200)throw new RuntimeException('Authenticated webhook health failed');
     $count++;
 }
+$violation=PublicEntrypoints::firstViolation($p['deployment']['webhookUrl']);
+if($violation!==null)throw new RuntimeException('Internal script is publicly reachable: '.$violation);
 echo 'health=ok bot_instances='.$count.PHP_EOL;

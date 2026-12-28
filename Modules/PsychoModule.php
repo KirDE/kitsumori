@@ -25,6 +25,7 @@ class PsychoModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
+        if (!$this->requireAiText()) { return; }
         if (empty($params)) {
              $params = explode(' ', BabymetalSongs::randomSongName());
         }

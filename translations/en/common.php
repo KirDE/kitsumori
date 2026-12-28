@@ -27,6 +27,8 @@ return [
     'user_missing' => 'User not found',
     'user_messages_missing' => 'No messages from this user were found',
     'summary_empty' => 'No messages were found for the summary',
+    'summary_cooldown' => 'You requested a summary a moment ago. Try again in a minute.',
+    'summary_truncated' => 'There were too many messages: this summary covers only the latest {count}.',
     'q_disabled' => 'The /q command is disabled in this chat.',
     'model_failed' => 'Could not get a model response. Please try /q again in a minute.',
     'ai_unavailable' => 'Error: the AI module is unavailable.',

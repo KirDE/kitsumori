@@ -47,7 +47,7 @@ class MemeModule extends Module
         // Detect if user supplied separators (Direct Mode)
         if ($commandText !== '' && (strpos($commandText, '|') !== false || strpos($commandText, "\n") !== false)) {
             $this->handleDirectMode($commandText);
-        } else {
+        } elseif ($this->requireAiText()) {
             $this->handleAiMode($commandText, $userId);
         }
     }

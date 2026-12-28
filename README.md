@@ -6,6 +6,30 @@ of database tables. Each bot keeps its own history and settings under `bot_name`
 See [Single deployment migration](docs/single-deployment-migration.md) for setup
 and the [migration checksum policy](docs/single-deployment-migration.md#retired-migrations).
 
+## Why "KitsuMori"
+
+The name joins two Japanese words: *kitsune* (狐), fox, and *mori* (森), forest.
+
+**The fox** is the bot. In Japanese folklore, foxes are clever, playful and able
+to change their shape. White foxes also serve Inari as messengers. A bot here
+does much the same: it carries messages, helps, jokes, and takes on the character
+that suits its chat.
+
+**The forest** is the platform. Many foxes live in it, each with its own name,
+character and memory. They share the same ground: one engine, one webhook, one
+database. What helps the forest helps every fox, but no fox reads another's
+memories.
+
+The first fox was made for a BABYMETAL fan chat, where the fox sign is a greeting
+and the Fox God is part of the story. The forest grew from there. It is now open
+to any group that wants a companion rather than just another command menu.
+
+Three principles follow from the name:
+
+- **One forest, many foxes.** Shared code never contains the identity of a single bot.
+- **Every fox keeps its own trail.** History, settings and memory stay separate for each bot.
+- **A guest in the group.** The people in a chat decide what the fox may do there.
+
 ## Per-chat settings
 
 Use `/chatsettings` in the target chat. Current Telegram administrators/owners
@@ -122,6 +146,10 @@ CI includes `scratch/test_antispam.php`: exact/fuzzy/negative/quote/media cases,
 See [Single deployment migration](docs/single-deployment-migration.md) for bot routing, worker identity, rollout, verification and rollback.
 
 ## Delayed response cleanup
+
+A summary covers at most the newest 1,000 messages and 200,000 characters of the
+requested range, and says so when older messages were left out. Each user can
+request one summary per chat every 60 seconds.
 
 Summary replies (`/s`, `/summary`) expire after ten minutes through the shared
 private durable message-cleanup queue. Every acknowledged part is scheduled;

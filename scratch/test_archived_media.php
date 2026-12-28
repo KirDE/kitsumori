@@ -14,7 +14,7 @@ final class FixtureMediaBot extends Bot
     public string $fixture = '';
     public array $paths = [];
     public function __construct() {}
-    public function downloadFileToPath($fileId, string $destination, int $maxBytes = 0): bool {
+    public function downloadFileToPath($fileId, string $destination, int $maxBytes = 0, int $readyTimeoutMs = 0): bool {
         $this->downloads++; $this->paths[] = $destination;
         return strlen($this->fixture) <= $maxBytes && file_put_contents($destination, $this->fixture) !== false;
     }
