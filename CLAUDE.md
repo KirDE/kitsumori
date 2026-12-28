@@ -10,7 +10,7 @@ There is no build step — this is plain PHP served directly by a web server via
 
 ## Commands
 
-- Install dependencies: `composer install` (PHP >= 8.3 required; requires ext-curl, ext-json, ext-pdo, ext-mbstring, ext-zlib, ext-libxml, ext-dom, ext-gd)
+- Install dependencies: `composer install` (PHP >= 8.4.1 required; requires ext-curl, ext-json, ext-pdo, ext-mbstring, ext-zlib, ext-libxml, ext-dom, ext-gd)
 - There is no test framework (no PHPUnit) and no lint/build scripts configured in `composer.json`.
 - `scripts/ci-tests.sh` lists the regression suites. Use isolated fixtures for local checks. Never publish test messages or replay historical moderation.
 - Keep the operator configuration outside the repository and select it with `BOT_PLATFORM_CONFIG_FILE`.

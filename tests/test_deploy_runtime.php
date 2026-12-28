@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+// Runs the real deployment helper against a temporary directory and a local web server.
+$checks = 0;
+function runtimeCheck(bool $ok, string $label): void
+{
+    global $checks;
+    if (!$ok) { throw new RuntimeException('FAILED: ' . $label); }
+    $checks++;
+}
+
+$work = str_replace('\\', '/', sys_get_temp_dir()) . '/engine-runtime-' . bin2hex(random_bytes(6));
+$work = preg_replace('/^[A-Za-z]:/', '', $work);
+$root = $work . '/root';
+mkdir($root, 0755, true);
+$socket = stream_socket_server('tcp://127.0.0.1:0');
+$address = stream_socket_get_name($socket, false);
+fclose($socket);
+file_put_contents($work . '/config.php', '<?php return ' . var_export(['version' => 2,
+    'shared' => ['migrationMarker' => $work . '/marker', 'migrationGate' => $work . '/gate'],
+    'deployment' => ['engineRoot' => $root, 'webhookUrl' => "http://$address/"]], true) . ';');
+// With fixture.json present the server answers like a website on another PHP version.
+file_put_contents($work . '/router.php', '<?php if (is_file(__DIR__ . "/fixture.json")) { readfile(__DIR__ . "/fixture.json"); return; }
+    if (!is_file($_SERVER["DOCUMENT_ROOT"] . $_SERVER["SCRIPT_NAME"])) { http_response_code(404); return; } return false;');
+$server = proc_open([PHP_BINARY, '-S', $address, '-t', $root, $work . '/router.php'],
+    [['pipe', 'r'], ['file', $work . '/server.log', 'w'], ['file', $work . '/server.log', 'a']], $pipes);
+for ($i = 0; $i < 50 && !($up = @stream_socket_client('tcp://' . $address)); $i++) { usleep(100000); }
+
+$deploy = static function (array $require) use ($work, $root): string {
+    file_put_contents($work . '/composer.json', json_encode(['require' => $require]));
+    exec('tar -czf ' . escapeshellarg($work . '/package.tar.gz') . ' -C ' . escapeshellarg($work) . ' composer.json', $ignored, $status);
+    runtimeCheck($status === 0, 'package created');
+    $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/cli_deploy_package.php', '--package=' . $work . '/package.tar.gz', '--root=' . $root],
+        [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, $work, ['BOT_PLATFORM_CONFIG_FILE' => $work . '/config.php'] + getenv());
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    runtimeCheck(proc_close($process) !== 0, 'the incomplete fixture package is never deployed');
+    return $output;
+};
+$refused = static function (string $output, string $reason) use ($work, $root): void {
+    runtimeCheck(str_contains($output, $reason), $reason);
+    runtimeCheck(scandir($root) === ['.', '..'] && !is_file($work . '/marker'), 'nothing changed: ' . $reason);
+};
+try {
+    $refused($deploy(['php' => '>=99.0']), 'Command line uses PHP ' . PHP_VERSION);
+    $refused($deploy(['php' => '>=8.1', 'ext-fixture' => '*']), 'Command line PHP lacks extensions: fixture');
+    $refused($deploy(['php' => '^8.1']), 'Package PHP requirement unavailable');
+    file_put_contents($work . '/fixture.json', '{"php":"8.3.30","missing":[]}');
+    $refused($deploy(['php' => '>=8.4.1']), 'Website uses PHP 8.3.30, but 8.4.1 is required');
+    file_put_contents($work . '/fixture.json', '{"php":"8.4.30","missing":["intl"]}');
+    $refused($deploy(['php' => '>=8.4.1']), 'Website PHP lacks extensions: intl');
+    file_put_contents($work . '/fixture.json', 'Not found');
+    $refused($deploy(['php' => '>=8.4.1']), 'Website PHP version could not be checked');
+    unlink($work . '/fixture.json');
+    // The real probe answers now, so the helper goes on and unpacks the package.
+    $deploy(['php' => '>=8.4.1']);
+    runtimeCheck(is_file($root . '/composer.json') && glob($root . '/runtime-check-*') === [], 'a suitable server passes and keeps no probe');
+} finally {
+    if ($up) { fclose($up); }
+    proc_terminate($server);
+    proc_close($server);
+    foreach (['root/composer.json', 'router.php', 'config.php', 'fixture.json', 'composer.json', 'package.tar.gz', 'server.log', 'marker', 'gate'] as $file) { @unlink($work . '/' . $file); }
+    @rmdir($root);
+    @rmdir($work);
+}
+echo "deploy_runtime_checks=$checks passed\n";

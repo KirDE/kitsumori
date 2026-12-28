@@ -3,7 +3,7 @@
   "description": "KitsuMori — a shared PHP engine for Telegram bots",
   "type": "project",
   "require": {
-    "php": ">=8.3",
+    "php": ">=8.4.1",
     "james-heinrich/getid3": "2.0.x-dev",
     "ext-curl": "*",
     "ext-json": "*",
@@ -15,8 +15,13 @@
     "ext-gd": "*",
     "catfan/medoo": "dev-master",
     "league/commonmark": "^2.7@stable",
-    "symfony/translation": "^7.4@stable",
+    "symfony/translation": "^8.2@stable",
     "ext-intl": "*"
+  },
+  "config": {
+    "platform": {
+      "php": "8.4.1"
+    }
   },
   "license": "GPL",
   "autoload": {

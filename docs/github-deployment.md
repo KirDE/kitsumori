@@ -19,7 +19,7 @@ not revoke a key. No key values belong in issues, logs, commits or this document
 ## Actions
 
 `.github/workflows/engine.yml` replaces the GitLab pipeline. Pull requests run
-PHP 8.3 lint, the engine suites (including the real Qdrant service),
+PHP 8.4 lint, the engine suites (including the real Qdrant service),
 and Gitleaks over all fetched refs plus a separate redacted stdin scan of all
 commit messages. Action revisions and the downloaded scanner
 are pinned by commit/checksum. `scripts/ci-tests.sh` is the shared test inventory.
@@ -59,6 +59,26 @@ name is not listed in `public-entrypoints.json`, and all files whose names start
 with a dot. To publish a new script, add it to that list. The rules only deny, so
 an additional restriction such as `log-viewer/.htaccess` keeps working.
 `cli_ci_health.php` fails if the web server still answers for an internal script.
+
+## PHP version
+
+The engine needs PHP 8.4.1 or newer. The version is set in several places:
+`composer.json` (`require` and `config.platform`, which keeps Composer and Dependabot
+from choosing packages that the server cannot run), the workflow, and the server,
+where the command line and the website have separate settings.
+
+Before it changes anything, the deployment helper compares both server versions and
+the installed extensions with the `composer.json` of the package. It stops if they do
+not fit. To check the website, it briefly creates a `runtime-check-*` directory with a
+script that reports only the PHP version and missing extensions.
+
+To move to a new PHP version:
+
+1. Install it in Plesk with the extensions from `composer.json` and `pdo_mysql`.
+2. Switch the website to it and check that the bots answer. The deployed release
+   must support both versions.
+3. Merge the change. The deployment uses the new command-line PHP and rewrites the
+   scheduler entry.
 
 ## Repository protection
 
