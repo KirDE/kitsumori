@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Eva;
+use kirde\KobametalBot\Helpers\RuntimeConfig;
 
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
@@ -21,7 +22,7 @@ if ($chatId === '' || !preg_match('/^-?\d+$/', $chatId) || $title === '') {
     exit(1);
 }
 
-$config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+$config = RuntimeConfig::load();
 $prefix = (string)($config['dbPrefix'] ?? '');
 if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
     throw new RuntimeException('Invalid database prefix.');
@@ -31,7 +32,7 @@ $pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
 
 $table = '`' . $prefix . 'bot_state`';
 $state = Eva::nextDailyTitleStateKey($chatId);
-$botName = '@' . (string)($config['botName'] ?? '');
+$botName = RuntimeConfig::botName($config);
 $statement = $pdo->prepare(
     "INSERT INTO {$table} (bot_name, state, value) VALUES (?, ?, ?) " .
     'ON DUPLICATE KEY UPDATE value = VALUES(value)'

@@ -31,7 +31,7 @@ final class SharedPlatform
         foreach($this->platform['bots'] as $id=>$_){
             $stage='policy_initialization';
             try {
-                $c=PlatformConfig::forBot($this->platform,$id);
+                $c=PlatformConfig::forBot($this->platform,(string)$id);
                 $name=RuntimeConfig::botName($c);
                 if(($c['runtimeSettingsSource']??null)==='database'){
                     self::seedPolicy(new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name),$c);
@@ -94,6 +94,7 @@ final class SharedPlatform
         $slot = intdiv($now, 60);
         $count = 0;
         foreach ($this->platform['bots'] as $id=>$record) {
+            $id = (string)$id;
             $config = PlatformConfig::forBot($this->platform, $id);
             $name = RuntimeConfig::botName($config);
             $last = $this->marker($name, 'platform_schedule_slot');
@@ -222,7 +223,7 @@ final class SharedPlatform
 
         $names = [];
         foreach (array_keys($this->platform['bots']) as $id) {
-            $names[RuntimeConfig::botName(PlatformConfig::forBot($this->platform,$id))] = $id;
+            $names[RuntimeConfig::botName(PlatformConfig::forBot($this->platform,(string)$id))] = (string)$id;
         }
         $out = [];
         $rows = $this->query("SELECT * FROM {$this->table} WHERE state='running'

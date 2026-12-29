@@ -9,6 +9,7 @@ require_once __DIR__ . '/../Helpers/StringsHelper.php';
 require_once __DIR__ . '/../Helpers/SocialContextRetriever.php';
 
 use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\Helpers\ChatClock;
 use kirde\KobametalBot\Modules\QuestionModule;
 use kirde\KobametalBot\Helpers\SocialContextRetriever;
 
@@ -57,10 +58,10 @@ $bot->db = $db;
 $module = new QuestionModule($bot);
 $context = (new ReflectionMethod(QuestionModule::class, 'buildSocialContext'))->invoke($module,
     -1009000000004, 862702, $question, null, null, [862323]);
-$timeMethod = new ReflectionMethod(QuestionModule::class, 'questionTimeContext');
 date_default_timezone_set('UTC');
-$time = $timeMethod->invoke(null, strtotime('2026-10-13 23:30:00 UTC'), '2026-10-14 01:30:00');
-$fallback = $timeMethod->invoke(null, strtotime('2026-10-14 13:21:25 UTC'));
+$clock = new ChatClock('Europe/Berlin', strtotime('2026-10-13 23:30:00 UTC'), 'UTC');
+$time = $clock->context(strtotime('2026-10-12 22:30:00 UTC'));
+$fallback = ChatClock::forMessage($bot, ['date'=>strtotime('2026-10-14 13:21:25 UTC'), 'chat'=>['id'=>-100]])->context();
 $durationQuery = array_values(array_filter($db->queries, fn(array $q): bool => isset($q[1][':duration_user_id'])))[0];
 $assertions = [
     'newest authored counter wins over stale 70 and generic sadness' => array_column($counters, 'counter_days') === [75, 70, 46],
@@ -74,7 +75,12 @@ $assertions = [
     'source date and newest counter retained even if dialog excludes duplicate' =>
         str_contains($context, '2026-10-13 14:02:50 — Message 862323') && str_contains($context, 'explicit day counter: 75'),
     'self-reports not counted as one observed day or proven emotions' => str_contains($context, "continuation of the author's counter"),
-    'stored chat clock overrides PHP clock across midnight' => str_contains($time, 'Current question time: 2026-10-14 01:30:00'),
+    'Telegram instant determines local day across midnight' => str_contains($time, 'Current question time: 2026-10-14 01:30:00 +02:00 (Europe/Berlin)')
+        && str_contains($time, 'Yesterday = 2026-10-13, today = 2026-10-14, tomorrow = 2026-10-15'),
+    'reply instant and offset-aware sources converted while unzoned history stays raw' =>
+        str_contains($time, 'Directly replied-to Telegram message time: 2026-10-13 00:30:00 +02:00')
+        && $clock->archiveTime('2026-10-13T23:30:00Z') === '2026-10-14 01:30:00 +02:00'
+        && $clock->archiveTime('2026-10-13 23:30:00') === '2026-10-13 23:30:00',
     'fallback date is explicit with timezone uncertainty' => str_contains($fallback, '2026-10-14 13:21:25 +00:00') && str_contains($fallback, 'historical storage timezone is unknown'),
     'multiple participants not silently reduced to first handle' =>
         $retriever->retrieve(-100, 99, 'сколько дней @demo_vesta и @other_user грустят без Мики', null, null)['duration_counters'] === [],

@@ -9,9 +9,9 @@ topic evidence so older high-ranked replies cannot hide the newest counter.
 They remain self-reports: the model checks the subject, negation, quotations and
 plans, and qualifies any continuation as the author's counter.
 
-The prompt carries the current question's stored timestamp on the same clock as
-historical messages, with an explicit timezone-labelled Telegram timestamp
-fallback. Historical source and reply-parent timestamps are retained. Day-count
+The prompt anchors the question and its immediate Telegram reply to the chat's
+local calendar using Telegram timestamps. Historical dates without an offset
+retain their original values with a warning about uncertain clocks. Day-count
 answers use the latest relevant counter plus calendar-day difference, not the
 number of retrieved messages. Regression: `tests/test_q_duration_counters.php`.
 

@@ -834,7 +834,8 @@ final class BabymetalFeed
     private static function queryParameter(string $url, string $name): ?string
     {
         parse_str((string)parse_url(html_entity_decode($url), PHP_URL_QUERY), $query);
-        return isset($query[$name]) ? urldecode((string)$query[$name]) : null;
+        // parse_str already decoded the wrapper. Keep escapes inside the article URL.
+        return is_string($query[$name] ?? null) ? $query[$name] : null;
     }
 
     private static function escapeText(string $value): string

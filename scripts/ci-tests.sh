@@ -33,6 +33,7 @@ esac
 export BOT_PROFILE_ROOT="$PWD/scratch/fixtures/profiles"
 export BOT_TRANSLATIONS_ROOT="$PWD/scratch/fixtures/translations"
 php tests/test_configured_alias.php
+php tests/test_callback_routing.php
 php tests/test_help_command_copy.php
 php tests/test_kurwa_reply.php
 php tests/test_profanity_filter.php

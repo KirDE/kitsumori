@@ -34,6 +34,6 @@ if(!in_array($mode,['--all','--check','--schema'],true))throw new InvalidArgumen
 $script=$mode==='--schema'?'cli_migrate.php':($argv[2]??'');$args=$mode==='--schema'?[]:array_slice($argv,3);
 foreach(array_keys($p['bots']) as $id){
  if($mode==='--check'&&!in_array($script,$p['deployment']['checks'][$id]??[],true))continue;
- $rc=$execute($id,$script,$args);if($rc!==0)exit($rc);echo 'platform_task=passed bot='.$id.' task='.$script.PHP_EOL;
+ $rc=$execute((string)$id,$script,$args);if($rc!==0)exit($rc);echo 'platform_task=passed bot='.$id.' task='.$script.PHP_EOL;
  if($mode==='--schema'&&$p['version']===2)break;
 }

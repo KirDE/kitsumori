@@ -113,11 +113,18 @@ $b->input('Example assistant, help with links');checkProfile($q->shouldHandle($b
 $b->input('@Example_Assistant_Bot help');checkProfile($q->shouldHandle($b->incomingMessage),'group Telegram mention works');
 $b->input('koba answer');checkProfile(!$q->shouldHandle($b->incomingMessage),'Koba alias does not trigger PMN');
 $b->input('/q@OtherBot help');checkProfile(!$q->shouldHandle($b->incomingMessage),'foreign command never passively triggers PMN');
+$b->chatSettingsRepository()->change(-77,'timezone','Asia/Tokyo',10,0);
 $b->input('/q Hello');$q->handle($b->incomingMessage,['Hello']);
 checkProfile(count($b->fixtureAi->calls)===1&&str_contains($b->fixtureAi->calls[0][1],'ordinary questions'),'group /q uses universal Ingress prompt without activation');
 checkProfile(!str_contains($b->fixtureAi->calls[0][1],'BABYMETAL'),'group prompt has no Koba persona');
 $b->input('/c Hello');$chat->handle($b->incomingMessage,['Hello']);
 checkProfile(count($b->fixtureAi->calls)===2,'group /c works without activation');
+$b->input('@Example_Assistant_Bot what time is it?');
+checkProfile($q->shouldHandle($b->incomingMessage),'mention routes to question module');
+$q->handle($b->incomingMessage,[]);
+foreach (['/q','/c','mention'] as $i=>$route) {
+    checkProfile(str_contains($b->fixtureAi->calls[$i][0], '2026-11-02 21:03:20 +09:00 (Asia/Tokyo)'), "$route uses the configured local clock");
+}
 checkProfile(!$b->featureAvailable('welcome_enabled')&&$b->featureAvailable('antispam')&&$b->featureAvailable('bot_guard'),'controls reflect installed packages');
 $panel=new ChatSettingsModule($b);$b->input('/chatsettings');$panel->handle($b->incomingMessage,[]);
 $last=end($b->sent);$keyboard=$last[1]['reply_markup']??'';

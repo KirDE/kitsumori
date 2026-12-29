@@ -154,22 +154,45 @@ try {
     throw new RuntimeException('Shop must require a profile');
 } catch (InvalidArgumentException) {}
 $bot->profiles[-22]['shop'] = ['group_code' => 'G008'];
-$shop = new class($bot) extends Hanabie {
+final class ThemeShop extends Hanabie
+{
     public array $catalogue = ['A'];
     public function log($text) {}
     protected function fetchWebpage(string $url): string|false
     {
         checkTheme(str_ends_with($url, '?cd=G008'), 'Shop page must use the profile group');
+        if (!$this->catalogue) { return '<html>Maintenance</html>'; }
         return implode('', array_map(static fn($id) =>
             '<li class="custom__spec"><a class="title text__link" href="https://example.test/?cd=' . $id . '">'
             . 'Product ' . $id . '</a></li>', $this->catalogue));
     }
-};
+}
+$shop = new ThemeShop($bot);
 checkTheme($shop->checkForNewProducts() === [], 'Shop must prime without posting old products');
 $shop->catalogue[] = 'B';
 checkTheme(array_keys($shop->checkForNewProducts()) === ['B'], 'Only a new product should appear');
 checkTheme(str_contains($shop->getNotificationMessage()[0], 'Product B'), 'New product rendered');
 checkTheme($shop->checkForNewProducts() === [], 'No duplicate notifications');
+$snapshot = $bot->state;
+$shop->catalogue = [];
+try {
+    $shop->checkForNewProducts();
+    throw new LogicException('A maintenance page must fail the shop job');
+} catch (RuntimeException) {}
+checkTheme($bot->state === $snapshot, 'Maintenance must preserve the previous catalogue');
+$other = new ThemeBot();
+$other->botName = '@other_fixture';
+$other->chatId = -22;
+$other->profiles[-22]['shop'] = $bot->profiles[-22]['shop'];
+$other->state['hanabie_products_G008'] = '[]';
+$first = new ThemeShop($other);
+$first->catalogue = ['A', 'B'];
+checkTheme($first->checkForNewProducts() === [], 'An empty legacy snapshot must prime silently');
+foreach ([$bot, $other] as $owner) {
+    $next = new ThemeShop($owner);
+    $next->catalogue = ['A', 'B', 'C'];
+    checkTheme(array_keys($next->checkForNewProducts()) === ['C'], 'Each bot should announce only the new item');
+}
 if (extension_loaded('gd')) {
     $template = (new ReflectionMethod(MemeModule::class, 'neutralTemplate'))->invoke(null);
     checkTheme(imagesx($template) === 1684 && imagesy($template) === 1660, 'Neutral template must fit all caption regions');

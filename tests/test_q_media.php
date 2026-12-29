@@ -64,6 +64,9 @@ $textDocument = QuestionMedia::detect([
     ],
 ]);
 $preparedText = QuestionMedia::prepare($textDocument, "one\ntwo\nthree");
+$russianText = QuestionMedia::prepare($textDocument, "\xCF\xF0\xE8\xE2\xE5\xF2, \xA8\xE6!");
+$westernText = QuestionMedia::prepare($textDocument, "Caf\xE9 \x96 Gr\xF6\xDFe \x80\x80");
+$unicodeText = QuestionMedia::prepare($textDocument, 'Привет, 東京!');
 $currentImage = QuestionMedia::detect([
     'photo' => [['file_id' => 'small'], ['file_id' => 'best', 'file_size' => 42]],
 ]);
@@ -123,6 +126,9 @@ $assertions = [
     ),
     'plain text documents are added to model context' =>
         str_contains($preparedText['note'], 'one') && str_contains($preparedText['note'], 'three'),
+    'Windows-1251 documents retain Russian letters' => str_ends_with($russianText['note'], 'Привет, Ёж!'),
+    'Windows-1252 accents and punctuation remain intact' => str_ends_with($westernText['note'], 'Café – Größe €€'),
+    'valid UTF-8 documents stay intact' => str_ends_with($unicodeText['note'], 'Привет, 東京!'),
     'current-message images are identified as user dialogue content' =>
         $currentImage['file_id'] === 'best' &&
         str_contains($preparedCurrentImage['note'], 'current user message') &&

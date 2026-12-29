@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use RuntimeException;
 
 require_once __DIR__ . '/ChatSettings.php';
+require_once __DIR__ . '/ChatClock.php';
 require_once __DIR__ . '/BotProfile.php';
 require_once __DIR__ . '/RuntimePolicy.php';
 require_once __DIR__ . '/Localization.php';
@@ -53,7 +54,19 @@ final class ChatSettingsRepository
         $welcome = $config['welcome_template'] ?? '';
         if (!is_string($welcome) || mb_strlen($welcome)>1000) { throw new RuntimeException('Invalid welcome template'); }
         return ['welcome_key'=>$profile['welcome_key']??'common.welcome', 'theme'=>$profile['id'], 'welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
+            'timezone' => ChatSettings::validTimezone($config['timezone'] ?? null) ? $config['timezone'] : $this->defaultTimezone(),
             'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
+    }
+
+    public function defaultTimezone(): string
+    {
+        return $this->profileConfig['timezone'] ?? date_default_timezone_get();
+    }
+
+    public function clock(int $chatId, int $timestamp): ChatClock
+    {
+        // A PHP fallback for the bot clock doesn't establish a historical storage zone.
+        return new ChatClock($this->get($chatId)['timezone'], $timestamp, $this->profileConfig['timezone'] ?? null);
     }
 
     public function enabled(int $chatId, string $feature): bool
@@ -71,9 +84,14 @@ final class ChatSettingsRepository
             if (!is_string($value)) { throw new InvalidArgumentException('Invalid theme'); }
             BotProfile::resolve($this->profileConfig,$value);
         }
-        if (($feature === 'theme' ? !is_string($value) : ($feature === 'locale'  ? (!is_string($value) || !isset(Localization::LANGUAGES[$value]))
-            : ($feature === 'welcome_template' ? (!is_string($value) || mb_strlen($value)>1000 || (trim($value)==='' && $value!==''))
-                : (!array_key_exists($feature, ChatSettings::FEATURES) || !is_bool($value)))) ) || $actorId <= 0 || $chatId === 0 || $revision < 0) {
+        $valid = match ($feature) {
+            'theme' => true, // Resolved above.
+            'timezone' => $value === '' || ChatSettings::validTimezone($value),
+            'locale' => is_string($value) && isset(Localization::LANGUAGES[$value]),
+            'welcome_template' => is_string($value) && mb_strlen($value) <= 1000 && ($value === '' || trim($value) !== ''),
+            default => array_key_exists($feature, ChatSettings::FEATURES) && is_bool($value),
+        };
+        if (!$valid || $actorId <= 0 || $chatId === 0 || $revision < 0) {
             throw new InvalidArgumentException('Invalid settings change');
         }
         $now ??= time();
@@ -91,18 +109,23 @@ final class ChatSettingsRepository
                     return false;
                 }
                 $config = $current['config'];
-                if (in_array($feature,['locale','welcome_template','theme'],true)) { $config[$feature] = $value; }
-                else {
+                if ($feature === 'timezone' && $value === '') {
+                    unset($config['timezone']);
+                } elseif (is_string($value)) {
+                    $config[$feature] = $value;
+                } else {
                     $config['features'][$feature] = $value;
                     $config['active_since'][$feature] = $now;
                 }
                 $changed = $this->query('UPDATE ' . $this->table('bot_chat_settings')
                     . ' SET config_json=?,revision=revision+1,updated_by=?,updated_at=? WHERE bot_name=? AND chat_id=? AND revision=?',
-                    [json_encode($config, JSON_THROW_ON_ERROR), $actorId, $now, $this->botName, $chatId, $revision]);
+                    [json_encode((object)$config, JSON_THROW_ON_ERROR), $actorId, $now, $this->botName, $chatId, $revision]);
                 if ($changed->rowCount() !== 1) { throw new RuntimeException('Concurrent settings change'); }
+                $oldValue = $feature === 'timezone' ? ($current['config']['timezone'] ?? '')
+                    : (is_bool($value) ? (int)$current['features'][$feature] : $current[$feature]);
                 $this->query('INSERT INTO ' . $this->table('bot_chat_settings_audit')
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
-                    [$this->botName, $chatId, $revision + 1, $feature, (in_array($feature,['locale','welcome_template','theme'],true) ? $current[$feature] : (int)$current['features'][$feature]), (is_bool($value) ? (int)$value : $value), $actorId, $now]);
+                    [$this->botName, $chatId, $revision + 1, $feature, $oldValue, (is_bool($value) ? (int)$value : $value), $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
                 if (in_array($feature, ['antispam','spam_fuzzy'], true) && !$value) {
                     require_once __DIR__ . '/SpamRepository.php';

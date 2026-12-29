@@ -7,6 +7,7 @@ require_once __DIR__ . '/../Helpers/HistoryTools.php';
 require_once __DIR__ . '/../Helpers/SocialContextRetriever.php';
 
 use kirde\KobametalBot\Helpers\HistoryTools;
+use kirde\KobametalBot\Helpers\ChatClock;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
 function check(bool $ok, string $name): void { if (!$ok) { throw new RuntimeException('FAIL: ' . $name); } echo 'PASS: ' . $name . "\n"; }
@@ -162,3 +163,26 @@ $pdo->exec("UPDATE test_bot_messages SET raw='{\"message_id\":4,\"chat\":{\"id\"
 $freshTools=new HistoryTools($db,'test_','@default','-1001',12,mediaLoader:$loader);
 $editedMedia=$freshTools->execute('get_media',['message_id'=>'4','analyze_music'=>false]);
 check(end($downloads)==='replacement' && $editedMedia['source']['text']==='','edited attachment never falls back to original raw media or caption');
+
+// Each midnight is converted independently, including days that are longer or shorter than 24 hours.
+foreach ([
+    ['2026-03-08','2026-03-08 05:00:00','2026-03-09 04:00:00'],
+    ['2026-11-01','2026-11-01 04:00:00','2026-11-02 05:00:00'],
+] as $index => [$day, $start, $end]) {
+    $chat = (string)(-2500 - $index);
+    $clock = new ChatClock('America/New_York', strtotime("$day 15:00:00 UTC"), 'UTC');
+    $local = new HistoryTools($db,'test_','@default',$chat,10,clock:$clock);
+    check($clock->storageBoundary('today') === $start && $clock->storageBoundary('tomorrow') === $end, 'DST midnight bounds on '.$day);
+    $before = static fn($t) => gmdate('Y-m-d H:i:s',strtotime("$t UTC")-1);
+    foreach ([$before($start), $start, $before($end), $end] as $i => $time) {
+        $put($i+1, 'boundary', date:$time, chat:$chat);
+    }
+    $span = ['date_from'=>'today','date_to'=>'tomorrow','author_id'=>null];
+    $count = $local->execute('count_mentions', $span + ['phrase'=>'boundary','match_mode'=>'phrase']);
+    check(array_column($count['examples'],'message_id') === ['2','3'], 'local day includes only its own first and last second');
+    check($count['examples'][0]['date'] === $start && str_contains($count['scope']['dates'], 'raw stored values'), 'unzoned archive times remain raw with explicit uncertainty');
+    $yesterday = $local->execute('history_overview', ['date_from'=>'yesterday','date_to'=>'today','author_id'=>null]);
+    check((int)$yesterday['overview']['messages'] === 1 && $yesterday['overview']['first_date'] === $before($start), 'yesterday stops exactly at local midnight');
+    $search = $local->execute('search_messages', array_replace($searchArgs, ['query'=>'boundary','date_from'=>$day,'date_to'=>'tomorrow','limit'=>10]));
+    check(array_column($search['messages'],'message_id') === ['2','3'], 'absolute local dates use the same search boundaries');
+}

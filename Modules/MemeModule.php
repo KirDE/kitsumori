@@ -7,6 +7,9 @@ use kirde\KobametalBot\Helpers\BotProfile;
 
 class MemeModule extends Module
 {
+    private const DRAFT_PREFIX = 'meme_pending_v2_';
+    private const DRAFT_TTL = 7 * 86400;
+
     public function getName(): string
     {
         return 'meme';
@@ -49,7 +52,7 @@ class MemeModule extends Module
         if ($commandText !== '' && (strpos($commandText, '|') !== false || strpos($commandText, "\n") !== false)) {
             $this->handleDirectMode($commandText);
         } elseif ($this->requireAiText()) {
-            $this->handleAiMode($commandText, $userId);
+            $this->handleAiMode($commandText, $userId, $message->data['message']);
         }
     }
 
@@ -84,7 +87,7 @@ class MemeModule extends Module
     /**
      * Call AI to draft meme text based on prompt.
      */
-    private function handleAiMode(string $commandText, int $userId): void
+    private function handleAiMode(string $commandText, int $userId, array $message): void
     {
         $aiModule = $this->bot->getModule('ai');
         if (!$aiModule) {
@@ -121,14 +124,19 @@ class MemeModule extends Module
             return;
         }
 
-        $this->bot->setState("meme_pending_" . $userId, json_encode([
-            'userId' => $userId,
+        // A timestamp first lets us prune abandoned drafts using the (bot_name, state) index.
+        $now = time();
+        $this->bot->db->delete('bot_state', [
+            'bot_name' => $this->bot->botName,
+            'state[<>]' => [self::DRAFT_PREFIX, self::DRAFT_PREFIX . ($now - self::DRAFT_TTL)],
+        ]);
+        $draftId = $now . '-' . bin2hex(random_bytes(8));
+        $this->bot->setState(self::draftKey($draftId, $userId, $message), json_encode([
             'panel1' => $p1,
             'panel2' => $p2,
             'panel4' => $p4,
             'originalPrompt' => $commandText,
-            'timestamp' => time()
-        ]));
+        ], JSON_THROW_ON_ERROR));
 
         $previewTitle = $commandText === '' ? $this->bot->t('meme.random') : $this->bot->t('meme.suggested');
         $previewText = $previewTitle . "\n\n" .
@@ -137,14 +145,15 @@ class MemeModule extends Module
                        $this->bot->t('meme.panel4') . htmlspecialchars($p4) . "\n\n" .
                        $this->bot->t('meme.hint');
 
+        $target = $userId . '|' . $draftId;
         $keyboard = [
             'inline_keyboard' => [
                 [
-                    ['text' => $this->bot->t('meme.create'), 'callback_data' => 'meme_ai_gen|' . $userId],
-                    ['text' => $this->bot->t('meme.another'), 'callback_data' => 'meme_ai_regen|' . $userId]
+                    ['text' => $this->bot->t('meme.create'), 'callback_data' => 'meme_ai_gen|' . $target],
+                    ['text' => $this->bot->t('meme.another'), 'callback_data' => 'meme_ai_regen|' . $target]
                 ],
                 [
-                    ['text' => $this->bot->t('meme.cancel'), 'callback_data' => 'meme_cancel|' . $userId]
+                    ['text' => $this->bot->t('meme.cancel'), 'callback_data' => 'meme_cancel|' . $target]
                 ]
             ]
         ];
@@ -154,6 +163,12 @@ class MemeModule extends Module
             'parse_mode' => 'html',
             'reply_markup' => json_encode($keyboard)
         ]);
+    }
+
+    private static function draftKey(string $draftId, int $userId, array $message): string
+    {
+        $topic = !empty($message['is_topic_message']) ? (int)($message['message_thread_id'] ?? 0) : 0;
+        return self::DRAFT_PREFIX . $draftId . '_' . $userId . '_' . (int)$message['chat']['id'] . '_' . $topic;
     }
 
     /**
@@ -169,99 +184,62 @@ class MemeModule extends Module
 
         $parts = explode('|', $callbackData);
         $action = $parts[0];
-        $requestUserId = (int)($parts[1] ?? 0);
-        $clickUserId = (int)($callbackQuery['from']['id'] ?? 0);
+        $userId = (int)($callbackQuery['from']['id'] ?? 0);
 
-        if ($clickUserId !== $requestUserId) {
+        if ($userId <= 0 || (string)$userId !== ($parts[1] ?? '')) {
             $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t('meme.owner_only'), true);
             return true;
         }
 
         $message = $callbackQuery['message'] ?? [];
         $msgId = $message['message_id'] ?? null;
-        $chatId = $message['chat']['id'] ?? $this->bot->chatId;
+        $chatId = (int)($message['chat']['id'] ?? 0);
 
         if ($action !== 'meme_cancel' && !$this->bot->chatAiPolicy($chatId)['images']) {
             $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t('common.ai_images_disabled', [], $chatId), true);
             return true;
         }
 
+        // A legacy user-only button cannot identify the preview it belongs to.
+        $draftId = $parts[2] ?? '';
+        if (!$msgId || !$chatId || $chatId !== (int)$this->bot->chatId || count($parts) !== 3
+            || !preg_match('/^([0-9]{10})-[a-f0-9]{16}$/D', $draftId, $matches)) {
+            $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t('meme.expired'), true);
+            return true;
+        }
+
+        $state = self::draftKey($draftId, $userId, $message);
+        $expired = (int)$matches[1] < time() - self::DRAFT_TTL;
+        $data = ($expired || $action === 'meme_cancel') ? [] : json_decode((string)$this->bot->getState($state), true);
+        // Only the winner of concurrent clicks may draw, cancel or regenerate the draft.
+        $deleted = $this->bot->db->delete('bot_state', ['bot_name' => $this->bot->botName, 'state' => $state]);
+        if ($expired || !is_array($data) || !$deleted || $deleted->rowCount() !== 1) {
+            $this->bot->answerCallbackQuery($callbackQuery['id'], $this->bot->t($expired ? 'meme.too_old' : 'meme.expired'), true);
+            return true;
+        }
+
+        $this->bot->answerCallbackQuery($callbackQuery['id']);
         if ($action === 'meme_cancel') {
-            $this->bot->db->delete("bot_state", [
-                "AND" => [
-                    "bot_name" => $this->bot->botName,
-                    "state" => "meme_pending_" . $requestUserId
-                ]
-            ]);
             $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.cancelled'));
             return true;
         }
 
-        $value = $this->bot->getState("meme_pending_" . $requestUserId);
-        if (!$value) {
-            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.expired'));
-            return true;
-        }
-
-        $data = json_decode($value, true);
-        $timestamp = $data['timestamp'] ?? 0;
-
-        // Expire after 7 days (7 * 24 * 3600 = 604800 seconds)
-        if (time() - $timestamp > 604800) {
-            $this->bot->db->delete("bot_state", [
-                "AND" => [
-                    "bot_name" => $this->bot->botName,
-                    "state" => "meme_pending_" . $requestUserId
-                ]
-            ]);
-            $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.too_old'));
-            return true;
-        }
-
+        $this->bot->messageId = $message['reply_to_message']['message_id'] ?? $this->bot->messageId;
         if ($action === 'meme_ai_regen') {
             $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.generating'));
-            $originalPrompt = $data['originalPrompt'] ?? '';
-            
-            // Re-call handleAiMode internally
-            $this->bot->messageId = $callbackQuery['message']['reply_to_message']['message_id'] ?? $this->bot->messageId;
-            $this->handleAiMode($originalPrompt, $requestUserId);
-            
-            // Delete old message
-            $this->bot->deleteMessage($chatId, $msgId);
-            return true;
-        }
-
-        if ($action === 'meme_ai_gen') {
+            $this->handleAiMode($data['originalPrompt'], $userId, $message);
+        } else {
             $this->bot->editMessageText($chatId, $msgId, $this->bot->t('meme.drawing'));
-            
-            $p1 = $data['panel1'] ?? '';
-            $p2 = $data['panel2'] ?? '';
-            $p4 = $data['panel4'] ?? '';
-
-            // Use original reply message context if available
-            if (isset($callbackQuery['message']['reply_to_message']['message_id'])) {
-                $this->bot->messageId = $callbackQuery['message']['reply_to_message']['message_id'];
-            }
-
-            $this->renderAndSendMeme($p1, $p2, '', $p4);
-
-            $this->bot->deleteMessage($chatId, $msgId);
-            $this->bot->db->delete("bot_state", [
-                "AND" => [
-                    "bot_name" => $this->bot->botName,
-                    "state" => "meme_pending_" . $requestUserId
-                ]
-            ]);
-            return true;
+            $this->renderAndSendMeme($data['panel1'], $data['panel2'], '', $data['panel4']);
         }
-
-        return false;
+        $this->bot->deleteMessage($chatId, $msgId);
+        return true;
     }
 
     /**
      * Load image template, draw panels, save and send photo.
      */
-    private function renderAndSendMeme(string $p1, string $p2, string $p3, string $p4): void
+    protected function renderAndSendMeme(string $p1, string $p2, string $p3, string $p4): void
     {
         if (!$this->ensureFontExists()) {
             $this->bot->sendMessage($this->bot->t('meme.font_failed'), ['reply' => true]);

@@ -33,10 +33,25 @@ class ChatSettingsModule extends Module
             $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $this->bot->t('settings.access_denied'), ['reply' => true]));
             return;
         }
-        try { $panel = $this->panel($chatId); }
+        $timezone = ($params[0] ?? '') === 'timezone';
+        try {
+            $notice = '';
+            if ($timezone && count($params) > 1) {
+                $zone = $params[1];
+                if (count($params) !== 2 || ($zone !== 'reset' && !ChatSettings::validTimezone($zone))) {
+                    $notice = $this->bot->t('settings.timezone_invalid');
+                } else {
+                    $repo = $this->bot->chatSettingsRepository();
+                    $ok = $repo->change($chatId, 'timezone', $zone === 'reset' ? '' : $zone, $actorId, $repo->get($chatId)['revision']);
+                    $notice = $this->bot->t($ok ? 'settings.updated' : 'settings.stale');
+                }
+            }
+            $panel = $this->panel($chatId, $timezone ? 'timezone' : '');
+            if ($notice !== '') { $panel['text'] = $notice . "\n\n" . $panel['text']; }
+        }
         catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
-            $this->bot->sendInitiatorReply($message, $this->bot->t('settings.load_failed'), ['reply' => true]);
+            $this->bot->sendInitiatorReply($message, $this->bot->t($timezone ? 'settings.save_failed' : 'settings.load_failed'), ['reply' => true]);
             return;
         }
         $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $panel['text'], [
@@ -71,7 +86,7 @@ class ChatSettingsModule extends Module
             return true;
         }
         $feature = $parts[3];
-        if ((!in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset'], true)
+        if ((!in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset', 'timezone', 'timezone_reset'], true)
             && !array_key_exists($feature, ChatSettings::FEATURES))
             || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
                 : !in_array($parts[4], ['0', '1'], true))) {
@@ -86,11 +101,17 @@ class ChatSettingsModule extends Module
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $noticeKey = 'settings.updated';
         try {
-            if (!in_array($feature, ['refresh', 'language', 'welcome'], true)
-                && !$repository->change($chatId, $feature === 'welcome_reset' ? 'welcome_template' : $feature, $feature === 'welcome_reset' ? '' : ($feature === 'locale' ? $parts[4] : $parts[4] === '1'), $actorId, (int)$parts[2])) {
+            [$key, $value] = match ($feature) {
+                'welcome_reset' => ['welcome_template', ''],
+                'timezone_reset' => ['timezone', ''],
+                'locale' => ['locale', $parts[4]],
+                default => [$feature, $parts[4] === '1'],
+            };
+            if (!in_array($feature, ['refresh', 'language', 'welcome', 'timezone'], true)
+                && !$repository->change($chatId, $key, $value, $actorId, (int)$parts[2])) {
                 $noticeKey = 'settings.stale';
             }
-            $panel = $this->panel($chatId, $feature === 'language', in_array($feature,['welcome','welcome_reset'],true));
+            $panel = $this->panel($chatId, str_replace('_reset', '', $feature));
         } catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.save_failed'), true);
@@ -101,20 +122,30 @@ class ChatSettingsModule extends Module
         return true;
     }
 
-    private function panel(int $chatId, bool $languages = false, bool $welcome = false): array
+    private function panel(int $chatId, string $tab = ''): array
     {
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $settings = $repository->get($chatId);
         $rows = [];
-        if ($welcome) {
+        $timezone = $this->bot->t('settings.timezone', ['zone' => $settings['timezone']]);
+        if ($tab === 'timezone') {
+            $text = $timezone . "\n\n" . $this->bot->t('settings.timezone_usage', ['zone' => $repository->defaultTimezone()]);
+            if (isset($settings['config']['timezone'])) {
+                $rows[] = [['text' => $this->bot->t('settings.timezone_reset', ['zone' => $repository->defaultTimezone()]),
+                    'callback_data' => "cs|{$chatId}|{$settings['revision']}|timezone_reset|0"]];
+            }
+            $rows[] = [['text' => $this->bot->t('common.back'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
+            return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+        }
+        if ($tab === 'welcome') {
             $text=$this->bot->t('settings.welcome_usage',['placeholder'=>'{name}']);
             $text .= "\n\n" . ($settings['welcome_template']==='' ? $this->bot->t('settings.welcome_default') : $this->bot->t('settings.welcome_current',['text'=>htmlspecialchars($settings['welcome_template'],ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8')]));
             $rows[]=[['text'=>$this->bot->t('settings.welcome_default'),'callback_data'=>"cs|{$chatId}|{$settings['revision']}|welcome_reset|0"]];
             $rows[]=[['text'=>$this->bot->t('common.back'),'callback_data'=>"cs|{$chatId}|{$settings['revision']}|refresh|0"]];
             return ['text'=>$text,'keyboard'=>json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
         }
-        if ($languages) {
+        if ($tab === 'language') {
             foreach (\kirde\KobametalBot\Helpers\Localization::LANGUAGES as $locale => $name) {
                 $rows[] = [['text' => ($settings['locale'] === $locale ? '✅ ' : '') . $name,
                     'callback_data' => "cs|{$chatId}|{$settings['revision']}|locale|{$locale}"]];
@@ -131,6 +162,7 @@ class ChatSettingsModule extends Module
         }
         $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
+        $rows[] = [['text' => $timezone, 'callback_data' => "cs|{$chatId}|{$settings['revision']}|timezone|0"]];
         if ($this->bot->featureAvailable('welcome_enabled',$chatId)) $rows[] = [['text' => $this->bot->t('settings.welcome_editor'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|welcome|0"]];
         if ($this->bot->featureAvailable('antispam',$chatId)) $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
         $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];

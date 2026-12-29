@@ -31,6 +31,7 @@ final class FixturePdo extends PDO
 final class FixtureAi extends AiModule
 {
     public array $queries = [];
+    public array $instructions = [];
     public int $images = 0;
     public array $result = ['error' => 'Internal error encountered'];
     public ?Closure $during = null;
@@ -38,6 +39,7 @@ final class FixtureAi extends AiModule
     public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
         $this->queries[] = $prompt;
+        $this->instructions[] = $fixedPrompt;
         return 'answer';
     }
     public function imageCreate($prompt = '', ?string $forcedProvider = null)
@@ -191,13 +193,16 @@ secure($bot->lastText() === 'common.ai_chat_disabled', '/p follows the chat poli
 $bot = new FixtureBot();
 require_once __DIR__.'/fixtures/message_edits.php';
 createMessageEditsFixture($bot->db->pdo,'');
+$bot->db->pdo->exec('CREATE TABLE bot_chat_settings(bot_name, chat_id INT, config_json, revision INT)');
+$bot->db->insert('bot_chat_settings', ['bot_name'=>'@Fixture','chat_id'=>-100,'config_json'=>'{"timezone":"America/New_York"}','revision'=>1]);
 $bot->db->insert('bot_message_edits',['id'=>1,'bot_name'=>'@Fixture','chat_id'=>-100,'message_id'=>501,'edited_message'=>'corrected']);
 for ($i = 1; $i <= 1500; $i++) {
     $bot->db->insert('bot_messages', ['bot_name' => '@Fixture', 'chat_id' => -100, 'user_id' => 20, 'message_id' => $i, 'type' => 'text', 'message' => "m$i"]);
 }
 $summary = new SummaryModule($bot);
-$command = $bot->incoming('/s', 2000, ['reply_to_message' => ['message_id' => 1]]);
+$command = $bot->incoming('/s', 2000, ['date'=>strtotime('2026-01-01 00:30:00 UTC'), 'reply_to_message' => ['message_id' => 1]]);
 $summary->handle($command, []);
+secure(str_contains($bot->fixtureModules['ai']->instructions[0], '2025-12-31 19:30:00 -05:00 (America/New_York)'), 'summary instructions use the local chat calendar');
 $lines = explode("\n", $bot->fixtureModules['ai']->queries[0]);
 secure(count($lines) === 1000 && str_starts_with($lines[0], '501 |') && str_starts_with(end($lines), '1500 |'), 'a summary covers the newest 1000 messages in order');
 secure(str_contains($lines[0],'corrected') && !str_contains($lines[0],'m501'),'summary reads edited content');

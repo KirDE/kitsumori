@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 return [
+    'timezone' => '🕓 Часовой пояс чата — {zone}',
+    'timezone_usage' => 'Укажи название часового пояса IANA, например <code>/chatsettings timezone Asia/Tokyo</code>. ИИ будет учитывать местное время во всех темах чата. Чтобы вернуть часовой пояс бота ({zone}), используй <code>/chatsettings timezone reset</code>.',
+    'timezone_reset' => 'Вернуть часовой пояс бота ({zone})',
+    'timezone_invalid' => 'Неизвестный часовой пояс. Настройка не изменилась.',
     'ai_chat' => '🤖 ИИ-чат (/q, /c, Бот)',
     'image_generation' => '🎨 Работа с изображениями',
     'profanity_filter' => '🤬 Фильтр мата',

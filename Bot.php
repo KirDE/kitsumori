@@ -763,30 +763,23 @@ class Bot
             if ($module === null && str_starts_with($callbackData, 'sp|undo|')) {
                 $module = new Modules\SpamModule($this);
             }
-            $module?->handleCallback($callbackData, $callbackQuery);
-            return;
-        }
-
-        if (str_starts_with($callbackData, 'cs|')) {
-            $module = $this->getModule('chat_settings');
-            if ($module) { $module->handleCallback($callbackData, $callbackQuery); }
-            return;
-        }
-
-        if (str_starts_with($callbackData, 'long_response|')) {
+            $handlers = [$module];
+        } elseif (str_starts_with($callbackData, 'cs|')) {
+            $handlers = [$this->getModule('chat_settings')];
+        } elseif (str_starts_with($callbackData, 'long_response|')) {
             $this->handleLongResponseCallback($callbackData, $callbackQuery);
             return;
+        } else {
+            $handlers = $this->modules;
         }
 
-        // Acknowledge the callback
-        $this->answerCallbackQuery($callbackQueryId);
-
-        // Dispatch to modules
-        foreach ($this->modules as $module) {
-            if ($module->handleCallback($callbackData, $callbackQuery)) {
-                return; // Handled
+        // Only the first answer is visible. Give the handler its chance to show an alert.
+        foreach ($handlers as $module) {
+            if ($module?->handleCallback($callbackData, $callbackQuery)) {
+                return;
             }
         }
+        $this->answerCallbackQuery($callbackQueryId);
     }
 
     private function handleLongResponseCallback(string $callbackData, array $callbackQuery): void
@@ -1734,15 +1727,22 @@ class Bot
 
         $targetChatId = (string)($param['chatId'] ?? $this->chatId);
         $replyTo = (string)($param['reply_to_message_id'] ?? (!empty($param['reply']) ? $this->messageId : ''));
-        $signature = hash('sha256', json_encode([
+        $action = [
             'action' => $actionType,
             'target_chat_id' => $targetChatId,
             'source_message_id' => (string)$this->messageId,
             'reply_to_message_id' => $replyTo,
             'payload' => $payload,
-        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        ];
+        $flags = JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
+        $signature = hash('sha256', json_encode(['bot_name' => $this->botName] + $action, $flags | JSON_INVALID_UTF8_SUBSTITUTE));
 
-        if ($this->db->has('bot_edited_message_actions', ['action_hash' => $signature])) {
+        // Pre-upgrade reservations still suppress repeats for the bot that created them.
+        $legacySignature = hash('sha256', json_encode($action, $flags));
+        if ($this->db->has('bot_edited_message_actions', [
+            'bot_name' => $this->botName,
+            'action_hash' => [$signature, $legacySignature],
+        ])) {
             return false;
         }
 

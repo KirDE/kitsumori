@@ -45,7 +45,7 @@ final class SettingsBot extends Bot {
     public array $cleanupErrors=[];
     public function __construct(PDO $pdo){
         $this->db=(object)['pdo'=>$pdo];$this->botName='@SettingsTest';$this->chatId=CS_CHAT;$this->messageId=2;
-        $config=['dbPrefix'=>'','superAdminIds'=>[800]];
+        $config=['dbPrefix'=>'','superAdminIds'=>[800],'timezone'=>'Europe/Berlin'];
         (new ReflectionProperty(Bot::class,'config'))->setValue($this,$config);$this->adminIds=ChatSettings::superAdmins($config);
     }
     public function checkMemberStatus($chatId,$userId,?array &$memberUser=null){return $this->roles[$chatId.':'.$userId]??'member';}
@@ -132,7 +132,8 @@ check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->clean
     && $bot->cleanups[0][2]>=$opened+120 && $bot->cleanups[0][2]<=time()+120,'only the settings reply is scheduled for cleanup after two minutes');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
-check(count($keyboard)===count(ChatSettings::FEATURES)+4-(int)!$bot->featureAvailable('image_generation'),'available feature switches, language, spam rules and refresh');
+check(count($keyboard)===count(ChatSettings::FEATURES)+5-(int)!$bot->featureAvailable('image_generation'),'available feature switches, language, time zone, spam rules and refresh');
+check(count(array_filter($keyboard,fn($row)=>str_contains($row[0]['text'],'Europe/Berlin') && str_contains($row[0]['callback_data'],'|timezone|')))===1,'panel displays the effective time zone');
 foreach($keyboard as $buttons){check(strlen($buttons[0]['callback_data'])<=64,'callback fits Telegram limit');check(str_contains($buttons[0]['callback_data'],'|'.CS_CHAT.'|'),'panel stays bound to current chat, ignores arbitrary target argument');}
 $data='cs|'.CS_CHAT.'|0|media_youtube|0';
 $cb=callback($data);$module->handleCallback($data,$cb);
@@ -292,6 +293,49 @@ $module->handleCallback($off,callback($off));check($r->get(CS_CHAT)['revision']=
 $bot->roles[CS_CHAT.':10']='member';$on='cs|'.CS_CHAT.'|2|ai_chat|1';$module->handleCallback($on,callback($on));
 check(!$r->enabled(CS_CHAT,'ai_chat'),'former admin cannot re-enable AI after role loss');
 check((int)$db->query('SELECT COUNT(*) FROM bot_chat_settings_audit')->fetchColumn()===2,'both toggles audited without stale/unauthorized mutations');
+
+$db = database();
+$bot = new SettingsBot($db);
+$module = new ChatSettingsModule($bot);
+$r = $bot->chatSettingsRepository();
+$globalZone = date_default_timezone_get();
+$instant = strtotime('2026-01-01 00:30:00 UTC');
+$input = incoming(text:'/chatsettings timezone Asia/Tokyo');
+$input->data['message']['message_thread_id'] = 7;
+$module->handle($input, ['timezone', 'Asia/Tokyo']);
+check($r->get(CS_CHAT)['revision'] === 0, 'only a settings administrator can set the time zone');
+$bot->roles[CS_CHAT.':10'] = 'administrator';
+$module->handle($input, ['timezone', 'Asia/Tokyo']);
+check($r->get(CS_CHAT)['timezone'] === 'Asia/Tokyo' && $r->get(CS_CHAT-1)['timezone'] === 'Europe/Berlin', 'set one zone and inherit the bot default elsewhere');
+check(str_contains(repo($db)->clock(CS_CHAT,$instant)->context(), 'historical storage timezone is unknown'), 'PHP process default does not establish a source zone for legacy history');
+check((new ChatSettingsRepository($db,'','@OtherBot',[],['timezone'=>'UTC']))->get(CS_CHAT)['timezone'] === 'UTC', 'another bot in the same chat stays isolated');
+check($r->change(CS_CHAT-1,'timezone','America/New_York',800,0), 'second chat can use a different calendar');
+check(str_contains($r->clock(CS_CHAT,$instant)->context(), '2026-01-01 09:30:00 +09:00 (Asia/Tokyo)')
+    && str_contains($r->clock(CS_CHAT-1,$instant)->context(), '2025-12-31 19:30:00 -05:00 (America/New_York)'), 'same instant, different local dates');
+$input->data['message']['message_thread_id'] = 18;
+$module->handle($input, ['timezone']);
+check(str_contains(end($bot->sent)[0],'Asia/Tokyo'), 'another topic sees the saved time zone');
+$reset = json_decode(end($bot->sent)[1]['reply_markup'],true)['inline_keyboard'][0][0]['callback_data'];
+foreach (['+09:00','EST','Asia/Unknown','now','Asia/Tokyo extra'] as $badZone) {
+    $module->handle($input, ['timezone', ...explode(' ', $badZone)]);
+    check(str_contains(end($bot->sent)[0],$bot->t('settings.timezone_invalid')), 'time zone rejected in UI');
+    try { $r->change(CS_CHAT,'timezone',$badZone,10,1); check(false, 'invalid time zone persisted'); }
+    catch (InvalidArgumentException) {}
+}
+check($r->get(CS_CHAT)['revision'] === 1 && $r->get(CS_CHAT)['timezone'] === 'Asia/Tokyo', 'invalid values leave the setting unchanged');
+$module->handleCallback($reset,callback($reset,11));
+check($r->get(CS_CHAT)['revision'] === 1, 'reset rechecks permissions');
+$module->handleCallback($reset,callback($reset));
+check($r->get(CS_CHAT)['timezone'] === 'Europe/Berlin' && !isset($r->get(CS_CHAT)['config']['timezone']), 'time zone reset removes the override');
+check((new ChatSettingsRepository($db,'','@SettingsTest',[],['timezone'=>'UTC']))->get(CS_CHAT)['timezone'] === 'UTC', 'reset follows a changed bot default');
+$module->handle($input, ['timezone','UTC']);
+$module->handleCallback($reset,callback($reset));
+check($r->get(CS_CHAT)['timezone'] === 'UTC', 'stale reset cannot erase a new time zone');
+$module->handle($input, ['timezone','reset']);
+check($r->get(CS_CHAT)['timezone'] === 'Europe/Berlin' && $r->get(CS_CHAT-1)['timezone'] === 'America/New_York'
+    && date_default_timezone_get() === $globalZone, 'command reset leaves the other chat and process clock intact');
+$audit = $db->query('SELECT old_value,new_value FROM bot_chat_settings_audit WHERE chat_id='.CS_CHAT.' ORDER BY revision')->fetchAll(PDO::FETCH_NUM);
+check($audit === [['','Asia/Tokyo'],['Asia/Tokyo',''],['','UTC'],['UTC','']], 'audit records only successful time zone changes');
 
 $dir=sys_get_temp_dir().'/settings-config-'.bin2hex(random_bytes(6));mkdir($dir,0700);
 try{
