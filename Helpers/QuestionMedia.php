@@ -402,7 +402,11 @@ class QuestionMedia
     private static function normalizeText(string $text): string
     {
         if (!mb_check_encoding($text, 'UTF-8')) {
-            $text = mb_convert_encoding($text, 'UTF-8', 'UTF-8, Windows-1252, ISO-8859-1');
+            // Both code pages accept most bytes. Require a whole Cyrillic word with
+            // a vowel so accents inside Latin words and runs of € don't switch encodings.
+            $sample = mb_convert_encoding(substr($text, 0, self::DOCUMENT_MAX_CHARACTERS), 'UTF-8', 'Windows-1251');
+            $cyrillic = preg_match('/(?<!\p{L})(?=\p{Cyrillic}*[аеёиоуыэюяіїє])\p{Cyrillic}{2,}+(?!\p{L})/iu', $sample);
+            $text = mb_convert_encoding($text, 'UTF-8', $cyrillic ? 'Windows-1251' : 'Windows-1252, ISO-8859-1');
         }
         $text = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/u', ' ', $text);
         return trim(preg_replace('/[ \t]+/u', ' ', (string)$text));

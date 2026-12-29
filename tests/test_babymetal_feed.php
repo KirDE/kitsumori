@@ -34,6 +34,14 @@ $formatted = BabymetalFeed::formatItem($item + ['text' => 'Different text', 'url
 $assert(str_contains($formatted, '<b>BABYMETAL Test</b>'), 'title formatting failed');
 $assert(str_contains($formatted, 'a=1&amp;b=2'), 'URL escaping failed');
 
+$article = 'https://example.test/a%2Bb?x=c%26d&token=a+b%3D';
+$parameter = new ReflectionMethod(BabymetalFeed::class, 'queryParameter');
+foreach (['url', 'uddg'] as $name) {
+    $wrapper = 'https://example.test/redirect?src=feed&amp;' . $name . '=' . rawurlencode($article);
+    $assert($parameter->invoke(null, $wrapper, $name) === $article, 'Redirect must preserve the encoded target URL');
+    $assert($parameter->invoke(null, '?' . $name . '[]=bad', $name) === null, 'A list is not a redirect URL');
+}
+
 $entityFormatted = BabymetalFeed::formatItem([
     'source' => 'YouTube',
     'author' => 'Creator &amp; Guest',

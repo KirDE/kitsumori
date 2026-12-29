@@ -24,7 +24,7 @@ $platform = [
     'shared' => $shared,
     'deployment' => ['engineRoot' => $root, 'backupRoot' => sys_get_temp_dir(), 'webhookUrl' => 'https://example.invalid'],
     'bots' => ['fixture' => [
-        'botName' => 'fixture', 'botApiToken' => 'fixture', 'webhookSecret' => 'fixture',
+        'botName' => 'fixture', 'storageBotName' => 'fixture-store', 'botApiToken' => 'fixture', 'webhookSecret' => 'fixture',
         'runtimeSettingsSource' => 'database',
     ]],
 ];
@@ -66,6 +66,16 @@ try {
         }
     };
     $migrate();
+    $process = proc_open([PHP_BINARY, $root . '/cli_set_eva_title.php', '--chat-id=-42', '--title=Fixture title'],
+        [STDIN, STDOUT, STDERR], $pipes, $root, ['BOT_PLATFORM_CONFIG_FILE' => $file, 'BOT_ID' => 'fixture']);
+    if (!is_resource($process) || proc_close($process) !== 0) {
+        throw new RuntimeException('Eva title command failed');
+    }
+    $titles = $db->query("SELECT bot_name, value FROM ci_bot_state WHERE state='eva_next_title_-42'")
+        ->fetchAll(PDO::FETCH_KEY_PAIR);
+    if ($titles !== ['fixture-store' => 'Fixture title']) {
+        throw new RuntimeException('Eva title command did not use the configured storage identity');
+    }
     $insert = $db->prepare('INSERT INTO ci_bot_messages
         (bot_name,chat_id,user_id,message_id,type,message,sender_tag,media_group_id) VALUES (?,-5000000000,6000000000,1,?,?,?,?)');
     foreach (['fixture-a', 'fixture-b'] as $name) {

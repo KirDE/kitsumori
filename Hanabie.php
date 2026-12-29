@@ -5,7 +5,7 @@ namespace kirde\KobametalBot;
 class Hanabie
 {
     private const SHOP_ORIGIN = 'https://www.sonymusicshop.jp';
-    private const DATA_FILE = 'dumps/hanabie_products.json';
+    private const LEGACY_DATA_FILE = __DIR__ . '/dumps/hanabie_products.json';
     private readonly string $groupCode;
     private readonly string $stateKey;
     private array $products = [];
@@ -23,8 +23,8 @@ class Hanabie
         $stored = $bot->getState($this->stateKey);
         // Keep the unscoped legacy snapshot intact. Import it only for the
         // profile explicitly assigned to that original shop.
-        if (!$stored && !empty($shop['import_legacy']) && is_file(self::DATA_FILE)) {
-            $stored = file_get_contents(self::DATA_FILE);
+        if (!$stored && !empty($shop['import_legacy']) && is_file(self::LEGACY_DATA_FILE)) {
+            $stored = file_get_contents(self::LEGACY_DATA_FILE);
         }
         $this->previousProducts = $stored ? json_decode($stored, true, 512, JSON_THROW_ON_ERROR) : null;
     }
@@ -166,8 +166,8 @@ class Hanabie
     public function checkForNewProducts()
     {
         $this->fetchProducts();
-        // Prime a fresh shop without publishing its full catalogue.
-        $this->newProducts = $this->previousProducts === null
+        // Older versions saved [] on maintenance pages. Prime those snapshots silently too.
+        $this->newProducts = !$this->previousProducts
             ? [] : array_diff_key($this->products, $this->previousProducts);
         $this->previousProducts = $this->products;
         return $this->newProducts;
