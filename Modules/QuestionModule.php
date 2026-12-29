@@ -4,8 +4,10 @@ namespace kirde\KobametalBot\Modules;
 require_once dirname(__DIR__).'/Helpers/AiResult.php';
 use kirde\KobametalBot\Helpers\AiResult;
 require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
+require_once dirname(__DIR__).'/Helpers/ChatClock.php';
 
 use kirde\KobametalBot\Helpers\AiMemory;
+use kirde\KobametalBot\Helpers\ChatClock;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\Helpers\HistoryTools;
 use kirde\KobametalBot\Helpers\MessageArchive;
@@ -565,7 +567,7 @@ class QuestionModule extends Module
         }
     }
 
-    private function maybeCompactMemory($chatId, $conversationId): void
+    private function maybeCompactMemory($chatId, $conversationId, ChatClock $clock): void
     {
         $state = $this->bot->db->get('bot_ai_conversations', '*', [
             'AND' => [
@@ -602,6 +604,9 @@ class QuestionModule extends Module
 
         $transcript = '';
         foreach ($toCompact as $row) {
+            if (!empty($row['created_at'])) {
+                $transcript .= $clock->archiveTime($row['created_at']) . ' | ';
+            }
             if ($row['role'] === 'user') {
                 $speaker = $this->getDialogUserLabel($chatId, $row['message_id']);
                 $transcript .= "User [{$speaker}]: {$row['content']}\n";
@@ -612,7 +617,7 @@ class QuestionModule extends Module
 
         $payload = "Previous conversation summary:\n" . ($state['summary'] ?? '(none)') .
             "\n\nNew transcript to compact:\n" . $transcript;
-        $instruction = 'Compress the conversation into a concise summary. Preserve decisions, useful facts, unresolved questions and who said what. Do not add unsupported guesses. Return the supplied structured output only.';
+        $instruction = $clock->context() . 'Compress the conversation into a concise summary. Preserve decisions, useful facts, unresolved questions and who said what. Do not add unsupported guesses. Return the supplied structured output only.';
 
         $compaction = $this->bot->getModule('ai')->queryStructured(
             $payload,
@@ -1017,9 +1022,10 @@ class QuestionModule extends Module
 
         // The model requests archive evidence on demand. No lexical retrieval or
         // claim-planning/extraction model calls on ordinary questions.
+        $clock = ChatClock::forMessage($this->bot, $message->data['message']);
         $historyTools = new HistoryTools($this->bot->db, $this->bot->getDbPrefix(), $this->bot->botName, $chatId, (int)$myMessageId,
             mediaLoader: fn(array $media, bool $music): array => ArchivedMedia::load($this->bot, $media, $music),
-            memory: $this->bot->memoryResearch($chatId));
+            memory: $this->bot->memoryResearch($chatId), clock: $clock);
 
         $profile=$this->bot->themeProfile();
         $historyTools->configureQuestion($rawQuery,$profile['alias_pattern']??$profile['mention_pattern']??null,$this->bot->telegramUsername());
@@ -1062,13 +1068,8 @@ class QuestionModule extends Module
             ? $this->getUserMemory($chatId, $replyUserId)
             : '';
 
-        $storedQuestionDate = $this->bot->db->get('bot_messages', 'date', [
-            'AND' => ['bot_name' => $this->bot->botName, 'chat_id' => $chatId, 'message_id' => $myMessageId]
-        ]);
-        $promptContext = self::questionTimeContext(
-            (int)($message->data['message']['date'] ?? time()),
-            is_string($storedQuestionDate) ? $storedQuestionDate : null
-        );
+        $promptContext = $clock->context($message->data['message']['reply_to_message']['date'] ?? null)
+            . "A source saying «день N» reports N, not one observed day. Extrapolation to this question is N + calendar-day difference, explicitly qualified as the author's counter. If clocks differ near midnight, qualify the date uncertainty.\n\n";
         if ($recentChatContext !== '') {
             $contextLabel = $isChatCommentRequest
                 ? 'Recent group chat before configured alias trigger'
@@ -1290,26 +1291,13 @@ class QuestionModule extends Module
             ]);
 
             $this->upsertConversation($chatId, $conversationId, []);
-            $this->maybeCompactMemory($chatId, $conversationId);
+            $this->maybeCompactMemory($chatId, $conversationId, $clock);
         }
     }
 
     private function isAiFailureResponse($response): bool
     {
         return AiResult::failed($response);
-    }
-
-    private static function questionTimeContext(int $timestamp, ?string $storedDate = null): string
-    {
-        $zone = new \DateTimeZone(date_default_timezone_get());
-        $date = (new \DateTimeImmutable('@' . $timestamp))->setTimezone($zone);
-        $clock = $date->format('Y-m-d H:i:s P') . ' (' . $zone->getName() .
-            '; fallback Telegram timestamp; historical storage timezone is unknown)';
-        if ($storedDate !== null && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $storedDate)) {
-            $clock = $storedDate . ' (same stored-chat clock as historical timestamps; timezone not encoded)';
-        }
-        return 'Current question time: ' . $clock . ".\n" .
-            "Use this date for today/yesterday and calendar-day calculations, not the model's clock or a date guessed from chat text. A source saying «день N» reports N, not one observed day; extrapolation to this question is N + calendar-day difference, explicitly qualified as the author's counter. If clocks differ near midnight, qualify the date uncertainty.\n\n";
     }
 
     private static function enforceConsecutiveActivityAnswer(

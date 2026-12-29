@@ -33,10 +33,25 @@ handling and Gemini/Qwen failure fallbacks remain intact. The fallback path
 explicitly states that archive tools are unavailable rather than inventing
 tool results.
 
+## Chat calendar
+
+Chat administrators can open `/chatsettings` to view the effective zone, use
+`/chatsettings timezone Asia/Tokyo` with an IANA name to change it, and use
+`/chatsettings timezone reset` or the reset button to follow the bot default.
+The audited override is shared by all topics of a single bot and chat. It
+affects AI context only. Statistics, scheduled jobs and storage stay unchanged.
+
 The application fixes bot, chat and strict pre-question message-ID cutoff in
 `HistoryTools`; these are not model arguments. Date intervals are inclusive
-`date_from`, exclusive `date_to`, using the stored chat clock. Current
-questions are excluded; earlier questions containing the phrase are included.
+`date_from`, exclusive `date_to`, in chat-local time. The Telegram question
+instant anchors yesterday, today and tomorrow throughout the response.
+Each boundary is converted independently into the bot's configured database
+zone, including daylight-saving changes. When the storage zone is unknown,
+filters compare wall clocks and the model receives an uncertainty notice.
+Explicit offsets are converted to chat time. Unzoned archive dates and monthly
+groups retain their stored values because older rows can use a different clock.
+The query excludes the current question and includes earlier questions that
+contain the phrase.
 Own bot answers are **not** part of the incoming-message counting/searching
 corpus. Counts describe the saved archive, not guaranteed complete Telegram
 history. File IDs and raw attachment metadata are never counted as text.

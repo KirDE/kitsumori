@@ -53,6 +53,13 @@ final class ChatSettings
         return $flags;
     }
 
+    public static function validTimezone(mixed $value): bool
+    {
+        static $zones;
+        $zones ??= array_flip(\DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC));
+        return is_string($value) && ($value === 'UTC' || str_contains($value, '/')) && isset($zones[$value]);
+    }
+
     public static function mediaFeature(string $url): ?string
     {
         $host = strtolower((string)parse_url($url, PHP_URL_HOST));

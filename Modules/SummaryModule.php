@@ -2,7 +2,9 @@
 
 namespace kirde\KobametalBot\Modules;
 require_once dirname(__DIR__).'/Helpers/AiResult.php';
+require_once dirname(__DIR__).'/Helpers/ChatClock.php';
 use kirde\KobametalBot\Helpers\AiResult;
+use kirde\KobametalBot\Helpers\ChatClock;
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\MessageArchive;
@@ -80,7 +82,7 @@ class SummaryModule extends Module
                 "bot_name" => "bot_name"
             ]
         ], [
-            'bot_messages.message_id', 'bot_messages.reply_to_message_id', 'bot_messages.type',
+            'bot_messages.message_id', 'bot_messages.reply_to_message_id', 'bot_messages.type', 'bot_messages.date',
             'bot_users.user_first_name', 'bot_users.user_last_name', 'bot_users.user_username',
             'message'=>MessageArchive::bodyColumn($this->bot->botName),
         ], array_merge($condition, [
@@ -98,6 +100,7 @@ class SummaryModule extends Module
             $messages = array_slice($messages, 0, $limit);
             $characters = 0;
             $formattedMessages = [];
+            $clock = ChatClock::forMessage($this->bot, $message->data['message']);
             foreach ($messages as $msg) {
                 $username = trim($msg['user_first_name'] . ' ' . $msg['user_last_name']);
                 $username = empty($username) ? $msg['user_username'] : $username;
@@ -108,11 +111,9 @@ class SummaryModule extends Module
                 if (trim($messageText) === '') {
                     continue;
                 }
-                $line = $msg['message_id'] . ' | ' . $username . ': ' . $messageText;
-                // Show reply context
-                if (!empty($msg['reply_to_message_id'])) {
-                    $line = $msg['message_id'] . ' | ' . $username . ' (→' . $msg['reply_to_message_id'] . '): ' . $messageText;
-                }
+                $date = $clock->archiveTime((string)($msg['date'] ?? ''));
+                $parent = !empty($msg['reply_to_message_id']) ? ' (→' . $msg['reply_to_message_id'] . ')' : '';
+                $line = $msg['message_id'] . ' | ' . $date . ' | ' . $username . $parent . ': ' . $messageText;
                 $characters += mb_strlen($line);
                 if ($characters > self::MAX_CHARACTERS) {
                     $truncated = true;
@@ -123,7 +124,8 @@ class SummaryModule extends Module
             $formattedMessages = array_reverse($formattedMessages);
             
             $chatIdForLinks = str_replace('-100', '', $this->bot->chatId);
-            $fixed = 'Here is a telegram group chat snippet. Each line format: "message_id | username: text" or "message_id | username (→reply_to_id): text" where →reply_to_id shows which message it replies to.
+            $fixed = $clock->context($message->data['message']['reply_to_message']['date'] ?? null)
+                . 'Here is a telegram group chat snippet. Each line format: "message_id | date | username: text" or "message_id | date | username (→reply_to_id): text" where →reply_to_id shows which message it replies to.
             Create a brief, highly concise, and easy-to-read summary of this conversation in the language used in the chat.
             Group it by 3 to 5 main topics at most. Under each topic, provide only 1 to 3 short bullet points summarizing the key events or decisions.
             Ты пишешь сообщения, которые будут отправляться в Telegram как Rich Message в формате Markdown. Используй стандартную разметку Markdown (жирный, курсив, заголовки #, списки, ссылки [text](url)).

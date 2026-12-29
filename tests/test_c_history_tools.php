@@ -43,7 +43,7 @@ class ChatHistoryTransport extends ChatGPT {
                 ['type' => 'reasoning', 'encrypted_content' => 'opaque'],
                 ['type' => 'function_call', 'call_id' => 'count1', 'name' => 'count_mentions', 'arguments' => json_encode([
                     'phrase' => 'джо джо', 'match_mode' => 'phrase', 'author_id' => '7',
-                    'date_from' => '2026-10-23', 'date_to' => '2026-10-24'
+                    'date_from' => 'today', 'date_to' => 'tomorrow'
                 ])]
             ]];
         }
@@ -75,6 +75,7 @@ class ChatHistoryBot extends Bot {
     public ChatHistoryAi $ai;
     public function __construct(object $db) {
         $this->db = $db; $this->botName = '@default'; $this->chatId = -1001; $this->messageId = 20;
+        (new ReflectionProperty(Bot::class,'config'))->setValue($this,['timezone'=>'UTC','memory'=>['enabled'=>false]]);
         $this->ai = new ChatHistoryAi($this);
     }
     public function getDbPrefix(): string { return 'test_'; }
@@ -93,6 +94,8 @@ $pdo->exec('CREATE TABLE test_bot_messages (bot_name TEXT, chat_id TEXT, message
 require_once __DIR__.'/fixtures/message_edits.php';
 createMessageEditsFixture($pdo,'test_');
 $pdo->exec('CREATE TABLE test_bot_users (bot_name TEXT, user_id TEXT, user_username TEXT, user_first_name TEXT, user_last_name TEXT)');
+$pdo->exec('CREATE TABLE test_bot_chat_settings (bot_name TEXT, chat_id TEXT, config_json TEXT, revision INTEGER)');
+$pdo->prepare('INSERT INTO test_bot_chat_settings VALUES (?,?,?,?)')->execute(['@default', '-1001', '{"timezone":"Asia/Tokyo"}', 1]);
 $pdo->exec('CREATE TABLE test_bot_ai_dialogs (bot_name TEXT, chat_id TEXT, message_id INTEGER, user_id TEXT, role TEXT, content TEXT, created_at TEXT, reply_to_message_id INTEGER)');
 $insert = $pdo->prepare('INSERT INTO test_bot_messages VALUES (?,?,?,?,?,?,?,?,?)');
 foreach ([
@@ -108,13 +111,7 @@ foreach ([
 }
 $db = new class($pdo) {
     public int $archiveReads = 0;
-    public int $clockReads = 0;
-    public function __construct(private PDO $pdo) {}
-    public function get($table, $columns, $where) {
-        check($where['AND'] === ['bot_name' => '@default', 'chat_id' => -1001, 'message_id' => 20], 'question clock lookup is server-scoped');
-        $this->clockReads++;
-        return '2026-10-23 22:00:00';
-    }
+    public function __construct(public PDO $pdo) {}
     public function query(string $sql, array $params): PDOStatement {
         check(str_starts_with($sql, 'SET STATEMENT max_statement_time=4 FOR SELECT '), 'archive executor is read-only');
         $this->archiveReads++;
@@ -141,7 +138,7 @@ try {
     check($first['model'] === 'gpt-6.3-astra' && !isset($first['text']['format']), '/c preserves its text model without /q memory schema');
     check(count($first['tools']) === count(\kirde\KobametalBot\Helpers\HistoryTools::definitions()) + 1 && $first['tools'][0]['type'] === 'web_search' && !$first['parallel_tool_calls'], 'all archive/media/research tools and web search share the bounded loop');
     $prompt = $first['input'][0]['content'][0]['text'];
-    check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-23 22:00:00 (same stored-chat clock'), 'first-person identity and stored-chat question clock reach the model');
+    check(str_contains($prompt, '"id":7') && str_contains($prompt, '2026-10-24 05:00:00 +09:00 (Asia/Tokyo)'), 'first-person identity and chat-local question time reach the model');
     check(!str_contains($first['instructions'], 'Ты одна из участниц') && str_contains($bot->sent[0][0], '**Verified**'), '/c keeps its non-Koba persona and Markdown output');
 
     ChatHistoryTransport::$requests = []; ChatHistoryTransport::$count = false;

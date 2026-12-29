@@ -6,6 +6,7 @@ namespace kirde\KobametalBot\Helpers;
 require_once __DIR__.'/LyricsClient.php';
 require_once __DIR__.'/ParticipantNameMatcher.php';
 require_once __DIR__.'/MessageArchive.php';
+require_once __DIR__.'/ChatClock.php';
 
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -18,6 +19,7 @@ final class HistoryTools
     private string $archiveSelect;
     private string $users;
     private string $dialogs;
+    private ChatClock $clock;
     private ?\Closure $mediaLoader;
     private array $loadedMedia = [];
     private array $profiles = [];
@@ -164,12 +166,14 @@ final class HistoryTools
         ?callable $mediaLoader = null,
         private ?MemoryResearch $memory = null,
         private int $membershipScanLimit = 1000000,
-        ?callable $lyricsLookup = null
+        ?callable $lyricsLookup = null,
+        ?ChatClock $clock = null
     ) {
         if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || $beforeMessageId < 1) {
             throw new InvalidArgumentException('Invalid archive scope');
         }
         $this->messages = '`' . $prefix . 'bot_messages`';
+        $this->clock = $clock ?? new ChatClock(date_default_timezone_get(), time());
         $this->archiveSelect = MessageArchive::select($prefix, named:true);
         $this->users = '`' . $prefix . 'bot_users`';
         $this->dialogs = '`' . $prefix . 'bot_ai_dialogs`';
@@ -227,8 +231,8 @@ final class HistoryTools
         $nullableText = ['type' => ['string', 'null']];
         $filters = [
             'author_id' => $nullableText + ['description' => 'Stable Telegram ID, or null for all authors.'],
-            'date_from' => $nullableText + ['description' => 'Inclusive stored-chat date YYYY-MM-DD or YYYY-MM-DD HH:MM:SS; null = all history.'],
-            'date_to' => $nullableText + ['description' => 'Exclusive stored-chat date; today uses tomorrow at 00:00:00. Null = question cutoff.'],
+            'date_from' => $nullableText + ['description' => 'Inclusive chat-local YYYY-MM-DD, YYYY-MM-DD HH:MM:SS or yesterday/today/tomorrow. Null = all history.'],
+            'date_to' => $nullableText + ['description' => 'Exclusive chat-local end in the same format. Use tomorrow for all of today. Null = question cutoff.'],
         ];
         $specs = [
             'search_participants' => [
@@ -299,7 +303,7 @@ final class HistoryTools
             "\nУ тебя есть read-only инструменты истории текущего чата. Для обычных вопросов история не нужна: отвечай без вызовов. Для вопроса о прошлом чата сначала вызови нужный инструмент; при нехватке данных переформулируй поиск и прочитай контекст, а не говори, что архива нет. " .
             'Для проверки прежних рекомендаций используй search_messages без author_id/participant_id: он включает сохранённые ответы бота. Пустая страница с has_more=true не доказывает отсутствие: продолжай next_cursor; при исчерпании бюджета назови проверку неполной, не ошибкой. Об ошибке говори только при error в результате инструмента. ' .
             'Для количества упоминаний используй count_mentions, не считай выборку search_messages или видимую цепочку. Различай число сообщений и вхождений; указывай период и включены ли вопросы с этой фразой. complete=false запрещает выдавать нижнюю границу за полный итог. ' .
-            'Для «сегодня» задай полуоткрытый интервал от 00:00 даты Current question time до 00:00 следующего дня в часах хранилища. ' .
+            'Для относительных дат используй часовой пояс чата из Current question time. Для «сегодня» передай date_from=today и date_to=tomorrow, для «вчера» — yesterday и today. Инструменты сами переводят границы в часы хранилища. ' .
             'Для упоминаний участника сначала resolve_participant, затем search_messages с participant_id: он ищет и прямые упоминания, и ответы, и варианты имени. author_id — автор, а не тот, о ком говорят. Для первого упоминания ищи asc, проверь релевантность и продолжай по next_cursor при необходимости. Текущий username/имя не доказывает историческое прозвище; вопрос или шутка не доказывает факт. ' .
             'Для вопроса «сколько дней/сколько мы грустим/ждём» сначала find_day_counters с коротким тематическим корнем (без автора, если он не указан). Не трать обычные поисковые раунды на общие слова или старые вопросы. Если нужного источника нет и has_more=true, продолжай find_day_counters по next_cursor, меняй тематические корни. Для счётчика дней найди свежие датированные исходные сообщения по теме (даже без @username в вопросе), при необходимости уточни автора, и продолжи именно авторский счётчик до даты вопроса. Говори «по её/его счётчику», не утверждай непрерывность эмоций. ' .
             'Для последних картинок, видео или других вложений вызови list_recent_media, затем get_media для выбранного message_id. Для указанного сообщения сразу get_media. Список и подпись не означают, что ты увидел файл: анализируй лишь реально переданное содержимое. До двух файлов за вопрос, не загружай всё подряд. ' .
@@ -399,7 +403,7 @@ final class HistoryTools
         if($name==='get_context_batch'&&array_filter($result['contexts'],static fn($c)=>!empty($c['found'])))$this->researchEvidence['context']=true;
         return ['scope' => ['chat_id' => (string)$this->chatId, 'before_message_id' => $this->beforeMessageId,
             'archive' => 'search_messages includes stored incoming messages/captions and saved assistant replies; count_mentions counts incoming only',
-            'current_question_included' => false, 'dates' => 'stored chat clock; date_from inclusive, date_to exclusive']] + $result;
+            'current_question_included' => false, 'dates' => 'date_from inclusive, date_to exclusive. ' . $this->clock->archiveNote()]] + $result;
     }
 
     private function beginResearch():array { $this->research=true;return ['research'=>true,'workflow'=>'overview → temporal/thematic discovery → context verification → independent episodes with sources and honest coverage']; }
@@ -409,6 +413,9 @@ final class HistoryTools
         if($a['author_id']!==null){$where.=' AND m.user_id=:author';$p[':author']=$this->id($a['author_id']);}
         foreach(['date_from'=>'>=','date_to'=>'<'] as $k=>$op)if($a[$k]!==null){$where.=" AND m.date $op :$k";$p[":$k"]=$this->date($a[$k]);}
         $total=$this->rows("SELECT COUNT(*) AS messages,MIN(m.date) AS first_date,MAX(m.date) AS last_date,MIN(m.message_id) AS first_id,MAX(m.message_id) AS last_id FROM {$this->messages} m WHERE $where",$p)[0];
+        foreach (['first_date','last_date'] as $key) {
+            if (isset($total[$key])) { $total[$key] = $this->clock->archiveTime($total[$key]); }
+        }
         $periods=$this->rows("SELECT SUBSTR(m.date,1,7) AS period,COUNT(*) AS messages,MIN(m.message_id) AS first_id,MAX(m.message_id) AS last_id FROM {$this->messages} m WHERE $where GROUP BY SUBSTR(m.date,1,7) ORDER BY period LIMIT 121",$p);
         return ['overview'=>$total,'monthly'=>array_slice($periods,0,120),'periods_complete'=>count($periods)<=120,'coverage'=>'Saved incoming archive only; Telegram gaps/deleted/unreceived history are unknown. For mentions/replies about someone use participant_id search, not this author-only count.'];
     }
@@ -493,7 +500,11 @@ final class HistoryTools
         foreach(['date_from','date_to'] as $k)if($a[$k]!==null)$a[$k]=$this->date($a[$k]);
         if(mb_strlen($a['query'])>500)throw new InvalidArgumentException('Query too long');
         if($this->memory===null)return ['entries'=>[],'available'=>false,'complete'=>false,'reason'=>'memory_not_configured_use_raw_archive'];
-        return $this->memory->search($a,$this->beforeMessageId);
+        $result = $this->memory->search($a,$this->beforeMessageId);
+        foreach ($result['entries'] as &$entry) {
+            $entry['occurred_at'] = $this->clock->archiveTime($entry['occurred_at']);
+        }
+        return $result;
     }
     private function memoryMap(array $a):array
     {
@@ -863,7 +874,7 @@ final class HistoryTools
             $profile = $this->profiles[$userId];
         }
         $event = StringsHelper::membershipEvent((string)$row['message'], $row['type'] ?? null);
-        return ($event === null ? [] : ['event'=>$event]) + ['type'=>$row['type'] ?? 'unknown', 'message_id' => $id, 'date' => $row['date'], 'author' => $this->profile($profile),
+        return ($event === null ? [] : ['event'=>$event]) + ['type'=>$row['type'] ?? 'unknown', 'message_id' => $id, 'date' => $this->clock->archiveTime((string)$row['date']), 'author' => $this->profile($profile),
             'source_role' => $row['source_role'] ?? 'incoming', 'text' => mb_substr($text, 0, $limit), 'text_truncated' => mb_strlen($text) > $limit,
             'reply_to_message_id' => isset($row['reply_to_message_id']) ? (string)$row['reply_to_message_id'] : null,
             'url' => str_starts_with((string)$this->chatId, '-100') ? 'https://t.me/c/' . substr((string)$this->chatId, 4) . '/' . $id : null];
@@ -901,9 +912,6 @@ final class HistoryTools
 
     private function date(string $value): string
     {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) { $value .= ' 00:00:00'; }
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value);
-        if (!$date || $date->format('Y-m-d H:i:s') !== $value) { throw new InvalidArgumentException('Invalid stored-chat date'); }
-        return $value;
+        return $this->clock->storageBoundary($value);
     }
 }

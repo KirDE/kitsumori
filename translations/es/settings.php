@@ -3,6 +3,10 @@
 declare(strict_types=1);
 
 return [
+    'timezone' => '🕓 Zona horaria del chat — {zone}',
+    'timezone_usage' => 'Usa una zona horaria IANA, por ejemplo <code>/chatsettings timezone Asia/Tokyo</code>. La IA usará la hora local en todos los temas del chat. Usa <code>/chatsettings timezone reset</code> para volver a la zona horaria del bot ({zone}).',
+    'timezone_reset' => 'Usar la zona horaria del bot ({zone})',
+    'timezone_invalid' => 'Zona horaria desconocida. El ajuste no ha cambiado.',
     'ai_chat' => '🤖 Chat con IA (/q, /c, Bot)',
     'image_generation' => '🎨 Herramientas de imagen',
     'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
