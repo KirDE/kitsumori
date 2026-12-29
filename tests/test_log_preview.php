@@ -83,6 +83,18 @@ $track = LogPreview::summarize('spotifyLog', print_r(['data' => ['artist' => 'Gr
 $failure = LogPreview::summarize('spotifyLog', print_r(['success' => false, 'http_status' => 429], true));
 previewCheck($track['details']['Song'] === 'Song' && $track['details']['Artist'] === 'Group'
     && $failure['badge'] === 'error' && $failure['details']['HTTP'] === '429', 'Spotify track and status-only logs');
+$old = LogPreview::summarize('spotifyLog', print_r(['success'=>true, 'http_status'=>200], true));
+previewCheck(isset($old['preview']['Archive']) && str_contains($old['title'], 'Lookup succeeded')
+    && !isset($old['details']['Song']) && str_contains($failure['preview']['Error'], 'rate limit'),
+    'Old Spotify records show the lookup outcome without inventing track or upload details');
+$pending = LogPreview::summarize('spotifyLog', $json(['event'=>'spotify_track_lookup', 'success'=>true,
+    'download_available'=>false, 'http_status'=>200, 'data'=>['title'=>'Pending', 'artists'=>['A', ['name'=>'B']]]]));
+previewCheck($pending['badge'] === 'warning' && $pending['details']['Artist'] === 'A, B'
+    && $pending['preview']['Result'] === 'Download link unavailable', 'A successful lookup can lack a download link');
+$rejected = LogPreview::summarize('spotifyLog', $json(['success'=>false, 'http_status'=>200,
+    'error'=>['message'=>'Not available here']]));
+previewCheck($rejected['badge'] === 'error' && $rejected['preview']['Error'] === 'Not available here',
+    'Show a Spotify provider failure even after a successful HTTP request');
 
 $base = 'https://media.example.test/';
 $render = ['executionUrl' => $base . 'start?sig=[redacted]&q=hd', 'sseStatusUrl' => $base . 'stream?fmt=a%2Bb'];

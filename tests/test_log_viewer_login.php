@@ -14,7 +14,7 @@ try {
     foreach (['engine/Helpers', 'engine/log-viewer', 'runtime/logs'] as $dir) { mkdir($work.'/'.$dir, 0700, true); }
     foreach (['public-entrypoints.json', 'log-viewer/api.php', 'Helpers/RuntimeConfig.php', 'Helpers/PublicEntrypoints.php',
         'Helpers/BotProfile.php', 'Helpers/PlatformConfig.php', 'Helpers/LoginThrottle.php', 'Helpers/RapidApiLog.php',
-        'Helpers/LogArchive.php', 'Helpers/LogPreview.php'] as $path) {
+        'Helpers/LogArchive.php', 'Helpers/LogPreview.php', 'Helpers/SpotifyLog.php'] as $path) {
         copy(dirname(__DIR__).'/'.$path, $root.'/'.$path);
     }
     touch($root.'/index.php');

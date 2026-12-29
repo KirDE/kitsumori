@@ -121,6 +121,9 @@ $keys = [];
 if ($type === 'instaLog') {
     require_once dirname(__DIR__).'/Instagram.php';
     $keys = \kirde\KobametalBot\Instagram::configuredApiKeys($config);
+} elseif ($type === 'spotifyLog') {
+    require_once dirname(__DIR__).'/Helpers/RapidApiLog.php';
+    $keys = [$config['rapidApiSpotifyKey'] ?? ''];
 }
 
 if ($action !== 'get_entries') {
@@ -143,6 +146,11 @@ if ($action !== 'get_entries') {
     }
     if ($part['part'] === 0 && $type === 'instaLog') {
         $part['media'] = LogPreview::media($entry['content']);
+    }
+    if ($part['part'] === 0 && $type === 'spotifyLog' && isset($entry['details']['Track ID'])) {
+        $part['media'] = [['label'=>'Track', 'links'=>[[
+            'label'=>'Open in Spotify', 'url'=>'https://open.spotify.com/track/'.$entry['details']['Track ID'],
+        ]]]];
     }
     echo json_encode($part, JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
@@ -272,6 +280,11 @@ function parseEntry(array $raw, string $type, array $keys, ?LogArchive $archive 
             $content = $body;
         } elseif ($type === 'instaLog' && $body !== '' && !preg_match('/^\s*(?:Array|[{\[])/', $header)) {
             $content = $body;
+        }
+        if ($type === 'spotifyLog') {
+            // Older provider dumps may still contain credentials and signed URLs.
+            $content = RapidApiLog::redact($content, $keys);
+            $header = $content;
         }
         $entry = compact('timestamp', 'details', 'content');
         if ($type === 'log') {

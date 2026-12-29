@@ -137,18 +137,64 @@ final class LogPreview
 
     private static function spotify(array $data): array
     {
+        require_once __DIR__.'/SpotifyLog.php';
         $track = is_array($data['data'] ?? null) ? $data['data'] : $data;
-        $error = self::error($data);
-        $details = self::fields(['Artist' => $track['artist']['name'] ?? $track['artist'] ?? null,
-            'Song' => $track['title'] ?? $track['name'] ?? null, 'Album' => $track['album'] ?? null,
-            'HTTP' => $data['http_status'] ?? null]);
-        if (!$details && !$error && !isset($data['success'])) { return []; }
+        $fields = SpotifyLog::track($track);
+        $http = is_numeric($data['http_status'] ?? null) ? (int)$data['http_status'] : null;
+        $hasResult = array_key_exists('success', $data);
+        $failed = ($hasResult && !(int)$data['success']) || ($http !== null && ($http < 200 || $http >= 300))
+            || in_array($data['status'] ?? null, ['failed', 'error'], true);
+        $available = $data['download_available'] ?? (isset($track['downloadLink']) ? !empty($track['downloadLink']) : null);
+        $message = self::text($data['message'] ?? $data['error_message'] ?? $track['message'] ?? '');
+        $error = $data['error'] ?? null;
+        if (is_array($error)) { $error = $error['message'] ?? $error['code'] ?? null; }
+        if ($error) {
+            $failed = true;
+            $message = self::text($error) ?: $message;
+        }
+
+        // Old logs may only contain success and HTTP status. They cannot prove an upload.
+        $outcome = match (true) {
+            $failed => 'Lookup failed',
+            $available === false => 'Download link unavailable',
+            $available === true => 'Download link available',
+            $hasResult || $fields => 'Lookup succeeded',
+            default => 'Lookup status',
+        };
+        $badge = $failed ? 'error' : ($available === false ? 'warning' : ($hasResult || $fields ? 'success' : 'info'));
+        $id = $track['id'] ?? '';
+        if (is_string($data['track_url'] ?? null) &&
+            preg_match('~^https://open\.spotify\.com/track/([a-zA-Z0-9]+)$~D', $data['track_url'], $match)) {
+            $id = $match[1];
+        } elseif (!is_string($id) || !preg_match('/^[a-zA-Z0-9]{22}$/D', $id)) {
+            $id = '';
+        }
+        $details = self::fields([
+            'Bot'=>$data['bot_name'] ?? null, 'Artist'=>$fields['artists'] ?? null,
+            'Song'=>$fields['title'] ?? null, 'Album'=>$fields['album'] ?? null,
+            'Track ID'=>$id, 'HTTP'=>$http, 'Status'=>$data['status'] ?? null,
+        ]);
         $label = implode(' — ', array_intersect_key($details, array_flip(['Artist', 'Song'])));
+        $summary = array_filter([$details['Album'] ?? '', $label ? $outcome : '',
+            $http === null ? '' : ($http ? 'HTTP '.$http : 'No HTTP response')]);
+        if ($failed && $message === '') {
+            $message = match ($http) {
+                0 => 'No response from provider',
+                401, 403 => 'Provider denied access',
+                404 => 'Track not found',
+                429 => 'Provider rate limit reached',
+                default => $http >= 500 ? 'Provider service error' : 'No error details were recorded.',
+            };
+        }
+        if (!$message && !$fields && !$id) {
+            $preview = ['Archive'=>'Track details were not recorded for this lookup.'];
+        } else {
+            $preview = [$failed ? 'Error' : 'Result'=>$message ?: $outcome];
+        }
         return [
-            'title' => 'Spotify · ' . ($label ?: ($error ? 'Error' : 'Track lookup')),
-            'subtitle' => isset($details['HTTP']) ? 'HTTP ' . $details['HTTP'] : self::text($error),
-            'badge' => $error ? 'error' : 'success', 'details' => $details,
-            'preview' => $error ? ['Error' => $error] : [],
+            'title'=>'Spotify · '.($label ?: $outcome),
+            'subtitle'=>implode(' · ', $summary),
+            'badge'=>$badge, 'details'=>$details, 'preview'=>$preview,
         ];
     }
 
