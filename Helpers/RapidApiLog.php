@@ -9,7 +9,7 @@ final class RapidApiLog
     private const HIDDEN = '[redacted]';
     private const SECRET = '(?:x[-_])?(?:(?:rapid[-_]?)?api[-_ ]?key|key|(?:proxy[-_])?authorization|auth|bearer'
         .'|(?:set[-_])?cookies?|[a-z_-]{0,40}(?:token|secret)|password|passwd|session(?:[-_]?id)?|credentials?'
-        .'|executionUrl|sseStatusUrl|(?:x-amz-|x-goog-)?(?:signature|credential)|l?sig|sign)';
+        .'|(?:x-amz-|x-goog-)?(?:signature|credential)|l?sig|sign)';
 
     public static function redact(string $body, array $keys = []): string
     {

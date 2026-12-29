@@ -34,7 +34,9 @@ try {
         'instaDownloaderRapidApiKeys' => ['fixture-hidden-echo']];
     file_put_contents($root.'/config.php', '<?php return '.var_export($config, true).';');
     $success = '{"id":18446744073709551615,"caption":"'.str_repeat('x', 65536).'",'
-        .'"contents":[{"videos":[{"label":"360p"},{"label":"1080p"}],"metadata":{}}]}';
+        .'"contents":[{"videos":[{"label":"360p"},{"label":"1080p"}],"metadata":{},'
+        .'"renderableVideos":[{"renderConfig":{"executionUrl":"https://render.example/start/42?quality=hd",'
+        .'"sseStatusUrl":"https://render.example/events/42"}}]}]}';
     $failure = '{"error":{"code":"not_found","message":"Retry later","api_key":"fixture-hidden-header","echo":"fixture-hidden-echo"}}';
     $plain = "Bad gateway\n2026-01-03 01:02:03;still part of the same body";
     $base = ['event' => 'rapidapi_metadata_attempt', 'attempt_type' => 'initial', 'attempt_number' => 1,
@@ -58,7 +60,7 @@ try {
     viewerCheck($retry['timestamp'] === '2026-01-01 10:00:04' && $retry['badge'] === 'success'
         && str_contains($retry['title'], 'HTTP 200') && str_contains($retry['subtitle'], 'Attempt #2')
         && $retry['content'] === $success,
-        'successful retry retains all variants, empty objects and exact numeric IDs');
+        'successful retry retains both render URLs, all variants, empty objects and exact numeric IDs');
     viewerCheck($error['badge'] === 'error' && str_contains($error['title'], 'HTTP 200')
         && json_decode($error['content'], true)['error']['message'] === 'Retry later',
         'provider error with HTTP 200 remains separately readable');

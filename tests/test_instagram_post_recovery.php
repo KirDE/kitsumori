@@ -232,12 +232,19 @@ try{
  $redacted = RapidApiLog::redact(json_encode([
     'headers' => [['name'=>'Authorization', 'value'=>'private-header']],
     'cookies' => [['sessionid'=>'private-session']],
-    'renderConfig' => ['executionUrl'=>'https://example.test/private-start', 'sseStatusUrl'=>'https://example.test/private-status'],
+    'renderConfig' => [
+        'executionUrl'=>'https://render.example/start/42?format=hd&signature=private-start&codec=h264',
+        'sseStatusUrl'=>'https://render.example/events/42?token=private-status&mode=sse',
+    ],
     'url' => 'https://user:private-pass@example.test/video?sig=private-signature&width=720&access_token=private-token',
     'error' => ['message'=>'retry with Bearer private-token', 'clientSecret'=>'private-secret'],
  ], JSON_THROW_ON_ERROR));
  recoveryCheck(!str_contains($redacted, 'private-') && str_contains(json_decode($redacted, true)['url'], 'width=720')
     && RapidApiLog::redact($redacted) === $redacted, 'redaction preserves media details and stays safe on reread');
+ recoveryCheck(json_decode($redacted, true)['renderConfig'] === [
+    'executionUrl'=>'https://render.example/start/42?format=hd&signature=[redacted]&codec=h264',
+    'sseStatusUrl'=>'https://render.example/events/42?token=[redacted]&mode=sse',
+ ], 'render execution and status URLs retain their paths and non-secret parameters');
  $redacted = RapidApiLog::redact("Bad gateway\nX-RapidAPI-Key: private-key\nCookie: a=private-cookie; b=private-other\nRetry later");
  recoveryCheck(!str_contains($redacted, 'private-') && str_ends_with($redacted, 'Retry later'),
     'plain provider errors hide credentials without dropping subsequent lines');
