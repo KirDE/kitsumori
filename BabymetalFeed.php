@@ -40,6 +40,30 @@ final class BabymetalFeed
     private const EXCLUDED_CHANNELS = ['viktormusic', 'jesse cochran aka el jesso'];
     private const BLOCKED_NEWS_AUTHORS = ['dork | down with boring', 'dork'];
     private const BLOCKED_WEB_DOMAINS = ['tiktok.com', 'www.tiktok.com', 'soundcloud.com'];
+    private const VIDEO_TITLE_PATTERN = '/\b(babymetal|baby\s+metal|metalverse)\b|ベビーメタル/iu';
+    private const EXCLUDED_VIDEO_PATTERN = '/(^|\s)🔴|live\s*\||reaction|reacts|reaktion|unboxing|live evolution|2013|2014|2018|2023|2024|2025/iu';
+    private const BLOCKED_NEWS_TERMS = ['2024', '2025', 'dork'];
+    private const BLOCKED_WEB_TERMS = ['dork', 'lyrics', 'chord', 'tab'];
+
+    /** Export the running collector's search policy before switching to profile-driven feeds. */
+    public static function legacyProfileSettings(): array
+    {
+        return [
+            'terms' => explode('|', self::YOUTUBE_API_QUERY),
+            'api_query' => self::YOUTUBE_API_QUERY,
+            'query' => self::SEARCH_QUERIES[0],
+            'search_queries' => self::SEARCH_QUERIES,
+            'priority_channel_ids' => self::PRIORITY_YOUTUBE_CHANNEL_IDS,
+            'relevant_channels' => self::RELEVANT_CHANNELS,
+            'excluded_channels' => self::EXCLUDED_CHANNELS,
+            'video_title_pattern' => self::VIDEO_TITLE_PATTERN,
+            'excluded_video_pattern' => self::EXCLUDED_VIDEO_PATTERN,
+            'excluded_news_authors' => self::BLOCKED_NEWS_AUTHORS,
+            'excluded_news_terms' => self::BLOCKED_NEWS_TERMS,
+            'excluded_web_domains' => self::BLOCKED_WEB_DOMAINS,
+            'excluded_web_terms' => self::BLOCKED_WEB_TERMS,
+        ];
+    }
 
     private array $config;
     private string $legacyStatePath;
@@ -191,12 +215,12 @@ final class BabymetalFeed
         if (in_array($channel, self::EXCLUDED_CHANNELS, true)) {
             return false;
         }
-        $relevant = preg_match('/\b(babymetal|baby\s+metal|metalverse)\b|ベビーメタル/iu', $title) === 1
+        $relevant = preg_match(self::VIDEO_TITLE_PATTERN, $title) === 1
             || in_array($channel, self::RELEVANT_CHANNELS, true);
         if (!$relevant) {
             return false;
         }
-        return preg_match('/(^|\s)🔴|live\s*\||reaction|reacts|reaktion|unboxing|live evolution|2013|2014|2018|2023|2024|2025/iu', $title) !== 1;
+        return preg_match(self::EXCLUDED_VIDEO_PATTERN, $title) !== 1;
     }
 
     public static function formatItem(array $item): string
@@ -323,7 +347,7 @@ final class BabymetalFeed
      */
     private function fetchYouTubeApi(int $limit, ?array &$pendingApiProgress): array
     {
-        $key = $this->youtubeApiKey();
+        $key = self::legacyYouTubeApiKey($this->config);
         if ($key === null) {
             $this->log('youtube_api=disabled reason=missing_key');
             return [];
@@ -389,10 +413,10 @@ final class BabymetalFeed
         return max(0, $lastSuccessfulFetch - self::YOUTUBE_API_OVERLAP_SECONDS);
     }
 
-    private function youtubeApiKey(): ?string
+    public static function legacyYouTubeApiKey(#[\SensitiveParameter] array $config): ?string
     {
-        $key = trim((string)($this->config['youtubeApiKey'] ?? ''));
-        $keyPath = (string)($this->config['youtubeApiKeyFile'] ?? __DIR__ . '/.youtube-api-key');
+        $key = trim((string)($config['youtubeApiKey'] ?? ''));
+        $keyPath = (string)($config['youtubeApiKeyFile'] ?? __DIR__ . '/.youtube-api-key');
         if ($key === '' && is_readable($keyPath)) {
             $key = trim((string)file_get_contents($keyPath));
         }
@@ -560,7 +584,7 @@ final class BabymetalFeed
 
     private function fetchNews(int $limit = 20): array
     {
-        $query = rawurlencode('babymetal OR metalverse');
+        $query = rawurlencode(self::SEARCH_QUERIES[0]);
         return array_merge(
             $this->readRss("https://news.google.com/rss/search?q={$query}", 'Google News', $limit),
             $this->readRss("https://www.bing.com/news/search?q={$query}&format=rss", 'Bing News', $limit),
@@ -593,9 +617,8 @@ final class BabymetalFeed
                 }
             }
             $lowerTitle = mb_strtolower($title);
-            if (str_contains($title, '2024') || str_contains($title, '2025')
-                || in_array(mb_strtolower(trim($author)), self::BLOCKED_NEWS_AUTHORS, true)
-                || str_contains($lowerTitle, 'dork')) {
+            if (array_any(self::BLOCKED_NEWS_TERMS, static fn($term) => str_contains($lowerTitle, $term))
+                || in_array(mb_strtolower(trim($author)), self::BLOCKED_NEWS_AUTHORS, true)) {
                 continue;
             }
             if ($source === 'Google News' && preg_match('/href=["\'](https?:\/\/[^"\']+)/i', $description, $match)) {
@@ -614,7 +637,7 @@ final class BabymetalFeed
 
     private function fetchWeb(int $limit = 20): array
     {
-        $html = $this->get('https://duckduckgo.com/html/?q=' . rawurlencode('babymetal OR metalverse'));
+        $html = $this->get('https://duckduckgo.com/html/?q=' . rawurlencode(self::SEARCH_QUERIES[0]));
         $dom = new DOMDocument();
         if (!@$dom->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
             return [];
@@ -627,7 +650,7 @@ final class BabymetalFeed
             $host = mb_strtolower((string)parse_url($url, PHP_URL_HOST));
             $lower = mb_strtolower($title);
             if ($url === '' || in_array($host, self::BLOCKED_WEB_DOMAINS, true)
-                || preg_match('/dork|lyrics|chord|tab/u', $lower)) {
+                || array_any(self::BLOCKED_WEB_TERMS, static fn($term) => str_contains($lower, $term))) {
                 continue;
             }
             $items[] = ['id' => 'web:' . $url, 'url' => $url, 'text' => $title,
