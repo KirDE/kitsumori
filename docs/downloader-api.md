@@ -126,6 +126,13 @@ a supported endpoint are ignored without API work. Telegram error notices are
 bounded, localized at the presentation boundary, HTML-escaped and stripped of
 credentials, signed URLs and private filesystem paths.
 
+Spotify records one JSON event per metadata lookup in the monthly Spotify log.
+It includes the bot, canonical track URL, available title, artists and album,
+HTTP status, link availability and a sanitized failure reason. A successful
+lookup does not confirm delivery to Telegram. The writer omits the download
+URL and provider credentials. Older records with only a result and HTTP code
+remain searchable, but cannot supply track names.
+
 Spotify audio duration must be measured from the downloaded file (ffprobe, then
 ID3 fallback), never copied from the original provider response: that response
 can contain milliseconds or stale values. Pass measured integer seconds to

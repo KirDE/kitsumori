@@ -56,7 +56,7 @@ $root = preg_replace('/^[A-Za-z]:/', '', str_replace('\\', '/', sys_get_temp_dir
 mkdir($root.'/logs', 0700, true);
 $path = $root.'/logs/instaLog_2026-01.txt';
 try {
-    $config = ['runtimeRoot' => $root, 'logViewerPassword' => 'fixture',
+    $config = ['runtimeRoot' => $root, 'logViewerPassword' => 'fixture', 'rapidApiSpotifyKey'=>'fixture-hidden-spotify',
         'instaDownloaderRapidApiKeys' => ['fixture-hidden-echo']];
     file_put_contents($root.'/config.php', '<?php return '.var_export($config, true).';');
     $success = '{"id":18446744073709551615,"caption":"'.str_repeat('x', 65536).'",'
@@ -184,6 +184,28 @@ try {
     $telegram = viewerEntries($root, ['type'=>'log'])['entries'][0];
     viewerCheck($telegram['details']['Bot']==='test' && $telegram['preview']['Message']==='Sample text'
         && str_contains($telegram['title'], 'Sample chat'), 'Telegram messages keep identity and chat context');
+
+    $spotify = ['event'=>'spotify_track_lookup', 'bot_name'=>'@fixture', 'success'=>true, 'http_status'=>200,
+        'track_url'=>'https://open.spotify.com/track/EXAMPLE', 'download_available'=>true,
+        'data'=>['artists'=>'First, Second', 'title'=>'Example', 'album'=>'Collection']];
+    $old = ['success'=>true, 'data'=>['artist'=>'Group', 'title'=>'Older track', 'id'=>'0123456789ABCDEFGHIJKL',
+        'downloadLink'=>'https://example.test/stream?signature=fixture-hidden-sign',
+        'note'=>'fixture-hidden-spotify']];
+    file_put_contents($root.'/logs/spotifyLog_2026-01.txt', "2026-01-03 01:00:00;".print_r($old, true)
+        ."\n2026-01-03 01:00:01;".json_encode($spotify)."\n");
+    $songs = viewerEntries($root, ['type'=>'spotifyLog'])['entries'];
+    viewerCheck(count($songs)===2 && $songs[0]['details']['Bot']==='@fixture'
+        && str_contains($songs[0]['title'], 'First, Second — Example') && $songs[0]['details']['Album']==='Collection'
+        && $songs[1]['details']['Song']==='Older track', 'Spotify lookup events and legacy track dumps share a preview');
+    foreach ($songs as $index=>$song) {
+        $ref = ['type'=>'spotifyLog', 'id'=>$song['id']];
+        $detail = json_decode(viewerRequest($root, 'entry', $ref), true, flags: JSON_THROW_ON_ERROR);
+        $links = $detail['media'][0]['links'] ?? [];
+        viewerCheck(count($links)===1 && $links[0]['url']==='https://open.spotify.com/track/'.($index ? '0123456789ABCDEFGHIJKL' : 'EXAMPLE')
+            && viewerRequest($root, 'download', $ref)===$detail['content'], 'Only the public Spotify track is linked');
+    }
+    viewerCheck(viewerEntries($root, ['type'=>'spotifyLog', 'search'=>'Collection'])['entries']===[$songs[0]],
+        'Spotify album search');
 } finally {
     foreach (glob($root.'/sess_*') as $session) { unlink($session); }
     foreach (glob($root.'/logs/*.txt') as $fixture) { unlink($fixture); }

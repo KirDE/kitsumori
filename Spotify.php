@@ -3,6 +3,9 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 require_once __DIR__.'/Helpers/MediaLink.php';
+require_once __DIR__.'/Helpers/SpotifyLog.php';
+require_once __DIR__.'/Helpers/RapidApiLog.php';
+require_once __DIR__.'/Helpers/DownloadError.php';
 
 use getID3;
 
@@ -13,6 +16,7 @@ class Spotify
     private $meta;
 
     private $apiKey = '';
+    private string $botName = '';
     private ?int $downloadedDuration = null;
     private ?string $downloadedPath = null;
 
@@ -20,6 +24,7 @@ class Spotify
     {
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
         $this->apiKey = $config['rapidApiSpotifyKey'] ?? '';
+        $this->botName = Helpers\RuntimeConfig::botName($config);
 
         $id = $this->getSpotifyTrackId($url);
         $this->url = $id === null ? '' : 'https://open.spotify.com/track/'.$id;
@@ -27,18 +32,45 @@ class Spotify
 
     public function getMeta()
     {
-        if ($this->url === '') { return $this->meta = ['success' => false, 'message' => 'Invalid Spotify track link']; }
-        if ($this->apiKey === '') { return $this->meta = ['success' => false, 'message' => 'Spotify API key is not configured']; }
+        if ($this->url === '') { return $this->recordLookup(['success' => false, 'message' => 'Invalid Spotify track link']); }
+        if ($this->apiKey === '') { return $this->recordLookup(['success' => false, 'message' => 'Spotify API key is not configured']); }
+        [$raw, $http, $error] = $this->requestMetadata();
+        $meta = is_string($raw) ? json_decode($raw, true) : null;
+        if (!is_array($meta)) { $meta = ['success' => false, 'message' => $error ? 'cURL '.$error.': '.curl_strerror($error) : 'Invalid Spotify API response']; }
+        if ($http < 200 || $http >= 300) { $meta['success'] = false; }
+        $meta['http_status'] = $http;
+        return $this->recordLookup($meta);
+    }
+
+    protected function requestMetadata(): array
+    {
         Helpers\ApiRateLimiter::throttle('spotify', 2.0);
         $ch = curl_init('https://spotify-downloader9.p.rapidapi.com/downloadSong?songId='.urlencode($this->url));
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60,
             CURLOPT_HTTPHEADER => ['X-RapidAPI-Key: '.$this->apiKey, 'X-RapidAPI-Host: spotify-downloader9.p.rapidapi.com']]);
         $raw = curl_exec($ch); $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $error = curl_errno($ch); curl_close($ch);
-        $meta = is_string($raw) ? json_decode($raw, true) : null;
-        if (!is_array($meta)) { $meta = ['success' => false, 'message' => $error ? 'cURL '.$error.': '.curl_strerror($error) : 'Invalid Spotify API response']; }
-        if ($http < 200 || $http >= 300) { $meta['success'] = false; }
-        $meta['http_status'] = $http;
-        $this->log(['success' => !empty($meta['success']), 'http_status' => $http]);
+        return [$raw, $http, $error];
+    }
+
+    private function recordLookup(array $meta): array
+    {
+        // Keep the original result for the downloader. Never log the signed download URL.
+        $data = is_array($meta['data'] ?? null) ? $meta['data'] : [];
+        $success = (int)($meta['success'] ?? 0) === 1;
+        $event = [
+            'event' => 'spotify_track_lookup',
+            'bot_name' => $this->botName,
+            'track_url' => $this->url,
+            'success' => $success,
+            'http_status' => $meta['http_status'] ?? null,
+            'download_available' => !empty($data['downloadLink']),
+            'data' => Helpers\SpotifyLog::track($data, $this->apiKey),
+        ];
+        if (!$success || !$event['download_available']) {
+            $event['message'] = Helpers\DownloadError::metadata($meta,
+                $success ? 'Download link unavailable' : 'Track lookup failed');
+        }
+        $this->log($event);
         return $this->meta = $meta;
     }
 
@@ -194,9 +226,10 @@ class Spotify
     public function log($text)
     {
         $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/spotifyLog_' . date("Y-m") . ".txt";
-        $text = is_array($text) ? print_r($text, true) : $text;
+        $text = is_array($text) ? json_encode($text, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) : $text;
+        $text = Helpers\RapidApiLog::redact($text, [$this->apiKey]);
         $log = date("Y-m-d H:i:s") . ';' . $text . "\n";
-        file_put_contents($filename, $log, FILE_APPEND);
+        file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
     }
 
 }

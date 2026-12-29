@@ -51,6 +51,7 @@ php tests/test_chat_member_user_sync.php
 php tests/test_user_registration.php
 php tests/test_bot_guard.php
 php tests/test_spotify_trigger.php
+php tests/test_spotify_log.php
 php tests/test_chat_settings.php
 php tests/test_chat_ai_policy.php
 php tests/test_bot_profiles.php
