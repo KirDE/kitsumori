@@ -64,6 +64,12 @@ with a dot. To publish a new script, add it to that list. The rules only deny, s
 an additional restriction such as `log-viewer/.htaccess` keeps working.
 `cli_ci_health.php` fails if the web server still answers for an internal script.
 
+The root `.htaccess` begins with the deployed `BOT_PLATFORM_CONFIG_FILE`
+directive. If the web server omits this variable for nested PHP requests,
+the runtime reads that directive before considering any legacy configuration.
+The viewer uses the same external `shared.logViewerPassword` and
+`shared.runtimeRoot` for authentication and access to logs.
+
 ## PHP version
 
 The engine needs PHP 8.4.1 or newer. The version is set in several places:

@@ -4,6 +4,13 @@
  * Handles authentication and log file scanning / parsing.
  */
 
+// Even when the host displays PHP errors, never send paths or stack traces to the viewer.
+ini_set('display_errors', '0');
+set_exception_handler(static function (Throwable $error): void {
+    error_log('Log viewer: '.get_class($error).' in '.basename($error->getFile()).':'.$error->getLine());
+    sendError('Log viewer is temporarily unavailable. Please try again later.', 503);
+});
+
 if (session_status() === PHP_SESSION_NONE) {
     session_name('engine_log_viewer');
     session_start([
@@ -56,7 +63,7 @@ if ($action === 'login') {
     }
     
     $throttle = new \kirde\KobametalBot\Helpers\LoginThrottle(
-        \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('data').'/log-viewer-logins.json'
+        \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('data', $config).'/log-viewer-logins.json'
     );
     $result = $throttle->attempt($_SERVER['REMOTE_ADDR'] ?? '', hash_equals($savedPassword, $password));
     if ($result === null) {
@@ -91,7 +98,7 @@ if ($action === 'logout') {
 
 // Action: init - scan log directory
 if ($action === 'init') {
-    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs');
+    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs', $config);
     $logTypes = [];
     $availableLogs = [];
     
@@ -153,7 +160,7 @@ if ($action === 'get_entries') {
         sendError('Invalid log type or month format');
     }
     
-    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs')."/{$type}_{$month}.txt";
+    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs', $config)."/{$type}_{$month}.txt";
     
     if (!file_exists($logFilePath)) {
         sendError('Log file not found', 404);
