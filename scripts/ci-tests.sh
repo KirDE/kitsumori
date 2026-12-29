@@ -39,6 +39,7 @@ php tests/test_kurwa_reply.php
 php tests/test_profanity_filter.php
 php tests/test_rich_html_line_breaks.php
 php tests/test_edited_media_download_dedup.php
+php tests/test_q_ai_chat_access.php
 php tests/test_q_service_reply_chain.php
 php tests/test_dispatch_topics.php
 php tests/test_media_reliability.php

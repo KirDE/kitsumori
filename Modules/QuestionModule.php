@@ -787,13 +787,16 @@ class QuestionModule extends Module
         $isDirectBotReply = $this->isDirectReplyToBot($message);
         $isExplicitQuestionCommand = in_array($firstToken, $this->getCommands(), true) || $isMentionQuestion;
 
-        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($this->bot->chatAiPolicy($chatId)['active'] && !$this->bot->chatAiPolicy($chatId)['enabled'])) {
+        $policy = $this->bot->chatAiPolicy($chatId);
+        if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || ($policy['active'] && !$policy['enabled'])) {
             if ($isExplicitQuestionCommand) { $this->bot->sendMessage($this->bot->t('common.ai_chat_disabled'), ['reply'=>true]); }
             return;
         }
 
-        $chatSettings = $this->bot->getSettings($chatId);
-        $hasPermission = $this->bot->chatAiPolicy($chatId)['enabled'] || (isset($chatSettings['q']) && $chatSettings['q'] == 1);
+        // Explicit mentions and /q share the AI chat switch. Other entry points retain legacy access rules.
+        $hasPermission = $isMentionQuestion || in_array($firstToken, ['/q', '/question'], true)
+            || $policy['enabled']
+            || ($this->bot->getSettings($chatId)['q'] ?? 0) == 1;
         $isAdmin = $this->isAdminUser($userId);
         $currentUserLabel = $this->formatUserLabel(array_merge(
             $message->data['message']['from'] ?? [],
