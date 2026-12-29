@@ -18,17 +18,18 @@ class ChatSettingsModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        $chat = $message->data['message']['chat'] ?? [];
-        $chatId = (int)($chat['id'] ?? 0);
-        $actorId = (int)($message->data['message']['from']['id'] ?? 0);
+        $command = $message->data['message'] ?? [];
+        $chatId = (int)($command['chat']['id'] ?? 0);
+        $actorId = (int)($command['from']['id'] ?? 0);
         if ($chatId !== (int)$this->bot->chatId) {
             // Only a denial may cross this boundary. Never reference the foreign command or its topic.
-            $address = CommandReply::recipientParameters($message->data['message'] ?? []);
+            $address = CommandReply::recipientParameters($command);
             if ($address !== null && (int)$this->bot->chatId < 0) {
                 $this->scheduleExpiry($this->bot->sendMessage($this->bot->t('settings.access_denied'), $address));
             }
             return;
         }
+        if ($chatId < 0 && CommandReply::ephemeralParameters($command) === null) { return; }
         if (!$this->bot->canManageChatSettings($chatId, $actorId)) {
             $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $this->bot->t('settings.access_denied'), ['reply' => true]));
             return;
@@ -54,9 +55,25 @@ class ChatSettingsModule extends Module
             $this->bot->sendInitiatorReply($message, $this->bot->t($timezone ? 'settings.save_failed' : 'settings.load_failed'), ['reply' => true]);
             return;
         }
-        $this->scheduleExpiry($this->bot->sendInitiatorReply($message, $panel['text'], [
+        $result = $this->bot->sendInitiatorReply($message, $panel['text'], [
             'reply' => true, 'reply_markup' => $panel['keyboard'],
-        ]));
+        ]);
+        if ($chatId < 0 && is_int($command['message_id'] ?? null) && $command['message_id'] > 0
+            && !isset($command['ephemeral_message_id']) && self::rejectedForMissingAdminRights($result)) {
+            // Group callbacks must stay bound to the group. Only the hint can go to a DM.
+            $hint = $this->bot->sendMessage($this->bot->t('settings.private_command'), ['chatId' => $actorId]);
+            if (empty($hint['ok'])) { $this->bot->log('chat_settings_private_hint_failed'); }
+            return;
+        }
+        $this->scheduleExpiry($result);
+    }
+
+    private static function rejectedForMissingAdminRights(?array $result): bool
+    {
+        return ($result['ok'] ?? null) === false && ($result['error_code'] ?? null) === 400
+            && empty($result['delivery_uncertain']) && empty($result['partial_delivery'])
+            && is_string($result['description'] ?? null)
+            && preg_match('/\bBOT_NOT_ADMIN\b/i', $result['description']) === 1;
     }
 
     private function scheduleExpiry(?array $result): void
@@ -167,14 +184,17 @@ class ChatSettingsModule extends Module
         if ($this->bot->featureAvailable('antispam',$chatId)) $rows[] = [['text' => $this->bot->t('spam.rules_button'), 'callback_data' => "sp|{$chatId}|list|0"]];
         $rows[] = [['text' => $this->bot->t('common.refresh'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|refresh|0"]];
         $text = $this->bot->t('settings.title') . "\n\n" . $this->bot->t('settings.intro');
-        if ($settings['features']['bot_guard'] && !$this->bot->chatSettingsCapabilities($chatId)['can_restrict']) {
+        $cap = null;
+        if ($settings['features']['bot_guard'] || $settings['features']['antispam'] || $settings['features']['delete_join_messages']) {
+            $cap = $this->bot->chatSettingsCapabilities($chatId);
+        }
+        if ($settings['features']['bot_guard'] && empty($cap['can_restrict'])) {
             $text .= "\n\n" . $this->bot->t('settings.missing_rights');
         }
         if ($settings['features']['antispam']) {
-            $cap=$this->bot->chatSettingsCapabilities($chatId);
             if(empty($cap['can_restrict']) || empty($cap['can_delete'])){$text .= "\n\n" . $this->bot->t('spam.missing_rights');}
         }
-        if ($settings['features']['delete_join_messages'] && empty($this->bot->chatSettingsCapabilities($chatId)['can_delete'])) {
+        if ($settings['features']['delete_join_messages'] && empty($cap['can_delete'])) {
             $text .= "\n\n" . $this->bot->t('settings.join_missing_rights');
         }
         return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];

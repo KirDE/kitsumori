@@ -61,6 +61,7 @@ php tests/test_localization.php
 php tests/test_translate_album.php
 php tests/test_antispam.php
 php tests/test_ephemeral_admin_replies.php
+php tests/test_chatsettings_delivery.php
 php tests/test_security_hardening.php
 sh tests/test_public_entrypoints.sh
 php tests/test_deploy_runtime.php
