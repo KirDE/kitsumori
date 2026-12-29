@@ -120,7 +120,7 @@ function setupEventListeners() {
 async function apiCall(endpoint, options = {}) {
     try {
         const response = await fetch(endpoint, options);
-        if (response.status === 401) {
+        if (response.status === 401 && endpoint !== 'api.php?action=login') {
             // Unauthorized - show login
             showLoginScreen();
             return null;
@@ -154,7 +154,7 @@ async function submitLogin(password) {
     if (data && data.success) {
         showAppLayout();
     } else {
-        DOM.loginError.textContent = data && data.error ? data.error : 'Incorrect password. Please try again.';
+        DOM.loginError.textContent = data?.error || 'Log viewer is temporarily unavailable. Please try again later.';
         DOM.loginError.style.display = 'block';
         DOM.passwordInput.classList.add('error');
         setTimeout(() => DOM.passwordInput.classList.remove('error'), 400);

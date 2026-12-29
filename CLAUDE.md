@@ -64,7 +64,7 @@ There is no build step — this is plain PHP served directly by a web server via
 
 ### Log viewer (`log-viewer/`)
 
-- Small standalone admin web UI (`index.php` + `js/`) backed by `api.php`, session-authenticated with a single shared password (`config.php`'s `logViewerPassword`). Reads/parses files from `logs/`.
+- The deployed viewer (`index.php` + `js/`, backed by `api.php`) uses the external registry's `shared.logViewerPassword`. Sessions use PHP cookies. Login limits and logs live under `shared.runtimeRoot` in `data/` and `logs/`.
 
 ### Logs and scratch data
 

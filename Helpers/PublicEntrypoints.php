@@ -5,6 +5,8 @@ namespace kirde\KobametalBot\Helpers;
 /** Apache access rules: only the scripts in public-entrypoints.json may be requested. */
 final class PublicEntrypoints
 {
+    private const REGISTRY_DIRECTIVE = 'SetEnv BOT_PLATFORM_CONFIG_FILE ';
+
     /**
      * Rules for the engine root; subdirectories inherit them. They match file
      * names, so no other script may have the name of an entry point. They only
@@ -28,10 +30,25 @@ final class PublicEntrypoints
     public static function install(string $root, string $configFile): void
     {
         $path = $root . '/.htaccess';
-        $rules = 'SetEnv BOT_PLATFORM_CONFIG_FILE ' . $configFile . "\n" . self::rules($root);
+        $rules = self::REGISTRY_DIRECTIVE . $configFile . "\n" . self::rules($root);
         if (file_put_contents($path, $rules) === false || !chmod($path, 0644)) {
             throw new \RuntimeException('Access rules could not be written');
         }
+    }
+
+    /** Read only the deployment's own pointer if FastCGI did not receive SetEnv. */
+    public static function installedRegistry(string $root): ?string
+    {
+        $path = $root.'/.htaccess';
+        if (!is_file($path)) { return null; }
+        $handle = @fopen($path, 'rb');
+        if (!$handle) { throw new \RuntimeException('Deployment settings unavailable'); }
+        $line = fgets($handle);
+        fclose($handle);
+        if (!$line || !str_starts_with($line, self::REGISTRY_DIRECTIVE)) { return null; }
+        $file = rtrim(substr($line, strlen(self::REGISTRY_DIRECTIVE)), "\r\n");
+        if (!str_starts_with($file, '/')) { throw new \RuntimeException('Invalid platform registry path'); }
+        return $file;
     }
 
     /** Checks the running web server. Returns the first script with a wrong answer, or null. */

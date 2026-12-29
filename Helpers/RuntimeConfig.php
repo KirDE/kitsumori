@@ -11,7 +11,12 @@ final class RuntimeConfig
     private static ?string $selectedBot=null;
     public static function registryFile(): string
     {
-        return getenv('BOT_PLATFORM_CONFIG_FILE') ?: ($_SERVER['BOT_PLATFORM_CONFIG_FILE']??(getenv('BOT_CONFIG_FILE')?:dirname(__DIR__).'/config.php'));
+        $file = getenv('BOT_PLATFORM_CONFIG_FILE') ?: ($_SERVER['BOT_PLATFORM_CONFIG_FILE'] ?? null);
+        if (!$file && PHP_SAPI !== 'cli') {
+            require_once __DIR__.'/PublicEntrypoints.php';
+            $file = PublicEntrypoints::installedRegistry(dirname(__DIR__));
+        }
+        return $file ?: (getenv('BOT_CONFIG_FILE') ?: dirname(__DIR__).'/config.php');
     }
     public static function selectBot(string $id): void
     {
@@ -36,9 +41,9 @@ final class RuntimeConfig
         require_once __DIR__.'/PlatformConfig.php';$p=PlatformConfig::readFile(self::registryFile());
         return isset($p['bots'])?($p['shared']??[]):$p;
     }
-    public static function sharedPath(string $kind): string
+    public static function sharedPath(string $kind, ?array $config = null): string
     {
-        $c=self::shared();$root=$c['runtimeRoot']??null;
+        $root = ($config ?? self::shared())['runtimeRoot'] ?? null;
         if(!is_string($root)||!str_starts_with($root,'/')||!in_array($kind,['cache','logs','images','data','temp'],true))throw new \RuntimeException('Invalid shared path');
         $dir=$root.'/'.$kind;if(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir))throw new \RuntimeException('Shared path unavailable');return $dir;
     }
