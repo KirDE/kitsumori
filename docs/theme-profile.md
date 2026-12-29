@@ -1,9 +1,18 @@
 # Preparing for profile-based theme content
 
-The current release checks readiness before the collectors switch to profile
-content. Its deployment check reports `theme_job_preflight=ready` or the missing
-field names for active jobs. The following settings describe the upcoming switch.
-Existing collectors continue to use their prior configuration during preparation.
+This preparatory release still runs the original collectors. During deployment
+it copies their settings to the existing default profiles of scheduled jobs.
+Disabled jobs are skipped and explicit operator settings take precedence.
+The old provider key file, if used by the active feed, is left intact and its
+value is carried into the shared configuration only when missing.
+
+Before replacing the registry, the deployment checks the proposed content and
+writes a byte-verified, mode 0600 copy named `before-theme-*.php` to the private
+`deployment.backupRoot`. The update uses a same-directory atomic rename under
+the platform lock. A retry with no changes creates no extra copy. On failure,
+the old collectors keep working. Check for `theme_job_preflight=ready` before
+switching collectors. If a rollback is needed, keep the old collectors deployed
+and restore the verified copy under the same lock, preserving any later edits.
 
 Add content to the selected entry in `profiles` in the
 [single external configuration](single-deployment-migration.md). Commands use
