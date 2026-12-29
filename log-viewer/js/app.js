@@ -393,18 +393,18 @@ function renderEntries(entries) {
         else if (entry.badge === 'error') badgeColorsClass = 'bg-error shadow-[0_0_10px_rgba(239,68,68,0.5)]';
 
         card.innerHTML = `
-            <div class="log-header p-5 flex items-center gap-4 cursor-pointer select-none" data-idx="${idx}">
+            <div class="log-header p-4 sm:p-5 flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-4 cursor-pointer select-none" data-idx="${idx}">
                 <span class="log-badge w-2.5 h-2.5 rounded-full flex-shrink-0 ${badgeColorsClass}"></span>
                 <div class="log-title-group flex-1 flex flex-col gap-1 min-w-0">
-                    <span class="log-title text-[15px] font-semibold text-textPrimary truncate" title="${escapeHTML(entry.title)}">${escapeHTML(entry.title)}</span>
+                    <span class="log-title text-[15px] font-semibold text-textPrimary ${entry.response_label ? '' : 'truncate'}" title="${escapeHTML(entry.title)}">${escapeHTML(entry.title)}</span>
                     ${subtitleHTML}
                 </div>
-                <span class="log-time text-xs md:text-sm text-textMuted font-medium tabular-nums">${escapeHTML(entry.timestamp)}</span>
+                <span class="log-time w-full order-last pl-[22px] sm:w-auto sm:order-none sm:pl-0 text-xs md:text-sm text-textMuted font-medium tabular-nums">${escapeHTML(entry.timestamp)}${entry.response_label ? ' UTC' : ''}</span>
                 <div class="log-header-actions flex items-center gap-3">
                     <button class="log-btn copy-btn bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary" title="Copy Content" data-idx="${idx}">
                         <i data-lucide="copy" class="w-4 h-4"></i>
                     </button>
-                    <button class="log-btn toggle-arrow bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary">
+                    <button class="log-btn toggle-arrow bg-transparent border-none text-textMuted w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer transition-all duration-200 hover:bg-white/5 hover:text-textPrimary" aria-label="Toggle log details" aria-expanded="false">
                         <i data-lucide="chevron-down" class="chevron-icon w-4.5 h-4.5 transition-transform duration-300 ease-out" style="width: 18px; height: 18px;"></i>
                     </button>
                 </div>
@@ -417,17 +417,28 @@ function renderEntries(entries) {
                     <!-- Custom HTML View helper (e.g. Telegram Bubble Mock) -->
                     ${renderTelegramPreview(entry)}
                     
-                    <!-- Media Previews if links found -->
-                    ${renderMediaPreview(entry.content)}
+                    ${entry.response_label
+                        ? `<h3 class="text-sm font-semibold text-textPrimary">${escapeHTML(entry.response_label)}</h3>`
+                        : renderMediaPreview(entry.content)}
                     
                     <!-- Raw Log Block -->
-                    <div class="code-container relative bg-black/30 border border-white/5 rounded-2xl p-5 overflow-x-auto">
-                        <code class="code-block font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-all" id="raw-content-${idx}">${formatContent(entry.content)}</code>
+                    <div class="code-container relative bg-black/30 border border-white/5 rounded-2xl p-5 max-h-[65vh] overflow-auto">
+                        <code class="code-block font-mono text-xs leading-relaxed text-slate-300 whitespace-pre-wrap break-all" id="raw-content-${idx}"></code>
                     </div>
                 </div>
             </div>
         `;
 
+        const code = card.querySelector('.code-block');
+        if (entry.response_label) {
+            // Format only on first expand/copy, before the delegated click handler.
+            // Keep provider HTML and media URLs inert.
+            card.querySelector('.log-header').addEventListener('click', () => {
+                code.textContent = entry.content === '' ? '(empty body)' : formatResponse(entry.content);
+            }, { once: true });
+        } else {
+            code.innerHTML = formatContent(entry.content);
+        }
         DOM.logsListWrapper.appendChild(card);
     });
 
@@ -545,11 +556,49 @@ function formatContent(content) {
     return escapeHTML(content);
 }
 
+// Reindent valid JSON without converting provider IDs to JS numbers, changing
+// key order or losing duplicate keys. Non-JSON bodies stay plain text.
+function formatResponse(body) {
+    try { JSON.parse(body); } catch { return body; }
+    let depth = 0;
+    let text = '';
+    const newline = () => '\n' + '  '.repeat(depth);
+    for (let i = 0; i < body.length; i++) {
+        const token = body[i];
+        switch (token) {
+            case '"': {
+                const start = i;
+                while (body[++i] !== '"') {
+                    if (body[i] === '\\') i++;
+                }
+                text += JSON.stringify(JSON.parse(body.slice(start, i + 1)));
+                break;
+            }
+            case '{': case '[':
+                text += token;
+                while (/\s/.test(body[i + 1])) i++;
+                if (body[i + 1] === '}' || body[i + 1] === ']') {
+                    text += body[++i];
+                } else {
+                    depth++;
+                    text += newline();
+                }
+                break;
+            case '}': case ']': depth--; text += newline() + token; break;
+            case ',': text += ',' + newline(); break;
+            case ':': text += ': '; break;
+            default: if (!/\s/.test(token)) text += token;
+        }
+    }
+    return text;
+}
+
 // Expand/Collapse entries
 function toggleEntry(idx) {
     const card = document.getElementById(`log-card-${idx}`);
     if (card) {
-        card.classList.toggle('expanded');
+        const expanded = card.classList.toggle('expanded');
+        card.querySelector('.toggle-arrow').setAttribute('aria-expanded', String(expanded));
     }
 }
 

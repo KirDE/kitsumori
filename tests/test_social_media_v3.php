@@ -62,7 +62,11 @@ class V3TestDownloader extends Instagram {
  public array $calls=[];public array $responses=[];
  public function log($x){}
  protected function throttleMetadata():void{}
- protected function requestMetadata(string $url,string $key):array{$this->calls[]=$key;return $this->responses[$key];}
+ protected function requestMetadata(string $url, string $key): array {
+    $this->calls[] = $key;
+    [$body, $status, $error] = $this->responses[$key];
+    return [json_encode($body, JSON_THROW_ON_ERROR), $status, $error];
+ }
 }
 try{
  $b=new V3TestBot();$d=new V3TestDownloader('https://instagram.com/p/fixture/',$b);

@@ -31,6 +31,17 @@ instances. Events are grouped by request start month in UTC. The quota timestamp
 records when the provider rejection was observed. An HTTP 429 without an
 explicit monthly quota rejection is recorded as `rate_limit`.
 
+Each event carries the provider's original response in `response_body` before
+media normalization. The log copy masks configured downloader keys, authentication
+fields, signed render URLs and signature parameters. When no response arrives
+the event carries `transport_error` instead. An empty HTTP body is still a response.
+
+Open **Instagram Logs** in the authenticated log viewer and expand an attempt
+to see formatted JSON or plain text. The timestamp is UTC. Use the lookup ID
+and attempt number to follow retries across key slots. Older summaries have
+no recorded body. Treat these logs as private since they include media metadata
+and provider error details.
+
 Run `php scripts/rapidapi-monthly-report.php /path/to/instaLog_YYYY-MM.txt` to
 see request, success and failure counts and the first observed monthly quota
 rejection per key across the shared downloader pool. The report counts new

@@ -125,6 +125,7 @@ php tests/test_extended_downloads.php
 php tests/test_download_retry_details.php
 php tests/test_pending_download_concurrency.php
 php tests/test_instagram_post_recovery.php
+php tests/test_rapidapi_viewer.php
 php tests/test_spotify_duration.php
 php tests/test_original_media.php
 php tests/test_original_media_log_backfill.php
