@@ -9,6 +9,7 @@ class FailureAi extends AiModule{
  public array $calls=[];public array $result=['error'=>'Your request was rejected by the safety system. request ID req_fixture. safety_violations=[abuse].'];
  public function __construct(Bot $b){Module::__construct($b);}
  public function query($prompt,$fixedPrompt='',?string $forcedProvider=null,?string $model=null){return 'Preserve the requested image edit.';}
+ public function uploadMedia($bytes,string $mimeType,string $fileName,$prompt='',$fixedPrompt='',?string $forcedProvider=null){return 'Create the requested image from the fixture photo.';}
  public function imageCreate($prompt='',?string $forcedProvider=null){$this->calls[]=$forcedProvider;return $this->result;}
  public function imageEdit($images,$prompt='',?string $forcedProvider=null){$this->calls[]=$forcedProvider;return $this->result;}
 }
@@ -60,6 +61,13 @@ foreach(['/ic'=>ImageModule::class,'/iec'=>ImageEditModule::class] as $command=>
  $b->imageToolsGranted=true;
  (new $class($b))->handle($m,['test']);
  imageAssert($b->ai->calls===['chatgpt'],'explicit opt-in grants the command to ordinary members: '.$command);
+}
+foreach(['/ic'=>AiModule::CHATGPT,'/ig'=>AiModule::GEMINI,'/iq'=>AiModule::QWEN] as $command=>$provider){
+ $b=new FailureBot();$b->ai->result=['error'=>'Connection reset by peer'];
+ $m=new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>10,'from'=>['id'=>7],'chat'=>['id'=>-1007],
+  'caption'=>$command.'@fixture test','photo'=>[['file_id'=>'fixture']]]]));
+ (new ImageModule($b))->handle($m,['test']);
+ imageAssert($b->ai->calls===[$provider] && $b->wallet->spent===0,'photo caption selects only the named provider: '.$command);
 }
 foreach([ImageModule::class,ImageEditModule::class] as $class){
  foreach($class===ImageModule::class?['/i','/ic']:['/ie','/iec'] as $command){

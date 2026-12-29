@@ -43,7 +43,7 @@ class ImageModule extends Module
         $costMilli = 10000; // 10.0 tokens per image
         if (!ImageOrder::affordable($this->bot, $costMilli)) { return; }
 
-        $command = $message->data['message']['text'] ?? '';
+        $command = $message->data['message']['text'] ?? $message->data['message']['caption'] ?? '';
         $forcedProvider = null;
         
         // Determine provider based on command

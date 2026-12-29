@@ -85,7 +85,8 @@ abstract class Module
     }
 
     /**
-     * Handle a callback query. Return true if handled.
+     * Answer recognized callbacks before starting slow work, then return true.
+     * Leave unrelated queries unanswered and return false for the next handler.
      * @param string $callbackData The callback_data from the pressed button
      * @param array $callbackQuery The full callback_query object from Telegram
      * @return bool Whether this module handled the callback

@@ -115,15 +115,19 @@ try{
     $memeBot->db=new class($db) {
         public int $deletes=0;
         public function __construct(public PDO $pdo){}
-        public function delete(...$args){$this->deletes++;}
+        public function delete(...$args){$this->deletes++;return $this;}
+        public function rowCount(){return 1;}
     };
     $meme=new MemeModule($memeBot);
     $cb=['id'=>'test','from'=>['id'=>8],'message'=>['chat'=>['id'=>-999],'message_id'=>55]];
+    $target='|8|'.time().'-0123456789abcdef';
     foreach(['meme_ai_gen','meme_ai_regen'] as $action){
-        demand($meme->handleCallback($action.'|8',$cb) && end($memeBot->notices)[2] && $memeBot->reads===0,
+        demand($meme->handleCallback($action.$target,$cb) && end($memeBot->notices)[1]===$memeBot->t('common.ai_images_disabled',[],-999)
+            && end($memeBot->notices)[2] && $memeBot->reads===0 && $memeBot->db->deletes===0,
             'image tools off blocks pending meme button: '.$action);
     }
-    demand($meme->handleCallback('meme_cancel|8',$cb) && $memeBot->db->deletes===1 && count($memeBot->edits)===1,
+    $memeBot->chatId=-999;
+    demand($meme->handleCallback('meme_cancel'.$target,$cb) && $memeBot->db->deletes===1 && count($memeBot->edits)===1,
         'disabled image tools still allow cancellation of a pending meme');
     unset($bot->db->pdo);
     $before=count(PolicyTransport::$requests);PolicyTransport::$fail=true;

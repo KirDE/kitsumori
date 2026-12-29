@@ -54,6 +54,7 @@ class InstagramModule extends Module
         if (strpos($callbackData, 'retry_insta') !== 0) {
             return false;
         }
+        if (isset($callbackQuery['id'])) { $this->bot->answerCallbackQuery($callbackQuery['id']); }
         if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
         // A second tap must not mistake the first worker's reservations for
         // completed deliveries and remove the error while work is in flight.

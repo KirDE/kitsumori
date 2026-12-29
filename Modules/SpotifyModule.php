@@ -134,6 +134,7 @@ class SpotifyModule extends Module
         if (strpos($callbackData, 'retry_spotify') !== 0) {
             return false;
         }
+        if (isset($callbackQuery['id'])) { $this->bot->answerCallbackQuery($callbackQuery['id']); }
         if (!$this->bot->downloadSourceAllowed($callbackQuery['message']['reply_to_message'] ?? [], $callbackQuery['message']['chat']['id'] ?? null)) { return true; }
         if (!$this->bot->chatFeatureEnabled('media_spotify')) { return true; }
         $message = $callbackQuery['message'] ?? [];
