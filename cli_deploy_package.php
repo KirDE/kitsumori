@@ -44,6 +44,9 @@ exec('tar -xzpf '.escapeshellarg($package).' -C '.escapeshellarg($root),$out,$rc
 require_once $root.'/Helpers/PublicEntrypoints.php';
 \kirde\KobametalBot\Helpers\PublicEntrypoints::install($root,$configFile);
 if($unified){
+ require_once $root.'/Helpers/ReleaseFiles.php';
+ $removed=\kirde\KobametalBot\Helpers\ReleaseFiles::reconcile($root,$package,$p['shared']['runtimeRoot'].'/data');
+ echo 'obsolete_release_files_removed='.$removed.PHP_EOL;
  $env=getenv();$env['BOT_PLATFORM_CONFIG_FILE']=$configFile;$env['BOT_MIGRATION_OWNER']='1';unset($env['BOT_ID'],$env['BOT_CONFIG_FILE']);
  foreach([['--schema'],['--reconcile']] as $args){$proc=proc_open(array_merge([PHP_BINARY,$root.'/cli_platform.php'],$args),[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,$root,$env);if(!is_resource($proc)||proc_close($proc)!==0)throw new RuntimeException('Shared deployment check failed');}
  $proc=proc_open([PHP_BINARY,$root.'/cli_install_bot_guard_cron.php'],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,$root,$env);if(!is_resource($proc)||proc_close($proc)!==0)throw new RuntimeException('Platform scheduler installation failed');

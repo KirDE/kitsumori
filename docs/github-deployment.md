@@ -90,6 +90,16 @@ To move to a new PHP version:
 3. Merge the change. The deployment uses the new command-line PHP and rewrites the
    scheduler entry.
 
+## Retiring deleted files
+
+The first deployment records the installed package, including vendor files, in
+the shared runtime's private `data/release-files.json`. It leaves untracked files
+alone. Subsequent deployments remove files missing from the new archive only
+when their paths and SHA-256 digests still match that inventory. The helper
+skips links, operator configuration, access rules and runtime directories.
+It updates the inventory under the maintenance lock before running migrations
+so that a corrective release can also retire files from a failed rollout.
+
 ## Repository protection
 
 - `main` accepts changes only through pull requests that are up to date and have

@@ -21,7 +21,7 @@ $socket = stream_socket_server('tcp://127.0.0.1:0');
 $address = stream_socket_get_name($socket, false);
 fclose($socket);
 file_put_contents($work . '/config.php', '<?php return ' . var_export(['version' => 2,
-    'shared' => ['migrationMarker' => $work . '/marker', 'migrationGate' => $work . '/gate'],
+    'shared' => ['migrationMarker' => $work . '/marker', 'migrationGate' => $work . '/gate', 'runtimeRoot' => $work],
     'deployment' => ['engineRoot' => $root, 'webhookUrl' => "http://$address/"]], true) . ';');
 // With fixture.json present the server answers like a website on another PHP version.
 file_put_contents($work . '/router.php', '<?php if (is_file(__DIR__ . "/fixture.json")) { readfile(__DIR__ . "/fixture.json"); return; }
@@ -30,14 +30,15 @@ $server = proc_open([PHP_BINARY, '-S', $address, '-t', $root, $work . '/router.p
     [['pipe', 'r'], ['file', $work . '/server.log', 'w'], ['file', $work . '/server.log', 'a']], $pipes);
 for ($i = 0; $i < 50 && !($up = @stream_socket_client('tcp://' . $address)); $i++) { usleep(100000); }
 
-$deploy = static function (array $require) use ($work, $root): string {
+$deploy = static function (array $require, array $files = []) use ($work, $root): string {
     file_put_contents($work . '/composer.json', json_encode(['require' => $require]));
-    exec('tar -czf ' . escapeshellarg($work . '/package.tar.gz') . ' -C ' . escapeshellarg($work) . ' composer.json', $ignored, $status);
+    exec('tar -czf ' . escapeshellarg($work . '/package.tar.gz') . ' -C ' . escapeshellarg($work) . ' composer.json ' .
+        implode(' ', array_map('escapeshellarg', $files)), $ignored, $status);
     runtimeCheck($status === 0, 'package created');
     $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/cli_deploy_package.php', '--package=' . $work . '/package.tar.gz', '--root=' . $root],
         [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes, $work, ['BOT_PLATFORM_CONFIG_FILE' => $work . '/config.php'] + getenv());
     $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-    runtimeCheck(proc_close($process) !== 0, 'the incomplete fixture package is never deployed');
+    runtimeCheck((proc_close($process) === 0) === (bool)$files, 'only a complete fixture is deployed: '.$output);
     return $output;
 };
 $refused = static function (string $output, string $reason) use ($work, $root): void {
@@ -58,12 +59,40 @@ try {
     // The real probe answers now, so the helper goes on and unpacks the package.
     $deploy(['php' => '>=8.4.1']);
     runtimeCheck(is_file($root . '/composer.json') && glob($root . '/runtime-check-*') === [], 'a suitable server passes and keeps no probe');
+
+    $files = ['Helpers', 'public-entrypoints.json', 'index.php', 'cli_platform.php', 'cli_install_bot_guard_cron.php'];
+    mkdir($work.'/Helpers');
+    foreach (['PublicEntrypoints', 'ReleaseFiles'] as $name) {
+        copy(dirname(__DIR__).'/Helpers/'.$name.'.php', $work.'/Helpers/'.$name.'.php');
+    }
+    file_put_contents($work.'/public-entrypoints.json', '["index.php"]');
+    foreach (array_slice($files, 2) as $script) { file_put_contents($work.'/'.$script, '<?php exit(0);'); }
+    mkdir($work.'/vendor');
+    mkdir($work.'/old');
+    foreach (['vendor/obsolete.php', 'old/keep.php', 'deleted.php', 'edited.php'] as $path) {
+        file_put_contents($work.'/'.$path, '<?php // fixture');
+    }
+    file_put_contents($root.'/operator.txt', 'preserve');
+    $deploy(['php'=>'>=8.4.1'], [...$files, 'vendor', 'old', 'deleted.php', 'edited.php']);
+    runtimeCheck(is_file($root.'/vendor/obsolete.php') && is_file($root.'/deleted.php'), 'initial inventory');
+    file_put_contents($root.'/edited.php', 'operator edit');
+    rename($root.'/old', $work.'/external');
+    symlink($work.'/external', $root.'/old');
+    $report = $deploy(['php'=>'>=8.4.1'], $files);
+    runtimeCheck(str_contains($report, 'obsolete_release_files_removed=2') && !file_exists($root.'/deleted.php')
+        && !file_exists($root.'/vendor/obsolete.php'), 'retired code and vendor removed');
+    runtimeCheck(is_file($work.'/external/keep.php') && file_get_contents($root.'/operator.txt')==='preserve'
+        && file_get_contents($root.'/edited.php')==='operator edit' && is_file($root.'/.htaccess'), 'local files and links preserved');
 } finally {
     if ($up) { fclose($up); }
     proc_terminate($server);
     proc_close($server);
-    foreach (['root/composer.json', 'router.php', 'config.php', 'fixture.json', 'composer.json', 'package.tar.gz', 'server.log', 'marker', 'gate'] as $file) { @unlink($work . '/' . $file); }
-    @rmdir($root);
-    @rmdir($work);
+    $items = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($work, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($items as $item) {
+        if ($item->isLink() || !$item->isDir()) { unlink($item->getPathname()); }
+        else { rmdir($item->getPathname()); }
+    }
+    rmdir($work);
 }
 echo "deploy_runtime_checks=$checks passed\n";
