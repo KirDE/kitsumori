@@ -77,6 +77,27 @@ try {
         throw new RuntimeException('Feed ran without a theme');
     } catch (InvalidArgumentException) {}
 
+    $custom = [
+        'terms' => ['Example'],
+        'video_title_pattern' => '/\bEx\s*ample\b|例/iu',
+        'excluded_video_pattern' => '/demo\s*\|/iu',
+        'excluded_video_terms' => ['blocked'],
+        'relevant_channels' => ['Trusted'],
+    ];
+    checkFeed(BabymetalFeed::isRelevantVideo('Ex ample', 'User', $custom)
+        && BabymetalFeed::isRelevantVideo('新しい例', 'User', $custom)
+        && !BabymetalFeed::isRelevantVideo('Examples', 'User', $custom), 'Imported title rules');
+    checkFeed(BabymetalFeed::isRelevantVideo('Announcement', 'Trusted', $custom)
+        && !BabymetalFeed::isRelevantVideo('Demo | Example', 'Trusted', $custom)
+        && !BabymetalFeed::isRelevantVideo('Example Blocked', 'User', $custom), 'Imported exclusions and channel policy');
+    $invalid = $config;
+    $invalid['profiles']['default']['feed']['video_title_pattern'] = '/[/';
+    try {
+        new BabymetalFeed($invalid, $path, $db, $transport);
+        throw new RuntimeException('Invalid expression accepted');
+    } catch (InvalidArgumentException) {}
+    checkFeed(!$pages && $state()['last_success_at'] === $previous, 'Invalid configuration must not fetch or advance');
+
     $job = new BabymetalFeed($config, $path, $db, $transport);
     checkFeed($job->run(true)['candidates'] === 2 && $pages === 2, 'A failed page must not lose API or later page results');
     checkFeed($state()['calls_used'] === 1 && $state()['last_success_at'] === $previous, 'Dry run must only charge quota');

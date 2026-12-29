@@ -44,6 +44,12 @@ final class BabymetalFeed
         if (!$this->feed['terms']) {
             throw new \InvalidArgumentException('Configured feed needs profile feed.terms');
         }
+        foreach (['video_title_pattern', 'excluded_video_pattern'] as $name) {
+            $pattern = $this->feed[$name] ?? null;
+            if ($pattern !== null && (!is_string($pattern) || @preg_match($pattern, '') === false)) {
+                throw new \InvalidArgumentException('Invalid profile feed pattern: ' . $name);
+            }
+        }
         $this->feed['search_queries'] = BotProfile::strings($this->feed['search_queries'] ?? [])
             ?: [implode(' OR ', $this->feed['terms'])];
         $this->storageBotName=Helpers\RuntimeConfig::botName($config);
@@ -174,16 +180,19 @@ final class BabymetalFeed
         return sha1($base);
     }
 
-    /** Filter names and phrases are literal. Only uploader IDs can grant priority. */
+    /** An imported title pattern preserves word boundaries and alternate spellings. */
     public static function isRelevantVideo(string $title, string $author, array $feed): bool
     {
         $channel = mb_strtolower(trim($author));
         if (in_array($channel, array_map('mb_strtolower', $feed['excluded_channels'] ?? []), true)
-            || self::containsTerm($title, $feed['excluded_video_terms'] ?? [])) {
+            || self::containsTerm($title, $feed['excluded_video_terms'] ?? [])
+            || (isset($feed['excluded_video_pattern']) && preg_match($feed['excluded_video_pattern'], $title) !== 0)) {
             return false;
         }
-        return self::containsTerm($title, $feed['terms'])
-            || in_array($channel, array_map('mb_strtolower', $feed['relevant_channels'] ?? []), true);
+        $matchesTitle = isset($feed['video_title_pattern'])
+            ? preg_match($feed['video_title_pattern'], $title) === 1
+            : self::containsTerm($title, $feed['terms']);
+        return $matchesTitle || in_array($channel, array_map('mb_strtolower', $feed['relevant_channels'] ?? []), true);
     }
 
     private static function containsTerm(string $value, array $terms): bool
