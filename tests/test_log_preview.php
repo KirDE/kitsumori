@@ -125,6 +125,29 @@ previewCheck($failure['badge'] === 'error' && $failure['preview']['Error'] === '
     && $failure['details']['Error code'] === 'not_found', 'Provider error details survive');
 $body['metadata']['title'] = str_repeat('a', 1_500_000);
 previewCheck(LogPreview::media($json($body)) === $groups, 'Large scalar values cannot hide later variants');
+$nested = ['name'=>'fixture', 'items'=>[['url'=>$base.'profile']]];
+for ($i=0; $i<70; $i++) { $nested = ['node'=>$nested]; }
+$deep = [
+    'error'=>null,
+    'metadata'=>['title'=>'Deep media', 'author'=>$nested, 'additionalData'=>[
+        'id'=>'example-video', 'author'=>'Sample author', 'duration'=>93,
+    ]],
+    'contents'=>[[
+        'videos'=>[['url'=>$base.'stream', 'metadata'=>['quality_label'=>'720p','fps'=>60]]],
+        'audios'=>[['url'=>$base.'music', 'metadata'=>['audio_channels'=>2, 'language'=>'ja']]],
+        'renderableVideos'=>[['renderConfig'=>$render]],
+    ]],
+];
+$details = LogPreview::summarize('instaLog', $json($deep))['details'] ?? [];
+$deepGroups = LogPreview::media($json($deep));
+previewCheck(array_column($deepGroups, 'label') === ['Item 1','Post']
+    && $deepGroups[1]['links'][0]['url'] === $base.'profile', 'Author items are separate from media slides');
+$variants = $deepGroups[0]['links'] ?? [];
+previewCheck(count($variants) === 4 && array_column($variants, 'url') === [$base.'stream', $base.'music', ...array_values($render)],
+    'Deep auxiliary metadata must not hide video, audio, render or SSE links');
+previewCheck($details['Author'] === 'Sample author' && $details['Duration'] === '93' && $details['Post ID'] === 'example-video'
+    && str_contains($variants[0]['label'], '720p') && str_contains($variants[0]['label'], '60 fps')
+    && str_contains($variants[1]['label'], '2 ch'), 'Show downloader-specific metadata and distinct format labels');
 $dense = '{"contents":[' . str_repeat('{},', 500_000) . '{}]}';
 previewCheck(LogPreview::media($dense) === [] && LogPreview::summarize('instaLog', $dense) === [],
     'Avoid inflating a very large number of tiny objects');

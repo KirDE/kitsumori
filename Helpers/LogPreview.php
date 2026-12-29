@@ -74,7 +74,9 @@ final class LogPreview
             }
             return $chunks;
         }
-        $value = json_decode($content, true, 40, JSON_BIGINT_AS_STRING);
+        // The provider can nest auxiliary author data much deeper than the
+        // media list. Match the JSON depth accepted by the log redactor.
+        $value = json_decode($content, true, 512, JSON_BIGINT_AS_STRING);
         return is_array($value) ? $value : [];
     }
 
@@ -274,7 +276,8 @@ final class LogPreview
         $meta = $post['metadata'] ?? [];
         $author = $meta['author'] ?? $meta['owner'] ?? $meta['channel'] ?? $post['author'] ?? $post['user'] ?? null;
         if (is_array($author)) { $author = $author['username'] ?? $author['name'] ?? $author['title'] ?? null; }
-        $author = self::text($author ?? $post['username'] ?? $meta['username'] ?? $meta['additionalData']['username'] ?? '');
+        $extra = $meta['additionalData'] ?? [];
+        $author = self::text($author ?? $post['username'] ?? $meta['username'] ?? $extra['username'] ?? $extra['author'] ?? '');
         $caption = $meta['title'] ?? $meta['caption'] ?? $post['caption']['text'] ?? $post['caption'] ?? $post['title'] ?? '';
         $items = $post['contents'] ?? $post['items'] ?? null;
         $counts = [];
@@ -292,9 +295,9 @@ final class LogPreview
         }
         $details = self::fields([
             'Author' => $author, 'Platform' => $meta['platform'] ?? $post['platform'] ?? null,
-            'Post ID' => $meta['additionalData']['pk'] ?? $meta['id'] ?? $post['id'] ?? $post['shortcode'] ?? null,
+            'Post ID' => $extra['pk'] ?? $extra['id'] ?? $meta['id'] ?? $post['id'] ?? $post['shortcode'] ?? null,
             'Type' => $meta['post']['type'] ?? $meta['type'] ?? $post['type'] ?? null,
-            'Duration' => $meta['duration'] ?? $post['duration'] ?? null,
+            'Duration' => $meta['duration'] ?? $extra['duration'] ?? $post['duration'] ?? null,
             'Items' => is_array($items) ? count($items) : null,
             'Error code' => $data['error']['code'] ?? $data['error_code'] ?? null,
         ] + $counts);
@@ -314,16 +317,23 @@ final class LogPreview
     {
         $data = self::read($content);
         $groups = [];
-        self::links($data, $groups, 'Post', 'Link', '');
+        self::links($data, $groups, 'Post', 'Link', '', true);
+        // Keep auxiliary links after the formats, regardless of provider field order.
+        $post = $groups['Post'] ?? [];
+        unset($groups['Post']);
         $result = [];
         foreach ($groups as $label => $links) {
             $result[] = ['label' => $label, 'links' => $links];
+        }
+        if ($post) {
+            $result[] = ['label' => 'Post', 'links' => $post];
         }
         return $result;
     }
 
     /** Keep every provider variant, including covers, HLS and unsupported codecs. */
-    private static function links(array $node, array &$groups, string $group, string $kind, string $format): void
+    private static function links(array $node, array &$groups, string $group, string $kind, string $format,
+        bool $postRoot = false): void
     {
         if (!array_is_list($node)) {
             $format = self::format($node) ?: $format;
@@ -343,11 +353,12 @@ final class LogPreview
                 default => $kind,
             };
             if (is_array($value)) {
-                if (in_array($field, ['contents', 'items', 'slides', 'carousel_media'], true)) {
+                // Nested author and player objects may have their own "items" or "images".
+                if ($postRoot && in_array($field, ['contents', 'items', 'slides', 'carousel_media'], true)) {
                     foreach (array_values($value) as $position => $item) {
                         self::links(is_array($item) ? $item : [$item], $groups, 'Item ' . ($position + 1), $label, '');
                     }
-                } elseif ($group === 'Post' && in_array($field, ['links', 'images'], true)) {
+                } elseif ($postRoot && in_array($field, ['links', 'images'], true)) {
                     // Legacy downloader dumps flatten the carousel into separate lists.
                     foreach ($value as $position => $variant) {
                         $slide = $variant['slide'] ?? ($field === 'images' ? ($node['image_slides'][$position] ?? $position) : 0);
@@ -355,10 +366,11 @@ final class LogPreview
                         self::links(is_array($variant) ? $variant : [$variant], $groups, 'Item ' . $number, $label, '');
                     }
                 } else {
-                    self::links($value, $groups, $group, $label, $format);
+                    self::links($value, $groups, $group, $label, $format, $postRoot && $field === 'data');
                 }
             } elseif (is_string($value) && preg_match('~^https?://[^\s\x00-\x1f\x7f<>"\\\\]+$~iD', $value)
                 && parse_url($value, PHP_URL_HOST)) {
+                if ($label === 'Link') { $label .= ' · '.parse_url($value, PHP_URL_HOST); }
                 $groups[$group][] = ['label' => $label . ($format !== '' ? ' · ' . $format : ''), 'url' => $value];
             }
         }
@@ -377,12 +389,14 @@ final class LogPreview
         if (is_array($codecs)) { $codecs = implode(', ', self::fields(array_slice($codecs, 0, 4), 30)); }
         $audio = $meta['has_audio'] ?? $meta['hasAudio'] ?? null;
         $fields = self::fields([
-            $item['label'] ?? $meta['quality'] ?? null,
+            $item['label'] ?? $meta['quality_label'] ?? $meta['quality'] ?? null,
             $width && $height ? $width . '×' . $height : ($height ? $height . 'p' : ($meta['resolution'] ?? null)),
+            is_numeric($meta['fps'] ?? null) && $meta['fps'] > 0 ? $meta['fps'].' fps' : null,
             $meta['mime_type'] ?? $meta['mimeType'] ?? $meta['format'] ?? $meta['extension'] ?? null,
             $codecs, $size,
             isset($meta['bitrate']) && is_numeric($meta['bitrate']) ? round($meta['bitrate'] / 1000, 1) . ' kbps' : null,
             $audio === null ? null : ($audio ? 'with audio' : 'silent'),
+            is_numeric($meta['audio_channels'] ?? null) && $meta['audio_channels'] > 0 ? $meta['audio_channels'].' ch' : null,
             $meta['language'] ?? null, $meta['audio_track']['name'] ?? $meta['audio_track']['id'] ?? null,
             !empty($meta['is_original']) ? 'original' : null,
             !empty($meta['is_auto_dubbed']) ? 'auto-dubbed' : (!empty($meta['is_dubbed']) ? 'dubbed' : null),
