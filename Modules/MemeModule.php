@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\BotProfile;
 
 class MemeModule extends Module
 {
@@ -70,7 +71,7 @@ class MemeModule extends Module
         $p4 = '';
 
         if (count($parts) === 3) {
-            // For 3 parts, map to Panel 1, 2, and 4 (standard Anakin & Padme format)
+            // With three lines the third panel is silent.
             $p4 = $parts[2];
         } elseif (count($parts) >= 4) {
             $p3 = $parts[2];
@@ -91,74 +92,13 @@ class MemeModule extends Module
             return;
         }
 
-        if ($commandText === '') {
-            $themes = [
-                'покупка мерча BABYMETAL на все сбережения',
-                'попытка объяснить родителям или друзьям, почему японский бэби-метал — это крутой жанр',
-                'поведение фанатов в слэме или мошпите на рок-концерте',
-                'изучение японского языка только ради того, чтобы подпевать песням BABYMETAL',
-                'прослушивание тяжелого металла или BABYMETAL на учебе или скучной работе в наушниках',
-                'попытка повторить хореографию BABYMETAL дома перед зеркалом',
-                'настройка гитары прямо во время выступления на сцене',
-                'ожидание в очереди на концерт BABYMETAL с 6 утра',
-                'попытка доказать в интернете, что BABYMETAL — это настоящий тяжелый метал',
-                'барабанщик случайно сломал палочки во время выступления',
-                'покупка новой дорогой гитары втайне от семьи',
-                'попытка сыграть песню BABYMETAL на акустической гитаре у костра',
-                'попытка объяснить бабушке, кто такие Kami Band и почему у них белые маски',
-                'сложный выбор между покупкой билета на концерт любимой группы и покупкой еды на неделю',
-                'прослушивание BABYMETAL на полной громкости в машине с открытыми окнами',
-                'потеря медиатора через секунду после того, как взял его в руки',
-                'попытка объяснить коллегам, зачем ехать в другую страну ради одного концерта',
-                'басист пытается доказать группе, что его инструмент реально слышно в финальном миксе',
-                'покупка виниловой пластинки любимой группы при отсутствии дома винилового проигрывателя',
-                'попытка подпевать японский текст песни, просто издавая похожие забавные звуки',
-                'вокалист забыл слова песни и делает вид, что направляет микрофон в толпу для хорового пения',
-                'гитарист купил педаль эффектов за кучу денег ради одного трехсекундного звука',
-                'попытка пронести воду в фан-зону сквозь строгую охрану на входе',
-                'осознание, что твоя любимая песня BABYMETAL вышла больше десяти лет назад',
-                'попытка познакомить друзей с тяжелой музыкой, начав сразу с экстремального дэт-метала',
-                'наутро после концерта: шея не разгибается, голос пропал, но ты абсолютно счастлив',
-                'попытка объяснить людям, почему Moametal — лучшая девочка в мире',
-                'выбор идеального места в зале: поближе к сцене или подальше от опасного слэма',
-                'попытка настроить звук на репетиции, когда вся группа начинает играть одновременно свои партии',
-                'потеря любимого кроссовка в самом центре бушующего мошпита',
-                'покупка футболки с мерчем на два размера больше, потому что твой размер закончился',
-                'попытка сохранить серьезное суровое лицо в общественном транспорте под веселый припев Megitsune',
-                'звукорежиссер заснул за пультом во время выступления группы на разогреве',
-                'попытка аккуратно разгладить и сохранить бумажный билет на концерт как семейную реликвию',
-                'друг обещал пойти с тобой в слэм, но растворился в толпе в первую же секунду',
-                'случайная встреча человека в футболке BABYMETAL на улице в не-рок среде',
-                'жаркий спор с друзьями о том, какой альбом BABYMETAL — самый лучший и каноничный',
-                'попытка объяснить далеким от рока людям, что слэм — это дружелюбное и веселое занятие',
-                'попытка играть соло на воображаемой барабанной установке во время поездки в автобусе',
-                'гитарист перепутал кнопки на педалборде во время исполнения важного соло',
-                'попытка уговорить друга пойти на концерт группы, название которой он слышит впервые в жизни',
-                'попытка записать весь концерт на телефон трясущимися руками, зная, что никогда не будешь это пересматривать'
-            ];
-            $selectedTheme = $themes[array_rand($themes)];
-            $prompt = "Придумай случайный, смешной и жизненный мем. Обязательно используй конкретную тему: \"" . $selectedTheme . "\". Придумай оригинальный сюжет. Важно: не используй шутки про ранний сон после концерта.";
-        } else {
-            $prompt = "Тема для мема: " . $commandText;
-        }
-
-        $systemPrompt = "Ты — генератор текстов для популярного шаблона мема 'Anakin & Padme' (в нашей версии слева Anakin, а справа 2 панели с Moa-metal из BABYMETAL).
-Этот мем состоит из 4 панелей:
-1. Панель 1 (Anakin говорит утверждение / делится планом)
-2. Панель 2 (Moa отвечает радостно / с надеждой, задавая вопрос)
-3. Панель 3 (Anakin улыбается в тишине — текст не нужен)
-4. Панель 4 (Moa повторяет вопрос с сомнением и тревогой: '..., верно?' или '..., да?')
-
-Придумай смешные, короткие и точные тексты для Панелей 1, 2 и 4 на тему, которую указал пользователь.
-Если пользователь просит придумать случайный мем (или тема пустая/случайная), придумай интересную тему самостоятельно. Она должна быть связана с рок/металл музыкой, BABYMETAL или жизненными ситуациями музыкантов.
-Соблюдай язык пользователя (если запрос на русском — пиши на русском).
-Ответ должен быть строго в формате JSON, без лишнего текста и форматирования.
-Формат JSON:
-{
-  \"panel1\": \"текст первой панели\",
-  \"panel2\": \"текст второй панели\",
-  \"panel4\": \"текст четвертой панели\"
-}";
+        $profile = $this->bot->themeProfile();
+        $prompt = $commandText !== '' ? $commandText
+            : BotProfile::choice($profile, 'meme_default', 'Invent a funny everyday misunderstanding.');
+        $systemPrompt = BotProfile::choice($profile, 'meme',
+            'Write a short four-panel meme in the language of the request. The first speaker shares a plan, '
+            . 'the second asks a hopeful question, the first is silent, and the second repeats the question with doubt.');
+        $systemPrompt .= ' Output only JSON with string fields "panel1", "panel2" and "panel4".';
 
         $response = $aiModule->query($prompt, $systemPrompt);
         $cleanResponse = trim($response);
@@ -328,21 +268,16 @@ class MemeModule extends Module
             return;
         }
 
-        $templatePath = __DIR__ . '/../assets/anakin-padme.png';
         $fontPath = __DIR__ . '/../assets/Roboto-Bold.ttf';
-
-        if (!file_exists($templatePath)) {
-            $this->bot->sendMessage($this->bot->t('meme.template_missing'), ['reply' => true]);
-            return;
-        }
-
-        $image = @imagecreatefrompng($templatePath);
+        $image = !empty($this->bot->themeProfile()['legacy_meme_template'])
+            ? @imagecreatefrompng(__DIR__ . '/../assets/anakin-padme.png')
+            : self::neutralTemplate();
         if (!$image) {
             $this->bot->sendMessage($this->bot->t('meme.template_failed'), ['reply' => true]);
             return;
         }
 
-        // Draw panels (Anakin/Padme positions mapping)
+        // Both templates use the same four caption regions.
         $this->drawTextWithOutline($image, $p1, 36, 421, 760, $fontPath, 800, 200);
         $this->drawTextWithOutline($image, $p2, 36, 1263, 760, $fontPath, 800, 200);
         $this->drawTextWithOutline($image, $p3, 36, 421, 1590, $fontPath, 800, 200);
@@ -368,6 +303,35 @@ class MemeModule extends Module
         );
         @unlink($tempPath);
         $this->bot->sendPhoto($storedPath, ['reply' => true, 'source_kind' => 'meme']);
+    }
+
+    /** Two speakers. Repeat the scene with a grin and a worried expression. */
+    private static function neutralTemplate(): \GdImage
+    {
+        $image = imagecreatetruecolor(1684, 1660);
+        $ink = 0x142034;
+        imagefill($image, 0, 0, $ink);
+        imageantialias($image, true);
+        imagesetthickness($image, 16);
+        for ($panel = 0; $panel < 4; ++$panel) {
+            $right = $panel % 2;
+            $x = 421 + $right * 842;
+            $y = 290 + intdiv($panel, 2) * 830;
+            imagefilledrectangle($image, $x - 414, $y - 283, $x + 414, $y + 533, $right ? 0x543d67 : 0x244657);
+            imagefilledellipse($image, $x, $y, 410, 410, $right ? 0xffb5ba : 0xffcf73);
+            $x += $right ? -45 : 45;
+            foreach ([-58, 58] as $offset) {
+                imagefilledellipse($image, $x + $offset, $y - 30, 32, 54, $ink);
+            }
+            if ($panel === 3) {
+                imagearc($image, $x, $y + 105, 150, 100, 195, 345, $ink);
+            } elseif ($panel === 1) {
+                imagefilledellipse($image, $x, $y + 70, 50, 64, $ink);
+            } else {
+                imagearc($image, $x, $y + 30, $panel === 2 ? 200 : 120, 110, 10, 170, $ink);
+            }
+        }
+        return $image;
     }
 
     /**

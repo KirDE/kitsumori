@@ -43,7 +43,6 @@ php tests/test_dispatch_topics.php
 php tests/test_media_reliability.php
 php tests/test_theme_game.php
 php tests/test_theme_feed.php
-php tests/test_theme_import.php
 php tests/test_babymetal_feed.php
 php tests/test_message_reaction.php
 php tests/test_stats_social_highlights.php

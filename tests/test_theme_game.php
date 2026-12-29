@@ -2,8 +2,8 @@
 
 declare(strict_types=1);
 
-use kirde\KobametalBot\{Bot, ChatActions, IncomingMessage};
-use kirde\KobametalBot\Modules\{AiModule, GameModule, Module};
+use kirde\KobametalBot\{Bot, ChatActions, Hanabie, IncomingMessage, Stats};
+use kirde\KobametalBot\Modules\{AiModule, GameModule, ImageEditModule, ImageModule, MemeModule, Module, PsychoModule, SongModule};
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
@@ -50,7 +50,8 @@ final class ThemeBot extends Bot
         $this->ai = new ThemeAI();
         $this->chatActions = new ChatActions($this);
         (new ReflectionProperty(Bot::class, 'modules'))->setValue($this, [
-            new GameModule($this),
+            new GameModule($this), new ImageModule($this), new ImageEditModule($this),
+            new MemeModule($this), new PsychoModule($this), new SongModule($this),
         ]);
     }
 
@@ -98,7 +99,9 @@ final class ThemeBot extends Bot
 $bot = new ThemeBot();
 $photo = ['photo' => [['file_id' => 'small'], ['file_id' => 'large']]];
 $bot->profiles[-22] = [
-    'prompts' => ['game' => 'Fixture clue'],
+    'songs' => ['Title B'],
+    'prompts' => ['image_default' => ['  ', 'Fixture sunrise'], 'image_edit_default' => 'Fixture sunset',
+        'meme_default' => ['Fixture joke'], 'psycho' => 'Fixture listener', 'game' => 'Fixture clue'],
 ];
 $bot->input(-11, $photo);
 $bot->input(-11, ['text' => '/game_secret@theme_fixture Title A']);
@@ -133,4 +136,43 @@ $count = count($bot->sent);
 $bot->input(-11, $photo);
 checkTheme(count($bot->ai->photos) === 3 && count($bot->sent) === $count, 'No false success on negative protocol token');
 
-echo "Game checks passed.\n";
+foreach ([-11, -22] as $chat) {
+    $bot->input($chat, ['text' => '/song']);
+    checkTheme(end($bot->sent)[1] === ($chat === -22 ? 'Title B' : 'common.music_unavailable'), 'Song catalogue isolation');
+    $bot->input($chat, ['text' => '/i']);
+    $bot->input($chat, ['text' => '/ie', 'reply_to_message' => $photo]);
+    $bot->input($chat, ['text' => '/meme']);
+    $bot->input($chat, ['text' => $chat === -22 ? '/psycho' : '/psycho Title A']);
+}
+checkTheme(array_slice(array_column($bot->ai->queries, 0), 4) === ['Fixture sunrise', 'Fixture sunset', 'Fixture joke', 'Title B'], 'Optional profile prompts and songs');
+checkTheme(str_contains(end($bot->ai->queries)[1], 'Fixture listener'), 'Psycho instructions selected by chat');
+checkTheme(!str_contains(json_encode(array_slice($bot->ai->queries, 0, 4)), 'Fixture'), 'No theme leaking into another chat');
+checkTheme(stripos(json_encode([$bot->ai->queries, $bot->ai->photos]), 'babymetal') === false, 'Neutral defaults');
+checkTheme(Stats::detectSpecialWords('Topic') === [] && Stats::detectSpecialWords('Topic', ['topic']) === ['word_babymetal'], 'Optional statistics keyword');
+try {
+    new Hanabie($bot);
+    throw new RuntimeException('Shop must require a profile');
+} catch (InvalidArgumentException) {}
+$bot->profiles[-22]['shop'] = ['group_code' => 'G008'];
+$shop = new class($bot) extends Hanabie {
+    public array $catalogue = ['A'];
+    public function log($text) {}
+    protected function fetchWebpage(string $url): string|false
+    {
+        checkTheme(str_ends_with($url, '?cd=G008'), 'Shop page must use the profile group');
+        return implode('', array_map(static fn($id) =>
+            '<li class="custom__spec"><a class="title text__link" href="https://example.test/?cd=' . $id . '">'
+            . 'Product ' . $id . '</a></li>', $this->catalogue));
+    }
+};
+checkTheme($shop->checkForNewProducts() === [], 'Shop must prime without posting old products');
+$shop->catalogue[] = 'B';
+checkTheme(array_keys($shop->checkForNewProducts()) === ['B'], 'Only a new product should appear');
+checkTheme(str_contains($shop->getNotificationMessage()[0], 'Product B'), 'New product rendered');
+checkTheme($shop->checkForNewProducts() === [], 'No duplicate notifications');
+if (extension_loaded('gd')) {
+    $template = (new ReflectionMethod(MemeModule::class, 'neutralTemplate'))->invoke(null);
+    checkTheme(imagesx($template) === 1684 && imagesy($template) === 1660, 'Neutral template must fit all caption regions');
+}
+
+echo "Theme and game checks passed.\n";

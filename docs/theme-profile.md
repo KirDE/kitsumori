@@ -1,18 +1,4 @@
-# Preparing for profile-based theme content
-
-This preparatory release still runs the original collectors. During deployment
-it copies their settings to the existing default profiles of scheduled jobs.
-Disabled jobs are skipped and explicit operator settings take precedence.
-The old provider key file, if used by the active feed, is left intact and its
-value is carried into the shared configuration only when missing.
-
-Before replacing the registry, the deployment checks the proposed content and
-writes a byte-verified, mode 0600 copy named `before-theme-*.php` to the private
-`deployment.backupRoot`. The update uses a same-directory atomic rename under
-the platform lock. A retry with no changes creates no extra copy. On failure,
-the old collectors keep working. Check for `theme_job_preflight=ready` before
-switching collectors. If a rollback is needed, keep the old collectors deployed
-and restore the verified copy under the same lock, preserving any later edits.
+# Theme content and upgrades
 
 Add content to the selected entry in `profiles` in the
 [single external configuration](single-deployment-migration.md). Commands use
@@ -26,9 +12,12 @@ fields before deploying**. An enabled feed without `feed.terms` or a scheduled
 shop alert without `shop.group_code` reports a configuration error. Jobs are
 optional. Leave them unscheduled if the profile does not use them.
 
-For the previously built-in theme, copy the desired values from the prior
-release into the private configuration. The following example illustrates
-optional fields to merge into an existing profile. All values are illustrative.
+The preparatory release transferred active collector settings and kept a
+verified copy of the external configuration under `deployment.backupRoot`
+named `before-theme-*.php`. Restoring a pre-upgrade file also requires the
+previous collectors. Keep any later operator edits when rolling back.
+
+Here are optional settings for an existing profile. The values are illustrative.
 
 ```php
 'prompts' => [
@@ -78,8 +67,11 @@ optional fields to merge into an existing profile. All values are illustrative.
 ## Feed policy and history
 
 Keep `babymetalFeedEnabled` and `babymetalFeedChatId` on the intended bot.
-Set the search keywords and optional literal exclusions above. Translate the
-prior release's title and author filters into these lists. `query` overrides
+The imported `video_title_pattern` replaces literal title matching by `terms`.
+The optional `excluded_video_pattern` works alongside `excluded_video_terms`.
+Both accept full PCRE expressions including delimiters and flags. The collector
+validates them before fetching data. With neither pattern configured, use the
+literal lists above. `query` overrides
 the default OR-joined terms for web and news, `api_query` overrides the
 pipe-joined YouTube API terms, and `search_queries` replaces the former page
 query list. Copy approved uploader IDs from the old priority list to

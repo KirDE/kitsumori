@@ -64,45 +64,21 @@ counters under the same per-chat lock; re-enabling processes new admissions only
 The panel edits one message. Stale buttons refresh instead of overwriting newer
 changes. Run `php tests/test_chat_settings.php` for isolated regression checks.
 
-## Optional BABYMETAL feed
+## Optional theme features
 
-The feed collector runs for enabled profiles. It gathers fresh
-YouTube, Google News, Bing News, and web mentions and publishes them through
-the configured bot.
+Before upgrading active feed and shop jobs, migrate their settings into the
+[external theme profile](docs/theme-profile.md). It also supplies song names,
+image and meme ideas, game instructions, statistics terms and translations.
+The common scheduler, CLI names and existing feed history remain in place.
 
-Run it from CLI (normally every ten minutes):
+The optional collector finds YouTube, Google News, Bing News and web mentions.
+With the bot identity and shared configuration selected, use
 
 ```bash
-php cli_babymetal_feed.php
 php cli_babymetal_feed.php --dry-run
 php cli_babymetal_feed.php --prime # seed current results without publishing
+php cli_babymetal_feed.php
 ```
-
-Configure the destination with `babymetalFeedChatId` in the external configuration.
-Optional keys include `babymetalFeedState` and `botApiHost`. Deduplication is
-stored in the prefixed MySQL table `bot_babymetal_feed_seen`. A legacy JSON
-state file is imported automatically when present. `ViktorMusic` and
-`Jesse Cochran AKA El Jesso` are explicitly blocked by the YouTube filter.
-
-The collector supplements the web search with YouTube Data API `search.list`
-every 30 minutes, requesting newly published short-duration videos so Shorts are not missed.
-Store the API key in `.youtube-api-key` (mode `600`), or configure
-`youtubeApiKey` / `youtubeApiKeyFile`. The current default `search.list` bucket
-is 100 calls per Pacific day. This collector limits itself to 80, leaving a
-20-call margin for deployments, manual checks, and other project users.
-Historical backfill is disabled; legacy pending pages and cursors are discarded.
-The web search remains enabled as a fallback and for longer videos; incremental
-API searches overlap the previous successful poll by five minutes.
-
-YouTube `Priority mention` is granted only by the uploader's immutable channel
-ID in `PRIORITY_YOUTUBE_CHANNEL_IDS`, for both API and web-search results.
-The verified channels are `@BABYMETAL`, `@metalverseworld`, `@ElectricCallboy`,
-`@summersonic`, `@LoudwireMusic`, `@KERRANGofficial`, and `@rocksound`.
-IDs were resolved through YouTube `channels.list` on 2026-10-13. In particular,
-`@METALVERSEOFFICIAL` is not `@metalverseworld`. Display names, handles alone,
-and missing IDs never grant priority. Relevant fan videos remain eligible as
-ordinary feed items. The former `BABYKLOK` display-name alias has no verified
-dedicated channel and therefore is not an identity allowlist entry.
 
 ## Repository and CI/CD
 

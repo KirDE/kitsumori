@@ -28,6 +28,9 @@ $state = static fn() => json_decode(file_get_contents($path), true, 512, JSON_TH
 $config = [
     '_platformVersion' => 2, 'botName' => 'Fixture', 'botApiToken' => 'fixture',
     'babymetalFeedChatId' => -11, 'babymetalYouTubeApiState' => $path, 'youtubeApiKey' => 'fixture',
+    'profiles' => ['default' => ['modules' => [], 'features' => [], 'feed' => [
+        'terms' => ['Example'], 'search_queries' => ['Example live'], 'excluded_channels' => ['Blocked'],
+    ]]],
 ];
 $pages = 0;
 $rejectSend = true;
@@ -37,22 +40,20 @@ $transport = static function (string $url, ?array $payload) use (
     &$pages, &$rejectSend, &$delivered, &$headlines, $previous, $state
 ): string {
     $host = parse_url($url, PHP_URL_HOST);
-    parse_str(parse_url($url, PHP_URL_QUERY) ?: '', $query);
     if ($host === 'www.googleapis.com') {
-        $term = explode('|', $query['q'])[0];
         return json_encode(['items' => [[
             'id' => ['videoId' => 'fixture'],
-            'snippet' => ['title' => $term . ' Example API item', 'channelTitle' => 'Uploader'],
+            'snippet' => ['title' => 'Example API item', 'channelTitle' => 'Uploader'],
         ], [
             'id' => ['videoId' => 'discarded'],
-            'snippet' => ['title' => $term . ' reaction', 'channelTitle' => 'Uploader'],
+            'snippet' => ['title' => 'Example skipped', 'channelTitle' => 'Blocked'],
         ]]]);
     }
     if ($host === 'www.youtube.com') {
         $pages++;
         if ($pages % 2) { throw new RuntimeException('HTTP 429'); }
         return 'var ytInitialData = ' . json_encode(['videoRenderer' => [
-            'videoId' => 'other', 'title' => ['runs' => [['text' => $query['search_query'] . ' Example page item']]],
+            'videoId' => 'other', 'title' => ['runs' => [['text' => 'Example page item']]],
         ]]);
     }
     if ($host === 'news.google.com') {
@@ -69,8 +70,36 @@ $transport = static function (string $url, ?array $payload) use (
 };
 
 try {
+    $empty = $config;
+    unset($empty['profiles']['default']['feed']);
+    try {
+        new BabymetalFeed($empty, $path, $db, $transport);
+        throw new RuntimeException('Feed ran without a theme');
+    } catch (InvalidArgumentException) {}
+
+    $custom = [
+        'terms' => ['Example'],
+        'video_title_pattern' => '/\bEx\s*ample\b|例/iu',
+        'excluded_video_pattern' => '/demo\s*\|/iu',
+        'excluded_video_terms' => ['blocked'],
+        'relevant_channels' => ['Trusted'],
+    ];
+    checkFeed(BabymetalFeed::isRelevantVideo('Ex ample', 'User', $custom)
+        && BabymetalFeed::isRelevantVideo('新しい例', 'User', $custom)
+        && !BabymetalFeed::isRelevantVideo('Examples', 'User', $custom), 'Imported title rules');
+    checkFeed(BabymetalFeed::isRelevantVideo('Announcement', 'Trusted', $custom)
+        && !BabymetalFeed::isRelevantVideo('Demo | Example', 'Trusted', $custom)
+        && !BabymetalFeed::isRelevantVideo('Example Blocked', 'User', $custom), 'Imported exclusions and channel policy');
+    $invalid = $config;
+    $invalid['profiles']['default']['feed']['video_title_pattern'] = '/[/';
+    try {
+        new BabymetalFeed($invalid, $path, $db, $transport);
+        throw new RuntimeException('Invalid expression accepted');
+    } catch (InvalidArgumentException) {}
+    checkFeed(!$pages && $state()['last_success_at'] === $previous, 'Invalid configuration must not fetch or advance');
+
     $job = new BabymetalFeed($config, $path, $db, $transport);
-    checkFeed($job->run(true)['candidates'] === 2 && $pages > 1, 'A failed page must not lose API or later page results');
+    checkFeed($job->run(true)['candidates'] === 2 && $pages === 2, 'A failed page must not lose API or later page results');
     checkFeed($state()['calls_used'] === 1 && $state()['last_success_at'] === $previous, 'Dry run must only charge quota');
     try {
         $job->run();

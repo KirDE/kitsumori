@@ -47,18 +47,7 @@ if($unified){
  $env=getenv();$env['BOT_PLATFORM_CONFIG_FILE']=$configFile;$env['BOT_MIGRATION_OWNER']='1';unset($env['BOT_ID'],$env['BOT_CONFIG_FILE']);
  foreach([['--schema'],['--reconcile']] as $args){$proc=proc_open(array_merge([PHP_BINARY,$root.'/cli_platform.php'],$args),[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,$root,$env);if(!is_resource($proc)||proc_close($proc)!==0)throw new RuntimeException('Shared deployment check failed');}
  $proc=proc_open([PHP_BINARY,$root.'/cli_install_bot_guard_cron.php'],[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,$root,$env);if(!is_resource($proc)||proc_close($proc)!==0)throw new RuntimeException('Platform scheduler installation failed');
- // Prepare the external profiles while this release still runs the original collectors.
- // A failed import must leave the previous configuration and collectors operational.
- try {
-     require_once $root.'/vendor/autoload.php';
-     $changed = \kirde\KobametalBot\Helpers\ThemeConfigUpgrade::apply($configFile);
-     echo $changed ? "theme_job_migration=applied backup=verified\n" : "theme_job_migration=unchanged\n";
- } catch (\Throwable) {
-     throw new RuntimeException('Theme settings migration failed');
- } finally {
-     unlink($p['shared']['migrationMarker']);
-     flock($lock,LOCK_UN);
- }
+ unlink($p['shared']['migrationMarker']);flock($lock,LOCK_UN);
  echo 'deployment=shared_active'.PHP_EOL;
 }else echo 'deployment=staged_pending_shared_cutover'.PHP_EOL;
 unlink($package);

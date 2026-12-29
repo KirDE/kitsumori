@@ -86,7 +86,7 @@ class BotAlerts
      */
     private function handleHanabieAlert()
     {
-        $hanabie = new Hanabie();
+        $hanabie = new Hanabie($this->bot);
         $newProducts = $hanabie->checkForNewProducts();
 
         if (!empty($newProducts)) {

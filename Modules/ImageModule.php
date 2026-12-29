@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Helpers\MediaStorage;
+use kirde\KobametalBot\Helpers\BotProfile;
 use kirde\KobametalBot\Helpers\QuestionMedia;
 use kirde\KobametalBot\Helpers\ImageError;
 use kirde\KobametalBot\Helpers\ImageOrder;
@@ -54,7 +55,11 @@ class ImageModule extends Module
             $forcedProvider = AiModule::QWEN;
         }
 
-        $request = !empty($params) ? implode(' ', $params) : 'Случайная картинка о BABYMETAL';
+        $profile = $this->bot->themeProfile();
+        $request = trim(implode(' ', $params));
+        if ($request === '') {
+            $request = BotProfile::choice($profile, 'image_default', 'Illustrate a peaceful landscape at sunrise.');
+        }
         $reply = $message->data['message']['reply_to_message'] ?? null;
         $replyText = is_array($reply)
             ? trim((string)($reply['text'] ?? $reply['caption'] ?? ''))
@@ -116,7 +121,10 @@ class ImageModule extends Module
             }
         }
 
-        $fixed = \kirde\KobametalBot\Helpers\BotProfile::prompt($this->bot->themeProfile(), 'image');
+        $fixed = BotProfile::prompt($profile, 'image');
+        if ($fixed === '') {
+            $fixed = 'Write only an image generation prompt that follows the request.';
+        }
         
         // Pay first: parallel requests must not share one balance check.
         $order = ImageOrder::open($this->bot, $message, $costMilli, 'IMAGE_GEN', ['prompt' => implode(' ', $params)]);

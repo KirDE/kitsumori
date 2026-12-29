@@ -128,7 +128,7 @@ class Gemini
         $model = self::IMAGE_MODEL;
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 
-        $prompt = empty($prompt) ? 'Edit this image somehow related to Babymetal.' : $prompt;
+        $prompt = empty($prompt) ? 'Adjust the lighting and contrast in this image.' : $prompt;
         // Always force the model to output an image, even if the prompt seems like a text (e.g. translation) task.
         $prompt = "Strictly output an edited visual image. " . $prompt;
 
@@ -222,7 +222,7 @@ class Gemini
         // Per example, use full URL and send API key via header, not as query param
         $url = self::$apiBase . '/' . rawurlencode($model) . ':generateContent';
 
-        $prompt = empty($prompt) ? 'Generate an image somehow related to Babymetal.' : $prompt;
+        $prompt = empty($prompt) ? 'Illustrate a peaceful landscape at sunrise.' : $prompt;
 
         // Minimal payload as in the example
         $data = [
