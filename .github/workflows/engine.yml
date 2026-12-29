@@ -8,7 +8,7 @@ permissions:
   contents: read
 jobs:
   lint:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: shivammathur/setup-php@03f1790a3e1665de6b6f61cf3d7c08852bad595a
@@ -17,7 +17,7 @@ jobs:
           coverage: none
       - run: find . -type f -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l
   secret-audit:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -33,7 +33,7 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git . --log-opts="--all" --redact=100
           git log --all --format=%B -z | "$RUNNER_TEMP/gitleaks" stdin --redact=100
   tests:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     services:
       mariadb:
         image: mariadb:11.4
@@ -59,10 +59,10 @@ jobs:
           extensions: mbstring, pdo_sqlite, pdo_mysql, intl, gd, curl, dom
           tools: composer:v2
           coverage: none
-      - name: Install media tools and locked dependencies
+      - name: Install test tools and locked dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ffmpeg unzip
+          sudo apt-get install -y --no-install-recommends apache2-bin ffmpeg unzip
           composer install --no-dev --no-interaction --prefer-dist
           composer audit --locked
       - name: Install the shared schema and test MariaDB transactions
@@ -84,7 +84,7 @@ jobs:
   deploy:
     needs: [lint, tests, secret-audit]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     environment: production
     concurrency:
       group: production-deployment
