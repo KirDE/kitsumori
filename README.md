@@ -48,8 +48,16 @@ In groups and supergroups, only the initiator sees `/settings` replies,
 `/chatsettings` panels (including antispam rules), and manual `/spam` results.
 The bot uses [Telegram ephemeral messages](https://core.telegram.org/bots/api#ephemeral-messages-and-commands)
 and never retries these replies publicly. For ordinary group commands, the bot
-needs administrator status to send them. Telegram can drop ephemeral messages,
-especially for offline users. Command visibility and private chats are unchanged.
+needs administrator status to send them. If Telegram rejects an authorized
+`/chatsettings` panel with `400 BOT_NOT_ADMIN`, the bot tries to send the
+initiator a direct message explaining how to use the private menu command.
+The hint contains no panel or group data. If direct messages are unavailable,
+delivery stops.
+
+With `/chatsettings` configured as an ephemeral command in the user's menu,
+the bot can reply in the group within 15 seconds using `ephemeral_message_id`
+even without administrator status. These commands stay out of chat history.
+Telegram can drop ephemeral messages, especially for offline users.
 
 ```php
 'superAdminIds' => [123456789], // Telegram user IDs, not usernames or chat IDs

@@ -24,6 +24,7 @@ return [
     'intro' => 'Tap a feature to turn it on or off.
 Disabled downloaders ignore links. Settings do not change personal permissions or limits.',
     'access_denied' => 'Settings are available only to this chat’s administrators and the bot’s superadmins.',
+    'private_command' => 'The bot is not a group administrator. To open the panel, choose the private /chatsettings command from your bot menu in that group.',
     'load_failed' => 'Could not load settings. Please try again.',
     'invalid_panel' => 'Invalid settings panel.',
     'need_admin' => 'You must be an administrator of this chat or a bot superadmin.',

@@ -292,6 +292,28 @@ class Bot
         } else {
             $this->userName = '';
         }
+        $command = $this->incomingMessage->data['message'];
+        if (($this->messageId === 0 || isset($command['ephemeral_message_id']))
+            && preg_match('~^/chatsettings(?:@|\s|_|$)~iu', $command['text'] ?? '')) {
+            // A private command has no public history entry. Keep it out of passive
+            // handlers and answer before unrelated cleanup or download work.
+            $id = $command['ephemeral_message_id'] ?? null;
+            if ($this->messageId !== 0 || !is_int($id) || $id <= 0 || !is_int($this->chatId) || $this->chatId >= 0
+                || Helpers\CommandReply::ephemeralParameters($command) === null
+                || Helpers\CommandRouter::forBot($command['text'], $this->telegramUsername()) === null) {
+                return;
+            }
+            if ($this::OFFLINE) {
+                $this->sendInitiatorReply($this->incomingMessage, $this->t('common.maintenance'));
+                return;
+            }
+            $this->db ??= $this->initDatabase();
+            if (!$this->claimEphemeralCommand($id)) { return; }
+            $this->registerModules();
+            if (function_exists('fastcgi_finish_request')) { fastcgi_finish_request(); }
+            $this->dispatchToModules($command['text']);
+            return;
+        }
 		if($this::OFFLINE) {
 			$this->sendMessage($this->t('common.maintenance'));
 			exit;
@@ -338,6 +360,25 @@ class Bot
             $downloads->processPendingDownloads();
         }
         return true;
+    }
+
+    /** Telegram can reuse ephemeral IDs. Remember webhook deliveries for one day, without command text. */
+    private function claimEphemeralCommand(int $id): bool
+    {
+        $update = $this->incomingMessage->data;
+        $key = $id . (isset($update['update_id']) ? ':update:' . $update['update_id']
+            : ':date:' . ($update['message']['date'] ?? 0));
+        $state = "ephemeral_commands_{$this->chatId}_{$this->userId}";
+        $ledger = new Helpers\BotGuardRepository($this->db->pdo, $this->getDbPrefix(), $this->botName);
+        return $ledger->locked($this->userId, function () use ($key, $state): bool {
+            $now = time();
+            $seen = json_decode($this->getState($state) ?: '{}', true, 512, JSON_THROW_ON_ERROR);
+            $seen = array_filter($seen, static fn(int $at) => $at > $now - 86400);
+            if (isset($seen[$key])) { return false; }
+            $seen[$key] = $now;
+            $this->setState($state, json_encode($seen, JSON_THROW_ON_ERROR));
+            return true;
+        });
     }
 
     /** Instance identity is stable; theme can later be assigned per group. */

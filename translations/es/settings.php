@@ -24,6 +24,7 @@ return [
     'intro' => 'Pulsa una función para activarla o desactivarla.
 Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los permisos ni los límites personales.',
     'access_denied' => 'Solo los administradores de este chat y los superadministradores del bot pueden acceder a los ajustes.',
+    'private_command' => 'El bot no es administrador del grupo. Para abrir el panel, elige el comando privado /chatsettings en tu menú personal del bot en ese grupo.',
     'load_failed' => 'No se pudieron cargar los ajustes. Inténtalo de nuevo.',
     'invalid_panel' => 'Panel de ajustes no válido.',
     'need_admin' => 'Debes ser administrador de este chat o superadministrador del bot.',
