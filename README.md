@@ -6,6 +6,13 @@ of database tables. Each bot keeps its own history and settings under `bot_name`
 See [Single deployment migration](docs/single-deployment-migration.md) for setup
 and the [migration checksum policy](docs/single-deployment-migration.md#retired-migrations).
 
+## License and contributions
+
+KitsuMori is licensed under the [GNU Affero General Public License, version 3](LICENSE)
+(`AGPL-3.0-only`). Third-party components retain their own licenses.
+Before contributing, read the [Individual Contributor License Agreement](CLA.md)
+and record your acceptance on your pull request.
+
 ## Why "KitsuMori"
 
 The name joins two Japanese words: *kitsune* (狐), fox, and *mori* (森), forest.
