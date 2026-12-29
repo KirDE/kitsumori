@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require dirname(__DIR__).'/vendor/autoload.php';
 use kirde\KobametalBot\{Bot,Instagram};
+use kirde\KobametalBot\Helpers\RapidApiLog;
 use kirde\KobametalBot\Modules\InstagramModule;
 $n=0;function recoveryCheck(bool $ok,string $why):void{global $n;if(!$ok)throw new RuntimeException($why);$n++;}
 class RecoveryBot extends Bot {
@@ -81,7 +82,10 @@ class TransientPost extends Instagram {
  }
  protected function metadataTime(): int { return array_shift($this->times) ?? parent::metadataTime(); }
  protected function throttleMetadata():void{}
- protected function requestMetadata(string $url,string $key):array{$this->calls[]=$key;return $this->responses[min($this->index++,count($this->responses)-1)];}
+ protected function requestMetadata(string $url, string $key): array {
+    $this->calls[] = $key;
+    return $this->responses[min($this->index++, count($this->responses) - 1)];
+ }
 }
 
 function readRapidApiReport(string $path): array
@@ -94,7 +98,11 @@ function readRapidApiReport(string $path): array
 
 $originalTimezone = date_default_timezone_get();
 try{
- $missing=[['error'=>['code'=>'not_found','message'=>'temporarily not found']],200,0];$success=[['error'=>null,'contents'=>[['images'=>[['url'=>'https://media.example/photo.jpg']]]]],200,0];
+ $missing = ['{"error":{"code":"not_found","message":"temporarily not found","details":{"retry":true}}}', 200, 0];
+ $success = ['{"error":null,"metadata":{"pk":18446744073709551619,"extra":{}},'
+    .'"contents":[{"images":[{"url":"https://media.example/photo.jpg"}],"videos":['
+    .'{"url":"https://media.example/hd.mp4","metadata":{"width":1280}},'
+    .'{"url":"https://media.example/sd.mp4","metadata":{"width":640}}]}]}', 200, 0];
  $busyBot = new RecoveryBot();
  $busyModule = new RecoveryModule($busyBot);
  $busyModule->fixture = ['success'=>true,'title'=>''];
@@ -112,10 +120,10 @@ try{
     'the same last button works after release and still waits before downloading');
  $d=new TransientPost($url);$d->responses=[$missing,$success];recoveryCheck($d->getMeta()['success']&&$d->calls===['verified-one','verified-one'],'one transient Instagram miss rechecked on the SAME verified key');
  recoveryCheck($d->delays===[[1,30]],'not_found waits once between requests');
- $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'unavailable','message'=>'temporary']],200,0],$success];
+ $d=new TransientPost($url);$d->responses=[['{"error":{"code":"unavailable","message":"temporary"}}',200,0],$success];
  recoveryCheck($d->getMeta()['success']&&$d->delays===[[1,30]],'unavailable waits once between requests');
  $d=new TransientPost($url);$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===2,'repeated missing response bounded at two calls');
- $d=new TransientPost($url);$d->responses=[[['error'=>['code'=>'signin_required','message'=>'private']],200,0]];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'private/sign-in response not retried');
+ $d=new TransientPost($url);$d->responses=[['{"error":{"code":"signin_required","message":"private"}}',200,0]];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'private/sign-in response not retried');
  $d=new TransientPost('https://www.facebook.com/reel/123/');$d->responses=[$missing];recoveryCheck(!$d->getMeta()['success']&&count($d->calls)===1,'content recheck does not change other platforms');
  $alerts=new class extends RecoveryBot {
     public array $notices=[];
@@ -134,7 +142,7 @@ try{
         return $this->downloader = $d;
     }
  };
- $quota=[['message'=>'MONTHLY quota exceeded, sensitive provider payload'],429,0];
+ $quota = ['{"message":"MONTHLY quota exceeded for verified-one","headers":{"Authorization":"Bearer fixture-auth","X-RapidAPI-Key":"verified-two"}}', 429, 0];
  $module->responses=[$quota];
  $module->handleCallback('retry_insta_4',$callback);
  recoveryCheck($alerts->notices===[['RapidAPI: #2 (monthly quota) → #1 (monthly quota). No usable keys left.',null]],'manual retry sends one safe exhaustion summary in actual slot order');
@@ -176,6 +184,10 @@ try{
     'mixed lookup is ordered and correlated in the written log using the notice slots');
  recoveryCheck($one !== $two && $two === $retry && array_column($d->events, 'success') === [false, false, true],
     'telemetry attributes all three outcomes to the credentials actually used');
+ $quotaBody = json_decode($rows[0]['response_body'] ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+ recoveryCheck(str_contains($quotaBody['message'] ?? '', 'MONTHLY quota exceeded') && $rows[0]['http_status'] === 429
+    && ($rows[1]['response_body'] ?? null) === $missing[0] && ($rows[2]['response_body'] ?? null) === $success[0],
+    'rotation, provider error and retry preserve their own full responses including all variants and the original numeric ID');
  recoveryCheck(array_column($d->events, 'bot_name') === array_fill(0, 3, 'downloader-fixture'),
     'each attempt keeps the configured storage identity');
 
@@ -186,9 +198,12 @@ try{
  $runtimeConfig->setValue(null, null);
  $d = new TransientPost($url);
  $d->writeLog = true;
- $d->responses = [[['message' => 'Per-second rate limit'], 429, 0]];
+ $plain = "Per-second rate limit\n2026-01-15 00:00:07;".json_encode($rows[2], JSON_THROW_ON_ERROR);
+ $d->responses = [[$plain, 429, 0]];
  $d->times = [$start + 6, $start + 7];
  $d->getMeta();
+ recoveryCheck($d->events[0]['response_body'] === $plain && count(file($january)) === 4,
+    'multiline non-JSON text remains a single attempt even when it contains a log-like line');
  recoveryCheck($d->calls === ['verified-two'] && $d->events[0]['key_id'] === $two
     && $d->events[0]['limit'] === 'rate_limit' && $d->events[0]['key_slot'] === 1
     && $d->events[0]['lookup_id'] !== $lookupId && $d->events[0]['attempt_number'] === 1
@@ -200,12 +215,39 @@ try{
     public function getState($state) { return 'verified-one'; }
  });
  $d->writeLog = true;
- $d->responses = [$quota, [null, 0, CURLE_OPERATION_TIMEDOUT]];
+ $d->responses = [$quota, [false, 0, CURLE_OPERATION_TIMEDOUT]];
  $d->times = [$boundary - 1, $boundary, $boundary + 1, $boundary + 2];
  $d->getMeta();
  recoveryCheck($d->events[0]['observed_at'] === '2026-02-01T00:00:00Z'
     && $d->events[1]['http_status'] === 0 && $d->events[1]['curl_error'] === CURLE_OPERATION_TIMEDOUT,
     'rollover preserves the response timestamp and transport failures retain actual HTTP and cURL status');
+ recoveryCheck(!array_key_exists('response_body', $d->events[1]) && !empty($d->events[1]['transport_error']),
+    'a missing response reports the transport failure');
+ $d = new TransientPost($url);
+ $d->responses = [['', 502, 0]];
+ $d->getMeta();
+ recoveryCheck($d->events[0]['response_body'] === '' && !isset($d->events[0]['transport_error']),
+    'an empty HTTP response is distinct from a transport failure');
+
+ $redacted = RapidApiLog::redact(json_encode([
+    'headers' => [['name'=>'Authorization', 'value'=>'private-header']],
+    'cookies' => [['sessionid'=>'private-session']],
+    'renderConfig' => [
+        'executionUrl'=>'https://render.example/start/42?format=hd&signature=private-start&codec=h264',
+        'sseStatusUrl'=>'https://render.example/events/42?token=private-status&mode=sse',
+    ],
+    'url' => 'https://user:private-pass@example.test/video?sig=private-signature&width=720&access_token=private-token',
+    'error' => ['message'=>'retry with Bearer private-token', 'clientSecret'=>'private-secret'],
+ ], JSON_THROW_ON_ERROR));
+ recoveryCheck(!str_contains($redacted, 'private-') && str_contains(json_decode($redacted, true)['url'], 'width=720')
+    && RapidApiLog::redact($redacted) === $redacted, 'redaction preserves media details and stays safe on reread');
+ recoveryCheck(json_decode($redacted, true)['renderConfig'] === [
+    'executionUrl'=>'https://render.example/start/42?format=hd&signature=[redacted]&codec=h264',
+    'sseStatusUrl'=>'https://render.example/events/42?token=[redacted]&mode=sse',
+ ], 'render execution and status URLs retain their paths and non-secret parameters');
+ $redacted = RapidApiLog::redact("Bad gateway\nX-RapidAPI-Key: private-key\nCookie: a=private-cookie; b=private-other\nRetry later");
+ recoveryCheck(!str_contains($redacted, 'private-') && str_ends_with($redacted, 'Retry later'),
+    'plain provider errors hide credentials without dropping subsequent lines');
 
  file_put_contents($january, "2026-01-01 10:00:00;Array\n(\n    [success] => 1\n)\n", FILE_APPEND);
  $jan = readRapidApiReport($january);
@@ -220,8 +262,8 @@ try{
     'successes' => 0, 'failures' => 1, 'first_monthly_quota_rejection_at' => null]]],
     'February starts fresh and counts the post-rollover rotation attempt');
  $logged = file_get_contents($january).file_get_contents($february);
- foreach (['verified-one', 'verified-two', 'sensitive provider payload', 'media.example', $url] as $private) {
-    recoveryCheck(!str_contains($logged, $private), 'telemetry excludes credentials, provider text and media URLs');
+ foreach (['verified-one', 'verified-two', 'fixture-auth', $url] as $private) {
+    recoveryCheck(!str_contains($logged, $private), 'telemetry excludes echoed credentials and the original request URL');
  }
  $d = new TransientPost('https://example.invalid/unsupported');
  $d->getMeta();

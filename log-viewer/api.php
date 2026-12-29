@@ -159,92 +159,124 @@ if ($action === 'get_entries') {
         sendError('Log file not found', 404);
     }
     
-    // Parse the file
-    $entries = [];
-    $handle = fopen($logFilePath, 'r');
-    if ($handle) {
-        $currentEntry = null;
-        
-        while (($line = fgets($handle)) !== false) {
-            // Check if line starts an entry: YYYY-MM-DD HH:MM:SS;
-            if (preg_match('/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2});(.*)$/', $line, $matches)) {
-                if ($currentEntry) {
-                    $entries[] = parseEntry($currentEntry, $type);
-                }
-                
-                $currentEntry = [
-                    'timestamp' => $matches[1],
-                    'header_meta' => rtrim($matches[2], ";\r\n"),
-                    'content_lines' => []
-                ];
-            } else {
-                if ($currentEntry) {
-                    $currentEntry['content_lines'][] = $line;
-                }
-            }
-        }
-        
-        // Add final entry
-        if ($currentEntry) {
-            $entries[] = parseEntry($currentEntry, $type);
-        }
-        
-        fclose($handle);
+    // Keep only timestamps and file offsets while sorting. A month of full
+    // provider responses can be much larger than the PHP memory limit.
+    $handle = fopen($logFilePath, 'rb');
+    if (!$handle) { sendError('Unable to read log file', 500); }
+    $keys = [];
+    if ($type === 'instaLog') {
+        require_once dirname(__DIR__).'/Instagram.php';
+        $keys = \kirde\KobametalBot\Instagram::configuredApiKeys($config);
     }
-    
-    // Filter by search query and log level
-    $filteredEntries = [];
-    foreach ($entries as $entry) {
-        // Log Level Filter
-        if (!empty($level) && $entry['badge'] !== $level) {
-            continue;
-        }
-        
-        // Search filter
-        if (!empty($search)) {
-            $searchLower = mb_strtolower($search);
-            $match = (
-                mb_strpos(mb_strtolower($entry['timestamp']), $searchLower) !== false ||
-                mb_strpos(mb_strtolower($entry['title']), $searchLower) !== false ||
-                mb_strpos(mb_strtolower($entry['subtitle']), $searchLower) !== false ||
-                mb_strpos(mb_strtolower($entry['content']), $searchLower) !== false
-            );
-            if (!$match) {
+    $filtered = $level !== '' || $search !== '';
+    $timestamps = [];
+    foreach (readLogEntries($handle, !$filtered) as $position => $raw) {
+        if ($filtered) {
+            $entry = parseEntry($raw, $type, $keys);
+            if ($level !== '' && $entry['badge'] !== $level) { continue; }
+            if ($search !== '' && mb_stripos($entry['timestamp'], $search) === false
+                && mb_stripos($entry['title'], $search) === false
+                && mb_stripos($entry['subtitle'], $search) === false
+                && mb_stripos($entry['content'], $search) === false) {
                 continue;
             }
         }
-        
-        $filteredEntries[] = $entry;
+        $timestamps[$position] = $raw['timestamp'];
     }
-    
-    // Sort chronological descending (latest first)
-    usort($filteredEntries, function($a, $b) {
-        return strcmp($b['timestamp'], $a['timestamp']);
-    });
-    
-    // Paginate
-    $total = count($filteredEntries);
-    $offset = ($page - 1) * $limit;
-    $paginatedEntries = array_slice($filteredEntries, $offset, $limit);
-    
-    echo json_encode([
-        'entries' => $paginatedEntries,
-        'total' => $total,
-        'page' => $page,
-        'limit' => $limit
-    ]);
+    arsort($timestamps, SORT_STRING);
+    $total = count($timestamps);
+    // Encode one row at a time as even a single page can contain large bodies.
+    echo '{"entries":[';
+    $separator = '';
+    foreach (array_slice($timestamps, ($page - 1) * $limit, $limit, true) as $position => $timestamp) {
+        if (fseek($handle, $position) !== 0) { continue; }
+        $raw = readLogEntries($handle)->current();
+        if (($raw['timestamp'] ?? null) !== $timestamp) { continue; }
+        echo $separator, json_encode(parseEntry($raw, $type, $keys), JSON_INVALID_UTF8_SUBSTITUTE);
+        $separator = ',';
+    }
+    fclose($handle);
+    echo '],"total":', $total, ',"page":', $page, ',"limit":', $limit, '}';
     exit;
 }
 
 sendError('Invalid action');
 
+function readLogEntries($handle, bool $headersOnly = false): Generator {
+    $entry = null;
+    while (($line = fgets($handle)) !== false) {
+        if (preg_match('/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2});/', $line, $matches)) {
+            if ($entry !== null) { yield $position => $entry; }
+            $position = ftell($handle) - strlen($line);
+            $entry = [
+                'timestamp' => $matches[1],
+                'header_meta' => $headersOnly ? '' : rtrim(substr($line, 20), ";\r\n"),
+                'content_lines' => [],
+            ];
+        } elseif ($entry !== null && !$headersOnly) {
+            $entry['content_lines'][] = $line;
+        }
+    }
+    if ($entry !== null) { yield $position => $entry; }
+}
+
+function metadataAttemptEntry(string $timestamp, array $attempt, array $keys): array {
+    $http = (int)($attempt['http_status'] ?? 0);
+    $curl = (int)($attempt['curl_error'] ?? 0);
+    $hasBody = is_string($attempt['response_body'] ?? null);
+    $transport = !$hasBody && ($curl || !$http || is_string($attempt['transport_error'] ?? null));
+    $success = !$transport && ($attempt['success'] ?? false) === true;
+    $outcome = $transport ? 'Transport error' : ($success ? 'Success' : 'Error');
+    $kind = match ($attempt['attempt_type'] ?? '') {
+        'rotation' => 'Key rotation',
+        'same_key_retry' => 'Same-key retry',
+        default => 'Initial request',
+    };
+    $number = (int)($attempt['attempt_number'] ?? 1);
+    $slot = (int)($attempt['key_slot'] ?? 0);
+    if ($hasBody) {
+        $label = 'RapidAPI response';
+        $body = $attempt['response_body'];
+    } elseif ($transport) {
+        $label = 'Transport error';
+        $body = is_string($attempt['transport_error'] ?? null) && $attempt['transport_error'] !== ''
+            ? $attempt['transport_error'] : ($curl ? "cURL error $curl" : 'No response received.');
+    } else {
+        $label = 'Attempt summary';
+        $body = 'No response body was recorded for this attempt.';
+    }
+    // Never return the raw event header. It also contains the provider body.
+    return [
+        'timestamp' => $timestamp,
+        'title' => 'RapidAPI · '.($http ? "HTTP $http · " : '').$outcome,
+        'subtitle' => "$kind · Attempt #$number".($slot ? " · Key #$slot" : ''),
+        'badge' => $success ? 'success' : 'error',
+        'details' => array_filter([
+            'Bot' => $attempt['bot_name'] ?? null,
+            'Lookup ID' => $attempt['lookup_id'] ?? null,
+            'Limit' => $attempt['limit'] ?? null,
+            'Error code' => $attempt['error_code'] ?? null,
+        ]),
+        'response_label' => $label,
+        'content' => \kirde\KobametalBot\Helpers\RapidApiLog::redact($body, $keys),
+    ];
+}
+
 /**
  * Parses a raw log entry structure into a detailed presentation item
  */
-function parseEntry($rawEntry, $logType) {
+function parseEntry($rawEntry, $logType, array $keys = []) {
     $timestamp = $rawEntry['timestamp'];
     $headerMeta = $rawEntry['header_meta'];
     $content = implode('', $rawEntry['content_lines']);
+    if ($logType === 'instaLog') {
+        $attempt = json_decode($headerMeta, true);
+        if (($attempt['event'] ?? null) === 'rapidapi_metadata_attempt') {
+            return metadataAttemptEntry($timestamp, $attempt, $keys);
+        }
+        $headerMeta = \kirde\KobametalBot\Helpers\RapidApiLog::redact($headerMeta, $keys);
+        $content = \kirde\KobametalBot\Helpers\RapidApiLog::redact($content, $keys);
+    }
     $contentTrimmed = trim($content);
     
     $title = '';

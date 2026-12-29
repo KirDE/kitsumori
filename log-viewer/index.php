@@ -81,7 +81,7 @@ header('Referrer-Policy: no-referrer');
 
         /* Accordion Toggle Classes */
         .expanded .log-body {
-            max-height: 2000px;
+            max-height: none;
             @apply border-t border-borderGlass;
         }
 

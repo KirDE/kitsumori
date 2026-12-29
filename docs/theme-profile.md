@@ -1,21 +1,18 @@
-# Theme content and upgrades
+# Theme content
 
 Add content to the selected entry in `profiles` in the
 [single external configuration](single-deployment-migration.md). Commands use
 the current chat's profile. Scheduled jobs use the bot's default profile. A
 theme supplies content only. Existing module, activation and AI policies apply.
 
-## Before upgrading active jobs
+## Scheduled jobs
 
-Keep the existing job names, subscriptions and destinations. **Set the profile
-fields before deploying**. An enabled feed without `feed.terms` or a scheduled
+Set the profile fields before enabling a job. An enabled feed without
+`feed.terms` or a scheduled
 shop alert without `shop.group_code` reports a configuration error. Jobs are
 optional. Leave them unscheduled if the profile does not use them.
 
-The preparatory release transferred active collector settings and kept a
-verified copy of the external configuration under `deployment.backupRoot`
-named `before-theme-*.php`. Restoring a pre-upgrade file also requires the
-previous collectors. Keep any later operator edits when rolling back.
+## Example
 
 Here are optional settings for an existing profile. The values are illustrative.
 

@@ -44,6 +44,24 @@ A key tied to the retired version returns a route error on v3. A real successful
 media extraction, not a health check or an unrecognised endpoint, validates v3
 access.
 
+## Response logging rules
+
+Record the complete provider response before normalization in the same attempt's
+`response_body`. Keep every media variant and provider error. Use
+`transport_error` only when no response arrives. An empty HTTP body is still
+a response.
+
+Preserve both `renderConfig.executionUrl` and `renderConfig.sseStatusUrl` in
+`instaLog` and **Instagram Logs**. Keep the host, path and all non-secret query
+parameters visible, even for signed URLs. Mask only credential values such as
+API keys, access tokens, cookies and signatures. Never replace the entire render
+URL with a placeholder. Apply masking only to the log and dashboard copies.
+
+Expand an attempt in the authenticated viewer to inspect JSON or plain text.
+Use its UTC timestamp, lookup ID and attempt number to follow retries across
+key slots. Older summaries have no recorded body. Treat these logs as private
+since they include media metadata and provider error details.
+
 ## Media contract
 
 The adapter translates `error`, `contents[]` and `metadata` into the downloader's
@@ -62,8 +80,8 @@ stream. It stays silent if the only audio belongs to later slides.
 
 YouTube requests proxied links plus a high-resolution render fallback (at most
 two provider credits per details call under the documented current contract).
-Returned signed render execution/SSE URLs are opaque, never logged, and watched
-with bounded timeouts. Failed direct streams can fall back to a server render.
+The downloader uses the original render execution and SSE URLs with bounded
+timeouts. Failed direct streams can fall back to a server render.
 
 For a supported media URL, documented `not_found`, `unavailable`,
 `signin_required` and `age_restricted` failures retain an error notice and Retry,
@@ -104,9 +122,9 @@ First failure, every retry and exhausted-attempt notices include the current
 concrete provider/HTTP/download/processing error, alongside the existing retry
 count. Spotify upload rejections are retained as errors rather than treated as
 success. Unknown causes have an explicit fallback. Only URL shapes without
-a supported endpoint are ignored without API work. Error text is bounded,
-localized at the presentation boundary, HTML-escaped
-and stripped of credentials, signed URLs and private filesystem paths.
+a supported endpoint are ignored without API work. Telegram error notices are
+bounded, localized at the presentation boundary, HTML-escaped and stripped of
+credentials, signed URLs and private filesystem paths.
 
 Spotify audio duration must be measured from the downloaded file (ffprobe, then
 ID3 fallback), never copied from the original provider response: that response
@@ -165,4 +183,4 @@ After metadata, each video gets a 180-second preparation budget, covering transf
 
 Renderer execution and SSE waits share the caller's remaining budget (at most 45 seconds per render attempt). Local FFmpeg/ffprobe run under the system `timeout` utility, checked at deployment. Existing unrelated rate-limit callers retain their original spacing.
 
-Safe structured log events include `video_start`, `video_transfer`, `video_plan_failed`, `video_render`, `video_selected` and `video_finished`: request trace, hashed source identity, plan/stage, response headers/media-body timing, elapsed seconds, HTTP/cURL status, bytes and controlled failure reasons. Raw provider payloads, signed URLs and credential fragments are never logged. Failed-source caching is request-local so a user-requested retry can obtain fresh metadata and try again.
+Video processing events (`video_start`, `video_transfer`, `video_plan_failed`, `video_render`, `video_selected` and `video_finished`) record the request trace, hashed source identity, plan/stage, response headers/media-body timing, elapsed seconds, HTTP/cURL status, bytes and controlled failure reasons. Only the metadata attempt carries the provider response. Failed-source caching is request-local so a user-requested retry can obtain fresh metadata and try again.

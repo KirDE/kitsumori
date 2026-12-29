@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 require_once __DIR__.'/Helpers/MediaLink.php';
+require_once __DIR__.'/Helpers/RapidApiLog.php';
 
 use RuntimeException;
 
@@ -86,15 +87,19 @@ class Instagram
             $slot = array_search($this->apiKey, $this->apiKeys, true) + 1;
             $attempt['key_slot'] = $slot;
             $startedAt = $this->metadataTime();
-            [$data, $http, $curlError] = $this->requestMetadata($requestUrl, $this->apiKey);
+            [$raw, $http, $curlError] = $this->requestMetadata($requestUrl, $this->apiKey);
             $observedAt = $this->metadataTime();
+            $response = is_string($raw)
+                ? ['response_body' => Helpers\RapidApiLog::redact($raw, $this->apiKeys)]
+                : ['transport_error' => 'cURL '.$curlError.': '.curl_strerror($curlError)];
             $result = [];
             try {
-                $result = Helpers\SocialMediaV3::normalize($data, $http, $curlError, $this->url);
+                $data = is_string($raw) ? json_decode($raw, true) : null;
+                $result = Helpers\SocialMediaV3::normalize(is_array($data) ? $data : null, $http, $curlError, $this->url);
             } finally {
                 // Log the attempt even if response normalization throws.
                 $quota = stripos($result['message'] ?? '', 'MONTHLY quota') !== false;
-                $this->logMetadataAttempt($startedAt, $observedAt, $http, $curlError, $quota, $result, $attempt);
+                $this->logMetadataAttempt($startedAt, $observedAt, $http, $curlError, $quota, $result, $attempt + $response);
             }
             $last = $result;
             if (!empty($last['success'])) {
@@ -206,14 +211,14 @@ class Instagram
         Helpers\ApiRateLimiter::throttle('instagram', 2.0);
     }
 
+    /** @return array{string|false, int, int} Original response, HTTP status and cURL error. */
     protected function requestMetadata(string $url, string $key): array
     {
         $ch = curl_init($url);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 60,
             CURLOPT_HTTPHEADER => ['X-RapidAPI-Key: '.$key, 'X-RapidAPI-Host: '.Helpers\SocialMediaV3::HOST]]);
         $raw = curl_exec($ch); $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $error = curl_errno($ch); curl_close($ch);
-        $data = is_string($raw) ? json_decode($raw, true) : null;
-        return [is_array($data) ? $data : null, $http, $error];
+        return [$raw, $http, $error];
     }
 
     /**
@@ -582,7 +587,7 @@ class Instagram
                 $saved[] = $path;
                 $idx++;
             } else {
-                $this->log('Failed to download image: ' . $imgUrl);
+                $this->log('Failed to download image: ' . Helpers\RapidApiLog::redact($imgUrl, $this->apiKeys));
             }
         }
         return count($saved) ? $saved : false;

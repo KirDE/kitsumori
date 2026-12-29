@@ -9,13 +9,8 @@ $p=PlatformConfig::readFile($file);
 if(($p['version']??null)!==2||empty($p['bots']))throw new RuntimeException('Shared platform required');
 if(is_file($p['shared']['migrationMarker']))throw new RuntimeException('Maintenance remains active');
 $count=0;
-$missing=[];
 foreach($p['bots'] as $id=>$record){
     $c=PlatformConfig::forBot($p,(string)$id);
-    $jobs = array_replace($p['shared']['jobs'] ?? [], $record['jobs'] ?? []);
-    foreach (\kirde\KobametalBot\Helpers\BotProfile::missingJobSettings($c, $jobs) as $field) {
-        $missing[$field] = true;
-    }
     $api=new BotGuardApi(rtrim($c['botApiHost'],'/').'/bot'.$c['botApiToken']);
     $info=$api('getWebhookInfo',[]);
     if(empty($info['ok'])||($info['result']['url']??null)!==$p['deployment']['webhookUrl'])throw new RuntimeException('Webhook configuration health failed');
@@ -27,7 +22,4 @@ foreach($p['bots'] as $id=>$record){
 }
 $violation=PublicEntrypoints::firstViolation($p['deployment']['webhookUrl']);
 if($violation!==null)throw new RuntimeException('Internal script is publicly reachable: '.$violation);
-// Report configuration gaps without revealing any profile values.
-echo 'theme_job_preflight=' . ($missing ? 'missing_' . implode(',', array_keys($missing)) : 'ready') . PHP_EOL;
-echo 'database_name=' . (empty($p['shared']['dbName']) ? 'legacy' : 'configured') . PHP_EOL;
 echo 'health=ok bot_instances='.$count.PHP_EOL;
