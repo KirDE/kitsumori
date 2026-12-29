@@ -75,10 +75,10 @@ class ChatGPT
         $data['max_output_tokens'] = self::MAX_OUTPUT_TOKENS;
 
         $data = self::applyModelPolicy($data);
-		self::log($data);
+		$trace = self::logRequest($data);
 		$response = $historyTools === null
-            ? static::call(self::$apiURL, $data)
-            : self::requestWithHistory($data, $historyTools);
+            ? static::call(self::$apiURL, $data, 90, $trace)
+            : self::requestWithHistory($data, $historyTools, $trace);
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
         return self::extractOutputText($response, $keepMarkdown);
 	}
@@ -125,8 +125,8 @@ class ChatGPT
         }
 
         $data = self::applyModelPolicy($data);
-        self::log($data);
-        return self::structuredRequest($data, $historyTools);
+        $trace = self::logRequest($data);
+        return self::structuredRequest($data, $historyTools, $trace);
     }
 
     public static function uploadImage($image, $prompt = '', $fixedPrompt = '', $model = self::CURRENT_MODEL)
@@ -187,8 +187,8 @@ class ChatGPT
             'mime_type' => $mimeType,
             'file_name' => basename($fileName),
         ];
-		self::log($logData);
-		$response = static::call(self::$apiURL, $data);
+		$trace = self::logRequest($logData);
+		$response = static::call(self::$apiURL, $data, 90, $trace);
         $keepMarkdown = (stripos($prompt, 'markdown') !== false || stripos($fixedPrompt, 'markdown') !== false);
 		return self::extractOutputText($response, $keepMarkdown);
 	}
@@ -249,20 +249,20 @@ class ChatGPT
             'mime_type' => $mimeType,
             'file_name' => basename($fileName),
         ];
-        self::log($logData);
-        return self::structuredRequest($data, $historyTools);
+        $trace = self::logRequest($logData);
+        return self::structuredRequest($data, $historyTools, $trace);
     }
 
-    private static function structuredRequest(array $data, ?HistoryTools $historyTools): array
+    private static function structuredRequest(array $data, ?HistoryTools $historyTools, string $trace): array
     {
         $data = self::applyModelPolicy($data);
         if ($historyTools === null) {
-            return self::extractStructuredOutput(static::call(self::$apiURL, $data));
+            return self::extractStructuredOutput(static::call(self::$apiURL, $data, 90, $trace));
         }
-        return self::extractStructuredOutput(self::requestWithHistory($data, $historyTools));
+        return self::extractStructuredOutput(self::requestWithHistory($data, $historyTools, $trace));
     }
 
-    private static function requestWithHistory(array $data, HistoryTools $historyTools): array
+    private static function requestWithHistory(array $data, HistoryTools $historyTools, string $trace): array
     {
         $data['tools'] = array_merge($data['tools'] ?? [], HistoryTools::definitions());
         $data = self::applyModelPolicy($data);
@@ -270,7 +270,7 @@ class ChatGPT
         $data['parallel_tool_calls'] = false;
         return ResponseToolRunner::run(
             $data,
-            static fn(array $request): mixed => static::call(self::$apiURL, self::applyModelPolicy($request), 150),
+            static fn(array $request): mixed => static::call(self::$apiURL, self::applyModelPolicy($request), 150, $trace),
             $historyTools->execute(...),
             static fn(array $metrics) => self::log(['history_tools' => $metrics]),
             $historyTools->researchMode(...),
@@ -519,7 +519,7 @@ class ChatGPT
                 $logData[$key] = '[File Content Uploaded]';
             }
         }
-        self::log($logData);
+        $trace = self::logRequest($logData);
 
         $ch = curl_init(self::$imageURL.'/edits');
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
@@ -536,7 +536,7 @@ class ChatGPT
         }
 
         if ($response === false) {
-            self::log("CURL ERROR: " . $curlErr);
+            self::log("CURL ERROR: " . $curlErr, $trace);
             return ['error' => 'API Error: ' . $curlErr];
         }
 
@@ -545,12 +545,12 @@ class ChatGPT
             if (isset($responseLog['data'][0]['b64_json'])) {
                 $logCopy = $responseLog;
                 $logCopy['data'][0]['b64_json'] = '[Base64 image removed]';
-                self::log($logCopy);
+                self::log($logCopy, $trace);
                 
                 return ['data' => $responseLog['data'][0]['b64_json']];
             } else {
                 self::log("API ERROR RESPONSE:");
-                self::log($responseLog);
+                self::log($responseLog, $trace);
                 
                 $msg = !empty($responseLog['error']['message']) ? $responseLog['error']['message'] : (is_string($responseLog['error']) ? $responseLog['error'] : json_encode($responseLog['error'], JSON_UNESCAPED_SLASHES));
                 return ['error' => $msg];
@@ -559,7 +559,7 @@ class ChatGPT
         
         // Log the raw string response if it wasn't JSON
         self::log("RAW/UNEXPECTED RESPONSE:");
-        self::log($response);
+        self::log($response, $trace);
         
         return ['error' => 'No image data in response'];
     }
@@ -574,8 +574,8 @@ class ChatGPT
             //"quality" => "auto",
             //"size" => "auto",
         );
-        self::log($data);
-        $response = static::call(self::$imageURL.'/generations', $data, self::IMAGE_TIMEOUT);
+        $trace = self::logRequest($data);
+        $response = static::call(self::$imageURL.'/generations', $data, self::IMAGE_TIMEOUT, $trace);
         if (!empty($response['data'][0]['b64_json'])) {
             return ['data' => $response['data'][0]['b64_json']];
         } elseif (!empty($response['error'])) {
@@ -590,7 +590,7 @@ class ChatGPT
         }
     }
 
-    private static function call($url, $data, int $timeoutSeconds = 90)
+    private static function call($url, $data, int $timeoutSeconds = 90, string $trace = '')
     {
 
 		$headers = array(
@@ -611,32 +611,43 @@ class ChatGPT
 		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);
 		if ($response === false) {
-			return 'Error: ' . $curlErr;
+			if ($trace !== '') { self::log('Error: provider connection failed', $trace); }
+            return 'Error: ' . $curlErr;
 		} else {
 			//echo json_encode(json_decode($response), JSON_PRETTY_PRINT);
             if(StringsHelper::isJson($response)) {
                 $responseLog = $response = json_decode($response, true);
                 if ($status >= 400 && !isset($response['error'])) {
+                    if ($trace !== '') { self::log('Error: HTTP ' . $status, $trace); }
                     return ['error' => 'Provider request failed', 'status' => 'failed'];
                 }
                 if (isset($responseLog['data'][0]['b64_json'])) {
                     $responseLog['data'][0]['b64_json'] = '';
                 }
-                self::log(json_encode($responseLog));
+                self::log(json_encode($responseLog), $trace);
                 return $response;
             } else {
-                self::log(json_encode($response));
+                self::log(json_encode($response), $trace);
                 return ['error' => $response];
             }
 		}
 	}
 
-    private static function log($array)
+    // This identifier stays in the log. It is never added to a provider request.
+    private static function logRequest(array $safeRequest): string
+    {
+        $trace = bin2hex(random_bytes(12));
+        self::log($safeRequest, $trace, true);
+        return $trace;
+    }
+
+    private static function log($array, string $trace = '', bool $request = false)
     {
 		$filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/gptLog_' . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
-		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";
-		file_put_contents($filename, $log, FILE_APPEND);
+        $tag = $trace === '' ? '' : ($request ? '[request ' : '[response ') . $trace . '] ';
+        $log = date("Y-m-d H:i:s") . ';' . $tag . $text . "\n";
+        file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
 	}
 
     private static function extractOutputText($response, bool $keepMarkdown = false): string

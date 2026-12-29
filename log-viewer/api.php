@@ -96,135 +96,104 @@ if ($action === 'logout') {
     exit;
 }
 
-// Action: init - scan log directory
+// Release the session lock before scanning: navigation can cancel a slow search.
+session_write_close();
+header('Cache-Control: no-store');
+require_once dirname(__DIR__).'/Helpers/LogArchive.php';
+use kirde\KobametalBot\Helpers\{LogArchive, LogPreview, RapidApiLog, RuntimeConfig};
+
+$archive = new LogArchive(RuntimeConfig::sharedPath('logs', $config));
 if ($action === 'init') {
-    $logDir = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs', $config);
-    $logTypes = [];
-    $availableLogs = [];
-    
-    if (is_dir($logDir)) {
-        $files = scandir($logDir);
-        foreach ($files as $file) {
-            // Match file pattern: {type}_{year}-{month}.txt or {type}Log_{year}-{month}.txt
-            if (preg_match('/^([a-zA-Z0-9_-]+)_(\d{4}-\d{2})\.txt$/', $file, $matches)) {
-                $type = $matches[1];
-                $month = $matches[2];
-                
-                if (!in_array($type, $logTypes)) {
-                    $logTypes[] = $type;
-                }
-                
-                if (!isset($availableLogs[$type])) {
-                    $availableLogs[$type] = [];
-                }
-                $availableLogs[$type][] = $month;
-            }
-        }
+    echo json_encode(['authenticated'=>true] + $archive->catalogue());
+    exit;
+}
+if (!in_array($action, ['get_entries', 'entry', 'download'], true)) {
+    sendError('Invalid action');
+}
+require_once dirname(__DIR__).'/Helpers/LogPreview.php';
+$type = queryText('type');
+$month = queryText('month');
+$sources = $archive->sources($type, $month);
+if (!$sources) {
+    sendError('Log file not found', 404);
+}
+$keys = [];
+if ($type === 'instaLog') {
+    require_once dirname(__DIR__).'/Instagram.php';
+    $keys = \kirde\KobametalBot\Instagram::configuredApiKeys($config);
+}
+
+if ($action !== 'get_entries') {
+    [$position, $digest] = array_pad(explode('.', queryText('id'), 2), 2, '');
+    $raw = LogArchive::read($sources, $position, $digest);
+    if (!$raw) {
+        sendError('This entry changed. Refresh the archive.', 404);
     }
-    
-    // Sort months in descending order (latest first) for each type
-    foreach ($availableLogs as $type => &$months) {
-        rsort($months);
+    $entry = parseEntry($raw, $type, $keys);
+    unset($raw);
+    if ($action === 'download') {
+        header('Content-Type: text/plain; charset=utf-8');
+        header('Content-Disposition: attachment; filename="'.$type.'-'.strtr($entry['timestamp'], ' :', '--').'.txt"');
+        echo $entry['content'];
+        exit;
     }
-    
-    // Sort types alphabetically, but put main 'log' first if it exists
-    sort($logTypes);
-    if (($key = array_search('log', $logTypes)) !== false) {
-        unset($logTypes[$key]);
-        array_unshift($logTypes, 'log');
+    $part = LogArchive::part($entry['content'], (int)queryText('part'));
+    if (!$part) {
+        sendError('Part out of range', 404);
     }
-    
-    echo json_encode([
-        'authenticated' => true,
-        'logTypes' => $logTypes,
-        'availableLogs' => $availableLogs
-    ]);
+    if ($part['part'] === 0 && $type === 'instaLog') {
+        $part['media'] = LogPreview::media($entry['content']);
+    }
+    echo json_encode($part, JSON_INVALID_UTF8_SUBSTITUTE);
     exit;
 }
 
-// Action: get_entries - read and parse log file
-if ($action === 'get_entries') {
-    $type = $_GET['type'] ?? '';
-    $month = $_GET['month'] ?? '';
-    $search = $_GET['search'] ?? '';
-    $level = $_GET['level'] ?? '';
-    $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
-    $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 100;
-    
-    if (empty($type) || empty($month)) {
-        sendError('Log type and month are required');
+$search = trim(queryText('search'));
+$level = queryText('level');
+$page = max(1, (int)queryText('page'));
+$limit = min(100, max(1, (int)($_GET['limit'] ?? 25)));
+$timestamps = [];
+foreach ($archive->index($sources) as $position=>$timestamp) {
+    if ($level !== '' || $search !== '') {
+        $raw = LogArchive::read($sources, $position);
+        if (!$raw) { continue; }
+        $entry = parseEntry($raw, $type, $keys, $archive, $sources);
+        unset($raw);
+        $matches = ($level === '' || $entry['badge'] === $level) && matchesSearch($entry, $search);
+        unset($entry);
+        if (!$matches) { continue; }
     }
-    
-    // Validate arguments to prevent directory traversal
-    if (!preg_match('/^[a-zA-Z0-9_-]+$/', $type) || !preg_match('/^\d{4}-\d{2}$/', $month)) {
-        sendError('Invalid log type or month format');
-    }
-    
-    $logFilePath = \kirde\KobametalBot\Helpers\RuntimeConfig::sharedPath('logs', $config)."/{$type}_{$month}.txt";
-    
-    if (!file_exists($logFilePath)) {
-        sendError('Log file not found', 404);
-    }
-    
-    // Keep only timestamps and file offsets while sorting. A month of full
-    // provider responses can be much larger than the PHP memory limit.
-    $handle = fopen($logFilePath, 'rb');
-    if (!$handle) { sendError('Unable to read log file', 500); }
-    $keys = [];
-    if ($type === 'instaLog') {
-        require_once dirname(__DIR__).'/Instagram.php';
-        $keys = \kirde\KobametalBot\Instagram::configuredApiKeys($config);
-    }
-    $filtered = $level !== '' || $search !== '';
-    $timestamps = [];
-    foreach (readLogEntries($handle, !$filtered) as $position => $raw) {
-        if ($filtered) {
-            $entry = parseEntry($raw, $type, $keys);
-            if ($level !== '' && $entry['badge'] !== $level) { continue; }
-            if ($search !== '' && mb_stripos($entry['timestamp'], $search) === false
-                && mb_stripos($entry['title'], $search) === false
-                && mb_stripos($entry['subtitle'], $search) === false
-                && mb_stripos($entry['content'], $search) === false) {
-                continue;
-            }
-        }
-        $timestamps[$position] = $raw['timestamp'];
-    }
-    arsort($timestamps, SORT_STRING);
-    $total = count($timestamps);
-    // Encode one row at a time as even a single page can contain large bodies.
-    echo '{"entries":[';
-    $separator = '';
-    foreach (array_slice($timestamps, ($page - 1) * $limit, $limit, true) as $position => $timestamp) {
-        if (fseek($handle, $position) !== 0) { continue; }
-        $raw = readLogEntries($handle)->current();
-        if (($raw['timestamp'] ?? null) !== $timestamp) { continue; }
-        echo $separator, json_encode(parseEntry($raw, $type, $keys), JSON_INVALID_UTF8_SUBSTITUTE);
-        $separator = ',';
-    }
-    fclose($handle);
-    echo '],"total":', $total, ',"page":', $page, ',"limit":', $limit, '}';
-    exit;
+    $timestamps[$position] = $timestamp;
+}
+arsort($timestamps, SORT_STRING);
+$total = count($timestamps);
+$page = min($page, max(1, (int)ceil($total / $limit)));
+$entries = [];
+foreach (array_slice($timestamps, ($page - 1) * $limit, $limit, true) as $position=>$timestamp) {
+    $raw = LogArchive::read($sources, $position);
+    if (($raw['timestamp'] ?? null) !== $timestamp) { continue; }
+    $entry = parseEntry($raw, $type, $keys, $archive, $sources);
+    $entry['id'] = $raw['id'];
+    $entry['bytes'] = strlen($entry['content']);
+    unset($raw, $entry['content']);
+    $entries[] = $entry;
+}
+echo json_encode(compact('entries', 'total', 'page', 'limit'), JSON_INVALID_UTF8_SUBSTITUTE);
+exit;
+
+function queryText(string $key): string {
+    $value = $_GET[$key] ?? '';
+    if (!is_string($value)) { sendError('Invalid query'); }
+    return $value;
 }
 
-sendError('Invalid action');
-
-function readLogEntries($handle, bool $headersOnly = false): Generator {
-    $entry = null;
-    while (($line = fgets($handle)) !== false) {
-        if (preg_match('/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2});/', $line, $matches)) {
-            if ($entry !== null) { yield $position => $entry; }
-            $position = ftell($handle) - strlen($line);
-            $entry = [
-                'timestamp' => $matches[1],
-                'header_meta' => $headersOnly ? '' : rtrim(substr($line, 20), ";\r\n"),
-                'content_lines' => [],
-            ];
-        } elseif ($entry !== null && !$headersOnly) {
-            $entry['content_lines'][] = $line;
-        }
+function matchesSearch(array $entry, string $search): bool {
+    if ($search === '') { return true; }
+    foreach ([$entry['timestamp'], $entry['title'], $entry['subtitle'], $entry['content'],
+        ...array_values($entry['details']), ...array_values($entry['preview'])] as $text) {
+        if (mb_stripos($text, $search) !== false) { return true; }
     }
-    if ($entry !== null) { yield $position => $entry; }
+    return false;
 }
 
 function metadataAttemptEntry(string $timestamp, array $attempt, array $keys): array {
@@ -269,219 +238,131 @@ function metadataAttemptEntry(string $timestamp, array $attempt, array $keys): a
     ];
 }
 
-/**
- * Parses a raw log entry structure into a detailed presentation item
- */
-function parseEntry($rawEntry, $logType, array $keys = []) {
-    $timestamp = $rawEntry['timestamp'];
-    $headerMeta = $rawEntry['header_meta'];
-    $content = implode('', $rawEntry['content_lines']);
-    if ($logType === 'instaLog') {
-        $attempt = json_decode($headerMeta, true);
-        if (($attempt['event'] ?? null) === 'rapidapi_metadata_attempt') {
-            return metadataAttemptEntry($timestamp, $attempt, $keys);
-        }
-        $headerMeta = \kirde\KobametalBot\Helpers\RapidApiLog::redact($headerMeta, $keys);
-        $content = \kirde\KobametalBot\Helpers\RapidApiLog::redact($content, $keys);
+function parseEntry(array $raw, string $type, array $keys, ?LogArchive $archive = null, array $sources = []): array
+{
+    $header = $raw['header'];
+    $body = $raw['body'];
+    $timestamp = $raw['timestamp'];
+    $entry = [];
+    if ($type === 'gptLog' && preg_match('/^\[(request|response) ([a-f0-9]{24})\] /', $header, $tag)) {
+        $header = substr($header, strlen($tag[0]));
     }
-    $contentTrimmed = trim($content);
-    
-    $title = '';
-    $subtitle = '';
-    $badge = 'info';
-    $details = [];
-    
-    // Detect basic details from headerMeta for generic or system log files
-    if ($logType === 'log') {
-        // HeaderMeta format: userId;username;functionName
-        $metaParts = explode(';', $headerMeta);
-        $userId = $metaParts[0] ?? '';
-        $username = $metaParts[1] ?? '';
-        $functionName = $metaParts[2] ?? '';
-        
-        if (!empty($userId)) $details['User ID'] = $userId;
-        if (!empty($username)) $details['Username'] = '@' . $username;
-        if (!empty($functionName)) {
-            $details['Function'] = $functionName;
-            $subtitle = "Action: $functionName";
+    if ($type === 'instaLog') {
+        // A provider event is a small envelope around a potentially huge JSON string.
+        if (str_starts_with($header, '{') && str_contains($header, 'rapidapi_metadata_attempt')) {
+            $attempt = json_decode($header, true, 32, JSON_BIGINT_AS_STRING);
+            if (($attempt['event'] ?? null) === 'rapidapi_metadata_attempt') {
+                $entry = metadataAttemptEntry($timestamp, $attempt, $keys);
+            }
+            unset($attempt);
         }
-        
-        // Context parsing
-        if (strpos($contentTrimmed, '{"update_id"') === 0) {
-            $update = json_decode($contentTrimmed, true);
-            if ($update) {
-                $msg = $update['message'] ?? $update['edited_message'] ?? $update['channel_post'] ?? [];
-                if (!empty($msg)) {
-                    $sender = $msg['from']['username'] ?? $msg['from']['first_name'] ?? 'User';
-                    $text = $msg['text'] ?? $msg['caption'] ?? '';
-                    $chatTitle = $msg['chat']['title'] ?? '';
-                    $chatType = $msg['chat']['type'] ?? '';
-                    
-                    $details['Update Type'] = 'Message Received';
-                    $details['Sender'] = $sender;
-                    if ($chatTitle) $details['Chat'] = $chatTitle;
-                    if ($text) $details['Message Text'] = $text;
-                    
-                    $chatName = $chatTitle ? "'$chatTitle'" : ($chatType === 'private' ? 'Private' : 'Chat');
-                    $title = "Message in $chatName from @$sender: " . mb_strimwidth($text, 0, 40, '...');
-                } else if (isset($update['callback_query'])) {
-                    $cb = $update['callback_query'];
-                    $sender = $cb['from']['username'] ?? $cb['from']['first_name'] ?? 'User';
-                    $data = $cb['data'] ?? '';
-                    
-                    $details['Update Type'] = 'Callback Query';
-                    $details['Sender'] = $sender;
-                    $details['Callback Data'] = $data;
-                    
-                    $title = "Button click from @$sender: $data";
-                } else {
-                    $title = "Incoming Update (ID: " . ($update['update_id'] ?? 'unknown') . ")";
-                }
-            }
-        } elseif (preg_match('/^Array\s*\(\s*\[update_id\]\s*=>/i', $contentTrimmed)) {
-            // Check for printed Array format of Telegram Updates
-            $title = "Incoming Update Dump";
-            // Extract from print_r format
-            if (preg_match('/\[username\]\s*=>\s*(\S+)/', $contentTrimmed, $mUser)) {
-                $details['Sender'] = $mUser[1];
-            }
-            if (preg_match('/\[text\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mText)) {
-                $details['Message Text'] = trim($mText[1]);
-            }
-            if (preg_match('/\[title\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mTitle)) {
-                $details['Chat'] = trim($mTitle[1]);
-            }
-            
-            if (isset($details['Sender'])) {
-                $chatLabel = isset($details['Chat']) ? "in '{$details['Chat']}'" : "Private";
-                $textLabel = isset($details['Message Text']) ? ": " . mb_strimwidth($details['Message Text'], 0, 40, '...') : '';
-                $title = "Message $chatLabel from @{$details['Sender']}{$textLabel}";
-            }
-        } elseif (strpos($contentTrimmed, 'Request: ') === 0) {
-            // Extract request details
-            $title = "API Request";
-            if (preg_match('/Request:\s*(\S+)/', $contentTrimmed, $mReq)) {
-                $url = $mReq[1];
-                $method = basename($url);
-                $title = "Outgoing Request: $method";
-                $details['Endpoint'] = $method;
-            }
-            if (preg_match('/Payload:\s*([^\n]+)/', $contentTrimmed, $mPayload)) {
-                $details['Payload Preview'] = mb_strimwidth(trim($mPayload[1]), 0, 100, '...');
-            }
-        } elseif (strpos($contentTrimmed, 'Response: ') === 0) {
-            $title = "API Response";
-            $resJson = substr($contentTrimmed, 10);
-            $res = json_decode($resJson, true);
-            if ($res) {
-                $ok = $res['ok'] ?? false;
-                $badge = $ok ? 'success' : 'error';
-                if ($ok) {
-                    $title = "API Response: OK";
-                } else {
-                    $title = "API Response Error: " . ($res['description'] ?? 'Unknown');
-                    $details['Error Description'] = $res['description'] ?? 'Unknown';
-                    $details['Error Code'] = $res['error_code'] ?? 'Unknown';
-                }
-            }
-        } elseif (stripos($contentTrimmed, 'failed') !== false || stripos($contentTrimmed, 'error') !== false) {
-            $badge = 'error';
-            $title = mb_strimwidth(strtok($contentTrimmed, "\n"), 0, 60, '...');
-        } elseif (stripos($contentTrimmed, 'success') !== false || stripos($contentTrimmed, 'successfully') !== false) {
-            $badge = 'success';
-            $title = mb_strimwidth(strtok($contentTrimmed, "\n"), 0, 60, '...');
+        if (!$entry) {
+            $header = RapidApiLog::redact($header, $keys);
+            $body = RapidApiLog::redact($body, $keys);
         }
-    } 
-    elseif ($logType === 'instaLog') {
-        // HeaderMeta or content may have post data
-        if (preg_match('/Array\s*\(\s*\[success\]\s*=>\s*1/i', $contentTrimmed)) {
-            $badge = 'success';
-            $title = "Instagram Post Processed";
-            
-            if (preg_match('/\[src_url\]\s*=>\s*(\S+)/', $contentTrimmed, $mUrl)) {
-                $details['Post URL'] = $mUrl[1];
-            }
-            if (preg_match('/\[username\]\s*=>\s*(\S+)/', $contentTrimmed, $mAuthor)) {
-                $details['Author'] = '@' . $mAuthor[1];
-            }
-            if (preg_match('/\[title\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mTitle)) {
-                $details['Caption'] = trim($mTitle[1]);
-            }
-            if (preg_match('/\[link\]\s*=>\s*(\S+)/', $contentTrimmed, $mDownload)) {
-                $details['Download Link'] = $mDownload[1];
-            }
-            
-            $authorLabel = isset($details['Author']) ? " by {$details['Author']}" : '';
-            $captionLabel = isset($details['Caption']) ? ': "' . mb_strimwidth($details['Caption'], 0, 40, '...') . '"' : '';
-            $title = "Instagram Log{$authorLabel}{$captionLabel}";
-        } else {
-            // Check for progress statements
-            $title = !empty($headerMeta) ? $headerMeta : mb_strimwidth(strtok($contentTrimmed, "\n"), 0, 60, '...');
-            if (stripos($title, 'failed') !== false || stripos($title, 'error') !== false) {
-                $badge = 'error';
-            } elseif (stripos($title, 'got JSON') !== false || stripos($title, 'HTTP 0') !== false) {
-                $badge = 'warning';
+    }
+
+    if (!$entry) {
+        $content = $header.($body !== '' && $header !== '' ? "\n" : '').$body;
+        $details = [];
+        if ($type === 'log' && str_contains($header, ';') && !str_starts_with(ltrim($header), '{')) {
+            [$user, $username, $function, $bot] = array_pad(explode(';', $header, 5), 4, '');
+            $details = array_filter(['Bot'=>preg_replace('/^bot_name=/', '', $bot), 'User ID'=>$user,
+                'Username'=>$username !== '' ? '@'.$username : '', 'Function'=>$function]);
+            $content = $body;
+        } elseif ($type === 'instaLog' && $body !== '' && !preg_match('/^\s*(?:Array|[{\[])/', $header)) {
+            $content = $body;
+        }
+        $entry = compact('timestamp', 'details', 'content');
+        if ($type === 'log') {
+            $entry += telegramSummary($content);
+            $entry['subtitle'] = implode(' · ', array_filter([$details['Bot'] ?? '', $details['Function'] ?? '']));
+        }
+    }
+
+    $known = LogPreview::summarize($type, $entry['content']);
+    if (($tag[1] ?? '') === 'response' && $archive && !isset($known['preview']['Question'])) {
+        $input = $archive->question($sources, $raw, $tag[2]);
+        if ($input !== null) {
+            $question = LogPreview::summarize($type, $input)['preview']['Question'] ?? '';
+            if ($question !== '') {
+                $known['preview'] = ['Question'=>$question] + ($known['preview'] ?? []);
             }
         }
     }
-    elseif ($logType === 'gptLog' || $logType === 'geminiLog') {
-        $title = ($logType === 'gptLog' ? 'ChatGPT' : 'Gemini') . " Interaction";
-        // Check if there is prompt details
-        if (preg_match('/\[text\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mPrompt)) {
-            $details['Prompt'] = trim($mPrompt[1]);
-            $title = ($logType === 'gptLog' ? 'ChatGPT: ' : 'Gemini: ') . mb_strimwidth(trim($mPrompt[1]), 0, 50, '...');
-        } elseif (preg_match('/\[prompt\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mPrompt)) {
-            $details['Prompt'] = trim($mPrompt[1]);
-            $title = ($logType === 'gptLog' ? 'ChatGPT: ' : 'Gemini: ') . mb_strimwidth(trim($mPrompt[1]), 0, 50, '...');
-        }
-        
-        if (stripos($contentTrimmed, 'error') !== false || stripos($contentTrimmed, 'failed') !== false) {
-            $badge = 'error';
-        }
+    $entry['details'] += $known['details'] ?? [];
+    if (isset($entry['response_label']) && !empty($known['subtitle'])) {
+        $entry['subtitle'] .= ' · '.$known['subtitle'];
     }
-    elseif ($logType === 'spotifyLog') {
-        $title = "Spotify Download Log";
-        if (preg_match('/\[artist\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mArtist) && preg_match('/\[title\]\s*=>\s*([^\n]+)/', $contentTrimmed, $mTitle)) {
-            $artist = trim($mArtist[1]);
-            $song = trim($mTitle[1]);
-            $title = "Spotify: $artist - $song";
-            $details['Artist'] = $artist;
-            $details['Song'] = $song;
-            $badge = 'success';
-        }
+    $entry += $known;
+    $line = trim(substr($header ?: $entry['content'], 0, 512));
+    if (!$known && in_array($type, ['gptLog', 'geminiLog', 'qwenLog', 'instaLog', 'spotifyLog'], true)
+        && preg_match('/^(?:Array|[\[{]|data:|[a-z0-9+\/=]{100})/i', $line)) {
+        $line = 'Unrecognized or large record';
     }
-    
-    // Fallback title creation
-    if (empty($title)) {
-        if (!empty($headerMeta)) {
-            $title = mb_strimwidth($headerMeta, 0, 60, '...');
-        } else {
-            $firstLine = strtok($contentTrimmed, "\n");
-            $title = mb_strimwidth($firstLine, 0, 60, '...');
-        }
+    $entry += ['title'=>$line ?: 'Log entry', 'subtitle'=>'', 'preview'=>[]];
+    if (!isset($entry['badge'])) {
+        $text = $line.' '.substr($entry['content'], 0, 4096);
+        $entry['badge'] = match (true) {
+            (bool)preg_match('/failed|error|exception/i', $text) => 'error',
+            (bool)preg_match('/retry|warning|HTTP 0|got JSON/i', $text) => 'warning',
+            (bool)preg_match('/success|done/i', $text) => 'success',
+            default => 'info',
+        };
     }
-    if (empty($title)) {
-        $title = "Log Entry (" . date('H:i:s', strtotime($timestamp)) . ")";
+    foreach (['title'=>160, 'subtitle'=>250] as $field=>$limit) {
+        $entry[$field] = clipText($entry[$field], $limit);
     }
-    
-    // Scan content for error cues if badge is still info
-    if ($badge === 'info') {
-        if (stripos($contentTrimmed, 'failed') !== false || stripos($contentTrimmed, 'error') !== false || stripos($contentTrimmed, 'exception') !== false) {
-            $badge = 'error';
-        } elseif (stripos($contentTrimmed, 'retry') !== false || stripos($contentTrimmed, 'warning') !== false) {
-            $badge = 'warning';
-        } elseif (stripos($contentTrimmed, 'successfully') !== false || stripos($contentTrimmed, 'success') !== false || stripos($contentTrimmed, 'done') !== false) {
-            $badge = 'success';
-        }
+    foreach ($entry['details'] as $label=>$value) {
+        $value = clipText($value, 240);
+        $entry['details'][$label] = $type === 'instaLog' ? RapidApiLog::redact($value, $keys) : $value;
     }
-    
+    return $entry;
+}
+
+function clipText(mixed $value, int $limit): string
+{
+    if (!is_scalar($value)) { return ''; }
+    $value = (string)$value;
+    $text = mb_substr($value, 0, $limit);
+    return strlen($value) > strlen($text) ? $text.'…' : $text;
+}
+
+function telegramSummary(string $content): array
+{
+    $text = trim($content);
+    $response = str_starts_with($text, 'Response: ');
+    if (str_starts_with($text, 'Request: ')) {
+        $url = preg_split('/\s+/', substr($text, 9, 500), 2)[0];
+        return ['title'=>'Outgoing request · '.basename((string)parse_url($url, PHP_URL_PATH))];
+    }
+    if ($response) { $text = substr($text, 10); }
+    $data = strlen($text) <= 524288 && str_starts_with($text, '{')
+        ? json_decode($text, true, 64, JSON_BIGINT_AS_STRING) : null;
+    if (isset($data['ok'])) {
+        return ['title'=>$data['ok'] ? 'API response · OK' : 'API error · '.clipText($data['description'] ?? '', 140),
+            'badge'=>$data['ok'] ? 'success' : 'error'];
+    }
+    $callback = $data['callback_query'] ?? null;
+    $msg = $data['message'] ?? $data['edited_message'] ?? $data['channel_post'] ?? $callback['message'] ?? [];
+    $sender = $callback['from'] ?? $msg['from'] ?? [];
+    $name = $sender['username'] ?? $sender['first_name'] ?? '';
+    $chat = $msg['chat']['title'] ?? $msg['chat']['type'] ?? '';
+    $message = $callback['data'] ?? $msg['text'] ?? $msg['caption'] ?? '';
+    if (str_starts_with($text, 'Array')) {
+        preg_match('/\[username\]\s*=>\s*([^\r\n]+)/', $text, $user);
+        preg_match('/\[title\]\s*=>\s*([^\r\n]+)/', $text, $title);
+        preg_match('/\[(?:text|caption)\]\s*=>\s*([^\r\n]+)/', $text, $body);
+        $name = $user[1] ?? '';
+        $chat = $title[1] ?? '';
+        $message = $body[1] ?? '';
+    }
+    if (!$msg && !$callback && !$message && !$name) {
+        return ['title'=>clipText($text, 130) ?: 'Telegram update'];
+    }
+    $label = $callback ? 'Button click' : (isset($data['edited_message']) ? 'Edited message' : 'Message');
     return [
-        'timestamp' => $timestamp,
-        'title' => $title,
-        'subtitle' => $subtitle,
-        'badge' => $badge,
-        'details' => $details,
-        'content' => $contentTrimmed,
-        'raw_meta' => $headerMeta
+        'title'=>implode(' · ', array_filter([$label, clipText($name, 60), clipText($chat, 60)])),
+        'preview'=>[$callback ? 'Callback' : 'Message'=>clipText($message, 2000)],
     ];
 }

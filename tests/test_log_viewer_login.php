@@ -13,7 +13,8 @@ $server = null;
 try {
     foreach (['engine/Helpers', 'engine/log-viewer', 'runtime/logs'] as $dir) { mkdir($work.'/'.$dir, 0700, true); }
     foreach (['public-entrypoints.json', 'log-viewer/api.php', 'Helpers/RuntimeConfig.php', 'Helpers/PublicEntrypoints.php',
-        'Helpers/BotProfile.php', 'Helpers/PlatformConfig.php', 'Helpers/LoginThrottle.php', 'Helpers/RapidApiLog.php'] as $path) {
+        'Helpers/BotProfile.php', 'Helpers/PlatformConfig.php', 'Helpers/LoginThrottle.php', 'Helpers/RapidApiLog.php',
+        'Helpers/LogArchive.php', 'Helpers/LogPreview.php'] as $path) {
         copy(dirname(__DIR__).'/'.$path, $root.'/'.$path);
     }
     touch($root.'/index.php');
@@ -52,6 +53,8 @@ try {
     };
     $request('login', 401, 'obsolete');
     $request('init', 401);
+    $request('entry', 401);
+    $request('download', 401);
     $request('login', 200, 'fixture');
     if (($request('status', 200)['authenticated'] ?? false) !== true
         || ($request('init', 200)['availableLogs']['instaLog'] ?? []) !== ['2026-01']
