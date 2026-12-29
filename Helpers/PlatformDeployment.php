@@ -22,7 +22,7 @@ final class PlatformDeployment
             if(!str_starts_with($p['deployment']['webhookUrl']??'','https://')||isset($p['deployment']['routes']))throw new \RuntimeException('Exactly one invoker URL is required');
             $secrets=[];$names=[];
             foreach($p['bots'] as $id=>$record){
-                $c=PlatformConfig::forBot($p,$id);$secret=$c['webhookSecret']??'';$name=$c['storageBotName']??('@'.$c['botName']);
+                $c=PlatformConfig::forBot($p,(string)$id);$secret=$c['webhookSecret']??'';$name=$c['storageBotName']??('@'.$c['botName']);
                 if($secret===''||isset($secrets[hash('sha256',$secret)])||isset($names[$name]))throw new \RuntimeException('Duplicate or missing identity');
                 $secrets[hash('sha256',$secret)]=true;$names[$name]=true;
             }
@@ -30,7 +30,8 @@ final class PlatformDeployment
         }
         $paths=[];$prefixes=[];$runtimeRoots=[];
         foreach ($p['bots'] as $id=>$bot) {
-            if (!is_string($id)||!preg_match('/^[a-z0-9][a-z0-9_-]*$/D',$id)||!is_array($bot)) { throw new \RuntimeException('Invalid registered identity'); }
+            $id = (string)$id;
+            if (!preg_match('/^[a-z0-9][a-z0-9_-]*$/D',$id)||!is_array($bot)) { throw new \RuntimeException('Invalid registered identity'); }
             $path=$p['deployment']['routes'][$id]??null;self::absolute($path);
             if (isset($paths[$path])) { throw new \RuntimeException('Duplicate endpoint root'); }$paths[$path]=true;
             self::absolute($bot['runtimeRoot']??null);

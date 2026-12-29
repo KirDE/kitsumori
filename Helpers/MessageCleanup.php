@@ -76,7 +76,7 @@ final class MessageCleanup
     {
         $log=RuntimeConfig::path('logs',dirname(__DIR__).'/logs').'/message-cleanup-worker.log';
         if(!is_file($log)){touch($log);chmod($log,0600);}
-        $config=RuntimeConfig::configFile();$selected=RuntimeConfig::load();$id=getenv('BOT_ID')?:'';
+        $config=RuntimeConfig::configFile();$selected=RuntimeConfig::load();$id=(string)getenv('BOT_ID');
         $command=($id!==''?'env -u BOT_CONFIG_FILE BOT_ID='.escapeshellarg($id).' BOT_PLATFORM_CONFIG_FILE=':'env -u BOT_ID BOT_CONFIG_FILE=').escapeshellarg($config).' '.escapeshellarg(PHP_BINDIR.'/php').' '
             .escapeshellarg(dirname(__DIR__).'/cli_message_cleanup.php').' --wait >> '.escapeshellarg($log).' 2>&1 < /dev/null &';
         exec($command);

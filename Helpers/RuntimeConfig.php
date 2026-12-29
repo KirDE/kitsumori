@@ -30,8 +30,8 @@ final class RuntimeConfig
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');
         if(isset($raw['bots'],$raw['version'])){
             require_once __DIR__.'/PlatformConfig.php';
-            $id=self::$selectedBot??(getenv('BOT_ID')?:null);
-            if($id===null)throw new \RuntimeException('Explicit bot identity is required');
+            $id=self::$selectedBot??getenv('BOT_ID');
+            if($id===false||$id==='')throw new \RuntimeException('Explicit bot identity is required');
             return PlatformConfig::forBot($raw,$id);
         }
         return $raw;

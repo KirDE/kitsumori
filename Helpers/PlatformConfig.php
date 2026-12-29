@@ -36,7 +36,7 @@ final class PlatformConfig
             $known=$bot['webhookSecret']??'';
             if(!is_string($known)||$known===''||isset($seen[hash('sha256',$known)]))throw new \RuntimeException('Webhook secrets must be present and unique');
             $seen[hash('sha256',$known)]=true;
-            if(hash_equals($known,$secret))$match=$id;
+            if(hash_equals($known,$secret))$match=(string)$id;
         }
         if($match===null)throw new \InvalidArgumentException('Unknown webhook identity');
         return $match;
