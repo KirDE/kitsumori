@@ -1,197 +1,82 @@
 <?php
-/**
- * Log Viewer User Interface
- * Serves the responsive, premium dark-theme client interface.
- *
- * Log entries contain text written by chat members, so the page runs only its
- * own local scripts and never inline ones.
- */
+// Only local assets. A link from a log must never load by itself.
 header("Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; "
-    . "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
-    . "img-src 'self' https: data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    . "style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
 ?>
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>BOT ENGINE - Log Viewer</title>
-    <!-- Google Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
-    <!-- Lucide Icons -->
-    <script src="js/vendor/lucide-1.96.0.min.js"></script>
-    <!-- Tailwind CSS v3 Play CDN -->
-    <script src="js/vendor/tailwindcss-3.4.17.js"></script>
-    <script src="js/theme.js"></script>
-    <style type="text/tailwindcss">
-        @layer base {
-            body {
-                @apply bg-bgPrimary text-textPrimary min-h-screen flex flex-col overflow-x-hidden;
-                background-image: 
-                    radial-gradient(circle at 10% 20%, rgba(138, 43, 226, 0.15) 0%, transparent 40%),
-                    radial-gradient(circle at 90% 80%, rgba(233, 213, 255, 0.1) 0%, transparent 40%),
-                    radial-gradient(circle at 50% 50%, rgba(15, 10, 28, 0.5) 0%, #030206 100%);
-                background-attachment: fixed;
-            }
-            /* Custom Scrollbars */
-            ::-webkit-scrollbar {
-                width: 8px;
-                height: 8px;
-            }
-            ::-webkit-scrollbar-track {
-                background: rgba(10, 8, 18, 0.5);
-            }
-            ::-webkit-scrollbar-thumb {
-                background: rgba(255, 255, 255, 0.1);
-                @apply rounded;
-            }
-            ::-webkit-scrollbar-thumb:hover {
-                background: rgba(255, 255, 255, 0.2);
-            }
-        }
-
-        @keyframes floatIn {
-            from {
-                opacity: 0;
-                transform: translateY(30px) scale(0.95);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
-
-        @keyframes shake {
-            0%, 100% { transform: translateX(0); }
-            25% { transform: translateX(-8px); }
-            75% { transform: translateX(8px); }
-        }
-
-        .animate-floatIn {
-            animation: floatIn 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-
-        .animate-shake {
-            animation: shake 0.4s ease;
-        }
-
-        /* Accordion Toggle Classes */
-        .expanded .log-body {
-            max-height: none;
-            @apply border-t border-borderGlass;
-        }
-
-        .expanded .chevron-icon {
-            @apply rotate-180;
-        }
-    </style>
-    <!-- Modular Application Script (Deferred execution) -->
-    <script src="js/app.js" defer></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Log viewer · KitsuMori</title>
+    <link rel="stylesheet" href="viewer.css?v=<?= filemtime(__DIR__.'/viewer.css') ?>">
+    <script src="js/vendor/lucide-1.96.0.min.js" defer></script>
+    <script src="js/app.js?v=<?= filemtime(__DIR__.'/js/app.js') ?>" defer></script>
 </head>
-<body class="min-h-screen flex flex-col">
-
-    <!-- Login Dialog Panel -->
-    <div id="login-screen" class="fixed inset-0 flex items-center justify-center bg-[radial-gradient(circle_at_50%_50%,rgba(15,11,30,0.95)_0%,#030207_100%)] z-[9999] transition-opacity duration-300">
-        <div class="login-card bg-bgGlass backdrop-blur-xl border border-borderGlass rounded-[24px] p-10 w-full max-w-[420px] shadow-[0_20px_50px_rgba(0,0,0,0.6),0_0_40px_var(--accent-glow)] text-center animate-floatIn">
-            <h1 class="login-logo text-3xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-widest mb-2 uppercase">Bot Engine</h1>
-            <p class="login-subtitle color-textSecondary text-sm mb-8">Log Web Interface</p>
-            <form id="login-form">
-                <div class="input-group relative mb-6">
-                    <input type="password" id="password-input" class="login-input w-full py-4 pl-12 pr-4 bg-white/5 border border-white/10 rounded-xl text-textPrimary text-sm outline-none transition-all duration-300 focus:bg-white/10 focus:border-accentPrimary focus:shadow-[0_0_15px_rgba(168,85,247,0.2)]" placeholder="Enter password..." required autocomplete="current-password">
-                    <i data-lucide="lock" class="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted transition-colors duration-300"></i>
+<body>
+    <main id="login-screen">
+        <form id="login-form" method="post">
+            <div class="brand"><span class="mark"><i data-lucide="activity"></i></span>KitsuMori</div>
+            <h1>Log viewer</h1>
+            <label for="password-input">Viewer password</label>
+            <input id="password-input" type="password" autocomplete="current-password" required>
+            <button type="submit" class="primary">Sign in <i data-lucide="arrow-right"></i></button>
+            <p id="login-error" role="alert"></p>
+        </form>
+    </main>
+    <div id="app-layout" hidden>
+        <header>
+            <div class="shell top">
+                <div class="brand"><span class="mark"><i data-lucide="activity"></i></span>KitsuMori <span class="section">Log viewer</span></div>
+                <div class="actions">
+                    <button id="refresh-button" aria-label="Refresh" title="Refresh"><i data-lucide="refresh-cw"></i><span>Refresh</span></button>
+                    <button id="logout-button" aria-label="Sign out" title="Sign out"><i data-lucide="log-out"></i><span>Sign out</span></button>
                 </div>
-                <button type="submit" class="login-btn w-full py-4 bg-gradient-to-r from-purple-600 to-purple-800 border-none rounded-xl text-white font-semibold cursor-pointer transition-all duration-300 shadow-[0_4px_15px_rgba(139,92,246,0.3)] hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgba(139,92,246,0.5)] active:translate-y-0">Unlock Logs</button>
-            </form>
-            <div id="login-error" class="error-message text-error text-[13px] mt-3 hidden animate-shake">Incorrect password. Please try again.</div>
-        </div>
-    </div>
-
-    <!-- Application Dashboard Layout -->
-    <div id="app-layout" class="hidden flex-col min-h-screen">
-        <header class="bg-black/60 backdrop-blur-md border-b border-borderGlass px-6 md:px-10 py-5 sticky top-0 z-50 flex justify-between items-center">
-            <div class="header-left flex items-center gap-4">
-                <span class="logo text-xl font-extrabold bg-gradient-to-r from-accentPrimary to-purple-200 bg-clip-text text-transparent tracking-wider uppercase">Bot Engine</span>
-                <span class="badge bg-accentPrimary/15 border border-accentPrimary/30 text-accentPrimary px-2.5 py-1 rounded-full text-[11px] font-semibold tracking-wider">Console v1.0</span>
-            </div>
-            <div class="header-right flex items-center gap-5">
-                <button class="logout-btn bg-transparent border border-white/10 text-textSecondary px-4 py-2 rounded-xl text-xs font-medium cursor-pointer flex items-center gap-2 transition-all duration-300 hover:border-error hover:text-error hover:bg-error/5" id="logout-button">
-                    <i data-lucide="log-out" class="w-4 h-4"></i> Lock Screen
-                </button>
             </div>
         </header>
-
-        <!-- Top level tabs for Log type selection -->
-        <div class="tabs-container bg-bgSecondary border-b border-borderGlass px-6 md:px-10 py-4 overflow-x-auto whitespace-nowrap">
-            <div class="tabs-list flex gap-3" id="log-type-tabs">
-                <!-- Log type buttons will be injected here -->
-            </div>
-        </div>
-
-        <div class="dashboard-body flex flex-col md:flex-row flex-1 relative">
-            <!-- Sidebar with Months -->
-            <aside class="sidebar w-full md:w-[280px] bg-purple-950/5 md:border-r border-b md:border-b-0 border-borderGlass p-6 flex flex-shrink-0 flex-col gap-5">
-                <div class="sidebar-title text-[13px] font-semibold text-textMuted uppercase tracking-wider mb-2">Archive Months</div>
-                <div class="months-list flex flex-col gap-2" id="months-list">
-                    <!-- Month list items will be injected here -->
-                </div>
+        <div class="shell workspace">
+            <aside>
+                <h2>Log sources</h2>
+                <nav id="log-type-tabs" aria-label="Log sources"></nav>
+                <select id="mobile-type" aria-label="Log source"></select>
             </aside>
-
-            <!-- Main Log items explorer -->
-            <main class="main-panel flex-1 p-6 md:p-10 flex flex-col gap-6 min-w-0">
-                <div class="filters-bar flex gap-4 items-center flex-wrap">
-                    <div class="search-container relative flex-1 min-w-[260px]">
-                        <i data-lucide="search" class="absolute left-4 top-1/2 -translate-y-1/2 text-textMuted w-4 h-4"></i>
-                        <input type="text" class="search-input w-full py-3 pl-12 pr-4 bg-white/5 border border-borderGlass rounded-xl text-textPrimary text-sm outline-none transition-all duration-300 focus:bg-white/10 focus:border-white/20 focus:shadow-[0_0_15px_rgba(255,255,255,0.05)]" id="search-bar" placeholder="Search timestamp, title or content...">
-                    </div>
-                    <div class="level-filters flex gap-2">
-                        <button class="level-btn px-4 py-2.5 bg-white/5 border border-borderGlass rounded-xl text-textSecondary text-xs font-semibold cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary" data-level="success">
-                            <span class="log-badge success w-2 h-2 rounded-full bg-success shadow-[0_0_8px_var(--success)]"></span> Success
-                        </button>
-                        <button class="level-btn px-4 py-2.5 bg-white/5 border border-borderGlass rounded-xl text-textSecondary text-xs font-semibold cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary" data-level="info">
-                            <span class="log-badge info w-2 h-2 rounded-full bg-info shadow-[0_0_8px_var(--info)]"></span> Info
-                        </button>
-                        <button class="level-btn px-4 py-2.5 bg-white/5 border border-borderGlass rounded-xl text-textSecondary text-xs font-semibold cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary" data-level="warning">
-                            <span class="log-badge warning w-2 h-2 rounded-full bg-warning shadow-[0_0_8px_var(--warning)]"></span> Warn
-                        </button>
-                        <button class="level-btn px-4 py-2.5 bg-white/5 border border-borderGlass rounded-xl text-textSecondary text-xs font-semibold cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary" data-level="error">
-                            <span class="log-badge error w-2 h-2 rounded-full bg-error shadow-[0_0_8px_var(--error)]"></span> Error
-                        </button>
-                    </div>
-                    <button class="refresh-btn p-3 bg-white/5 border border-borderGlass rounded-xl text-textSecondary cursor-pointer transition-all duration-300 flex items-center justify-center hover:bg-white/10 hover:text-textPrimary hover:rotate-45" id="refresh-button" title="Reload entries">
-                        <i data-lucide="rotate-cw" class="w-4 h-4"></i>
-                    </button>
+            <main id="viewer">
+                <div class="heading">
+                    <h1 id="current-title">Logs</h1>
+                    <label class="month"><i data-lucide="calendar-days"></i>
+                        <select id="months-list" aria-label="Archive month"></select>
+                    </label>
                 </div>
-
-                <!-- Log entries layout -->
-                <div id="logs-list-wrapper" class="flex flex-col gap-3">
-                    <!-- Loading or Content goes here -->
-                </div>
-
-                <!-- Footer Pagination -->
-                <div class="pagination-container flex justify-between items-center py-4 mt-auto" id="pagination-container" style="display: none;">
-                    <div class="pagination-info text-xs text-textMuted" id="pagination-info">Showing 0-0 of 0 entries</div>
-                    <div class="pagination-buttons flex gap-2">
-                        <button class="page-btn bg-white/5 border border-borderGlass text-textSecondary px-4 py-2 rounded-lg text-xs cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary disabled:opacity-40 disabled:cursor-not-allowed" id="prev-page" disabled>
-                            <i data-lucide="chevron-left" class="w-4 h-4"></i> Previous
-                        </button>
-                        <button class="page-btn bg-white/5 border border-borderGlass text-textSecondary px-4 py-2 rounded-lg text-xs cursor-pointer transition-all duration-300 flex items-center gap-1.5 hover:bg-white/10 hover:text-textPrimary disabled:opacity-40 disabled:cursor-not-allowed" id="next-page" disabled>
-                            Next <i data-lucide="chevron-right" class="w-4 h-4"></i>
-                        </button>
+                <div class="filters">
+                    <label class="search"><i data-lucide="search"></i>
+                        <input id="search-bar" type="search" aria-label="Search this month" placeholder="Search this month…" autocomplete="off">
+                    </label>
+                    <div class="levels" role="group" aria-label="Filter by level">
+                        <button data-level="" aria-pressed="true">All</button>
+                        <button data-level="error">Error</button>
+                        <button data-level="warning">Warning</button>
+                        <button data-level="success">Success</button>
+                        <button data-level="info">Info</button>
                     </div>
+                </div>
+                <div id="pagination-container">
+                    <span id="pagination-info" role="status"></span>
+                    <div class="actions">
+                        <button id="prev-page" title="Previous page" aria-label="Previous page"><i data-lucide="chevron-left"></i></button>
+                        <button id="next-page" title="Next page" aria-label="Next page"><i data-lucide="chevron-right"></i></button>
+                    </div>
+                </div>
+                <section id="logs-list-wrapper" aria-label="Log entries"></section>
+                <div class="actions footer" hidden>
+                    <button id="back-page"><i data-lucide="chevron-left"></i>Previous</button>
+                    <button id="forward-page">Next<i data-lucide="chevron-right"></i></button>
                 </div>
             </main>
         </div>
     </div>
-
-    <!-- Copied feedback toast alert -->
-    <div id="toast" class="toast fixed bottom-[30px] right-[30px] bg-success text-white px-6 py-3 rounded-xl text-sm font-semibold shadow-[0_10px_25px_rgba(16,185,129,0.3)] flex items-center gap-2 translate-y-[100px] opacity-0 transition-all duration-300 z-[10000]">
-        <i data-lucide="check-circle-2" class="w-4.5 h-4.5"></i>
-        <span>Content copied to clipboard!</span>
-    </div>
-
+    <div id="toast" role="status" hidden></div>
 </body>
 </html>
