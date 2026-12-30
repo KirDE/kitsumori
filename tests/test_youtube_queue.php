@@ -110,7 +110,12 @@ try {
     file_put_contents("$root/ffprobe", <<<'SH'
 #!/bin/sh
 for last do :; done
-if [ "$(cat "$last")" = 'invalid media' ]; then exit 1; fi
+codec=$(head -c 16 "$last")
+case "$codec" in
+  'invalid media') exit 1;;
+  h264|vp9) echo '{"streams":[{"codec_type":"video","codec_name":"'$codec'","width":1920,"height":1080}]}'; exit;;
+  aac|opus) echo '{"streams":[{"codec_type":"audio","codec_name":"'$codec'"}]}'; exit;;
+esac
 case "$last" in
   */media) video=vp9; audio=opus;;
   *) video=h264; audio=aac;;
@@ -119,12 +124,17 @@ echo '{"streams":[{"codec_type":"video","codec_name":"'$video'","width":120,"hei
 SH);
     file_put_contents("$root/ffmpeg", <<<'SH'
 #!/bin/sh
+for arg do
+    case "$last" in -c:v) v="$arg";; -c:a) a="$arg";; esac
+    last="$arg"
+done
 case "$*" in
+  *"-protocol_whitelist file -format_whitelist mov,matroska,webm -i "*/video" -protocol_whitelist file -format_whitelist mov,matroska,webm -i "*/audio" -map 0:V:0 -map 1:a:0 "*" -movflags +faststart "*)
+    printf '%s/%s' "$v" "$a" > "$last"; exit;;
   *"-protocol_whitelist file "*" -c:v libx264 "*" -c:a aac "*" -movflags +faststart "*) ;;
   *" -i "*/compatible" -map "*" -c:v copy -c:a copy "*) ;;
   *) exit 5;;
 esac
-for last do :; done
 printf processed > "$last"
 SH);
     chmod("$root/ffmpeg",0700);
@@ -133,6 +143,15 @@ SH);
     LibreGetJob::withSlot($root, static function (LibreGetJob $slot) use ($root): void {
         $item = \kirde\KobametalBot\Helpers\LibreGetMedia::prepareYoutube("$root/compatible", $slot);
         checkNas(is_file($item['path']), 'Copy compatible video and audio');
+        file_put_contents("$root/video", 'h264');
+        $large = fopen("$root/audio", 'wb');
+        fwrite($large, 'aac');
+        ftruncate($large, \kirde\KobametalBot\Instagram::TELEGRAM_VIDEO_LIMIT_BYTES - 4);
+        fclose($large);
+        try {
+            \kirde\KobametalBot\Helpers\LibreGetMedia::prepareYoutube("$root/video", $slot, "$root/audio");
+            throw new LogicException('Combined input limit was ignored');
+        } catch (LengthException) {}
     });
     mkdir("$dir/$id.ready");
     file_put_contents("$dir/$id.ready/title", 'A &amp; B <item>');
@@ -200,6 +219,31 @@ SH);
     checkNas(!$failedBot->sent && !$failedBot->claims && count($failedBot->errors) === 1
         && json_decode($failedBot->errors[0]['reply_markup'], true)['inline_keyboard'][0][0]['callback_data'] === 'retry_insta',
         'Probe failure sends no video, releases the claim and offers Retry');
+
+    $pairBot = new NasBot($config);
+    $pairBot->chatId = -321;
+    $pairBot->messageId = 40;
+    foreach ([
+        ['h264','aac','copy/copy'], ['h264','opus','copy/aac'],
+        ['vp9','aac','libx264/copy'], ['vp9','opus','libx264/aac'],
+        ['h264',null,null], ['h264','vp9',null], ['aac','opus',null],
+    ] as [$picture, $sound, $expected]) {
+        ++$pairBot->messageId;
+        (new InstagramModule($pairBot))->instaDownload($canonical);
+        $id = $next();
+        mkdir("$dir/$id.ready");
+        file_put_contents("$dir/$id.ready/title", 'Split fixture');
+        file_put_contents("$dir/$id.ready/video", $picture);
+        if ($sound !== null) { file_put_contents("$dir/$id.ready/audio", $sound); }
+        checkNas(YoutubeQueue::process($dir, $id, $load($id), $pairBot) === ['done'=>true], 'Retire pair');
+        if ($expected === null) {
+            checkNas(!$pairBot->sent && isset($pairBot->errors[0]['reply_markup']), 'Reject incomplete or mismatched tracks');
+        } else {
+            checkNas(!$pairBot->errors && count($pairBot->sent) === 1 && $pairBot->sent[0][3] === $expected,
+                "Choose codecs independently for $picture and $sound");
+        }
+        $pairBot->sent = $pairBot->errors = [];
+    }
 
     $bot->since = 0;
     $bot->chatId = -101;

@@ -7,49 +7,86 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {WebSocket} = require('ws');
 const {limit, chunk, videoId, leaseId, tokenPattern, digest} = require('./protocol.cjs');
 
-async function download(video, dir, signal) {
-    if (typeof video !== 'string' || !videoId.test(video)) throw Error();
-    // Only a single direct, combined stream. No cookies, playlists, external plugins or post-processing.
-    const {stdout} = await promisify(execFile)('prlimit', [
-        '--fsize=' + (limit - 1), '--', 'yt-dlp', '--ignore-config', '--no-plugin-dirs', '--no-cache-dir',
-        '--no-playlist', '--no-progress', '--no-warnings', '--no-simulate', '--fixup', 'never',
-        '--js-runtimes', 'node', '--socket-timeout', '20', '--retries', '2',
-        '--match-filters', 'availability=public & live_status=not_live & age_limit<18 & !has_drm & id=' + video,
-        '--max-filesize', String(limit - 1), '--format', 'b[protocol=https][height<=1080]',
-        '--print', 'after_move:%(title)j', '-o', 'media', '--', 'https://www.youtube.com/watch?v=' + video,
-    ], {
-        cwd: dir, signal, timeout: 600_000, killSignal: 'SIGKILL', maxBuffer: 65536,
-        env: {PATH: process.env.PATH, HOME: dir, TMPDIR: dir, LANG: 'C.UTF-8'},
-    });
-    const title = JSON.parse(stdout);
-    if (typeof title !== 'string') throw Error();
-    return title.slice(0, 950);
+function fileSize(path, budget) {
+    const stat = fs.lstatSync(path);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size <= 0 || stat.size > budget) throw Error();
+    return stat.size;
 }
 
-async function transfer(ws, {lease, video}, signal, acquire) {
+async function download(video, dir, signal, split = true) {
+    if (typeof video !== 'string' || !videoId.test(video)) throw Error();
+    const deadline = performance.now() + 600_000;
+
+    // Separate invocations keep merging off the NAS and limit audio to the remaining bytes.
+    async function fetchTrack(name, format, budget) {
+        const timeout = Math.floor(deadline - performance.now());
+        if (timeout <= 0 || budget <= 0 || signal?.aborted) throw Error();
+        const {stdout} = await promisify(execFile)('prlimit', [
+            '--fsize=' + budget, '--', 'yt-dlp', '--ignore-config', '--no-plugin-dirs', '--no-cache-dir',
+            '--no-playlist', '--no-progress', '--no-warnings', '--no-simulate', '--no-part', '--fixup', 'never',
+            '--js-runtimes', 'node', '--socket-timeout', '20', '--retries', '2',
+            '--match-filters', 'availability=public & live_status=not_live & age_limit<18 & !has_drm & id=' + video,
+            '--max-filesize', String(budget), '--format', format,
+            ...(name === 'video' ? ['--format-sort-force', '-S', 'height,vcodec:h264'] : []),
+            '--print', 'after_move:%(title)j', '-o', name, '--', 'https://www.youtube.com/watch?v=' + video,
+        ], {
+            cwd: dir, signal, timeout, killSignal: 'SIGKILL', maxBuffer: 65536,
+            env: {PATH: process.env.PATH, HOME: dir, TMPDIR: dir, LANG: 'C.UTF-8'},
+        });
+        const title = JSON.parse(stdout);
+        if (typeof title !== 'string') throw Error();
+        return {title: title.slice(0, 950), size: fileSize(dir + '/' + name, budget)};
+    }
+
+    if (split) {
+        try {
+            const picture = await fetchTrack('video', 'bv[protocol=https][height<=1080]', limit - 1);
+            await fetchTrack('audio', 'ba[protocol=https]', limit - 1 - picture.size);
+            return picture.title;
+        } catch (error) {
+            if (signal?.aborted) throw error;
+            fs.rmSync(dir + '/video', {force: true});
+            fs.rmSync(dir + '/audio', {force: true});
+        }
+    }
+    return (await fetchTrack('media', 'b[protocol=https][height<=1080]', limit - 1)).title;
+}
+
+async function transfer(ws, {lease, video}, signal, acquire, split) {
     const dir = fs.mkdtempSync('/tmp/youtube-');
     const send = data => new Promise((resolve, reject) => {
         ws.send(data, err => err ? reject(err) : resolve());
     });
+    async function sendTrack(name, type) {
+        const hash = digest();
+        for await (const bytes of fs.createReadStream(dir + '/' + name, {highWaterMark: chunk, signal})) {
+            hash.update(bytes);
+            await send(bytes);
+        }
+        await send(JSON.stringify({type, lease, sha256: hash.digest('hex')}));
+    }
     try {
-        const path = dir + '/media';
-        let title, size;
+        let header;
         try {
-            title = await acquire(video, dir, signal);
-            const stat = fs.lstatSync(path);
-            size = stat.size;
-            if (!stat.isFile() || stat.nlink !== 1 || size <= 0 || size >= limit) throw Error();
+            const title = await acquire(video, dir, signal, split);
+            if (split && fs.existsSync(dir + '/video')) {
+                const videoSize = fileSize(dir + '/video', limit - 1);
+                const audioSize = fileSize(dir + '/audio', limit - 1 - videoSize);
+                header = {type: 'beginPair', lease, title, videoSize, audioSize};
+            } else {
+                header = {type: 'begin', lease, title, size: fileSize(dir + '/media', limit - 1)};
+            }
         } catch {
             if (!signal.aborted) await send(JSON.stringify({type: 'failed', lease}));
             return;
         }
-        await send(JSON.stringify({type: 'begin', lease, title, size}));
-        const hash = digest();
-        for await (const bytes of fs.createReadStream(path, {highWaterMark: chunk, signal})) {
-            hash.update(bytes);
-            await send(bytes);
+        await send(JSON.stringify(header));
+        if (header.type === 'beginPair') {
+            await sendTrack('video', 'endVideo');
+            await sendTrack('audio', 'end');
+        } else {
+            await sendTrack('media', 'end');
         }
-        await send(JSON.stringify({type: 'end', lease, sha256: hash.digest('hex')}));
     } finally {
         fs.rmSync(dir, {recursive: true, force: true});
     }
@@ -58,7 +95,7 @@ async function transfer(ws, {lease, video}, signal, acquire) {
 function session(ws, acquire = download) {
     return new Promise(resolve => {
         const controller = new AbortController();
-        let lease, transferDone, synced = false, heartbeat;
+        let lease, transferDone, synced = false, split = false, heartbeat;
         const reset = () => {
             clearTimeout(heartbeat);
             heartbeat = setTimeout(() => ws.terminate(), 70_000);
@@ -74,10 +111,11 @@ function session(ws, acquire = download) {
                 if (binary) throw Error();
                 if (!synced && msg.type === 'synced') {
                     synced = true;
+                    split = msg.split === true;
                 } else if (synced && !lease && msg.type === 'job' && typeof msg.lease === 'string'
                     && leaseId.test(msg.lease) && typeof msg.video === 'string' && videoId.test(msg.video)) {
                     lease = msg.lease;
-                    transferDone = transfer(ws, msg, controller.signal, acquire).catch(() => ws.terminate());
+                    transferDone = transfer(ws, msg, controller.signal, acquire, split).catch(() => ws.terminate());
                 } else if (lease && msg.type === 'ack' && msg.lease === lease) {
                     lease = undefined;
                 } else {

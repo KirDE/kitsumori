@@ -2,7 +2,13 @@
 
 `shared.youtubeNas` enables a single installation-wide queue for eligible YouTube links, including edits, manual retries and pending quota work. Without it, the existing provider selection applies. Other sites, the Telegram webhook, scheduler and SQL schema are unchanged.
 
-Use only public videos you have permission to download and share. The NAS receives an 11-character video ID and a random lease, not an arbitrary URL, bot identity, chat ID or Telegram token. It uses the same pinned yt-dlp as LibreGet directly, without cookies, login, plugins, playlists or FFmpeg. The current worker selects a single public HTTPS stream containing video and audio up to 1080p. Separate-only streams, live, restricted, adult and DRM-protected videos are not supported. The server validates media, copies compatible streams, and transcodes only incompatible tracks to H.264/AAC before sending the MP4.
+Use only public videos you have permission to download and share. The NAS receives only an 11-character video ID and a random lease. It runs the pinned yt-dlp directly without cookies, login, plugins, playlists or FFmpeg. Live, restricted, adult and DRM-protected videos remain excluded.
+
+The NAS selects the highest available video-only HTTPS stream up to 1080p and the best audio-only HTTPS stream for the same video. For video only, `-S height,vcodec:h264` ranks resolution first and prefers H.264 at equal height to avoid unnecessary server transcoding. A 1080p AV1 track still takes precedence over 720p H.264.
+
+If the NAS cannot acquire both tracks within the size budget, it discards the partial pair and tries a combined HTTPS stream up to 1080p within the remaining time. A 1080p video track with separate audio takes precedence over a 360p combined stream.
+
+The server probes both inputs, maps video from the first and audio from the second, and creates a fast-start MP4. FFmpeg copies H.264 video and AAC audio independently. It encodes other video codecs to H.264 and other audio codecs to AAC. The server checks the finished file before Telegram delivery. A missing or invalid track in a split result causes a processing failure and follows the existing Retry policy.
 
 ## Server
 
@@ -16,6 +22,8 @@ php cli_youtube.php --serve
 ```
 
 Terminate TLS at the server reverse proxy. Forward **only** the configured path to `127.0.0.1` on the chosen port using HTTP/1.1 with the same path, `Authorization`, `Upgrade` and `Connection: upgrade`. Set idle timeouts above 70 seconds, use a valid certificate and do not log headers. Do not change the Telegram webhook or its secret checks. The dispatcher accepts one authenticated NAS connection.
+
+Update the server and restart the dispatcher before replacing the NAS image. The dispatcher advertises split support in `synced`. An older worker can still send a combined file, and the new worker uses combined mode with an older dispatcher. Drain split results before rolling back the server.
 
 ## NAS
 
@@ -50,8 +58,9 @@ The dispatcher gives each bot with pending work one turn per round, taking its o
 ## Delivery and recovery
 
 - The worker sends `sync` once on connect or reconnect. The server watches the spool before scanning and pushes jobs sequentially. Idle connections use 25-second ping/pong for liveness without polling the queue. Reconnect backoff is bounded at one minute.
-- The server checks ownership, activation, channel policy and job age before retrieval and delivery. A lease lasts 15 minutes and the download budget is 10 minutes. A disconnect invalidates the old lease. At most three dispatches are attempted.
-- Binary chunks of at most 256 KiB use the same WSS connection. Only a file smaller than 1,900,000,000 bytes with matching length and SHA-256 can become a completed `.ready` result. Incomplete `.part` transfers are discarded on disconnect or dispatcher restart. Completed results can be processed while the NAS is offline.
+- The server checks ownership, activation, channel policy and job age before retrieval and delivery. Both tracks share one queue slot, a 15-minute lease and a 10-minute download budget including any fallback. A disconnect invalidates the old lease. At most three dispatches are attempted.
+- The sum of both inputs must be strictly below 1,900,000,000 bytes. The same limit applies to a combined input and to the final MP4. The worker sends video followed by audio over the same WSS connection in chunks of at most 256 KiB. The dispatcher verifies each track's declared length and SHA-256 separately. It atomically publishes the entire `.ready` directory and acknowledges the lease only after both checks pass.
+- A disconnect or dispatcher restart discards the whole incomplete `.part` directory, even if the video already passed verification. The next sync starts a fresh attempt. Complete `.ready` results containing either `video` and `audio` or the legacy `media` file can be processed while the NAS is offline.
 - `youtube_job=deferred` means a job was held for the next sync. Check configuration, database availability, maintenance state and free space, then reconnect. A surviving `.sending` file means Telegram delivery may have occurred. Reconcile manually rather than replaying an uncertain send.
 - To roll back, pause new admissions, drain the queue, stop the dispatcher and NAS, and remove `shared.youtubeNas`. Keep the shared runtime and history. Pending jobs remain on disk until re-enabled.
 

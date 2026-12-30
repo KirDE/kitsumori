@@ -45,7 +45,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
                     clearTimeout(handshake);
                     synced = true;
                     blocked.clear();
-                    ws.send('{"type":"synced"}');
+                    ws.send('{"type":"synced","split":true}');
                     pump();
                     return;
                 }
@@ -67,6 +67,13 @@ function broker({dir, path, token, php, cli}, run = async id => {
         });
     }
 
+    function openTrack(a, name, size) {
+        a.fd = fs.openSync(a.part + '/' + name, 'wx', 0o600);
+        a.track = name;
+        a.remaining = size;
+        a.hash = digest();
+    }
+
     // Only the current socket may finish its single lease. Paths and destinations are server-owned.
     function receive(ws, data, binary) {
         const a = active;
@@ -80,20 +87,31 @@ function broker({dir, path, token, php, cli}, run = async id => {
         }
         const msg = JSON.parse(data);
         if (msg.lease !== a.lease) throw Error();
-        if (msg.type === 'begin' && a.fd === undefined) {
-            if (!Number.isSafeInteger(msg.size) || msg.size <= 0 || msg.size >= limit ||
+        if ((msg.type === 'begin' || msg.type === 'beginPair') && !a.track) {
+            const pair = msg.type === 'beginPair';
+            const size = pair ? msg.videoSize : msg.size;
+            if (!Number.isSafeInteger(size) || size <= 0 || size >= limit ||
                 typeof msg.title !== 'string' || Buffer.byteLength(msg.title) > 4096) throw Error();
+            if (pair) {
+                if (!Number.isSafeInteger(msg.audioSize) || msg.audioSize <= 0 || msg.audioSize >= limit - size) throw Error();
+                a.audioSize = msg.audioSize;
+            }
             fs.writeFileSync(a.part + '/title', msg.title, {flag: 'wx', mode: 0o600});
-            a.fd = fs.openSync(a.part + '/media', 'wx', 0o600);
-            a.remaining = msg.size;
-            a.hash = digest();
+            openTrack(a, pair ? 'video' : 'media', size);
             return;
         }
-        if (msg.type === 'end' && a.remaining === 0 && msg.sha256 === a.hash.digest('hex')) {
+        if (a.track) {
+            const video = a.track === 'video';
+            if (msg.type !== (video ? 'endVideo' : 'end') || a.remaining !== 0 ||
+                msg.sha256 !== a.hash.digest('hex')) throw Error();
             fs.fsyncSync(a.fd);
             fs.closeSync(a.fd);
             delete a.fd;
-        } else if (msg.type !== 'failed' || a.fd !== undefined) {
+            if (video) {
+                openTrack(a, 'audio', a.audioSize);
+                return;
+            }
+        } else if (msg.type !== 'failed') {
             throw Error();
         }
         // An empty ready directory denotes a terminal acquisition failure.
