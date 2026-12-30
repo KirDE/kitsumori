@@ -47,8 +47,7 @@ class AiModule extends Module
         $policy=$this->bot->chatAiPolicy();
         ChatGPT::setOperationalPolicy($policy);
         if($policy['active']&&!$policy['enabled']) { throw new \RuntimeException('AI is disabled for this destination'); }
-        $providerKey = $policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA
-            ? self::CHATGPT : ($forcedProvider ?? self::DEFAULT_AI);
+        $providerKey = $this->bot->allowsProviderFallback() ? ($forcedProvider ?? self::DEFAULT_AI) : self::CHATGPT;
         switch (strtolower((string)$providerKey)) {
             case 'gemini':
                 return 'kirde\\KobametalBot\\Gemini';
@@ -63,17 +62,24 @@ class AiModule extends Module
         }
     }
 
+    private static function featureInstructions(array $policy): string
+    {
+        $instructions = '';
+        if (!$policy['web_search']) $instructions .= "\nWeb search is disabled. Do not claim to browse.";
+        if (!$policy['images']) $instructions .= "\nImage generation and editing are disabled.";
+        if (!$policy['image_analysis']) $instructions .= "\nVisual analysis of supplied attachments is disabled.";
+        return $instructions;
+    }
+
     public function query($prompt, $fixedPrompt = '', ?string $forcedProvider = null, ?string $model = null)
     {
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
-        if (!$policy['web_search']) {
-            $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
-        }
+        $fixedPrompt .= self::featureInstructions($policy);
         $provider = $this->getProviderClass($forcedProvider);
-        if ($policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) { $model = $policy['model']; }
+        if (!$this->bot->allowsProviderFallback()) { $model = $policy['model']; }
         if ($model) {
             return $provider::query($prompt, $fixedPrompt, $model);
         }
@@ -86,9 +92,7 @@ class AiModule extends Module
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
-        if (!$policy['web_search']) {
-            $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
-        }
+        $fixedPrompt .= self::featureInstructions($policy);
         $provider = $this->getProviderClass(self::CHATGPT);
         return $provider::query($prompt, $fixedPrompt, $policy['model'], $historyTools);
     }
@@ -106,11 +110,9 @@ class AiModule extends Module
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
-        if (!$policy['web_search']) {
-            $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
-        }
+        $fixedPrompt .= self::featureInstructions($policy);
         $provider = $this->getProviderClass($forcedProvider);
-        if ($policy['model'] === \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) { $model = $policy['model']; }
+        if (!$this->bot->allowsProviderFallback()) { $model = $policy['model']; }
         if (!method_exists($provider, 'queryStructured')) {
             return ['error' => 'Provider does not support structured output'];
         }
@@ -134,11 +136,9 @@ class AiModule extends Module
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
-        if (!$policy['web_search']) {
-            $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
-        }
+        $fixedPrompt .= self::featureInstructions($policy);
         $provider = $this->getProviderClass($forcedProvider);
-        if ($policy['model'] === ChatGPT::LUNA_MODEL) {
+        if (!$this->bot->allowsProviderFallback()) {
             return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt, $policy['model']);
         }
         return $provider::uploadMedia($bytes, $mimeType, $fileName, $prompt, $fixedPrompt);
@@ -160,14 +160,12 @@ class AiModule extends Module
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
         $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
-        if (!$policy['web_search']) {
-            $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
-        }
+        $fixedPrompt .= self::featureInstructions($policy);
         $provider = $this->getProviderClass($forcedProvider);
         if (!method_exists($provider, 'uploadMediaStructured')) {
             return ['error' => 'Provider does not support structured output'];
         }
-        if (($provider === 'kirde\\KobametalBot\\ChatGPT' && $historyTools !== null) || $policy['model'] === ChatGPT::LUNA_MODEL) {
+        if (($provider === 'kirde\\KobametalBot\\ChatGPT' && $historyTools !== null) || !$this->bot->allowsProviderFallback()) {
             return $provider::uploadMediaStructured($bytes, $mimeType, $fileName, $prompt, $fixedPrompt, $schema, $schemaName, $policy['model'], $historyTools);
         }
         return $provider::uploadMediaStructured(

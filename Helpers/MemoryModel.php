@@ -14,7 +14,11 @@ final class MemoryModel
         $ch = curl_init('https://api.openai.com/v1/' . $route);
         curl_setopt_array($ch, [CURLOPT_POST=>true, CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$this->apiKey,'Content-Type: application/json'],
             CURLOPT_POSTFIELDS=>json_encode($body,JSON_THROW_ON_ERROR),CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>15,CURLOPT_TIMEOUT=>100]);
-        $raw=curl_exec($ch);$status=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
+        $raw = AiUsage::request(
+            $body['model'], static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE),
+            $route === 'embeddings' ? 'embedding' : 'memory'
+        );
+        $status=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
         if($status!==200||!is_string($raw))throw new \RuntimeException('Memory provider request failed HTTP '.(int)$status);
         $data=json_decode($raw,true,512,JSON_THROW_ON_ERROR);
         if(!is_array($data)||isset($data['error'])||($data['status']??null)==='failed')throw new \RuntimeException('Invalid memory provider result');

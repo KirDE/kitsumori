@@ -26,7 +26,7 @@ final class RuntimeConfig
     public static function configFile(): string { return self::registryFile(); }
     public static function raw(): array
     {
-        require_once __DIR__.'/PlatformConfig.php';$path=self::registryFile();$raw=PlatformConfig::readFile($path);
+        require_once __DIR__.'/PlatformConfig.php';$path=self::registryFile();$raw=PlatformConfig::readFile($path, withRevision: true);
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');
         if(isset($raw['bots'],$raw['version'])){
             require_once __DIR__.'/PlatformConfig.php';
@@ -63,7 +63,7 @@ final class RuntimeConfig
         if (($config['runtimeSettingsSource']??null)==='database') {
             require_once __DIR__.'/RuntimePolicyRepository.php';
             require_once __DIR__.'/PlatformDatabase.php';
-            $repository=new RuntimePolicyRepository(PlatformDatabase::connect($config),$config['dbPrefix'],self::botName($config));
+            $repository=new RuntimePolicyRepository(PlatformDatabase::connect($config),$config['dbPrefix'],self::botName($config),$config);
             if(($config['_platformVersion']??1)===2){
                 require_once __DIR__.'/SharedPlatform.php';
                 SharedPlatform::seedPolicy($repository,$config);

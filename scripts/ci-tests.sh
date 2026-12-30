@@ -23,6 +23,7 @@ case "${1:-}" in
         php tests/test_platform_registry.php
         TEST_SETTINGS_MYSQL=1 php tests/test_platform_settings_store.php
         php tests/test_clean_install.php
+        TEST_AI_USAGE_MYSQL=1 php tests/test_ai_usage_ledger.php
         php tests/test_reaction_statistics.php
         TEST_JOIN_MYSQL=1 php tests/test_join_requests.php
         TEST_MEMORY_MYSQL=1 php tests/test_layered_memory.php
@@ -50,6 +51,10 @@ php tests/test_module_registry.php
 php tests/test_language_catalogue.php
 php tests/test_economy_presentation.php
 php tests/test_log_bot_scope.php
+php tests/test_ai_model_catalogue.php
+php tests/test_ai_usage.php
+php tests/test_ai_usage_ledger.php
+php tests/test_ai_provider_usage.php
 php tests/test_configured_alias.php
 php tests/test_callback_routing.php
 php tests/test_help_command_copy.php

@@ -4,11 +4,12 @@ namespace kirde\KobametalBot\Helpers;
 
 require_once __DIR__.'/BotProfile.php';
 require_once __DIR__.'/ChatSettings.php';
+require_once __DIR__.'/AiModelCatalogue.php';
 
 /** Validated, non-secret operational settings; theme and credentials are separate. */
 final class RuntimePolicy
 {
-    public static function validate(array $policy, bool $complete = false): void
+    public static function validate(array $policy, bool $complete = false, array $config = []): void
     {
         if (array_diff(array_keys($policy), ['modules','features','ai','activation_required','downloads_from_channels','spam_debug_recipient'])) {
             throw new \InvalidArgumentException('Unknown runtime setting');
@@ -35,7 +36,10 @@ final class RuntimePolicy
             $ai=$policy['ai'];
             if (!is_array($ai) || array_diff(array_keys($ai),['enabled','model','web_search','images','image_analysis'])) { throw new \InvalidArgumentException('Invalid AI policy'); }
             foreach ($ai as $key=>$value) {
-                if ($key==='model' ? !in_array($value,['gpt-6-luna','gpt-6.3-astra','gpt-6.1-sol'],true) : !is_bool($value)) { throw new \InvalidArgumentException('Invalid AI value'); }
+                if ($key === 'model') {
+                    if (!is_string($value)) throw new \InvalidArgumentException('Invalid model identifier');
+                    (new AiModelCatalogue($config))->select($value);
+                } elseif (!is_bool($value)) { throw new \InvalidArgumentException('Invalid AI value'); }
             }
             if ($complete && array_diff(['enabled','model','web_search','images','image_analysis'],array_keys($ai))) { throw new \InvalidArgumentException('Incomplete AI policy'); }
         }
@@ -56,7 +60,7 @@ final class RuntimePolicy
         $base=$config['runtimePolicies'][0]??null;
         if (!is_array($base)) { throw new \RuntimeException('Missing database bot policy'); }
         $config['runtimeSettings']=self::merge($base,$chatId!==0 ? ($config['runtimePolicies'][$chatId]??[]) : []);
-        self::validate($config['runtimeSettings'],true);
+        self::validate($config['runtimeSettings'],true,$config);
         $config['runtimeSettings']['features'] += ModuleRegistry::installed()->legacyDefaults();
         return $config;
     }

@@ -51,7 +51,7 @@ final class BotProfile
         $profile['features'] = array_replace($registry->featureDefaults(shared:true), $profile['features']);
         if (isset($config['runtimeSettings'])) {
             require_once __DIR__.'/RuntimePolicy.php';
-            RuntimePolicy::validate($config['runtimeSettings'],true);
+            RuntimePolicy::validate($config['runtimeSettings'],true,$config);
             $settings=$config['runtimeSettings'];
             $profile['modules']=$settings['modules'];
             $profile['features']=$settings['features'];

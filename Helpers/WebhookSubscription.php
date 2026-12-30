@@ -44,7 +44,7 @@ final class WebhookSubscription
         $required = TelegramUpdate::CORE;
         if (($config['runtimeSettingsSource'] ?? null) === 'database' && !isset($config['runtimePolicies'])) {
             $repository = new RuntimePolicyRepository($db ?? PlatformDatabase::connect($config),
-                $config['dbPrefix'], RuntimeConfig::botName($config));
+                $config['dbPrefix'], RuntimeConfig::botName($config), $config);
             $config['runtimePolicies'] = $repository->all();
         }
         $registry = ModuleRegistry::installed();

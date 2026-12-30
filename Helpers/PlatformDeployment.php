@@ -9,7 +9,7 @@ final class PlatformDeployment
     {
         $file??=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
         if (!str_starts_with($file,'/')||!is_file($file)) { throw new \RuntimeException('External platform registry unavailable'); }
-        require_once __DIR__.'/PlatformConfig.php';$p=PlatformConfig::readFile($file);
+        require_once __DIR__.'/PlatformConfig.php';$p=PlatformConfig::readFile($file, withRevision: true);
         if (!is_array($p)||!in_array($p['version']??null,[1,2],true)||!is_array($p['bots']??null)||!$p['bots']||!is_array($p['deployment']??null)) {
             throw new \RuntimeException('Invalid external platform registry');
         }

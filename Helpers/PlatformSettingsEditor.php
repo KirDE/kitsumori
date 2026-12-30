@@ -9,6 +9,8 @@ use SensitiveParameter;
 
 // The deployment probe can load the registry before Composer is available.
 require_once __DIR__ . '/PlatformConfig.php';
+require_once __DIR__ . '/ChatAiPolicy.php';
+require_once __DIR__ . '/AiUsageLedger.php';
 require_once __DIR__ . '/LanguageCatalogue.php';
 require_once __DIR__ . '/RuntimeConfig.php';
 require_once __DIR__ . '/RuntimePolicy.php';
@@ -70,6 +72,13 @@ final class PlatformSettingsEditor
             $seen = [];
             foreach ($platform['bots'] as $id => $record) {
                 $config = PlatformConfig::forBot($platform, (string)$id);
+                $models = new AiModelCatalogue($config);
+                if (!$models->choices()) throw new InvalidArgumentException('No usable chat model');
+                if (isset($config['initialRuntimePolicy'])) {
+                    RuntimePolicy::validate($config['initialRuntimePolicy'], true, $config);
+                } else {
+                    ChatAiPolicy::resolve($config, -1);
+                }
                 new LanguageCatalogue($config);
                 self::validateOptions($record);
                 self::check(!array_intersect(['_platformVersion', 'migrationGate', 'migrationMarker', 'profiles',
@@ -95,7 +104,7 @@ final class PlatformSettingsEditor
                 BotProfile::classes($profile);
                 if (($config['runtimeSettingsSource'] ?? null) === 'database' && !isset($config['initialRuntimePolicy'])) {
                     self::check(is_bool($profile['activation_required'] ?? null));
-                    RuntimePolicy::validate(SharedPlatform::initialPolicy($config), true);
+                    RuntimePolicy::validate(SharedPlatform::initialPolicy($config), true, $config);
                 }
             }
         } catch (\Throwable) {
@@ -111,7 +120,7 @@ final class PlatformSettingsEditor
 
     private static function validateOptions(array $options): void
     {
-        if (isset($options['initialRuntimePolicy'])) { RuntimePolicy::validate($options['initialRuntimePolicy'], true); }
+        if (array_key_exists('aiUsage', $options)) { AiUsageLedger::validate($options['aiUsage']); }
         if (isset($options['timezone'])) { new \DateTimeZone($options['timezone']); }
         WebhookSubscription::validateOverride($options);
         self::check(is_array($options['jobs'] ?? []));

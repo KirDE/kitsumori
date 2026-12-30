@@ -109,7 +109,8 @@ class ChatModule extends Module
         $response = AiResult::attempt(fn() => $this->bot->getModule('ai')->queryWithHistory($query, $fixed, $historyTools));
         if (!$this->bot->chatFeatureEnabled('ai_chat', $chatId) || !$this->bot->aiAccessAllowed() || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
         if ($response === null) {
-            $this->bot->sendMessage($this->bot->t('common.model_failed'), ['reply' => true]);
+            $this->bot->sendMessage($this->bot->t(\kirde\KobametalBot\Helpers\AiUsage::denied() === null
+                ? 'common.model_failed' : 'common.ai_quota_exhausted'), ['reply' => true]);
             return;
         }
         

@@ -30,6 +30,7 @@ return [
     'summary_cooldown' => 'You requested a summary a moment ago. Try again in a minute.',
     'summary_truncated' => 'There were too many messages: this summary covers only the latest {count}.',
     'q_disabled' => 'The /q command is disabled in this chat.',
+    'ai_quota_exhausted' => 'AI allowance unavailable. Daily quotas reset at 00:00 UTC.',
     'model_failed' => 'Could not get a model response. Please try /q again in a minute.',
     'ai_unavailable' => 'Error: the AI module is unavailable.',
     'or' => ' or ',

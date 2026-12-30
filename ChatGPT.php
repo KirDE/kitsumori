@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/AiUsage.php';
 
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\HistoryTools;
@@ -367,8 +368,10 @@ class ChatGPT
 
     private static function applyModelPolicy(array $data): array
     {
-        if (!empty(self::$operationalPolicy['active'])) {
-            if (!self::$operationalPolicy['enabled']) { throw new \RuntimeException('AI is disabled for this destination'); }
+        if (!empty(self::$operationalPolicy['active']) || (self::$operationalPolicy['web_search'] ?? true) === false) {
+            if (!empty(self::$operationalPolicy['active']) && !self::$operationalPolicy['enabled']) {
+                throw new \RuntimeException('AI is disabled for this destination');
+            }
             if (!self::$operationalPolicy['web_search']) {
                 $data['tools']=array_values(array_filter($data['tools']??[],
                     static fn(array $tool):bool => !in_array($tool['type']??'', ['web_search','web_search_preview'],true)));
@@ -431,7 +434,7 @@ class ChatGPT
             CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 90,
         ]);
         try {
-            $response = curl_exec($ch);
+            $response = self::transport($ch, 'gpt-4o-mini-transcribe', 'transcription');
             return [$response, (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), curl_errno($ch)];
         } finally { curl_close($ch); }
     }
@@ -477,7 +480,7 @@ class ChatGPT
             ],
             CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 90,
         ]);
-        $response = curl_exec($ch);
+        $response = self::transport($ch, self::AUDIO_ANALYSIS_MODEL, 'audio');
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);
         $decoded = is_string($response) ? json_decode($response, true) : null;
@@ -501,38 +504,43 @@ class ChatGPT
             "model" => self::CURRENT_IMAGE_EDIT_MODEL,
             "prompt" => $prompt
         );
-        foreach ($images as $index => $image) {
-            $tmpFile = \kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()) . '/' . uniqid('img_', true) . '.png';
-            file_put_contents($tmpFile, $image);
-            $tmpFiles[] = $tmpFile;
-            $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
-        }
-
-        $headers = array(
-            'Authorization: Bearer ' . self::$apiKey
-        );
-        
-        // Ensure we log what we send (remove the curl file so log is clean)
-        $logData = $data;
-        foreach (array_keys($logData) as $key) {
-            if (str_starts_with($key, 'image[')) {
-                $logData[$key] = '[File Content Uploaded]';
+        try {
+            foreach ($images as $index => $image) {
+                $tmpFile = \kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()) . '/' . uniqid('img_', true) . '.png';
+                $tmpFiles[] = $tmpFile;
+                file_put_contents($tmpFile, $image);
+                $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
             }
-        }
-        $trace = self::logRequest($logData);
 
-        $ch = curl_init(self::$imageURL.'/edits');
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_TIMEOUT, self::IMAGE_TIMEOUT);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        $response = curl_exec($ch);
-        $curlErr = ($response === false) ? curl_error($ch) : '';
-        curl_close($ch);
-        foreach ($tmpFiles as $tmpFile) {
-            @unlink($tmpFile);
+            $headers = array(
+                'Authorization: Bearer ' . self::$apiKey
+            );
+
+            // Ensure we log what we send (remove the curl file so log is clean)
+            $logData = $data;
+            foreach (array_keys($logData) as $key) {
+                if (str_starts_with($key, 'image[')) {
+                    $logData[$key] = '[File Content Uploaded]';
+                }
+            }
+            $trace = self::logRequest($logData);
+
+            $ch = curl_init(self::$imageURL.'/edits');
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+            curl_setopt($ch, CURLOPT_TIMEOUT, self::IMAGE_TIMEOUT);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+            $response = self::transport($ch, self::CURRENT_IMAGE_EDIT_MODEL, 'image_edit');
+            $curlErr = ($response === false) ? curl_error($ch) : '';
+        } finally {
+            if (isset($ch) && $ch !== false) {
+                curl_close($ch);
+            }
+            foreach ($tmpFiles as $tmpFile) {
+                @unlink($tmpFile);
+            }
         }
 
         if ($response === false) {
@@ -590,6 +598,12 @@ class ChatGPT
         }
     }
 
+    private static function transport($ch, string $model, ?string $feature = null): mixed
+    {
+        return Helpers\AiUsage::request($model, static fn() => curl_exec($ch),
+            static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE), $feature);
+    }
+
     private static function call($url, $data, int $timeoutSeconds = 90, string $trace = '')
     {
 
@@ -606,7 +620,8 @@ class ChatGPT
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
-		$response = curl_exec($ch);
+        $model = $data['model'] ?? self::CURRENT_MODEL;
+        $response = self::transport($ch, $model, $model === self::CURRENT_IMAGE_MODEL ? 'image' : null);
         $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);

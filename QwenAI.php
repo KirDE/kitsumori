@@ -3,6 +3,8 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
+use kirde\KobametalBot\Helpers\AiUsage;
+
 class QwenAI
 {
     public const CURRENT_MODEL = 'qwen3.8-max';
@@ -179,7 +181,9 @@ class QwenAI
             CURLOPT_TIMEOUT => $timeoutSeconds,
         ]);
 
-        $raw = curl_exec($ch);
+        $raw = AiUsage::request(
+            (string)($data['model'] ?? 'unknown'), static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE)
+        );
         $curlError = $raw === false ? curl_error($ch) : '';
         $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         curl_close($ch);

@@ -3,7 +3,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/vendor/autoload.php';
 require_once __DIR__.'/Helpers/PlatformDatabase.php';
-use kirde\KobametalBot\Helpers\{PlatformDatabase,MemoryExtractionException};
+use kirde\KobametalBot\Helpers\{AiUsage,PlatformDatabase,MemoryExtractionException};
 use kirde\KobametalBot\Helpers\{RuntimeConfig,MemoryModel,MemoryRepository,MemoryWorker,ChatAiPolicy,MemoryVectorIndex,BotProfile,RuntimePolicy,ChatSettingsRepository,ChatSettings,MemoryWorkerSchedule};
 $config=RuntimeConfig::load();$settings=$config['memory']??[];
 if(($settings['enabled']??true)===false){echo "memory_worker=disabled\n";exit;}
@@ -68,7 +68,10 @@ try{
   return $productive;
   }finally{flock($chatLock,LOCK_UN);fclose($chatLock);}
  };
- $chatFailures=MemoryWorkerSchedule::rotate($chats,(int)$turn,$deadline,$saveTurn,$process,
+ $scopedProcess=static fn(int|string $chat):bool=>AiUsage::run(
+  $config,(int)$chat,static fn()=>'memory',static fn()=>$process($chat)
+ );
+ $chatFailures=MemoryWorkerSchedule::rotate($chats,(int)$turn,$deadline,$saveTurn,$scopedProcess,
   static function(int|string $chat,Throwable $error):void{
    fwrite(STDERR,'memory_chat_error='.$error::class.' chat_id='.$chat.PHP_EOL);
   });

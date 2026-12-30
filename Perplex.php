@@ -3,6 +3,8 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
+use kirde\KobametalBot\Helpers\AiUsage;
+
 
 class Perplex
 {
@@ -124,7 +126,9 @@ class Perplex
 		curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
 		curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
-		$response = curl_exec($ch);
+		$response = AiUsage::request(
+		    (string)($data['model'] ?? 'unknown'), static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE)
+		);
 		$curlErr = ($response === false) ? curl_error($ch) : '';
 		curl_close($ch);
 		if ($response === false) {

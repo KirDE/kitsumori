@@ -19,13 +19,16 @@ final class PlatformConfig
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');return $raw;
     }
 
-    public static function readFile(string $file): array
+    public static function readFile(string $file, bool $withRevision = false): array
     {
         $raw = self::bootstrap($file);
         if (($raw['version'] ?? null) !== 3) return $raw;
         try {
             require_once __DIR__.'/PlatformRegistry.php';
-            return (new PlatformRegistry($raw))->read()['platform'];
+            $snapshot = (new PlatformRegistry($raw))->read();
+            $platform = $snapshot['platform'];
+            if ($withRevision) $platform['_platformRevision'] = $snapshot['revision'];
+            return $platform;
         } catch (\Throwable) {
             // This method also runs before the public webhook has authenticated.
             throw new \RuntimeException('Platform settings unavailable');
@@ -37,7 +40,7 @@ final class PlatformConfig
         if (!str_starts_with($file, '/') || !is_file($file)) {
             throw new \RuntimeException('Private platform configuration unavailable');
         }
-        $platform = self::readFile($file);
+        $platform = self::readFile($file, withRevision: true);
         return self::forBot($platform, $botId);
     }
 
@@ -74,6 +77,19 @@ final class PlatformConfig
             $shared['translationCatalogues']=$platform['translations']??[];
             $shared['_platformVersion']=2;
         }
+        if (array_key_exists('aiModelCatalogue', $bot)) {
+            throw new \RuntimeException('The model catalogue must be platform-owned');
+        }
+        foreach ([$shared, $bot] as $scope) {
+            if (array_key_exists('allowedAiModels', $scope)
+                && (!is_array($scope['allowedAiModels']) || !array_is_list($scope['allowedAiModels']))) {
+                throw new \RuntimeException('Expected a list of permitted models');
+            }
+        }
+        if (isset($shared['allowedAiModels'], $bot['allowedAiModels'])
+            && array_diff($bot['allowedAiModels'], $shared['allowedAiModels'])) {
+            throw new \RuntimeException('Bot may only narrow permitted models');
+        }
         if (array_key_exists('botApiHost', $bot)) {
             throw new \RuntimeException('Telegram transport must be platform-owned');
         }
@@ -96,6 +112,8 @@ final class PlatformConfig
         $global=ChatSettings::superAdmins(['superAdminIds'=>$shared['superAdminIds']??[]]);
         $local=ChatSettings::superAdmins(['superAdminIds'=>$bot['superAdminIds']??[]]);
         $resolved=array_replace(['superAdminIds'=>[], 'botApiHost'=>self::DEFAULT_BOT_API_HOST],$shared,$bot);
+        unset($resolved['_platformRevision']);
+        if (isset($platform['_platformRevision'])) $resolved['_platformRevision'] = $platform['_platformRevision'];
         $resolved['superAdminIds']=array_values(array_unique(array_merge($global,$local)));
         return $resolved;
     }

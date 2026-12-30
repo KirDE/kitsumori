@@ -131,6 +131,7 @@ class ImageModule extends Module
             )
             : $ai->query($request, $fixed);
         
+        if (!$this->bot->allowsProviderFallback()) $forcedProvider = AiModule::CHATGPT;
         $providers = $forcedProvider !== null
             ? [$forcedProvider]
             : [AiModule::CHATGPT, AiModule::GEMINI, AiModule::QWEN];
@@ -140,6 +141,9 @@ class ImageModule extends Module
             $usedProvider = $provider;
             try {
                 $image = $ai->imageCreate($prompt, $provider);
+            } catch (\kirde\KobametalBot\Helpers\AiUsageLimit $limit) {
+                $order->cancel();
+                throw $limit;
             } catch (\Throwable $e) {
                 $image = ['error' => 'Provider exception: ' . $e->getMessage()];
             }

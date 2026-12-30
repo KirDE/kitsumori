@@ -3,6 +3,8 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 require_once __DIR__.'/Helpers/CommandReply.php';
+require_once __DIR__.'/Helpers/AiUsage.php';
+require_once __DIR__.'/Helpers/AiUsageLimit.php';
 require_once __DIR__.'/TelegramApiClient.php';
 
 // Unicode characters: http://apps.timwhitlock.info/emoji/tables/unicode
@@ -86,6 +88,20 @@ class Bot
     }
 
     public function processUpdate(IncomingMessage $incoming): void
+    {
+        $update = $incoming->envelope();
+        try {
+            Helpers\AiUsage::run($this->config ?? [], (int)$update->chatId,
+                fn() => (string)($this->function ?? 'telegram'),
+                fn() => $this->dispatchUpdate($incoming));
+        } catch (Helpers\AiUsageLimit $error) {
+            if ($update->type === 'message' && $this->chatId && $incoming->containsBotCommand()) {
+                $this->sendMessage($this->t('common.ai_quota_exhausted'), ['reply_to_message_id'=>$this->messageId]);
+            }
+        }
+    }
+
+    private function dispatchUpdate(IncomingMessage $incoming): void
     {
         $this->beginUpdate($incoming);
         $update = $incoming->envelope();
@@ -544,6 +560,14 @@ class Bot
         return new Helpers\LyricsClient($this->config ?? []);
     }
 
+    /** A managed catalogue selects a specific provider model. Only the legacy full tier has cross-provider fallback. */
+    public function allowsProviderFallback(): bool
+    {
+        require_once __DIR__.'/Helpers/ChatAiPolicy.php';
+        return !isset($this->config['aiModelCatalogue']) && !isset($this->config['allowedAiModels'])
+            && ($this->chatAiPolicy()['model'] ?? null) === Helpers\ChatAiPolicy::ASTRA;
+    }
+
     public function chatAiPolicy(int|string|null $chatId = null): array
     {
         require_once __DIR__ . '/Helpers/ChatAiPolicy.php';
@@ -754,7 +778,7 @@ class Bot
     /** A handled alias suppresses only the passive question handler. */
     private function runTextReactions(string $text): bool
     {
-        $this->chatActions->chatCheck($text);
+        Helpers\AiUsage::feature('profanity', fn() => $this->chatActions->chatCheck($text));
         if (!$this->themeProfile()['legacy_reactions']) {
             return false;
         }
@@ -772,11 +796,13 @@ class Bot
                 continue;
             }
             if ($module->shouldHandle($this->incomingMessage)) {
-                if (method_exists($module, 'handlePassive')) {
-                    $module->handlePassive($this->incomingMessage);
-                } else {
-                    $module->handle($this->incomingMessage, []);
-                }
+                Helpers\AiUsage::feature($module->getName(), function() use ($module): void {
+                    if (method_exists($module, 'handlePassive')) {
+                        $module->handlePassive($this->incomingMessage);
+                    } else {
+                        $module->handle($this->incomingMessage, []);
+                    }
+                });
             }
         }
     }

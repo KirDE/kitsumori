@@ -6,6 +6,7 @@ use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\ChatActions;
 use kirde\KobametalBot\Helpers\{ChatAiPolicy,ChatAiConfig,ArchivedMedia,QuestionMedia,HistoryTools};
+use kirde\KobametalBot\Helpers\{AiUsage,AiUsageLedger};
 use kirde\KobametalBot\Modules\{Module,AiModule,QuestionModule,ChatModule,ImageModule,ImageEditModule,MemeModule,GameModule};
 
 $checks=0;
@@ -174,6 +175,35 @@ try{
     $bot->chatId=-1001;$ai->query('Sol');$r=end(PolicyTransport::$requests);
     demand($r['model']==='gpt-6.3-astra'&&$r['tools'][0]['type']==='web_search','existing Astra destination retains web search');
     $bot->chatId=-999;$ai->query('Luna');demand(end(PolicyTransport::$requests)['model']==='gpt-6-luna'&&end(PolicyTransport::$requests)['tools']===[],'routing resets by destination, not sender');
+
+    $synthetic = new PolicyBot(['aiModelCatalogue'=>['default'=>'plain','models'=>[
+        'plain'=>['text'=>true,'web_search'=>false,'images'=>false,'image_analysis'=>false],
+    ]]]);
+    $synthetic->ai->query('Hello', '', 'gemini', 'ignored');
+    $payload = end(PolicyTransport::$requests);
+    demand($payload['model'] === 'plain' && !$payload['tools'] && end($synthetic->ai->providers) === ChatGPT::class,
+        'Managed text-only provider limits also apply without legacy tiers');
+    $budget = ['chats'=>[-1001=>['requests'=>0]]];
+    $limitedBot = new PolicyBot($config);
+    $limitedBot->chatId = -1001;
+    $limitedBot->ai = new class($limitedBot) extends PolicyAi {
+        public function getProviderClass(?string $forcedProvider=null):string
+        {
+            $this->providers[] = $forcedProvider;
+            AiUsage::request('fixture', fn()=>throw new RuntimeException('Unexpected transport'), fn()=>200);
+            return PolicyTransport::class;
+        }
+    };
+    $dbUsage = new PDO('sqlite::memory:');
+    $dbUsage->exec('CREATE TABLE bot_ai_usage_locks(bot_name TEXT PRIMARY KEY);
+        CREATE TABLE bot_ai_usage(bot_name TEXT, request_key TEXT, chat_id INTEGER, utc_day TEXT, state TEXT, feature TEXT, accounted_tokens INTEGER);');
+    $ledger = new AiUsageLedger($dbUsage, '', '@fixture', $budget);
+    $incoming = new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>22,'date'=>1793570000,
+        'chat'=>['id'=>-1001],'from'=>['id'=>7,'first_name'=>'Fixture'],'text'=>'/q Hello']]));
+    AiUsage::run(['aiUsage'=>$budget], -1001, fn()=>'question',
+        fn()=>(new QuestionModule($limitedBot))->handle($incoming,['Hello']), $ledger);
+    demand(count($limitedBot->ai->providers)===1 && count($limitedBot->sent)===1
+        && str_contains($limitedBot->sent[0][0], '00:00 UTC'), 'Exhausted /q reports reset time without attempting fallback');
 
     $path=$dir.'/config.php';$original=['unrelated'=>['nested'=>'fixture-secret'],'superAdminIds'=>[7]];
     file_put_contents($path,"<?php return ['unrelated'=>['nested'=>'fixture-secret'],'superAdminIds'=>[7]];");chmod($path,0600);$hash=hash('sha256',serialize($original));
