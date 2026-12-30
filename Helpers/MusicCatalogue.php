@@ -8,6 +8,25 @@ final readonly class MusicCatalogue
 {
     private function __construct(private array $tracks, public array $titles) {}
 
+    public static function libraryRoot(string $runtime): ?string
+    {
+        if (!str_starts_with($runtime, '/')) return null;
+        clearstatcache(true);
+        $root = realpath($runtime);
+        if ($root === false) return null;
+        $root = rtrim($root, '/').'/songs';
+        return is_dir($root) && !is_link($root) ? $root : null;
+    }
+
+    /** The scanner and playback must agree on exactly which assets can be opened. */
+    public static function assetPath(string $root, string $asset): ?string
+    {
+        if (!preg_match('/\.(?:mp3|flac)$/iD', $asset) || strpbrk($asset, "\\\0") !== false
+            || array_intersect(['', '.', '..'], explode('/', $asset))) return null;
+        $path = $root.'/'.$asset;
+        return realpath($path) === $path && is_file($path) && is_readable($path) && filesize($path) ? $path : null;
+    }
+
     public static function resolve(array $profile): self
     {
         $entries = $profile['songs'] ?? [];
@@ -18,12 +37,8 @@ final readonly class MusicCatalogue
             return new self([], BotProfile::strings($entries));
         }
         $runtime = is_file(RuntimeConfig::registryFile()) ? RuntimeConfig::shared()['runtimeRoot'] ?? null : null;
-        if (!is_string($runtime) || !str_starts_with($runtime, '/')) return new self([], []);
-        clearstatcache(true);
-        $root = realpath($runtime);
-        if ($root === false) return new self([], []);
-        $root = rtrim($root, '/').'/songs';
-        if (!is_dir($root) || is_link($root)) return new self([], []);
+        $root = is_string($runtime) ? self::libraryRoot($runtime) : null;
+        if ($root === null) return new self([], []);
 
         $tracks = $seen = [];
         foreach ($entries as $entry) {
@@ -37,12 +52,9 @@ final readonly class MusicCatalogue
                 continue;
             }
             $seen[$id] = true;
-            if (!is_string($title) || trim($title) === '' || !is_string($asset)
-                || !preg_match('/\.(?:mp3|flac)$/iD', $asset) || strpbrk($asset, "\\\0") !== false
-                || array_intersect(['', '.', '..'], explode('/', $asset))) continue;
-            $path = $root.'/'.$asset;
-            // Both the declaration and canonical path must refer to this exact asset.
-            if (realpath($path) !== $path || !is_file($path) || !is_readable($path) || !filesize($path)) continue;
+            if (!is_string($title) || trim($title) === '' || !is_string($asset)) continue;
+            $path = self::assetPath($root, $asset);
+            if ($path === null) continue;
             $tracks[$id] = ['id'=>$id, 'title'=>trim($title), 'path'=>$path];
         }
         return new self($tracks, array_column($tracks, 'title'));

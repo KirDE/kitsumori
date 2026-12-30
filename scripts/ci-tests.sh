@@ -55,6 +55,7 @@ php tests/test_ai_model_catalogue.php
 php tests/test_ai_usage.php
 php tests/test_ai_usage_ledger.php
 php tests/test_ai_provider_usage.php
+php tests/test_music_catalogue_sync.php
 php tests/test_configured_alias.php
 php tests/test_callback_routing.php
 php tests/test_help_command_copy.php
