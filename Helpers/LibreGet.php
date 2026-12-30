@@ -6,6 +6,7 @@ use LengthException;
 use RuntimeException;
 
 require_once __DIR__.'/LibreGetSource.php';
+require_once __DIR__.'/InstagramTranscode.php';
 require_once __DIR__.'/LibreGetJob.php';
 require_once __DIR__.'/LibreGetMedia.php';
 require_once __DIR__.'/MediaStorage.php';
@@ -14,18 +15,24 @@ require_once __DIR__.'/MediaStorage.php';
 final class LibreGet
 {
     /** @return array{title: string, media: list<array>} */
-    public static function download(string $url): array
+    public static function download(string $url, int $requesterId = 0, int $chatId = 0): array
     {
         $event = ['event'=>'libreget_download', 'service'=>ChatSettings::mediaFeature($url)];
         $start = hrtime(true);
+        $instagram = null;
         try {
-            $result = self::prepare($url, RuntimeConfig::path('temp', sys_get_temp_dir()), self::store(...));
+            $root = RuntimeConfig::path('temp', sys_get_temp_dir());
+            if ($event['service'] === 'media_instagram') {
+                $instagram = new InstagramTranscode($root, $requesterId, $chatId);
+            }
+            $result = self::prepare($url, $root, self::store(...), $instagram);
             $event['items'] = count($result['media']);
             return $result;
         } catch (RuntimeException|LengthException $error) {
             $event['error'] = $error->getMessage();
             throw $error;
         } finally {
+            $instagram?->release();
             $event['elapsed_ms'] = (int)((hrtime(true) - $start) / 1e6);
             try {
                 $log = RuntimeConfig::path('logs', dirname(__DIR__).'/logs').'/instaLog_'.date('Y-m').'.txt';
@@ -42,12 +49,12 @@ final class LibreGet
         return self::prepare($url, sys_get_temp_dir(), static function (array $info, array $items): array {
             return ['platform'=>$info['platform'], 'type'=>$info['media_type'],
                 'items'=>array_column($items, 'type'), 'bytes'=>array_sum(array_map('filesize', array_column($items, 'path')))];
-        });
+        }, new InstagramTranscode());
     }
 
-    private static function prepare(string $url, string $root, callable $consume): array
+    private static function prepare(string $url, string $root, callable $consume, ?InstagramTranscode $instagram): array
     {
-        return LibreGetJob::withSlot($root, static function (LibreGetJob $job) use ($url, $consume): array {
+        return LibreGetJob::withSlot($root, static function (LibreGetJob $job) use ($url, $consume, $instagram): array {
             $url = LibreGetSource::resolve($url);
             $info = json_decode($job->run(['libreget-cli','--json','info',$url], 40), true);
             $platform = substr(ChatSettings::mediaFeature($url), strlen('media_'));
@@ -97,7 +104,7 @@ final class LibreGet
                     }
                     $media = [];
                     foreach ($paths as $path) {
-                        $item = LibreGetMedia::validate($path, $job->run(...));
+                        $item = LibreGetMedia::validate($path, $job->run(...), $platform === 'instagram' ? $instagram : null);
                         if (($type === 'Photo' || $photoPost) && $item['type'] !== 'photo'
                             || in_array($type, ['Video','Gif'], true) && $item['type'] !== 'video') {
                             throw new RuntimeException('LibreGet output did not match the requested media type');

@@ -103,6 +103,9 @@ try {
     $gen = proc_open(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=s=80x60:r=5',
         '-t','1','-c:v','libx264','-an',$root.'/clip.mp4'], [], $pipes);
     libreCheck(proc_close($gen) === 0, 'Generate a silent synthetic clip');
+    $gen = proc_open(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=s=1080x1920:r=2',
+        '-t','1','-c:v','mpeg4','-an',$root.'/portrait.mp4'], [], $pipes);
+    libreCheck(proc_close($gen) === 0, 'Generate a silent non-H.264 portrait clip');
     // The Linux shebang needs LF even when Docker mounts a Windows checkout.
     file_put_contents($root.'/libreget-cli', str_replace("\r\n", "\n", <<<'CLI'
 #!/usr/bin/env php
@@ -133,7 +136,7 @@ $dir = $argv[array_search('-o',$argv)+1];
 if ($action !== 'download' || dirname($dir) !== getcwd() || !is_dir($dir)) { exit(6); }
 if ($id === 'mixed') {
     foreach ([11,10,8,7,6,5,4,3,2,1] as $i) { copy(__DIR__.'/slide.jpg', "$dir/item_$i.jpg"); }
-    copy(__DIR__.'/clip.mp4', "$dir/item_9.mp4");
+    copy(__DIR__.'/portrait.mp4', "$dir/item_9.mp4");
     $path = "$dir/item_11.jpg";
 } elseif ($id === '123') {
     foreach ([1,2] as $i) { copy(__DIR__.'/slide.jpg', $path = "$dir/post_photo_$i.jpg"); }
@@ -165,6 +168,13 @@ CLI));
         && $album['media'][8]['type'] === 'video' && $album['media'][9]['type'] === 'photo'
         && $album['media'][8]['duration'] === 1 && $album['media'][0]['source_kind'] === 'instagram'
         && array_all($album['media'], fn($item)=>is_file($item['path'])), 'Mixed album survives cleanup in numeric order');
+    $portrait = $album['media'][8];
+    libreCheck([$portrait['width'], $portrait['height']] === [1080, 1920], 'Preserve portrait resolution');
+    $probe = proc_open(['ffprobe','-v','error','-show_entries','stream=codec_name','-of','csv=p=0',$portrait['path']],
+        [1=>['pipe','w']], $pipes);
+    $codecs = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    libreCheck(proc_close($probe) === 0 && trim($codecs) === 'h264', 'Transcode the silent slide without adding audio');
     $photos = LibreGet::download('https://www.tiktok.com/@example/photo/123');
     libreCheck(array_column($photos['media'], 'type') === ['photo','photo'], 'Both TikTok photos kept');
     $tiktok = LibreGet::download('https://www.tiktok.com/@example/video/456');
