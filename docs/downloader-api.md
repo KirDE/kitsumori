@@ -123,12 +123,32 @@ original deadline. Sites may ignore a quality request. Missing media,
 unsupported outputs and partial albums retain Retry. Acknowledged groups
 are skipped on retry, including when a single final item failed.
 
+For Instagram posts and Reels, FFmpeg converts non-H.264 video to H.264
+at the original resolution. Compatible video and AAC tracks are copied.
+Only video encoding requires admission. Across bots, one post can encode
+at a time, leaving the other LibreGet slot available. In a rolling ten-minute
+window each requester may start two such posts and each chat may start six.
+An attempt counts even if encoding fails. Manual Retry charges the person
+pressing the button. The shared temporary directory holds the lock and a
+bounded record of timestamps and hashed requester and chat IDs.
+
+All encoded slides and quality attempts in a post share 180 seconds of
+source video, 7,200 frames and 12,441,600,000 decoded pixels. The pixel
+budget covers 100 seconds at 1080×1920 and 60 fps. Before decoding, ffprobe
+must establish a duration, dimensions up to 4096 per side and a frame rate
+of at most 60 fps. The larger of the reported frame count and the estimate
+from duration and frame rate counts against the budget. The encoding phase
+has a 75-second wall deadline. Each FFmpeg encoder process gets at most
+90 CPU seconds and 2 GiB of address space. A workload rejection ends the
+attempt without automatic quality retries. The standalone smoke command
+checks the same workload limits without Telegram admission.
+
 Temporary files are removed after the job. Verified files for Telegram
 use the existing shared media storage and video rotation. Captions use
 the CLI title, which may be shorter than the source description.
 `libreget_download` records in the bot-scoped Instagram log contain the
 service, elapsed time and item count or a controlled failure reason.
-Offline coverage lives in `tests/test_libreget*.php`.
+Offline coverage lives in `tests/test_libreget*.php` and `tests/test_instagram_video.php`.
 
 ### Compatibility check on 2026-12-30
 

@@ -88,7 +88,7 @@ final class LibreRouteBot extends Bot
 
 class LibreSocialRoute extends InstagramModule
 {
-    public array $requested = [], $responses = [], $resolved = [];
+    public array $requested = [], $responses = [], $resolved = [], $identities = [];
     public int $legacyCalls = 0;
     public ?Closure $afterDownload = null;
     protected function waitBeforeRetry(int $seconds): void { throw new RuntimeException('Unexpected provider delay'); }
@@ -97,9 +97,10 @@ class LibreSocialRoute extends InstagramModule
         $this->legacyCalls++;
         throw new RuntimeException('Unexpected legacy downloader');
     }
-    protected function downloadWithLibreGet(string $url): array
+    protected function downloadWithLibreGet(string $url, int $requesterId, int $chatId): array
     {
         $this->requested[] = $url;
+        $this->identities[] = [$requesterId, $chatId];
         $media = $this->responses[$url] ?? [];
         if ($media instanceof Throwable) { throw $media; }
         if ($this->afterDownload) { ($this->afterDownload)(); }
@@ -211,6 +212,7 @@ try {
     ];
     $bot->disabled = ['media_youtube'];
     $social->handle(new IncomingMessage('fixture', json_encode(['message' => $source])), []);
+    routeCheck($social->identities[0] === [1, -12], 'Use the source sender and chat for Instagram admission');
     routeCheck($social->requested === [$album, $photos], 'Only enabled media URLs and hidden caption links run');
     routeCheck($bot->uploads[0][0] === ['1.jpg', 'clip.mp4', '2.jpg'] && $bot->uploads[0][1]['reply']
         && $bot->uploads[0][1]['caption'] === '<blockquote expandable>A &amp; B &lt;item&gt;</blockquote>',
@@ -229,8 +231,10 @@ try {
     $long = 'https://instagram.com/p/long/';
     $social->responses[$long] = array_map($photo, range(1, 11));
     $bot->rejectNextPhoto = true;
+    $bot->userId = 72;
     $social->instaDownload($long);
-    routeCheck($social->retryDownload($long) === true && count($bot->uploads) === 5
+    routeCheck($social->retryDownload($long, source: $source) === true && end($social->identities) === [72, -12]
+        && count($bot->uploads) === 5
         && count($bot->uploads[2][0]) === 10 && $bot->uploads[3][0] === ['11.jpg']
         && $bot->uploads[4][0] === ['11.jpg'] && $bot->uploads[4][1]['caption'] === '',
         'An eleven-item album retries only its rejected single-photo tail');
@@ -249,14 +253,16 @@ try {
     $queued = ['chat_id' => -45, 'message_id' => 91, 'message_thread_id' => 3, 'url' => $album, 'time' => time()];
     $cache->set('last_quota_retry_time', time(), 300);
     $cache->set('pending_quota_downloads', [
-        $queued, array_replace($queued, ['message_id' => 92]),
+        $queued, array_replace($queued, ['message_id' => 92, 'requester_id'=>73]),
         array_replace($queued, ['message_id' => 93, 'download_source' => ['sender_chat' => ['id' => -999]]]),
     ], 300);
     $before = count($social->requested);
     $social->processPendingDownloads();
+    routeCheck(end($social->identities) === [-45, -45], 'Legacy pending work falls back to the original chat');
     routeCheck(count($cache->get('pending_quota_downloads')) === 2 && $bot->uploads[6][1]['message_thread_id'] === 3
         && array_slice($bot->uploads[6], 2) === [-45, 91], 'One queued link per update uses original chat and thread');
     $social->processPendingDownloads();
+    routeCheck(end($social->identities) === [73, -45], 'Pending work never charges an unrelated update');
     $social->processPendingDownloads();
     routeCheck(count($social->requested) === $before + 2 && $bot->uploads[7][3] === 92
         && $cache->get('pending_quota_downloads') === null && $bot->chatId === -12 && $bot->messageId === 34

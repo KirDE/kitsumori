@@ -79,7 +79,7 @@ final class LibreGetJob
     }
 
     /** No inherited tokens, user cookies or shell. GNU timeout supervises the whole process group. */
-    public function run(array $argv, int $seconds): string
+    public function run(array $argv, int $seconds, bool $limitTranscode = false): string
     {
         $remaining = $this->remaining($seconds);
         if (!function_exists('posix_kill') || !function_exists('proc_open')) {
@@ -93,7 +93,8 @@ final class LibreGetJob
             'LIBREGET_DATA_DIR' => $this->directory.'/data', 'FLATPAK_ID' => 'org.libreget.cli',
         ];
         $cmd = ['timeout', '-s', 'KILL', sprintf('%.3F', max(.001, $remaining)),
-            'prlimit', '--fsize=1900000000', '--', ...$argv];
+            'prlimit', '--fsize=1900000000', ...($limitTranscode ? ['--cpu=90', '--as=2147483648'] : []),
+            '--', ...$argv];
         $proc = @proc_open($cmd, [['pipe','r'], ['pipe','w'], ['pipe','w']], $pipes, $this->directory, $env);
         if (!is_resource($proc)) { throw new RuntimeException("Cannot start $tool"); }
         fclose($pipes[0]);

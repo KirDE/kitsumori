@@ -68,7 +68,7 @@ try {
     $dir = YoutubeQueue::directory($config);
     $module = new class($bot) extends InstagramModule {
         public array $local = [];
-        protected function downloadWithLibreGet(string $url): array
+        protected function downloadWithLibreGet(string $url, int $requesterId, int $chatId): array
         {
             $this->local[] = $url;
             return ['media'=>[['type'=>'video','path'=>__FILE__]]];

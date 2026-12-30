@@ -643,7 +643,17 @@ class InstagramModule extends Module
                 if ($normalized === null) {
                     return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
                 }
-                $result = $this->downloadWithLibreGet($normalized);
+                $chatId = (int)($sourceChat ?? $this->bot->chatId);
+                if ($pending !== null) {
+                    // Legacy quota items may only identify the original chat.
+                    $saved = $pending['download_source'] ?? [];
+                    $requester = $pending['requester_id'] ?? $saved['sender_chat']['id'] ?? $saved['from']['id'] ?? $chatId;
+                } else {
+                    $source ??= $this->bot->incomingMessage->data['message'] ?? [];
+                    $requester = $retry ? $this->bot->userId
+                        : ($source['sender_chat']['id'] ?? $source['from']['id'] ?? $this->bot->userId);
+                }
+                $result = $this->downloadWithLibreGet($normalized, (int)$requester, $chatId);
                 if (empty($result['media'])) {
                     return ['status' => 'error', 'message' => 'LibreGet returned no media'];
                 }
@@ -738,7 +748,8 @@ class InstagramModule extends Module
 
             $source = $this->bot->incomingMessage->data['message'] ?? [];
             $pending[] = [
-                ...($this->isYoutubeMediaUrl($url) ? ['requester_id'=>$source['sender_chat']['id'] ?? $this->bot->userId] : []),
+                ...($this->isYoutubeMediaUrl($url) || ($this->isInstagramMediaUrl($url) && MediaLink::instagramStoryId($url) === null)
+                    ? ['requester_id'=>$source['sender_chat']['id'] ?? $this->bot->userId] : []),
                 'chat_id' => $this->bot->chatId,
                 'message_id' => $this->bot->messageId,
                 'message_thread_id' => !empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,
@@ -915,9 +926,9 @@ class InstagramModule extends Module
         return MediaDownloader::usesLibreGet();
     }
 
-    protected function downloadWithLibreGet(string $url): array
+    protected function downloadWithLibreGet(string $url, int $requesterId, int $chatId): array
     {
-        return LibreGet::download($url);
+        return LibreGet::download($url, $requesterId, $chatId);
     }
 
     protected function createInstagram($url): Instagram
