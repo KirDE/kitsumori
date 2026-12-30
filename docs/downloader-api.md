@@ -2,6 +2,10 @@
 
 ## Selection and rollback
 
+An optional [shared NAS queue for YouTube](youtube-nas.md) takes precedence
+over the social downloader for YouTube alone. Without `shared.youtubeNas`,
+the following defaults apply.
+
 Three independent platform settings apply to all bots, including new downloads,
 edits, Retry callbacks and queued work. There is no automatic provider fallback.
 

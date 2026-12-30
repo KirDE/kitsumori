@@ -3,7 +3,9 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__).'/Helpers/LibreGetMedia.php';
+require_once dirname(__DIR__).'/Helpers/LibreGetJob.php';
 
+use kirde\KobametalBot\Helpers\LibreGetJob;
 use kirde\KobametalBot\Helpers\LibreGetMedia;
 use kirde\KobametalBot\Instagram;
 
@@ -54,6 +56,12 @@ try {
     $source = ['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x72:duration=1'];
     $run([...$source, '-c:v', 'mpeg4', "$dir/incompatible.mp4"]);
     $reject("$dir/incompatible.mp4", LengthException::class);
+    LibreGetJob::withSlot($dir, static function (LibreGetJob $job) use ($dir, $check, $run): void {
+        copy("$dir/incompatible.mp4", "$dir/media");
+        $result = LibreGetMedia::prepareYoutube("$dir/media", $job);
+        $codec = $run(['ffprobe','-v','error','-show_entries','stream=codec_name','-of','csv=p=0',$result['path']]);
+        $check(trim($codec) === 'h264' && $result['width'] === 128, 'Transcode the NAS input on the server');
+    });
     $run([...$source, '-c:v', 'libx264', '-vf', 'setsar=2/1', '-an', "$dir/silent.mp4"]);
     $run(['ffmpeg', '-v', 'error', '-display_rotation', '90', '-i', "$dir/silent.mp4", '-c', 'copy', "$dir/rotated.mp4"]);
     $silent = LibreGetMedia::validate("$dir/rotated.mp4", $run);

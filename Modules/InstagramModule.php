@@ -10,6 +10,7 @@ use kirde\KobametalBot\Helpers\DownloadError;
 use kirde\KobametalBot\Helpers\LibreGet;
 use kirde\KobametalBot\Helpers\MediaDownloader;
 use kirde\KobametalBot\Helpers\MediaLink;
+use kirde\KobametalBot\Helpers\YoutubeQueue;
 require_once __DIR__.'/../Helpers/MediaLink.php';
 
 class InstagramModule extends Module
@@ -107,7 +108,7 @@ class InstagramModule extends Module
         // Only remove the button once admitted. A busy invoker leaves the same attempt available.
         $success = $this->retryDownload($originalText, function () use ($errorChatId, $errorMsgId, $retryCount): void {
             $this->bot->editMessageText($errorChatId, $errorMsgId, $this->bot->t('downloads.retrying', ['count' => $retryCount], $errorChatId));
-        });
+        }, $retryCount, $original);
         if ($success === null) { return true; }
         if ($this->extractUrls($originalText) === []) { return true; }
 
@@ -139,7 +140,8 @@ class InstagramModule extends Module
 
             $keep = false;
             try {
-                $download = $this->downloadMediaForUrl($url);
+                $download = $this->downloadMediaForUrl($url, source: $incomingMessage?->data['message'] ?? null);
+                if ($download['status'] === 'queued') { $keep = true; continue; }
                 if (!$this->bot->chatMediaEnabled($url) || $download['status'] === 'unsupported') { continue; }
                 if ($download['status'] === 'quota') {
                     $this->rememberQuotaRejection(new CacheHelper());
@@ -172,7 +174,7 @@ class InstagramModule extends Module
      * Returns true on success, false on failure, null when no retry was admitted.
      * Does not send error messages — caller handles that.
      */
-    public function retryDownload(string $text, ?callable $onStart = null): ?bool
+    public function retryDownload(string $text, ?callable $onStart = null, int $retry = 1, ?array $source = null): ?bool
     {
         $this->lastDownloadError = '';
         $urls = $this->extractUrls($text);
@@ -198,7 +200,8 @@ class InstagramModule extends Module
             $failed = false;
             foreach ($reserved as $url) {
                 if (!$this->bot->chatMediaEnabled($url)) { continue; }
-                $download = $this->downloadMediaForUrl($url);
+                $download = $this->downloadMediaForUrl($url, source: $source, retry: $retry);
+                if ($download['status'] === 'queued') { unset($reserved[$url]); continue; }
                 if ($download['status'] === 'unsupported' || !$this->bot->chatMediaEnabled($url)) { continue; }
                 if ($download['status'] !== 'success') {
                     $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
@@ -258,6 +261,10 @@ class InstagramModule extends Module
             return null;
         }
 
+        if ($this->useNasFor($url)) {
+            try { return YoutubeQueue::canonical($url); }
+            catch (\RuntimeException) { return null; }
+        }
         return $this->isSupportedMediaUrl($url) ? $url : null;
     }
 
@@ -283,8 +290,17 @@ class InstagramModule extends Module
             || MediaLink::instagramStoryId($url) !== null;
     }
 
+    private function useNasFor(string $url): bool
+    {
+        return $this->bot->usesYoutubeNas()
+            && \kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url) === 'media_youtube';
+    }
+
     private function downloaderFor(string $url): string
     {
+        if ($this->useNasFor($url)) {
+            return 'nas';
+        }
         if (MediaLink::instagramStoryId($url) !== null) {
             return MediaDownloader::usesInstagramStoriesRapidApi() ? 'rapidapi' : 'disabled';
         }
@@ -548,7 +564,8 @@ class InstagramModule extends Module
         if (!$this->bot->downloadSourceAllowed($item['download_source'] ?? [], $item['chat_id'])) { return true; }
         $url = $item['url'];
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
-        $download = $this->downloadMediaForUrl($url, true, $item['chat_id']);
+        $download = $this->downloadMediaForUrl($url, true, $item['chat_id'], pending: $item);
+        if ($download['status'] === 'queued') { return true; }
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
 
         if ($download['status'] === 'limited') { return null; }
@@ -594,12 +611,30 @@ class InstagramModule extends Module
         });
     }
 
-    private function downloadMediaForUrl(string $url, bool $background = false, int|string|null $sourceChat = null): array
+    private function downloadMediaForUrl(string $url, bool $background = false, int|string|null $sourceChat = null,
+        ?array $source = null, int $retry = 0, ?array $pending = null): array
     {
         try {
             // Revalidate old queue entries too. Extraction failures for an
             // admitted link must keep Retry available, never switch providers.
             $downloader = $this->downloaderFor($url);
+            if ($downloader === 'nas') {
+                $source ??= $this->bot->incomingMessage->data['message'] ?? [];
+                $item = $pending ?? [
+                    'url'=>$url, 'chat_id'=>$this->bot->chatId, 'message_id'=>$this->bot->messageId,
+                    // A retry is requested by the person pressing the button. Never
+                    // charge an unrelated incoming update for older quota work.
+                    'requester_id'=>$retry ? $this->bot->userId
+                        : ($source['sender_chat']['id'] ?? $source['from']['id'] ?? $this->bot->userId),
+                    'message_thread_id'=>!empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,
+                    'time'=>time(), 'download_source'=>$source,
+                ];
+                if (!$this->bot->downloadSourceAllowed($item['download_source'] ?? [], $item['chat_id'])) {
+                    return ['status'=>'unsupported'];
+                }
+                return YoutubeQueue::enqueue($item, $retry, $this->bot->botName) ? ['status'=>'queued']
+                    : ['status'=>'error', 'message'=>'The download queue is full. Retry later.'];
+            }
             if ($downloader === 'disabled') {
                 return ['status' => 'error', 'message' => 'Instagram Stories downloads are disabled. Ask the bot operator to enable them, then retry.'];
             }
@@ -703,6 +738,7 @@ class InstagramModule extends Module
 
             $source = $this->bot->incomingMessage->data['message'] ?? [];
             $pending[] = [
+                ...($this->isYoutubeMediaUrl($url) ? ['requester_id'=>$source['sender_chat']['id'] ?? $this->bot->userId] : []),
                 'chat_id' => $this->bot->chatId,
                 'message_id' => $this->bot->messageId,
                 'message_thread_id' => !empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,
@@ -716,18 +752,42 @@ class InstagramModule extends Module
         });
     }
 
-    private function sendRetryMessage(string $message): void
+    /** Only the server-side worker restores the original reply context. */
+    public function youtubeAllowed(array $job): bool
     {
-        $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t('downloads.failed'), $message), $this->pendingReplyParams + [
-            'parse_mode' => 'html',
-            'reply' => true,
-            'reply_markup' => $this->buildRetryKeyboard(),
-        ]);
+        return $job['expires_at'] > time() && $this->bot->botName === $job['bot_name'] && $this->bot->usesYoutubeNas()
+            && $this->bot->featureAvailable('media_youtube', $job['chat_id'])
+            && $this->bot->downloadSourceAllowed($job['download_source'], $job['chat_id'])
+            && $this->bot->chatMediaEnabled($job['canonical'], $job['chat_id'], $job['time']);
     }
 
-    private function buildRetryKeyboard(): string
+    public function finishYoutube(array $job, ?array $video, string $title = ''): void
     {
-        return json_encode(['inline_keyboard' => [[['text' => $this->bot->t('common.retry'), 'callback_data' => 'retry_insta']]]]);
+        $this->withBotContext($job['chat_id'], $job['message_id'], function () use ($job, $video, $title): void {
+            if ($this->bot->botName !== $job['bot_name']) { throw new \LogicException('Mismatched job owner'); }
+            $allowed = $this->youtubeAllowed($job);
+            if ($allowed && $video !== null) {
+                $sent = $this->sendDownloadedMedia([
+                    'resolved_url'=>$job['canonical'], 'media'=>[$video], 'caption'=>$this->buildCaption(['title'=>$title]),
+                ], $job['canonical']);
+                if ($sent === true) { return; }
+            }
+            $this->bot->releaseSourceMessageAction('media_download', $job['url']);
+            if (!$allowed || !$this->youtubeAllowed($job)) { return; }
+            $this->sendRetryMessage($this->lastDownloadError ?: 'Unable to prepare a public YouTube video.', $job['retry']);
+        }, $job['message_thread_id']);
+    }
+
+    private function sendRetryMessage(string $message, int $retry = 0): void
+    {
+        $params = $this->pendingReplyParams + ['parse_mode'=>'html', 'reply'=>true];
+        $heading = $retry >= self::RETRY_LIMIT ? 'downloads.attempts_exhausted' : 'downloads.failed';
+        if ($retry < self::RETRY_LIMIT) {
+            $params['reply_markup'] = json_encode(['inline_keyboard'=>[[[
+                'text'=>$this->bot->t('common.retry'), 'callback_data'=>$retry ? 'retry_insta_'.($retry + 1) : 'retry_insta',
+            ]]]]);
+        }
+        $this->bot->sendMessage(DownloadError::notice($this->bot, $this->bot->t($heading), $message), $params);
     }
 
     private function buildCaption(array $meta): string

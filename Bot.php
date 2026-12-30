@@ -605,6 +605,11 @@ class Bot
             : (Helpers\ChatSettings::defaults($chatId, $this->adminIds, $this->config['profanityChatIds']??[])[$feature] ?? false);
     }
 
+    public function usesYoutubeNas(): bool
+    {
+        return isset($this->config['youtubeNas']);
+    }
+
     public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
     {
         require_once __DIR__.'/Helpers/RuntimePolicy.php';

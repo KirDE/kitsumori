@@ -93,6 +93,14 @@ final class PlatformConfig
         if (array_key_exists('botApiHost', $bot)) {
             throw new \RuntimeException('Telegram transport must be platform-owned');
         }
+        $nas = $shared['youtubeNas'] ?? null;
+        if (array_key_exists('youtubeNas', $bot) || (array_key_exists('youtubeNas', $shared) && (
+            !$unified || !is_array($nas) || !is_int($nas['port'] ?? null) || $nas['port'] < 1 || $nas['port'] > 65535
+            || !is_string($nas['path'] ?? null) || !preg_match('~^/[a-zA-Z0-9/_-]+$~D', $nas['path'])
+            || !is_string($nas['token'] ?? null) || !preg_match('/^[a-zA-Z0-9_-]{43,128}$/D', $nas['token'])
+        ))) {
+            throw new \RuntimeException('Expected shared YouTube NAS settings');
+        }
         if (array_key_exists('mediaDownloader', $bot)
             || (array_key_exists('mediaDownloader', $shared)
                 && !in_array($shared['mediaDownloader'], ['libreget', 'rapidapi'], true))) {
