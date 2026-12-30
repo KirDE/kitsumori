@@ -2,6 +2,8 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
+use kirde\KobametalBot\TelegramApiClient;
+
 /** One config, one database namespace, one scheduler for every configured identity. */
 final class SharedPlatform
 {
@@ -17,7 +19,7 @@ final class SharedPlatform
         $prefix=$platform['shared']['dbPrefix'];if(!preg_match('/^[A-Za-z0-9_]*$/D',$prefix))throw new \InvalidArgumentException('Invalid common prefix');
         $this->table='`'.$prefix.'bot_platform_jobs`';$this->state='`'.$prefix.'bot_state`';
         $this->api=$api===null?static function(array $config,string $method,array $params):array{
-            return (new BotGuardApi(rtrim($config['botApiHost']??PlatformConfig::DEFAULT_BOT_API_HOST,'/').'/bot'.$config['botApiToken']))($method,$params);
+            return (new TelegramApiClient($config))($method,$params);
         }:\Closure::fromCallable($api);
     }
     private function query(string $sql,array $params=[]):\PDOStatement{$q=$this->db->prepare($sql);$q->execute($params);return $q;}
@@ -38,12 +40,13 @@ final class SharedPlatform
                     self::seedPolicy(new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name),$c);
                 }
                 $stage='webhook_inspection';
+                $plan=WebhookSubscription::plan($c,$this->db);
                 $params=['url'=>$this->platform['deployment']['webhookUrl'],'secret_token'=>$c['webhookSecret'],'drop_pending_updates'=>false,
-                    'allowed_updates'=>WebhookSubscription::desired($c)];
+                    'allowed_updates'=>$plan['updates']];
                 $fingerprint=hash('sha256',json_encode($params,JSON_THROW_ON_ERROR));
                 // Upgrade an old order-sensitive fingerprint only after comparing
                 // the observed webhook. Never re-register every bot on rollout.
-                $legacy=array_replace($params,['allowed_updates'=>$c['allowedUpdates']??WebhookSubscription::ENGINE_UPDATES]);
+                $legacy=array_replace($params,['allowed_updates'=>$c['allowedUpdates']??$plan['updates']]);
                 $previous=hash('sha256',json_encode($legacy,JSON_THROW_ON_ERROR));
                 $info=($this->api)($c,'getWebhookInfo',[]);
                 $mismatch=WebhookSubscription::mismatch($info,$params['url'],$params['allowed_updates']);
@@ -77,6 +80,7 @@ final class SharedPlatform
                 }
                 if($deferred!==null)$this->query('DELETE FROM '.$this->state.' WHERE bot_name=? AND state=?',[$name,'platform_webhook_retry']);
                 $out[$id]=['changed'=>$changed,'url'=>$params['url']];
+                if ($plan['missing']) $out[$id]['excluded_handlers']=$plan['missing'];
             } catch (\Throwable) {
                 // A transport exception can include a URL containing the token.
                 $out[$id]=['error'=>$stage];

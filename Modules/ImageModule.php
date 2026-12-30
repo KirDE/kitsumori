@@ -15,16 +15,6 @@ use kirde\KobametalBot\Modules\AiModule;
 class ImageModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'image';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/image', '/i', '/ic', '/ig', '/iq'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.image');

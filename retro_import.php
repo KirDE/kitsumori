@@ -1,15 +1,12 @@
 <?php
 
 use kirde\KobametalBot\Bot;
-use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\RuntimeConfig;
 use kirde\KobametalBot\Modules\WalletModule;
 
 require_once __DIR__ . '/vendor/autoload.php';
 
-// Initialize Bot
-$bot = new Bot(null, null, '{}'); 
-
-// If constructor exited early, manually trigger initialization
+$bot = new Bot(RuntimeConfig::load());
 $bot->db = $bot->initDatabase();
 $bot->registerModules();
 

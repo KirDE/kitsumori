@@ -14,16 +14,6 @@ use kirde\KobametalBot\Helpers\HistoryTools;
 class ChatModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'chat';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/chat', '/c'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.chat');

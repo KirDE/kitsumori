@@ -7,8 +7,6 @@ use kirde\KobametalBot\IncomingMessage;
 
 class WelcomeModule extends Module
 {
-    public function getName(): string { return 'welcome'; }
-    public function getCommands(): array { return ['/setwelcome']; }
     public function getDescription(): string { return $this->bot->t('settings.welcome_editor'); }
 
     public function preProcess(IncomingMessage $message): void

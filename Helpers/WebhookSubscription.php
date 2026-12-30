@@ -5,12 +5,6 @@ namespace kirde\KobametalBot\Helpers;
 /** Shared contract for registration, post-registration verification and CI health. */
 final class WebhookSubscription
 {
-    public const ENGINE_UPDATES = [
-        'message', 'edited_message', 'channel_post', 'edited_channel_post', 'inline_query',
-        'chosen_inline_result', 'callback_query', 'my_chat_member', 'chat_member',
-        'chat_join_request', 'message_reaction',
-    ];
-
     // https://core.telegram.org/bots/api#webhookinfo
     // An omitted WebhookInfo list and an explicit [] both represent the Telegram
     // default. Only chat_member, message_reaction and message_reaction_count opt in.
@@ -39,10 +33,38 @@ final class WebhookSubscription
         return $types;
     }
 
-    public static function desired(array $config): array
+    public static function validateOverride(array $config): void
     {
-        // Keep [] on the wire. Omitting setWebhook.allowed_updates reuses the previous list.
-        return self::normalized($config['allowedUpdates'] ?? self::ENGINE_UPDATES);
+        if (array_key_exists('allowedUpdates', $config)) self::normalized($config['allowedUpdates']);
+    }
+
+    /** One subscription per token must cover every chat that could receive an event. */
+    public static function plan(array $config, ?\PDO $db = null): array
+    {
+        $required = TelegramUpdate::CORE;
+        if (($config['runtimeSettingsSource'] ?? null) === 'database' && !isset($config['runtimePolicies'])) {
+            $repository = new RuntimePolicyRepository($db ?? PlatformDatabase::connect($config),
+                $config['dbPrefix'], RuntimeConfig::botName($config));
+            $config['runtimePolicies'] = $repository->all();
+        }
+        $registry = ModuleRegistry::installed();
+        if (isset($config['runtimePolicies'])) {
+            foreach (array_keys($config['runtimePolicies']) as $chat) {
+                $settings = RuntimePolicy::forChat($config, (int)$chat)['runtimeSettings'];
+                $required = array_merge($required, $registry->updates($settings['modules']));
+            }
+        } else {
+            foreach ($config['allowedProfiles'] ?? [$config['botProfile'] ?? 'default'] as $name) {
+                $profile = BotProfile::resolve($config, $name);
+                $required = array_merge($required, $registry->updates($profile['modules']));
+            }
+        }
+        $required = self::normalized($required);
+        // An explicit operator list takes precedence. Telegram interprets [] as
+        // its own default. Report omitted handlers even when nothing needs repair.
+        $desired = array_key_exists('allowedUpdates', $config) ? self::normalized($config['allowedUpdates']) : $required;
+        $missing = array_values(array_diff($required, $desired ?: self::TELEGRAM_DEFAULT));
+        return ['updates' => $desired, 'missing' => $missing];
     }
 
     public static function mismatch(array $reply, string $url, array $desired): ?string
@@ -65,7 +87,7 @@ final class WebhookSubscription
             $stage = 'inspection';
             try {
                 $config = PlatformConfig::forBot($platform, (string)$id);
-                $error = self::mismatch($inspect($config), $config['botHost'], self::desired($config));
+                $error = self::mismatch($inspect($config), $config['botHost'], self::plan($config)['updates']);
                 if ($error !== null) {
                     $failures[$id] = $error;
                     continue;

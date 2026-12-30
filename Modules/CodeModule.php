@@ -7,8 +7,6 @@ use kirde\KobametalBot\Helpers\ActivationAccess;
 /** Device activation is private-chat only. Codes live in private runtime config. */
 class CodeModule extends Module
 {
-    public function getName(): string { return 'code'; }
-    public function getCommands(): array { return ['/code']; }
     public function getDescription(): string { return $this->bot->t('activation.code_help'); }
     public function handle(IncomingMessage $message,array $params): void
     {

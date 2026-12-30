@@ -11,16 +11,6 @@ class EvaModule extends Module
 {
     private const TOP_PAGE_SIZE = 20;
 
-    public function getName(): string
-    {
-        return 'eva';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/eva', '/topeva'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.eva');

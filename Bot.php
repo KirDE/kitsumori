@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 require_once __DIR__.'/Helpers/CommandReply.php';
+require_once __DIR__.'/TelegramApiClient.php';
 
 // Unicode characters: http://apps.timwhitlock.info/emoji/tables/unicode
 
@@ -12,9 +13,6 @@ use kirde\KobametalBot\Helpers\OriginalMediaRepository;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use Medoo\Medoo;
 use PDO;
-
-set_time_limit (600);
-ignore_user_abort(true);
 
 // Class object for Telegram Bot
 class Bot
@@ -54,7 +52,9 @@ class Bot
     public $userId;
     public $userName;
     public $settings = array();
-    public $functions = array('ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary', 'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c', 'meme'); // Added new modules keys
+    private const DEFAULT_FUNCTIONS = ['ai', 'chat', 'settings', 'image', 'song', 'music', 'game', 'psycho', 'summary',
+        'translate', 'user', 'question', 'admin', 'wallet', 'image_edit', 'eva', 'q', 'c', 'meme'];
+    public $functions = self::DEFAULT_FUNCTIONS;
     public $db;
 	public $function;
 	public $adminIds = [];
@@ -67,299 +67,290 @@ class Bot
     private bool $processingEditedMessage = false;
     private ?OriginalMediaRepository $originalMediaRepository = null;
 
-    public function __construct($testMessage = null, $testChat = null, $testInput = null)
+    /** Bind collaborators only. Runtime configuration and webhook input belong to the entry point. */
+    public function __construct(#[\SensitiveParameter] array $config, ?Medoo $db = null, ?TelegramApiClient $telegram = null)
     {
-        $this->config = Helpers\RuntimeConfig::load();
-        $this->adminIds = Helpers\ChatSettings::superAdmins($this->config);
-
+        $this->config = $config;
+        $this->adminIds = Helpers\ChatSettings::superAdmins($config);
+        $this->botName = Helpers\RuntimeConfig::botName($config);
+        $this->botApiToken = $config['botApiToken'];
         $this->function = 'init';
-        $this->botName = (string)($this->config['storageBotName'] ?? ('@' . ($this->config['botName'] ?? '')));
-        $this->botApiToken = $this->config['botApiToken'];
+        $this->db = $db;
+        $this->bindTelegram($telegram ?? new TelegramApiClient($config));
+    }
 
-		$this->urlBase = rtrim($this->config['botApiHost'] ?? 'http://127.0.0.1:8081','/') . '/bot' . $this->botApiToken;
-        if(!empty($testMessage) && !empty($testChat) && empty($testInput)) {
-            $this->chatId = $testChat;
-            $this->sendMessage($testMessage, ['chatId' => $testChat]);
+    /** Scheduled work has an explicit recipient and no synthetic inbound message. */
+    public function sendOutbound(int|string $chatId, string $text, array $params = []): mixed
+    {
+        return $this->sendMessage($text, ['chatId' => $chatId] + $params);
+    }
+
+    public function processUpdate(IncomingMessage $incoming): void
+    {
+        $this->beginUpdate($incoming);
+        $update = $incoming->envelope();
+        if (!$update->supported()) {
+            $this->log('telegram_update=unsupported type=' . ($update->type ?? 'malformed'));
+            return;
+        }
+
+        $this->redactAndLog($incoming);
+        if (!$this->passesAdmission($incoming)) {
+            return;
+        }
+        switch ($update->type) {
+            case 'message_reaction':
+                $this->processReaction($update);
+                return;
+            case 'callback_query':
+                $this->processCallback($update);
+                return;
+            case 'message':
+            case 'edited_message':
+                $this->processMessage($update, $incoming->data['message']);
+                return;
+        }
+    }
+
+    /** Never carry an edit flag, chat permissions, modules or reply target into a later delivery. */
+    private function beginUpdate(IncomingMessage $incoming): void
+    {
+        $this->incomingMessage = $incoming;
+        $this->chatId = $this->messageId = $this->userId = $this->userName = null;
+        $this->function = 'init';
+        $this->functions = self::DEFAULT_FUNCTIONS;
+        $this->settings = $this->modules = [];
+        $this->processingEditedMessage = false;
+        unset($this->chatActions);
+    }
+
+    private function redactAndLog(IncomingMessage $incoming): void
+    {
+        if (preg_match('~^/code(?:@[A-Za-z0-9_]+)?(?:\s|_|$)~iu', (string)($incoming->data['message']['text'] ?? ''))) {
+            $incoming->dbMessage = '[activation command redacted]';
+        }
+        $this->log(Helpers\CommandRouter::redact($incoming->dataString));
+    }
+
+    /** Membership-only updates stop here. A service message may continue to cleanup and a greeting. */
+    private function passesAdmission(IncomingMessage $incoming): bool
+    {
+        if (!Helpers\BotGuard::supports($incoming->data)) {
             return true;
         }
-
-        $this->incomingMessage = new IncomingMessage(null, $testInput);
-        if (preg_match('~^/code(?:@[A-Za-z0-9_]+)?(?:\s|_|$)~iu', (string)($this->incomingMessage->data['message']['text'] ?? ''))) {
-            $this->incomingMessage->dbMessage = '[activation command redacted]';
-        }
-        $this->log($this->incomingMessage->dataString); // Logging JSON data transmitted by Telegram.
-        $this->log(json_decode($this->incomingMessage->dataString, true)); // Logging JSON data transmitted by Telegram.
-
-        // Membership updates have no top-level message. Moderate admissions before
-        // message deduplication, greetings, module initialization, or AI work.
-        if (Helpers\BotGuard::supports($this->incomingMessage->data)) {
-            try {
-                $this->db ??= $this->initDatabase();
-                $guard = new Helpers\BotGuard(
-                    new Helpers\BotGuardRepository($this->db->pdo, (string)$this->config['dbPrefix'], $this->botName),
-                    new Helpers\BotGuardApi($this->urlBase),
-                    (int)explode(':', $this->botApiToken, 2)[0],
-                    $this->chatSettingsRepository(),
-                    fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due)
-                );
-                if ($guard->handle($this->incomingMessage->data)) {
-                    return;
-                }
-            } catch (\Throwable $error) {
-                // Retry the webhook instead of acknowledging an admission lost to DB/lock failure.
-                $this->log('bot_guard_error=' . $error::class);
-                http_response_code(503);
-                return;
-            }
-        }
-
-        // Cleanup follows admission moderation, but precedes archive deduplication.
-        // Do not consume the update: existing human welcomes must continue.
-        if (!$this::OFFLINE && !isset($this->incomingMessage->data['edited_message'])
-            && !empty($this->incomingMessage->data['message']['new_chat_members'])) {
-            try {
-                $this->db ??= $this->initDatabase();
-                $cleaner = new Helpers\JoinMessageCleaner($this->chatSettingsRepository(),
-                    new Helpers\BotGuardApi($this->urlBase),(int)explode(':',$this->botApiToken,2)[0]);
-                $cleaner->handle($this->incomingMessage->data);
-            } catch (\Throwable $error) {
-                $this->log('join_cleanup_error=' . $error::class);
-                http_response_code(503);
-                return;
-            }
-        }
-
-        // Learned moderation runs before storage deduplication, rewards, commands and AI.
-        // It has its own durable event ledger, including edits and webhook redeliveries.
-        if (!$this::OFFLINE && $this->incomingMessage->type !== 'edited_message' && !empty($this->incomingMessage->data['message'])) {
-            try {
-                $this->db ??= $this->initDatabase();
-                if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
-                    (int)($this->incomingMessage->data['update_id'] ?? 0),
-                    $this->incomingMessage->type === 'edited_message')) { return; }
-            } catch (\Throwable $error) {
-                $this->log('antispam_error=' . $error::class);
-                http_response_code(503);
-                return;
-            }
-        }
-
-        if ($this->incomingMessage->type === 'edited_message') {
-            if (empty($this->incomingMessage->data['message'])) {
-                return true;
-            }
-
-            $this->userId = $this->incomingMessage->data['message']['from']['id'];
-            $this->chatId = $this->incomingMessage->data['message']['chat']['id'];
-            $this->messageId = $this->incomingMessage->data['message']['message_id'];
-
+        try {
             $this->db ??= $this->initDatabase();
+            $guard = new Helpers\BotGuard(
+                new Helpers\BotGuardRepository($this->db->pdo, $this->getDbPrefix(), $this->botName),
+                $this->telegram(),
+                (int)explode(':', $this->botApiToken, 2)[0],
+                $this->chatSettingsRepository(),
+                fn(int $chat, int $message, int $due) => $this->scheduleMessageCleanup($chat, $message, $due)
+            );
+            return !$guard->handle($incoming->data);
+        } catch (\Throwable $error) {
+            return $this->retryUpdate('bot_guard_error=', $error);
+        }
+    }
 
-            // Get original message text from bot_messages
-            $original = $this->db->get("bot_messages", "message", [
-                "AND" => [
-                    "bot_name" => $this->botName,
-                    "chat_id" => $this->chatId,
-                    "message_id" => $this->messageId
-                ]
-            ]);
+    private function retryUpdate(string $stage, \Throwable $error): false
+    {
+        $this->log($stage . $error::class);
+        http_response_code(503);
+        return false;
+    }
 
-            $newMessage = $this->incomingMessage->dbMessage;
+    private function processMessage(Helpers\TelegramUpdate $update, array $message): void
+    {
+        $edited = $update->type === 'edited_message';
+        if (!$edited && !$this::OFFLINE && !$this->passesNewMessageChecks($message)) {
+            return;
+        }
+        if (!$update->chatId || !$update->senderId || !is_int($message['message_id'] ?? null)) {
+            return;
+        }
+        $this->chatId = $update->chatId;
+        $this->userId = $update->senderId;
+        $this->userName = $message['from']['username'] ?? '';
+        $this->messageId = $message['message_id'];
 
-            // Telegram's local Bot API currently accompanies some reaction
-            // changes with an edited_message whose edit_date changed but whose
-            // content is byte-for-byte identical. Treat it as a synthetic edit:
-            // otherwise a command (or an image-generation prompt) is executed
-            // again when somebody reacts to it.
-            $latestEdit = $this->db->get("bot_message_edits", "edited_message", [
-                "AND" => [
-                    "bot_name" => $this->botName,
-                    "chat_id" => $this->chatId,
-                    "message_id" => $this->messageId
-                ],
-                "ORDER" => ["id" => "DESC"]
-            ]);
-
-            // Telegram may redeliver the same edited_message update. Do not
-            // re-run rules or create duplicate history rows for it.
-            if ($this->incomingMessage->isUnchangedEdit($original, $latestEdit)) {
-                return true;
+        if ($edited) {
+            if (!$this->archiveEdit($message)) {
+                return;
             }
-
-            // Unchanged reaction-only edits were rejected above. Only real content
-            // changes may match learned rules; do this before recording/dispatching edits.
-            try {
-                if ($this->antiSpamService()?->handle($this->incomingMessage->data['message'],
-                    (int)($this->incomingMessage->data['update_id'] ?? 0), true)) { return true; }
-            } catch (\Throwable $error) {
-                $this->log('antispam_edit_error=' . $error::class);
-                http_response_code(503);
-                return true;
-            }
-
-            $editDate = isset($this->incomingMessage->data['message']['edit_date'])
-                ? date('Y-m-d H:i:s', $this->incomingMessage->data['message']['edit_date'])
-                : null;
-
-            // Record the edit (full history — each edit = new row)
-            // Note: we do NOT update bot_messages.message — the combo check
-            // relies on original message content for streak matching
-            $this->db->insert("bot_message_edits", [
-                "bot_name" => $this->botName,
-                "chat_id" => $this->chatId,
-                "message_id" => $this->messageId,
-                "user_id" => $this->userId,
-                "original_message" => $original ?: null,
-                "edited_message" => $newMessage,
-                "edit_date" => $editDate
-            ]);
-
-            // Edits are retained for history, but a command is a one-shot
-            // action. Changing its arguments must never execute it again.
-            if ($this->incomingMessage->containsBotCommand()) {
-                return true;
-            }
-
             $this->processingEditedMessage = true;
-            $this->register();
-            $this->settings = $this->getSettings($this->userId);
-            $this->chatActions = new ChatActions($this);
-            $this->registerModules();
-
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            }
-
-            $this->processPendingDeletions();
-            $this->work();
-            return true;
-        }
-
-        // Reaction updates do not contain a top-level message. Route them
-        // before the normal message-only initialization path.
-        if ($this->incomingMessage->type === 'message_reaction') {
-            $reaction = $this->incomingMessage->data['message_reaction'] ?? [];
-            $this->chatId = (int)($reaction['chat']['id'] ?? 0);
-            $this->messageId = (int)($reaction['message_id'] ?? 0);
-            $this->userId = (int)($reaction['user']['id'] ?? 0);
-            $this->userName = (string)($reaction['user']['username'] ?? '');
-
-            if (!$this->chatId || !$this->messageId) {
-                return false;
-            }
-
-            $this->db ??= $this->initDatabase();
-            $this->registerModules();
-            $wallet = $this->getModule('wallet');
-            if ($wallet instanceof \kirde\KobametalBot\Modules\WalletModule) {
-                $wallet->handleReactionUpdate($this->incomingMessage->data);
-            }
-            return true;
-        }
-
-        // Handle callback_query separately — it has no top-level 'message'
-        if ($this->incomingMessage->type === 'callback_query') {
-            $cbMessage = $this->incomingMessage->data['callback_query']['message'] ?? [];
-            $cbFrom = $this->incomingMessage->data['callback_query']['from'] ?? [];
-            $this->userId = $cbFrom['id'] ?? 0;
-            $this->userName = $cbFrom['username'] ?? '';
-            $this->chatId = $cbMessage['chat']['id'] ?? 0;
-            $this->messageId = $cbMessage['message_id'] ?? 0;
-
-            $this->db ??= $this->initDatabase();
-            $this->register();
-            $this->settings = $this->getSettings($this->userId);
-            $this->chatActions = new ChatActions($this);
-            $this->registerModules();
-
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            }
-
-            $this->work();
-            return true;
-        }
-
-		if(empty($this->incomingMessage->data['message'])) {
-			return false;
-		}
-
-        $this->userId = $this->incomingMessage->data['message']['from']['id']; // Sender ID
-        $this->chatId = $this->incomingMessage->data['message']["chat"]['id']; // Chat channel ID
-        $this->messageId = $this->incomingMessage->data['message']["message_id"]; // Message ID
-        if (isset($this->incomingMessage->data['message']['from']['username'])) {
-            $this->userName = $this->incomingMessage->data['message']['from']['username']; // Username
         } else {
-            $this->userName = '';
-        }
-        $command = $this->incomingMessage->data['message'];
-        if (($this->messageId === 0 || isset($command['ephemeral_message_id']))
-            && preg_match('~^/chatsettings(?:@|\s|_|$)~iu', $command['text'] ?? '')) {
-            // A private command has no public history entry. Keep it out of passive
-            // handlers and answer before unrelated cleanup or download work.
-            $id = $command['ephemeral_message_id'] ?? null;
-            if ($this->messageId !== 0 || !is_int($id) || $id <= 0 || !is_int($this->chatId) || $this->chatId >= 0
-                || Helpers\CommandReply::ephemeralParameters($command) === null
-                || Helpers\CommandRouter::forBot($command['text'], $this->telegramUsername()) === null) {
+            if ($this->handlePrivateAdminCommand($message)) {
                 return;
             }
             if ($this::OFFLINE) {
-                $this->sendInitiatorReply($this->incomingMessage, $this->t('common.maintenance'));
+                $this->sendMessage($this->t('common.maintenance'));
                 return;
             }
+            if (!$this->archiveMessage($message)) {
+                return;
+            }
+        }
+
+        $this->prepareInteraction();
+        $this->processPendingDeletions();
+        $this->work();
+        if (!$edited) {
+            $downloads = $this->getModule('instagram');
+            if ($downloads instanceof Modules\InstagramModule) {
+                $downloads->processPendingDownloads();
+            }
+        }
+    }
+
+    /** Cleanup and learned rules have their own delivery ledgers and precede archive deduplication. */
+    private function passesNewMessageChecks(array $message): bool
+    {
+        if (!empty($message['new_chat_members'])) {
+            try {
+                $this->db ??= $this->initDatabase();
+                $cleaner = new Helpers\JoinMessageCleaner($this->chatSettingsRepository(),
+                    $this->telegram(), (int)explode(':', $this->botApiToken, 2)[0]);
+                $cleaner->handle($this->incomingMessage->data);
+            } catch (\Throwable $error) {
+                return $this->retryUpdate('join_cleanup_error=', $error);
+            }
+        }
+        try {
             $this->db ??= $this->initDatabase();
-            if (!$this->claimEphemeralCommand($id)) { return; }
-            $this->registerModules();
-            if (function_exists('fastcgi_finish_request')) { fastcgi_finish_request(); }
-            $this->dispatchToModules($command['text']);
-            return;
+            return !$this->blockedBySpam($message, false);
+        } catch (\Throwable $error) {
+            return $this->retryUpdate('antispam_error=', $error);
         }
-		if($this::OFFLINE) {
-			$this->sendMessage($this->t('common.maintenance'));
-			exit;
-		}
+    }
 
+    protected function blockedBySpam(array $message, bool $edited): bool
+    {
+        return $this->antiSpamService()?->handle($message, $this->incomingMessage->envelope()->updateId ?? 0, $edited) ?? false;
+    }
+
+    /** Returns true only for a new message that may reach user registration and module hooks. */
+    private function archiveMessage(array $message): bool
+    {
         $this->db ??= $this->initDatabase();
-        // check if a message exists
-        if (!$this->db->has("bot_messages",
-            ["AND" => [
-                "bot_name" => $this->botName,
-                "chat_id" => $this->incomingMessage->data['message']['chat']['id'],
-                "message_id" => $this->incomingMessage->data['message']['message_id']
-            ]])) {
-            $this->db->insert("bot_messages", [
-                "bot_name" => $this->botName,
-                "message_id" => $this->incomingMessage->data['message']['message_id'],
-                "user_id" => $this->incomingMessage->data['message']['from']['id'],
-                "chat_id" => $this->incomingMessage->data['message']['chat']['id'],
-                "type" => $this->incomingMessage->type,
-                "message" => $this->incomingMessage->dbMessage,
-                "sender_tag" => $this->incomingMessage->data['message']['sender_tag'] ?? null,
-                "media_group_id" => $this->incomingMessage->data['message']['media_group_id'] ?? null,
-                "reply_to_message_id" => $this->incomingMessage->data['message']['reply_to_message']['message_id'] ?? null,
-            ]);
+        $identity = ['bot_name' => $this->botName, 'chat_id' => $this->chatId, 'message_id' => $this->messageId];
+        if ($this->db->has('bot_messages', $identity)) {
+            return false;
+        }
+        $this->db->insert('bot_messages', $identity + [
+            'user_id' => $this->userId,
+            'type' => $this->incomingMessage->type,
+            'message' => $this->incomingMessage->dbMessage,
+            "sender_tag" => $message['sender_tag'] ?? null,
+            'media_group_id' => $message['media_group_id'] ?? null,
+            'reply_to_message_id' => $message['reply_to_message']['message_id'] ?? null,
+        ]);
+        return true;
+    }
 
-        } else {
-            // This delivery was already archived. Do not run module hooks twice.
+    /** History retains command edits, but only real non-command edits may dispatch. */
+    private function archiveEdit(array $message): bool
+    {
+        $this->db ??= $this->initDatabase();
+        $identity = ['bot_name' => $this->botName, 'chat_id' => $this->chatId, 'message_id' => $this->messageId];
+        $original = $this->db->get('bot_messages', 'message', $identity);
+        $latestEdit = $this->db->get('bot_message_edits', 'edited_message', $identity + ['ORDER' => ['id' => 'DESC']]);
+
+        // Telegram may also send an unchanged edit alongside a reaction.
+        if ($this->incomingMessage->isUnchangedEdit($original, $latestEdit)) {
+            return false;
+        }
+        try {
+            if ($this->blockedBySpam($message, true)) {
+                return false;
+            }
+        } catch (\Throwable $error) {
+            return $this->retryUpdate('antispam_edit_error=', $error);
+        }
+        $editDate = isset($message['edit_date']) ? date('Y-m-d H:i:s', $message['edit_date']) : null;
+        // Keep the original unchanged for streak matching.
+        $this->db->insert('bot_message_edits', $identity + [
+            'user_id' => $this->userId,
+            'original_message' => $original ?: null,
+            'edited_message' => $this->incomingMessage->dbMessage,
+            'edit_date' => $editDate,
+        ]);
+        return !$this->incomingMessage->containsBotCommand();
+    }
+
+    /** A private admin command is terminal, even if invalid, denied or already claimed. */
+    private function handlePrivateAdminCommand(array $command): bool
+    {
+        if (($this->messageId !== 0 && !isset($command['ephemeral_message_id']))
+            || !preg_match('~^/chatsettings(?:@|\s|_|$)~iu', $command['text'] ?? '')) {
+            return false;
+        }
+        $id = $command['ephemeral_message_id'] ?? null;
+        if ($this->messageId !== 0 || !is_int($id) || $id <= 0 || $this->chatId >= 0
+            || Helpers\CommandReply::ephemeralParameters($command) === null
+            || Helpers\CommandRouter::forBot($command['text'], $this->telegramUsername()) === null) {
+            return true;
+        }
+        if ($this::OFFLINE) {
+            $this->sendInitiatorReply($this->incomingMessage, $this->t('common.maintenance'));
+            return true;
+        }
+        $this->db ??= $this->initDatabase();
+        if ($this->claimEphemeralCommand($id)) {
+            $this->registerModules();
+            $this->finishWebhook();
+            $this->dispatchToModules($command['text']);
+        }
+        return true;
+    }
+
+    // Reaction updates do not have a message, and anonymous reactions need no synthetic sender.
+    private function processReaction(Helpers\TelegramUpdate $update): void
+    {
+        $this->chatId = $update->chatId;
+        $this->userId = $update->senderId;
+        $this->messageId = $update->payload['message_id'] ?? null;
+        $this->userName = $update->payload['user']['username'] ?? null;
+        if (!$this->chatId || !is_int($this->messageId) || $this->messageId <= 0) {
             return;
         }
+        $this->db ??= $this->initDatabase();
+        $this->registerModules();
+        $wallet = $this->getModule('wallet');
+        if ($wallet instanceof Modules\WalletModule) {
+            $wallet->handleReactionUpdate($this->incomingMessage->data);
+        }
+    }
 
-        $this->register(); // Observe first interaction before permissions can create a settings row.
-        $this->settings = $this->getSettings($this->userId); // Get sender permissions
+    private function processCallback(Helpers\TelegramUpdate $update): void
+    {
+        if (!$update->senderId || empty($update->payload['id'])) {
+            return;
+        }
+        $this->chatId = $update->chatId;
+        $this->userId = $update->senderId;
+        $this->messageId = $update->payload['message']['message_id'] ?? null;
+        $this->userName = $update->payload['from']['username'] ?? '';
+        $this->db ??= $this->initDatabase();
+        $this->prepareInteraction();
+        $this->work();
+    }
+
+    private function prepareInteraction(): void
+    {
+        // Observe first contact before permission lookup can create its marker.
+        $this->register();
+        $this->settings = $this->getSettings($this->userId);
         $this->chatActions = new ChatActions($this);
         $this->registerModules();
+        $this->finishWebhook();
+    }
 
+    private function finishWebhook(): void
+    {
         if (function_exists('fastcgi_finish_request')) {
             fastcgi_finish_request();
         }
-
-        $this->processPendingDeletions();
-        $this->work(); // Let the baby dance!
-        $downloads = $this->getModule('instagram');
-        if ($downloads instanceof Modules\InstagramModule) {
-            $downloads->processPendingDownloads();
-        }
-        return true;
     }
 
     /** Telegram can reuse ephemeral IDs. Remember webhook deliveries for one day, without command text. */
@@ -417,18 +408,13 @@ class Bot
 
     public function featureAvailable(string $feature, int|string|null $chatId=null): bool
     {
+        $policy = [];
         if ($feature === 'image_generation') {
             // Availability is based on the operator policy, not on the switch itself.
             require_once __DIR__ . '/Helpers/ChatAiPolicy.php';
             $policy = Helpers\ChatAiPolicy::resolve($this->config ?? [], (int)($chatId ?? $this->chatId));
-            $modules = $this->themeProfile($chatId)['modules'];
-            return ($policy['images'] && array_intersect(['image', 'image_edit', 'meme'], $modules) !== [])
-                || ($policy['image_analysis'] && array_intersect(['question', 'chat', 'game'], $modules) !== []);
         }
-        $required=['ai_chat'=>'question','profanity_filter'=>'ai','welcome_enabled'=>'welcome',
-            'antispam'=>'spam','spam_fuzzy'=>'spam','media_spotify'=>'spotify','media_instagram'=>'instagram',
-            'media_youtube'=>'instagram','media_tiktok'=>'instagram','media_facebook'=>'instagram','media_twitter'=>'instagram','media_pinterest'=>'instagram'];
-        return !isset($required[$feature]) || in_array($required[$feature],$this->themeProfile($chatId)['modules'],true);
+        return Helpers\ModuleRegistry::installed()->featureAvailable($feature, $this->themeProfile($chatId)['modules'], $policy);
     }
 
     public function getModules(): array
@@ -456,12 +442,27 @@ class Bot
         return new Helpers\SpamRepository($this->db->pdo,$this->getDbPrefix(),(string)$this->botName);
     }
 
+    private readonly TelegramApiClient $telegramClient;
+
+    private function bindTelegram(TelegramApiClient $client): void
+    {
+        if (!$client->matches($this->config)) throw new \InvalidArgumentException('Mismatched Telegram client');
+        $this->telegramClient = $client;
+        $this->urlBase = rtrim($this->config['botApiHost'] ?? Helpers\PlatformConfig::DEFAULT_BOT_API_HOST, '/')
+            . '/bot' . $this->botApiToken;
+    }
+
+    private function telegram(): TelegramApiClient
+    {
+        return $this->telegramClient;
+    }
+
     public function antiSpamService(): ?Helpers\AntiSpam
     {
         $repository=$this->spamRepository();$settings=$this->chatSettingsRepository();
         if (!$repository || !$settings) { return null; }
         require_once __DIR__ . '/Helpers/AntiSpam.php';
-        return new Helpers\AntiSpam($repository,$settings,new Helpers\BotGuardApi($this->urlBase),
+        return new Helpers\AntiSpam($repository,$settings,$this->telegram(),
             (int)explode(':',(string)$this->botApiToken,2)[0],Helpers\ChatSettings::superAdmins($this->config ?? []),(string)$this->botName,
             fn(string $event)=>$this->log($event),
             fn(int $chat,int $message,int $due)=>$this->scheduleMessageCleanup($chat,$message,$due),
@@ -564,7 +565,7 @@ class Bot
 
     public function chatSettingsCapabilities(int $chatId): array
     {
-        $api = new Helpers\BotGuardApi($this->urlBase);
+        $api = $this->telegram();
         $response = $api('getChatMember', ['chat_id' => $chatId,
             'user_id' => (int)explode(':', $this->botApiToken, 2)[0]]);
         $member = !empty($response['ok']) ? ($response['result'] ?? []) : [];
@@ -574,17 +575,10 @@ class Bot
 
     public function registerModules()
     {
-        $this->modules = [];
-        $commands = [];
-        $profile=$this->themeProfile();
-        if (empty($profile['legacy_commands'])) { $this->functions=array_values(array_unique(array_merge(['admin','q','c'],array_keys(Helpers\BotProfile::classes($profile))))); }
-        foreach (Helpers\BotProfile::classes($profile) as $id => $className) {
-            $module = new $className($this);
-            foreach ($module->getCommands() as $command) {
-                if (isset($commands[$command])) { throw new \RuntimeException('Duplicate module command'); }
-                $commands[$command] = $id;
-            }
-            $this->modules[] = $module;
+        $profile = $this->themeProfile();
+        $this->modules = Helpers\ModuleRegistry::installed()->activate($this, $profile['modules']);
+        if (empty($profile['legacy_commands'])) {
+            $this->functions = array_values(array_unique(array_merge(['admin','q','c'], $profile['modules'])));
         }
     }
 
@@ -658,58 +652,65 @@ class Bot
         }
     }
 
-    /**
-     * Command handling
-     */
+    /** Dispatch a prepared interaction. Modules retain their own activation and access checks. */
     public function work()
     {
-        $this->log($this->incomingMessage->data);
-		if ($this->incomingMessage->type === 'callback_query') {
+        if ($this->incomingMessage->type === 'callback_query') {
             $this->processCallbackQuery();
             return;
-        } 
-        
-        $textMessage = $this->incomingMessage->data['message']['text'] ?? $this->incomingMessage->data['message']['caption'] ?? '';
+        }
 
-        if (!empty($this->incomingMessage->data['message']['from']['is_bot'])) { return; }
+        $message = $this->incomingMessage->data['message'];
+        $text = $this->routedText($message);
+        if ($text === null) {
+            return;
+        }
+        $this->preprocessMessage();
+        $aliasHandled = false;
+        if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji'], true) || !empty($text)) {
+            $aliasHandled = $this->runTextReactions($text);
+            if (!$this->dispatchToModules($text) && str_starts_with(trim($text), '/')) {
+                $this->chatActions->suggestCommand($text);
+            }
+        } elseif (isset($message['new_chat_members'])) {
+            // The welcome module already handled the service event during preprocessing.
+            return;
+        }
+        $this->dispatchPassive($aliasHandled);
+    }
+
+    /** Null stops all hooks, including rewards and passive listeners. */
+    private function routedText(array $message): ?string
+    {
+        if (!empty($message['from']['is_bot'])) {
+            return null;
+        }
         require_once __DIR__ . '/Helpers/CommandRouter.php';
-        $routed=Helpers\CommandRouter::forBot($textMessage,$this->telegramUsername());
-        if ($routed===null) { return; }
-        $textMessage=$routed;
-        // combo
+        return Helpers\CommandRouter::forBot($message['text'] ?? $message['caption'] ?? '', $this->telegramUsername());
+    }
+
+    private function preprocessMessage(): void
+    {
         if ($this->themeProfile()['legacy_reactions'] && !$this->processingEditedMessage) {
             $this->chatActions->comboCheck();
         }
-
         foreach ($this->modules as $module) {
             $module->preProcess($this->incomingMessage);
         }
-        
-        // Check text message logic
-        if (in_array($this->incomingMessage->type, ['text', 'bot_command', 'emoji']) || !empty($textMessage)) {
-            // mat check
-            $this->chatActions->chatCheck($textMessage);
+    }
 
-            // chat message content detection
-            $aliasHandled = false;
-            if ($this->themeProfile()['legacy_reactions']) {
-                $this->chatActions->emojiCheck($textMessage);
-                $aliasHandled = $this->chatActions->aliasCheck($textMessage);
-                $this->chatActions->keywordCheck($textMessage);
-                $this->chatActions->stringCheck($textMessage);
-            }
-
-            // Dispatch to modules (commands)
-            $commandHandled = $this->dispatchToModules($textMessage);
-
-            if (!$commandHandled && substr(trim($textMessage), 0, 1) === '/') {
-                $this->chatActions->suggestCommand($textMessage);
-            }
-
-            $this->dispatchPassive($aliasHandled);
-        } elseif (!isset($this->incomingMessage->data['message']['new_chat_members'])) {
-            $this->dispatchPassive();
+    /** A handled alias suppresses only the passive question handler. */
+    private function runTextReactions(string $text): bool
+    {
+        $this->chatActions->chatCheck($text);
+        if (!$this->themeProfile()['legacy_reactions']) {
+            return false;
         }
+        $this->chatActions->emojiCheck($text);
+        $aliasHandled = $this->chatActions->aliasCheck($text);
+        $this->chatActions->keywordCheck($text);
+        $this->chatActions->stringCheck($text);
+        return $aliasHandled;
     }
 
     private function dispatchPassive(bool $aliasHandled = false): void
@@ -753,7 +754,7 @@ class Bot
 
     private function dispatchCommand(string $token, array $params): bool
     {
-        $command = strtolower($token);
+        $command = mb_strtolower($token);
         foreach ($this->modules as $module) {
             if (in_array($command, $module->getCommands(), true)) {
                 if ($module->isEnabledForUser($this->userId)) {
@@ -789,27 +790,17 @@ class Bot
         $callbackData = $callbackQuery['data'] ?? '';
         $callbackQueryId = $callbackQuery['id'];
 
-        if (str_starts_with($callbackData, 'sp|')) {
-            $module = $this->getModule('spam');
-            if ($module === null && str_starts_with($callbackData, 'sp|undo|')) {
-                $module = new Modules\SpamModule($this);
-            }
-            $handlers = [$module];
-        } elseif (str_starts_with($callbackData, 'cs|')) {
-            $handlers = [$this->getModule('chat_settings')];
-        } elseif (str_starts_with($callbackData, 'long_response|')) {
+        $registry = Helpers\ModuleRegistry::installed();
+        $owner = $registry->callbackOwner($callbackData);
+        if ($owner === Helpers\ModuleRegistry::LONG_RESPONSE) {
             $this->handleLongResponseCallback($callbackData, $callbackQuery);
             return;
-        } else {
-            $handlers = $this->modules;
         }
-
-        // Only the first answer is visible. Give the handler its chance to show an alert.
-        foreach ($handlers as $module) {
-            if ($module?->handleCallback($callbackData, $callbackQuery)) {
-                return;
-            }
+        if ($owner !== null) {
+            $module = $this->getModule($owner) ?? $registry->inactiveCallback($this, $owner, $callbackData);
+            if ($module?->handleCallback($callbackData, $callbackQuery)) { return; }
         }
+        // Stale buttons must still stop Telegram's progress indicator.
         $this->answerCallbackQuery($callbackQueryId);
     }
 
@@ -942,65 +933,10 @@ class Bot
         int $readyTimeoutMs = self::LOCAL_FILE_READY_TIMEOUT_MS
     ): bool
     {
-        $localFilePath = $this->requestTelegramFilePath(
-            $this->urlBase . '/getFile?file_id=' . rawurlencode((string)$fileId)
-        );
-        if ($localFilePath !== null) {
-            if (
-                str_starts_with($localFilePath, '/') &&
-                $this->copyLocalFileWhenReady($localFilePath, $destination, $maxBytes, $readyTimeoutMs)
-            ) {
-                $this->log('Successfully streamed local Telegram file to temporary storage.');
-                return true;
-            }
-
-            $localFileUrl = str_replace(
-                '/bot' . $this->botApiToken,
-                '/file/bot' . $this->botApiToken,
-                $this->urlBase
-            ) . '/' . ltrim($localFilePath, '/');
-            if ($this->downloadUrlToPath($localFileUrl, $destination, true, $maxBytes)) {
-                $this->log('Successfully streamed Telegram file via local HTTP.');
-                return true;
-            }
-        }
-
-        $officialBase = 'https://api.telegram.org/bot' . $this->botApiToken;
-        $officialFilePath = $this->requestTelegramFilePath(
-            $officialBase . '/getFile?file_id=' . rawurlencode((string)$fileId),
-            false
-        );
-        if ($officialFilePath !== null) {
-            $officialFileUrl = 'https://api.telegram.org/file/bot' . $this->botApiToken . '/' .
-                ltrim($officialFilePath, '/');
-            if ($this->downloadUrlToPath($officialFileUrl, $destination, false, $maxBytes)) {
-                $this->log('Successfully streamed Telegram file via official HTTP.');
-                return true;
-            }
-        }
-
-        @unlink($destination);
-        $this->log('All streamed download methods failed for Telegram file.');
-        return false;
-    }
-
-    private function requestTelegramFilePath(string $url, bool $verifySsl = true): ?string
-    {
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 20);
-        if (!$verifySsl) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        }
-        $response = curl_exec($ch);
-        curl_close($ch);
-        if (!is_string($response) || $response === '') {
-            return null;
-        }
-        $json = json_decode($response, true);
-        $path = $json['result']['file_path'] ?? null;
-        return !empty($json['ok']) && is_string($path) && $path !== '' ? $path : null;
+        $ok = $this->telegram()->download((string)$fileId, $destination, $maxBytes,
+            fn(string $path) => $this->copyLocalFileWhenReady($path, $destination, $maxBytes, $readyTimeoutMs));
+        $this->log($ok ? 'Telegram file downloaded.' : 'Telegram file download failed.');
+        return $ok;
     }
 
     /**
@@ -1059,55 +995,6 @@ class Bot
         }
         return true;
     }
-
-    private function downloadUrlToPath(string $url, string $destination, bool $verifySsl, int $maxBytes): bool
-    {
-        $output = @fopen($destination, 'wb');
-        if ($output === false) {
-            return false;
-        }
-        $ch = curl_init($url);
-        curl_setopt($ch, CURLOPT_FILE, $output);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 20);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 180);
-        if ($maxBytes > 0) {
-            curl_setopt($ch, CURLOPT_NOPROGRESS, false);
-            curl_setopt(
-                $ch,
-                CURLOPT_XFERINFOFUNCTION,
-                static fn(
-                    $curl,
-                    float $downloadSize,
-                    float $downloaded,
-                    float $uploadSize,
-                    float $uploaded
-                ): int =>
-                    ($downloadSize > $maxBytes || $downloaded > $maxBytes) ? 1 : 0
-            );
-        }
-        if (!$verifySsl) {
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-        }
-        $success = curl_exec($ch);
-        $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
-        fclose($output);
-        $downloadedBytes = is_file($destination) ? filesize($destination) : false;
-        if (
-            $success &&
-            $httpCode === 200 &&
-            $downloadedBytes !== false &&
-            $downloadedBytes > 0 &&
-            ($maxBytes <= 0 || $downloadedBytes <= $maxBytes)
-        ) {
-            return true;
-        }
-        @unlink($destination);
-        return false;
-    }
-
 
     /**
      * Read permissions from the database
@@ -1229,61 +1116,31 @@ class Bot
         return false;
     }
 
-    protected function send($url, $postString, $retries = 0)
+    protected function send(#[\SensitiveParameter] $url, #[\SensitiveParameter] $postString, $retries = 0)
     {
-        $upload = is_array($postString) && array_any($postString,
-            static fn($value) => $value instanceof CURLFile || $value instanceof \CURLStringFile);
-        $waitBudget = 10;
-        for ($attempt = max(0, (int)$retries); ; $attempt++) {
-            $method = basename((string)parse_url($url, PHP_URL_PATH));
-            $this->log("Request: /" . $method . "\nPayload: " . (is_array($postString) || is_object($postString) ? print_r($postString, true) : $postString));
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => $upload ? 180 : 30,
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_POST => true,
-                CURLOPT_POSTFIELDS => $postString,
-            ]);
-            $raw = curl_exec($ch);
-            $errno = curl_errno($ch);
-            $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            $this->log("Response: " . $raw);
-
-            // A timeout or a lost response may follow a successful publication.
-            // Only DNS and connection failures prove the POST never reached Telegram.
-            $unconnected = in_array($errno, [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_CONNECT], true);
-            if ($raw === false && $unconnected && $attempt < 2) {
-                sleep($attempt + 1);
-                continue;
-            }
-
-            $reply = is_string($raw) ? json_decode($raw, true) : null;
-            if (!is_bool($reply['ok'] ?? null) || ($reply['ok'] && $http >= 400)) {
-                return ['ok' => false, 'error_code' => $http, 'curl_errno' => $errno,
-                    'description' => 'Telegram returned no valid confirmation', 'delivery_uncertain' => !$unconnected];
-            }
-            if ($reply['ok']) { return $reply; }
-
-            $code = (int)($reply['error_code'] ?? $http);
-            if ($code !== 0) { $reply['error_code'] = $code; }
-            if ($attempt >= 2) { return $reply; }
-            $delay = $reply['parameters']['retry_after'] ?? null;
-            if ($code === 429 && is_int($delay) && $delay > 0 && $delay <= $waitBudget) {
-                $waitBudget -= $delay;
-                sleep($delay);
-                continue;
-            }
-            // Only an explicit local method rejection permits switching transports.
-            $segment = '/bot' . $this->botApiToken . '/';
-            if ($code === 404 && parse_url($url, PHP_URL_HOST) !== 'api.telegram.org'
-                && ($pos = strpos($url, $segment)) !== false) {
-                $url = 'https://api.telegram.org' . substr($url, $pos);
-                continue;
-            }
-            return $reply;
+        $method = basename($url);
+        if ($url !== $this->urlBase . '/' . $method || !preg_match('/^[a-zA-Z][a-zA-Z0-9]*$/D', $method)) {
+            throw new \InvalidArgumentException('Invalid Telegram request');
         }
+        // Keep the existing payload/response log format for original-media recovery.
+        $this->logTelegram("Request: /$method\nPayload: " . print_r($postString, true));
+        $reply = $this->telegram()->request($method, $postString, (int)$retries);
+        $this->logTelegram('Response: ' . json_encode($reply, JSON_INVALID_UTF8_SUBSTITUTE));
+        return $reply;
+    }
+
+    private function logTelegram(string $line): void
+    {
+        $secrets = array_filter([$this->botApiToken, $this->config['webhookSecret'] ?? '']);
+        $secrets = array_merge($secrets, array_map('rawurlencode', $secrets));
+        $this->log(str_replace($secrets, '[redacted]', $line));
+    }
+
+    private function logDeliveryDatabase(): void
+    {
+        if ($this->db === null) return;
+        $this->log($this->db->log());
+        if (!empty($this->db->pdo->errorInfo()[1])) $this->log($this->db->pdo->errorInfo());
     }
 
     /** Preserve successful return conventions, but never hide a failed part. */
@@ -1378,10 +1235,7 @@ class Bot
             return $this->sendTextFallback($this->richMessageToPlainText((array)$richMessage), $param);
         }
 
-        $this->log($this->db->log());
-        if(!empty($this->db->pdo->errorInfo()[1])) {
-            $this->log($this->db->pdo->errorInfo());
-        }
+        $this->logDeliveryDatabase();
 
         if (!empty($param['return_all'])) {
             return [$response];
@@ -1664,7 +1518,7 @@ class Bot
 
         if (!$parseMode || strtolower($parseMode) === 'html') {
             $text = StringsHelper::sanitizeTelegramHtml($text);
-            $this->log("SanitizedBeforeSplit: " . $text);
+            $this->logTelegram("SanitizedBeforeSplit: " . $text);
             
             // Check if we should use sendRichMessage (due to large size or new rich formatting tags)
             $longRich = StringsHelper::shouldUseLongRichTransport($text);
@@ -1738,10 +1592,7 @@ class Bot
 			//$file_name_with_full_path = realpath($filename);
 			$responses[] = $this->sendDocument($filename, $param);
 		}
-		$this->log($this->db->log());
-		if(!empty($this->db->pdo->errorInfo()[1])) {
-			$this->log($this->db->pdo->errorInfo());
-		}
+        $this->logDeliveryDatabase();
         return self::deliveryResult($responses, $param, true);
 	}
 
@@ -2361,59 +2212,41 @@ class Bot
 
     public function checkMemberStatus($chatId, $userId, ?array &$memberUser = null)
     {
-        $url = $this->urlBase . "/getChatMember";
-        $post = ['chat_id' => $chatId, 'user_id' => $userId];
-        
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $url);
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 30);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
-        $response = curl_exec($ch);
-        curl_close($ch);
-        
-        $this->log("checkMemberStatus req: " . json_encode($post) . " res: " . $response);
-        
-        if ($response) {
-            $data = json_decode($response, true);
-            if (isset($data['ok']) && $data['ok'] && isset($data['result']['status'])) {
-                if (isset($data['result']['user'])) {
-                    $u = $data['result']['user'];
-                    $memberUser = $u;
-                    $newData = [
-                        "user_first_name" => $u['first_name'] ?? '',
-                        "user_last_name" => $u['last_name'] ?? '',
-                        "user_username" => $u['username'] ?? null
-                    ];
+        $data = ($this->telegram())('getChatMember', ['chat_id' => $chatId, 'user_id' => $userId]);
+        if (empty($data['ok']) || !isset($data['result']['status'])) return false;
+        if (isset($data['result']['user'])) {
+            $u = $data['result']['user'];
+            $memberUser = $u;
+            if ($this->db === null) return $data['result']['status'];
+            $newData = [
+                "user_first_name" => $u['first_name'] ?? '',
+                "user_last_name" => $u['last_name'] ?? '',
+                "user_username" => $u['username'] ?? null
+            ];
 
-                    // Do not replace a previously useful profile with a rare,
-                    // malformed Telegram response containing no display identity.
-                    $hasDisplayIdentity = trim((string)$newData['user_first_name']) !== '' ||
-                        trim((string)$newData['user_last_name']) !== '' ||
-                        trim((string)($newData['user_username'] ?? '')) !== '';
-                    if (!$hasDisplayIdentity) {
-                        return $data['result']['status'];
-                    }
-
-                    $userWhere = [
-                        "AND" => ["bot_name" => $this->botName, "user_id" => $userId]
-                    ];
-                    if ($this->db->has("bot_users", $userWhere)) {
-                        $this->db->update("bot_users", $newData, $userWhere);
-                    } else {
-                        $this->db->insert("bot_users", array_merge($newData, [
-                            "bot_name" => $this->botName,
-                            "user_id" => $userId,
-                            "reg_date" => Medoo::raw("NOW()")
-                        ]));
-                    }
-                }
+            // Do not replace a previously useful profile with a rare,
+            // malformed Telegram response containing no display identity.
+            $hasDisplayIdentity = trim((string)$newData['user_first_name']) !== '' ||
+                trim((string)$newData['user_last_name']) !== '' ||
+                trim((string)($newData['user_username'] ?? '')) !== '';
+            if (!$hasDisplayIdentity) {
                 return $data['result']['status'];
             }
+
+            $userWhere = [
+                "AND" => ["bot_name" => $this->botName, "user_id" => $userId]
+            ];
+            if ($this->db->has("bot_users", $userWhere)) {
+                $this->db->update("bot_users", $newData, $userWhere);
+            } else {
+                $this->db->insert("bot_users", array_merge($newData, [
+                    "bot_name" => $this->botName,
+                    "user_id" => $userId,
+                    "reg_date" => Medoo::raw("NOW()")
+                ]));
+            }
         }
-        return false;
+        return $data['result']['status'];
     }
 
     public function chatRestriction($reply = true): bool

@@ -10,4 +10,7 @@ if(PHP_SAPI!=='cli' && ($platform['version']??null)===2){
 $config=Helpers\RuntimeConfig::load();
 if(PHP_SAPI!=='cli' && isset($config['webhookSecret']) && !hash_equals($config['webhookSecret'],$_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??'')){http_response_code(403);exit;}
 Helpers\PlatformGate::enter($config);
-new Bot();
+set_time_limit(600);
+ignore_user_abort(true);
+$bot = new Bot($config);
+$bot->processUpdate(new IncomingMessage($bot->telegramUsername(), file_get_contents('php://input')));

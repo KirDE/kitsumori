@@ -4,7 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
 use kirde\KobametalBot\Helpers\BotGuard;
-use kirde\KobametalBot\Helpers\BotGuardApi;
+use kirde\KobametalBot\TelegramApiClient;
 use kirde\KobametalBot\Helpers\BotGuardRepository;
 
 if (PHP_SAPI !== 'cli') {
@@ -27,7 +27,7 @@ try {
     $pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($config);
     $name = $config['storageBotName'] ?? ('@' . ltrim((string)$config['botName'], '@'));
     $repo = new BotGuardRepository($pdo, $prefix, $name);
-    $api = new BotGuardApi(rtrim($config['botApiHost']??'http://127.0.0.1:8081','/').'/bot'.$config['botApiToken']);
+    $api = new TelegramApiClient($config);
     // Recovery for cleanup jobs whose detached 30-second runner was interrupted.
     \kirde\KobametalBot\Helpers\MessageCleanup::configured($config)->tick();
     $guard = new BotGuard($repo, $api, (int)explode(':', $config['botApiToken'], 2)[0],

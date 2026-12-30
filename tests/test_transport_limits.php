@@ -46,8 +46,7 @@ final class FixtureTransport extends Bot
 {
     public function __construct()
     {
-        $this->botApiToken = 'fixture';
-        $this->urlBase = 'http://example.invalid/botfixture';
+        parent::__construct(['botApiToken'=>'fixture','botApiHost'=>'http://example.invalid','botName'=>'wire']);
         $this->chatId = 123;
         $this->db = new class {
             public function log(): array { return []; }
@@ -97,7 +96,7 @@ verify($bot->sendRichMessage(['html' => 'text'])['ok'], 'plain fallback for expl
 
 $cache = new Helpers\CacheHelper();
 $token = bin2hex(random_bytes(8));
-$key = 'long_response__' . $token;
+$key = 'long_response_' . $bot->botName . '_' . $token;
 $cache->set($key, ['pages' => ['a', 'b']], 60);
 $callback = static function () use ($token, $bot): void {
     (new \ReflectionMethod(Bot::class, 'handleLongResponseCallback'))->invoke($bot, "long_response|$token|1",

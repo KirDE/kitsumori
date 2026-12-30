@@ -16,16 +16,6 @@ class SummaryModule extends Module
     private const MAX_CHARACTERS = 200000;
     private const COOLDOWN_SECONDS = 60;
 
-    public function getName(): string
-    {
-        return 'summary';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/summary', '/s'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.summary');

@@ -177,7 +177,7 @@ $assertions = [
         str_contains($imageModuleSource, 'QuestionMedia::prepareFile('),
     'Telegram streaming download avoids CURLOPT_RETURNTRANSFER' =>
         str_contains($botSource, 'function downloadFileToPath') &&
-        str_contains($botSource, 'CURLOPT_FILE'),
+        str_contains(file_get_contents(__DIR__ . '/../TelegramApiClient.php'), 'CURLOPT_FILE'),
     'streamed download accepts an exact byte limit' =>
         $streamCopySucceeded && filesize($streamDestination) === 4096,
     'streamed download removes files exceeding the byte limit' =>

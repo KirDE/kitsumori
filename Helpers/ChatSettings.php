@@ -6,25 +6,14 @@ namespace kirde\KobametalBot\Helpers;
 
 use InvalidArgumentException;
 
+require_once __DIR__.'/ModuleRegistry.php';
+
 final class ChatSettings
 {
-    public const FEATURES = [
-        'ai_chat' => '🤖 ИИ-чат (/q, /c, бот)',
-        'image_generation' => '🎨 Работа с изображениями',
-        'profanity_filter' => '🤬 Фильтр мата',
-        'welcome_enabled' => '👋 Приветствие новых участников',
-        'delete_join_messages' => '🧹 Удалять сообщения о вступлении',
-        'bot_guard' => '🛡 Блокировка ботов от неадминов',
-        'antispam' => '🚫 Антиспам по правилам',
-        'spam_fuzzy' => '🔎 Похожие спам-сообщения',
-        'media_spotify' => '🎵 Spotify',
-        'media_instagram' => '📷 Instagram',
-        'media_youtube' => '📺 YouTube',
-        'media_tiktok' => '🎬 TikTok',
-        'media_facebook' => '📘 Facebook',
-        'media_twitter' => '𝕏 X / Twitter',
-        'media_pinterest' => '📌 Pinterest',
-    ];
+    public static function features(): array
+    {
+        return ModuleRegistry::installed()->featureDefaults();
+    }
 
     public static function superAdmins(array $config): array
     {
@@ -45,8 +34,7 @@ final class ChatSettings
 
     public static function defaults(int $chatId, array $superAdmins, array $profanityChatIds=[]): array
     {
-        $flags = array_fill_keys(array_keys(self::FEATURES), true);
-        $flags['delete_join_messages'] = false;
+        $flags = self::features();
         // Preserve the legacy profanity-check scope; every chat can now opt in/out.
         $flags['profanity_filter'] = in_array($chatId, $profanityChatIds, true)
             || in_array($chatId, array_map('intval', $superAdmins), true);

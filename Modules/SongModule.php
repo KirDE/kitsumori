@@ -7,16 +7,6 @@ use kirde\KobametalBot\BabymetalSongs;
 
 class SongModule extends Module
 {
-    public function getName(): string
-    {
-        return 'song';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/song'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.song');

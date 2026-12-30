@@ -9,16 +9,6 @@ use kirde\KobametalBot\Helpers\Music;
 class MusicModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'music';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/music', '/m'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.music');

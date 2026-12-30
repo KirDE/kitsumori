@@ -17,19 +17,18 @@ final class RuntimePolicy
             throw new \InvalidArgumentException('Incomplete bot policy');
         }
         if (isset($policy['modules'])) {
-            if (!is_array($policy['modules']) || !array_is_list($policy['modules'])) { throw new \InvalidArgumentException('Invalid modules'); }
-            foreach($policy['modules'] as $module) { if(!is_string($module))throw new \InvalidArgumentException('Invalid module'); }
-            BotProfile::classes(['modules'=>$policy['modules']]);
+            if (!is_array($policy['modules'])) { throw new \InvalidArgumentException('Invalid modules'); }
+            ModuleRegistry::installed()->classes($policy['modules']);
         }
         if (array_key_exists('spam_debug_recipient',$policy) && (!is_int($policy['spam_debug_recipient']) || $policy['spam_debug_recipient']<0)) { throw new \InvalidArgumentException('Invalid spam debug recipient'); }
         if (array_key_exists('downloads_from_channels',$policy) && !is_bool($policy['downloads_from_channels'])) { throw new \InvalidArgumentException('Invalid channel download policy'); }
         if (array_key_exists('activation_required',$policy) && !is_bool($policy['activation_required'])) { throw new \InvalidArgumentException('Invalid activation policy'); }
         if (isset($policy['features'])) {
             if (!is_array($policy['features'])) { throw new \InvalidArgumentException('Invalid features'); }
-            // The image_generation key also gates editing and analysis; old policies may omit it.
-            if ($complete && array_diff(array_keys(ChatSettings::FEATURES),array_keys($policy['features']),['media_twitter','media_pinterest','image_generation'])) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
+            $features = ChatSettings::features();
+            if ($complete && array_diff_key($features, $policy['features'], ModuleRegistry::installed()->legacyDefaults())) { throw new \InvalidArgumentException('Incomplete feature defaults'); }
             foreach ($policy['features'] as $feature=>$enabled) {
-                if (!isset(ChatSettings::FEATURES[$feature]) || !is_bool($enabled)) { throw new \InvalidArgumentException('Invalid feature'); }
+                if (!isset($features[$feature]) || !is_bool($enabled)) { throw new \InvalidArgumentException('Invalid feature'); }
             }
         }
         if (isset($policy['ai'])) {
@@ -57,12 +56,8 @@ final class RuntimePolicy
         $base=$config['runtimePolicies'][0]??null;
         if (!is_array($base)) { throw new \RuntimeException('Missing database bot policy'); }
         $config['runtimeSettings']=self::merge($base,$chatId!==0 ? ($config['runtimePolicies'][$chatId]??[]) : []);
-        // During an additive rollout old database policies remain valid, but
-        // new capabilities stay OFF until explicitly initialized in the DB.
-        foreach (['media_twitter','media_pinterest'] as $feature) {
-            $config['runtimeSettings']['features'][$feature] ??= false;
-        }
         self::validate($config['runtimeSettings'],true);
+        $config['runtimeSettings']['features'] += ModuleRegistry::installed()->legacyDefaults();
         return $config;
     }
 }

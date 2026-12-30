@@ -15,16 +15,6 @@ class ImageEditModule extends Module
     private const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     private const MAX_TOTAL_BYTES = 30 * 1024 * 1024;
 
-    public function getName(): string
-    {
-        return 'image_edit';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/ie', '/imageedit', '/ieg', '/iec', '/ieq'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.imageedit');

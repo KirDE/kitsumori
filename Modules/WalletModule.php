@@ -148,16 +148,6 @@ class WalletModule extends Module
         ], 86400); 
     }
 
-    public function getName(): string
-    {
-        return 'wallet';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bottomcoins', '/bd', '/balancedetail', '/topspend', '/toppenalty', '/topshit'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.wallet');

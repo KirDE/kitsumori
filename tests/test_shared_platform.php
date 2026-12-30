@@ -83,6 +83,21 @@ check($repo->write(0,$initial,123,1), 'administrator can update default');
 $service->reconcile();
 check($repo->get(0)===['settings'=>$initial,'revision'=>2], 'onboarding never resets later changes');
 
+$healthy = new RuntimePolicyRepository($db, 'sched_', 'store_healthy');
+$base = $healthy->get(0);
+$base['settings']['modules'] = ['help'];
+check($healthy->write(0, $base['settings'], 123, $base['revision']), 'start with no reaction consumers');
+$service->reconcile();
+check(!in_array('message_reaction', $webhooks['store_healthy']['allowed_updates'], true), 'disabled reaction handler');
+check($healthy->write(-501, ['modules'=>['wallet']], 123, 0), 'chat-only reaction consumer');
+check($service->reconcile()['healthy']['changed'] && in_array('message_reaction', $webhooks['store_healthy']['allowed_updates'], true),
+    'webhook follows a new chat policy without a registry edit');
+check(!$service->reconcile()['healthy']['changed'], 'effective subscription remains stable');
+$manual = $platform;
+$manual['bots']['healthy']['allowedUpdates'] = [];
+$report = (new SharedPlatform($manual, $db, $api))->reconcile()['healthy'];
+check($report['excluded_handlers'] === ['chat_member','message_reaction'], 'explicit exclusions are visible to the scheduler');
+
 if ($database) {
     // Exercise a first webhook/worker load before the scheduler has seen this bot.
     // RuntimeConfig opens its own connection, so use a unique test identity on ci_.

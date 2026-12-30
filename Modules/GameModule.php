@@ -8,16 +8,6 @@ use kirde\KobametalBot\Helpers\BotProfile;
 class GameModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'game';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/game', '/game_secret'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.game');

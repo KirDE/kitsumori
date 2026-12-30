@@ -18,16 +18,6 @@ class InstagramModule extends Module
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
 
-    public function getName(): string
-    {
-        return 'instagram';
-    }
-
-    public function getCommands(): array
-    {
-        return [];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.instagram');

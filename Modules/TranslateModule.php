@@ -10,16 +10,6 @@ use kirde\KobametalBot\IncomingMessage;
 class TranslateModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'translate';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/translate', '/t'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.translate');

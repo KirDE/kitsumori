@@ -71,7 +71,7 @@ final class ChatSettingsRepository
 
     public function enabled(int $chatId, string $feature): bool
     {
-        if (!array_key_exists($feature, ChatSettings::FEATURES)) {
+        if (!array_key_exists($feature, ChatSettings::features())) {
             throw new InvalidArgumentException('Unknown chat feature');
         }
         return $this->get($chatId)['features'][$feature];
@@ -89,7 +89,7 @@ final class ChatSettingsRepository
             'timezone' => $value === '' || ChatSettings::validTimezone($value),
             'locale' => is_string($value) && isset(Localization::LANGUAGES[$value]),
             'welcome_template' => is_string($value) && mb_strlen($value) <= 1000 && ($value === '' || trim($value) !== ''),
-            default => array_key_exists($feature, ChatSettings::FEATURES) && is_bool($value),
+            default => array_key_exists($feature, ChatSettings::features()) && is_bool($value),
         };
         if (!$valid || $actorId <= 0 || $chatId === 0 || $revision < 0) {
             throw new InvalidArgumentException('Invalid settings change');

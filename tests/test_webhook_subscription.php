@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
-namespace kirde\KobametalBot\Helpers;
+namespace kirde\KobametalBot;
+
+use kirde\KobametalBot\Helpers\{SharedPlatform,WebhookSubscription};
 
 require dirname(__DIR__).'/vendor/autoload.php';
 
@@ -22,7 +24,9 @@ function curl_exec(object $ch): string
     return '{"ok":true,"result":true}';
 }
 function curl_close(object $ch): void {}
-$wire = new BotGuardApi('https://example.invalid');
+function curl_getinfo(object $ch, int $key): int { return 200; }
+function curl_errno(object $ch): int { return 0; }
+$wire = new TelegramApiClient(['botApiHost'=>'https://example.invalid','botApiToken'=>'fixture']);
 foreach ([[], ['message','message_reaction']] as $updates) {
     $wire('setWebhook', ['allowed_updates'=>$updates,'drop_pending_updates'=>false]);
     $form = array_pop($forms);
