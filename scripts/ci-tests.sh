@@ -20,6 +20,8 @@ EOF
 case "${1:-}" in
     --check) exit 0 ;;
     --mariadb)
+        php tests/test_platform_registry.php
+        TEST_SETTINGS_MYSQL=1 php tests/test_platform_settings_store.php
         php tests/test_clean_install.php
         TEST_MEMORY_MYSQL=1 php tests/test_layered_memory.php
         php tests/test_shared_platform.php
@@ -33,6 +35,8 @@ esac
 export BOT_PROFILE_ROOT="$PWD/scratch/fixtures/profiles"
 export BOT_TRANSLATIONS_ROOT="$PWD/scratch/fixtures/translations"
 php tests/test_webhook_subscription.php
+php tests/test_platform_settings_editor.php
+php tests/test_platform_settings_store.php
 php tests/test_keyword_mutes.php
 php tests/test_configured_alias.php
 php tests/test_callback_routing.php

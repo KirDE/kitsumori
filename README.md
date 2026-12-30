@@ -1,9 +1,10 @@
 # KitsuMori
 
 KitsuMori is a PHP engine for running multiple Telegram bots from one deployment.
-Bots share a webhook URL, an external configuration file, a scheduler and a set
+Bots share a webhook URL, a private database bootstrap, a scheduler and a set
 of database tables. Each bot keeps its own history and settings under `bot_name`.
-See [Single deployment migration](docs/single-deployment-migration.md) for setup
+See [database settings and upgrades](docs/platform-config.md),
+[single deployment migration](docs/single-deployment-migration.md) for setup
 and the [migration checksum policy](docs/single-deployment-migration.md#retired-migrations).
 
 ## License and contributions
@@ -40,7 +41,7 @@ Three principles follow from the name:
 ## Per-chat settings
 
 Use `/chatsettings` in the target chat. Current Telegram administrators/owners
-and bot super administrators listed under `superAdminIds` in the external configuration may
+and bot super administrators listed under `superAdminIds` in the platform settings may
 manage that chat. Every button press rechecks authority and binds the panel to
 its actual chat. Existing `/settings` remains a separate bot-wide permission tool.
 
@@ -64,9 +65,9 @@ Telegram can drop ephemeral messages, especially for offline users.
 ```
 
 Deployment never inserts administrators or edits instance credentials. Runtime
-super-administrator authority comes only from the external configuration. The
+super-administrator authority comes only from the platform settings. The
 localized settings panel controls independently installed capabilities; defaults
-come from external profiles and per-bot/per-chat database policy, not fixed chat IDs.
+come from configured profiles and per-bot/per-chat database policy.
 
 Settings are ordinary validated JSON in `bot_chat_settings`, keyed by bot/chat.
 Changes use a revision check and append `bot_chat_settings_audit` records. These

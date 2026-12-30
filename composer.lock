@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "b1ad854f63786ab9dd37d58a4433aaab",
+    "content-hash": "3a4bc5460a894833252ea2de2a57cf1c",
     "packages": [
         {
             "name": "catfan/medoo",
@@ -1048,6 +1048,7 @@
         "php": ">=8.4.1",
         "ext-curl": "*",
         "ext-json": "*",
+        "ext-openssl": "*",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
         "ext-mbstring": "*",
