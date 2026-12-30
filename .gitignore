@@ -5,6 +5,7 @@ data/
 .env
 .idea
 /vendor/
+/scripts/libreget/node_modules/
 logs/
 !logs/.htaccess
 !logs/index.php

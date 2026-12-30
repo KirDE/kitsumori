@@ -1,0 +1,7 @@
+{
+  "name": "youtube-nas",
+  "private": true,
+  "dependencies": {
+    "ws": "8.23.0"
+  }
+}
