@@ -143,10 +143,10 @@ class InstagramModule extends Module
                     $keep = true;
                 } elseif ($download['status'] !== 'success') {
                     $failure = [$url, $download['message']];
-                } elseif ($this->sendDownloadedMedia($download, $url)) {
-                    $keep = true;
                 } else {
-                    $failure = [$url, $this->lastDownloadError];
+                    $sent = $this->sendDownloadedMedia($download, $url);
+                    $keep = $sent === true;
+                    if ($sent === false) { $failure = [$url, $this->lastDownloadError]; }
                 }
             } finally {
                 if (!$keep) { $this->bot->releaseSourceMessageAction('media_download', $url); }
@@ -544,9 +544,10 @@ class InstagramModule extends Module
                 return;
             }
 
-            if (!$this->sendDownloadedMedia($download, $url)) {
+            $sent = $this->sendDownloadedMedia($download, $url);
+            if (!$sent) {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
-                if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
+                if ($sent === false && $this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
             }
         }, $item['message_thread_id'] ?? null);
 
@@ -691,7 +692,19 @@ class InstagramModule extends Module
         return '<blockquote expandable>' . htmlspecialchars($caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
     }
 
-    private function sendDownloadedMedia(array $download, string $sourceUrl): bool
+    /** A null result leaves delivery and any failure notice to the worker already uploading this post. */
+    private function sendDownloadedMedia(array $download, string $sourceUrl): ?bool
+    {
+        if (!isset($download['resolved_url'])) { return $this->sendMediaChunks($download, $sourceUrl); }
+        // An edit can acquire its own source claim for an alias while a chunk is in flight.
+        // Only inspect chunk acknowledgements while holding the same bot/message/post lock.
+        $key = 'media_delivery_'.$this->bot->chatId.'_'.$this->bot->messageId.'_'.$download['resolved_url'];
+        $sent = (new CacheHelper())->withLock($key, fn() => $this->sendMediaChunks($download, $sourceUrl), false);
+        if ($sent === null) { $this->lastDownloadError = 'This post is still uploading. Retry shortly.'; }
+        return $sent;
+    }
+
+    private function sendMediaChunks(array $download, string $sourceUrl): bool
     {
         try {
             $chunks = array_chunk($download['media'], 10);

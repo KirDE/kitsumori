@@ -15,6 +15,7 @@ final class LibreRouteBot extends Bot
 {
     public array $disabled = [], $claims = [], $uploads = [], $warnings = [], $edits = [], $deletions = [];
     public bool $rejectNextPhoto = false;
+    public ?Closure $duringPhoto = null;
 
     public function __construct() { $this->chatId = -12; $this->messageId = 34; }
     public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
@@ -53,6 +54,7 @@ final class LibreRouteBot extends Bot
     public function sendPhoto($path, $params = [])
     {
         $this->uploads[] = [[$path], $params, $this->chatId, $this->messageId];
+        if ($this->duringPhoto) { ($this->duringPhoto)(); }
         if ($this->rejectNextPhoto) {
             $this->rejectNextPhoto = false;
             return ['ok' => false, 'description' => 'Photo rejected'];
@@ -81,7 +83,7 @@ final class LibreRouteBot extends Bot
 
 final class LibreSocialRoute extends InstagramModule
 {
-    public array $requested = [], $responses = [];
+    public array $requested = [], $responses = [], $resolved = [];
     public int $legacyCalls = 0;
     public ?Closure $afterDownload = null;
     protected function waitBeforeRetry(int $seconds): void { throw new RuntimeException('Unexpected provider delay'); }
@@ -97,7 +99,7 @@ final class LibreSocialRoute extends InstagramModule
         if ($media instanceof Throwable) { throw $media; }
         if ($this->afterDownload) { ($this->afterDownload)(); }
         return ['title' => 'A &amp; B <item> #tag', 'media' => $media,
-            'resolved_url' => explode('?', $url)[0]];
+            'resolved_url' => $this->resolved[$url] ?? explode('?', $url)[0]];
     }
 }
 
@@ -217,6 +219,26 @@ try {
     routeCheck($spotify->clients === $tracks && array_column(array_slice($bot->uploads, 8), 0)
         === [['fixture.mp3'], ['example.mp3']] && $social->legacyCalls === 0,
         'Default Spotify delivery is independent from LibreGet, and edits skip confirmed tracks');
+
+    // Interleave an edit while Telegram has yet to acknowledge the original upload.
+    $racing = new LibreRouteBot();
+    $original = new LibreSocialRoute($racing);
+    $edited = new LibreSocialRoute($racing);
+    $short = 'https://vm.tiktok.com/another/';
+    $original->resolved[$short] = $photos;
+    $original->responses[$short] = $edited->responses[$photos] = [$photo(7)];
+    $racing->rejectNextPhoto = true;
+    $racing->duringPhoto = static function () use ($racing, $edited, $photos): void {
+        $racing->duringPhoto = null;
+        $edited->instaDownload($photos);
+    };
+    $original->instaDownload($short);
+    routeCheck($edited->requested === [$photos] && !$racing->claims && count($racing->warnings) === 1
+        && count($racing->uploads) === 1, 'An in-flight alias cannot retain a successful source claim or send twice');
+    routeCheck($edited->retryDownload($photos) && count($racing->uploads) === 2,
+        'Retrying the edit delivers after the first upload failed');
+    $original->instaDownload($short);
+    routeCheck(count($racing->uploads) === 2, 'The acknowledged direct retry also covers the short URL');
     echo "libreget_routing=passed\n";
 } finally {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
