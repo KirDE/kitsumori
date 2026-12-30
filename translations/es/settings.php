@@ -8,6 +8,18 @@ return [
     'timezone_reset' => 'Usar la zona horaria del bot ({zone})',
     'timezone_invalid' => 'Zona horaria desconocida. El ajuste no ha cambiado.',
     'ai_chat' => '🤖 Chat con IA (/q, /c, Bot)',
+    'mentions' => '💬 Cómo dirigirse al bot',
+    'mentions_enabled' => 'Responder a menciones',
+    'mentions_profile' => 'Nombres y patrones del perfil — <code>{names}</code>',
+    'mentions_custom' => 'Nombres en este chat — <code>{names}</code>',
+    'mentions_none' => 'ninguno',
+    'mentions_clear' => 'Ignorar los nombres',
+    'mentions_restore' => 'Restaurar nombres del perfil',
+    'mentions_reset' => 'Restablecer todos los ajustes de menciones',
+    'mentions_usage' => 'Para cambiar los nombres y alias, sepáralos con comas en <code>/chatsettings mentions names NOMBRE, ALIAS</code>.
+
+El primer botón controla todas las menciones. El segundo activa las respuestas al @usuario del bot. Los comandos /q y /question funcionan independientemente de estos botones.',
+    'mentions_invalid' => 'Revisa el comando. Usa hasta {count} nombres de {length} caracteres como máximo cada uno. Empieza con una letra o un número. Los ajustes no han cambiado.',
     'image_generation' => '🎨 Herramientas de imagen',
     'profanity_filter' => '🤬 Filtro de lenguaje ofensivo',
 

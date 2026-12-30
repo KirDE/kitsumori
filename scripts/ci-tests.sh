@@ -23,6 +23,8 @@ case "${1:-}" in
         php tests/test_platform_registry.php
         TEST_SETTINGS_MYSQL=1 php tests/test_platform_settings_store.php
         php tests/test_clean_install.php
+        php tests/test_reaction_statistics.php
+        TEST_JOIN_MYSQL=1 php tests/test_join_requests.php
         TEST_MEMORY_MYSQL=1 php tests/test_layered_memory.php
         php tests/test_shared_platform.php
         php tests/test_wallet_integrity.php
@@ -39,6 +41,9 @@ php tests/test_platform_settings_editor.php
 php tests/test_platform_settings_store.php
 php tests/test_keyword_mutes.php
 php tests/test_update_routes.php
+php tests/test_chat_mentions.php
+php tests/test_join_requests.php
+php tests/test_command_menus.php
 php tests/test_message_pipeline.php
 php tests/test_telegram_api_client.php
 php tests/test_module_registry.php

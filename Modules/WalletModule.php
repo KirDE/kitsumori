@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\ReactionHandler;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\WalletLedger;
 use PDO;
@@ -200,75 +201,12 @@ class WalletModule extends Module
     }
 
     /**
-     * Reconcile a Telegram message_reaction state transition and apply the
-     * matching FoxCoin ledger changes. Telegram sends complete old/new sets
-     * for one actor, so the stored state also makes retries idempotent.
+     * Compatibility entry point for direct wallet callers. Telegram delivery
+     * normally enters through Bot's shared reaction handler.
      */
     public function handleReactionUpdate(array $update): void
     {
-        $reaction = $update['message_reaction'] ?? [];
-        $chatId = (int)($reaction['chat']['id'] ?? 0);
-        $messageId = (int)($reaction['message_id'] ?? 0);
-        $updateId = (int)($update['update_id'] ?? 0);
-        if (!$chatId || !$messageId) {
-            return;
-        }
-
-        $actorType = isset($reaction['user']) ? 'user' : 'actor_chat';
-        $actor = $reaction[$actorType] ?? [];
-        $actorId = (int)($actor['id'] ?? 0);
-        if (!$actorId) {
-            return;
-        }
-
-        $message = $this->bot->db->get('bot_messages', ['id', 'user_id'], [
-            'AND' => [
-                'bot_name' => $this->bot->botName,
-                'chat_id' => $chatId,
-                'message_id' => $messageId,
-            ],
-        ]);
-        if (!$message) {
-            $this->bot->log("Reaction ignored: source message {$chatId}:{$messageId} is not in bot_messages");
-            return;
-        }
-
-        $recipientId = (int)$message['user_id'];
-        $old = $this->normalizeReactionSet($reaction['old_reaction'] ?? []);
-        $new = $this->normalizeReactionSet($reaction['new_reaction'] ?? []);
-        $removed = array_diff_key($old, $new);
-        $added = array_diff_key($new, $old);
-
-        foreach ($removed as $reactionKey => $reactionData) {
-            $this->removeReaction(
-                $updateId, $chatId, $messageId, (int)$message['id'], $recipientId,
-                $actorType, $actorId, $reactionKey, $reactionData
-            );
-        }
-        foreach ($added as $reactionKey => $reactionData) {
-            $this->addReaction(
-                $updateId, $chatId, $messageId, (int)$message['id'], $recipientId,
-                $actorType, $actorId, $reactionKey, $reactionData
-            );
-        }
-    }
-
-    private function normalizeReactionSet(array $reactions): array
-    {
-        $result = [];
-        foreach ($reactions as $item) {
-            $type = (string)($item['type'] ?? 'unknown');
-            if ($type === 'emoji') {
-                $value = (string)($item['emoji'] ?? '');
-            } elseif ($type === 'custom_emoji') {
-                $value = (string)($item['custom_emoji_id'] ?? '');
-            } else {
-                $value = $type;
-            }
-            $key = $type . ':' . $value;
-            $result[$key] = $item;
-        }
-        return $result;
+        (new ReactionHandler($this->bot))->handle($update, $this->consumeReaction(...));
     }
 
     private function calculateReactionReward(int $chatId, int $recipientId): array
@@ -316,101 +254,27 @@ class WalletModule extends Module
         return [min($amountMilli, $this->rewardConfig['max_reward_milli']), $meta];
     }
 
-    private function addReaction(
-        int $updateId, int $chatId, int $messageId, int $internalMessageId,
-        int $recipientId, string $actorType, int $actorId,
-        string $reactionKey, array $reactionData
-    ): void {
-        $existing = $this->bot->db->has('bot_message_reactions', [
-            'AND' => [
-                'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-                'message_id' => $messageId, 'actor_type' => $actorType,
-                'actor_id' => $actorId, 'reaction_key' => $reactionKey,
-            ],
-        ]);
-        if ($existing) {
-            return;
+    /** Return the signed amount recorded with the shared state transition. */
+    public function consumeReaction(array $event, int $internalMessageId, int $awardedMilli): int
+    {
+        if ($event['bot_name'] !== $this->bot->botName || !$this->bot->db->pdo->inTransaction()) {
+            throw new \LogicException('Reaction outside its bot transaction');
         }
-
-        // Self-reactions remain visible in stats but do not mint FoxCoins.
-        [$rewardMilli, $meta] = ($actorType === 'user' && $actorId === $recipientId)
-            ? [0, ['type' => 'reaction', 'self_reaction' => true]]
-            : $this->calculateReactionReward($chatId, $recipientId);
-        $idem = hash('sha256', $this->bot->botName . ":reaction:add:{$updateId}:{$chatId}:{$messageId}:{$actorType}:{$actorId}:{$reactionKey}", true);
-        $eventKey = bin2hex($idem);
-
-        try {
-            $this->bot->db->action(function ($db) use (
-                $updateId, $chatId, $messageId, $internalMessageId, $recipientId,
-                $actorType, $actorId, $reactionKey, $reactionData, $rewardMilli,
-                $meta, $idem, $eventKey
-            ) {
-                if ($db->has('bot_reaction_events', ['event_key' => $eventKey])) return;
-
-                $db->insert('bot_message_reactions', [
-                    'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-                    'message_id' => $messageId, 'message_user_id' => $recipientId,
-                    'actor_type' => $actorType, 'actor_id' => $actorId,
-                    'reaction_key' => $reactionKey,
-                    'reaction_json' => json_encode($reactionData, JSON_UNESCAPED_UNICODE),
-                    'awarded_milli' => $rewardMilli,
-                ]);
-                $db->insert('bot_reaction_events', [
-                    'event_key' => $eventKey, 'update_id' => $updateId,
-                    'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-                    'message_id' => $messageId, 'recipient_user_id' => $recipientId,
-                    'actor_type' => $actorType, 'actor_id' => $actorId,
-                    'reaction_key' => $reactionKey, 'action' => 'add',
-                    'amount_milli' => $rewardMilli,
-                ]);
-                if ($rewardMilli !== 0) {
-                    $this->applyReactionLedgerChange($db, $chatId, $recipientId, $internalMessageId, $rewardMilli, $idem, $meta);
-                }
-            });
-        } catch (\Throwable $e) {
-            $this->bot->log('addReaction Error: ' . $e->getMessage());
+        $chat = $event['chat_id'];
+        $recipient = $event['recipient_user_id'];
+        if ($event['action'] === 'remove') {
+            $amount = -$awardedMilli;
+            $meta = ['type'=>'reaction', 'reversal'=>true];
+        } elseif ($event['actor_type'] === 'user' && $event['actor_id'] === $recipient) {
+            return 0;
+        } else {
+            [$amount, $meta] = $this->calculateReactionReward($chat, $recipient);
         }
-    }
-
-    private function removeReaction(
-        int $updateId, int $chatId, int $messageId, int $internalMessageId,
-        int $recipientId, string $actorType, int $actorId,
-        string $reactionKey, array $reactionData
-    ): void {
-        $where = ['AND' => [
-            'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-            'message_id' => $messageId, 'actor_type' => $actorType,
-            'actor_id' => $actorId, 'reaction_key' => $reactionKey,
-        ]];
-        $stored = $this->bot->db->get('bot_message_reactions', '*', $where);
-        if (!$stored) return;
-
-        $reversal = -(int)$stored['awarded_milli'];
-        $idem = hash('sha256', $this->bot->botName . ":reaction:remove:{$updateId}:{$chatId}:{$messageId}:{$actorType}:{$actorId}:{$reactionKey}", true);
-        $eventKey = bin2hex($idem);
-        try {
-            $this->bot->db->action(function ($db) use (
-                $where, $updateId, $chatId, $messageId, $internalMessageId,
-                $recipientId, $actorType, $actorId, $reactionKey, $reversal,
-                $idem, $eventKey
-            ) {
-                if ($db->has('bot_reaction_events', ['event_key' => $eventKey])) return;
-                if ($db->delete('bot_message_reactions', $where)->rowCount() !== 1) return;
-                $db->insert('bot_reaction_events', [
-                    'event_key' => $eventKey, 'update_id' => $updateId,
-                    'bot_name' => $this->bot->botName, 'chat_id' => $chatId,
-                    'message_id' => $messageId, 'recipient_user_id' => $recipientId,
-                    'actor_type' => $actorType, 'actor_id' => $actorId,
-                    'reaction_key' => $reactionKey, 'action' => 'remove',
-                    'amount_milli' => $reversal,
-                ]);
-                if ($reversal !== 0) {
-                    $this->applyReactionLedgerChange($db, $chatId, $recipientId, $internalMessageId, $reversal, $idem, ['type' => 'reaction', 'reversal' => true]);
-                }
-            });
-        } catch (\Throwable $e) {
-            $this->bot->log('removeReaction Error: ' . $e->getMessage());
+        if ($amount !== 0) {
+            $this->applyReactionLedgerChange($this->bot->db, $chat, $recipient, $internalMessageId,
+                $amount, hex2bin($event['event_key']), $meta);
         }
+        return $amount;
     }
 
     private function applyReactionLedgerChange($db, int $chatId, int $userId, int $refId, int $amountMilli, string $idem, array $meta): void

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\ChatMentions;
 use kirde\KobametalBot\Helpers\ChatSettings;
 use kirde\KobametalBot\Helpers\CommandReply;
 
@@ -12,6 +13,8 @@ require_once dirname(__DIR__) . '/Helpers/Localization.php';
 
 class ChatSettingsModule extends Module
 {
+    private const MENTION_ACTIONS = ['mentions', 'mentions_enabled', 'mentions_username', 'mentions_names', 'mentions_reset'];
+
     public function getDescription(): string { return $this->bot->t('help.chatsettings'); }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -33,6 +36,7 @@ class ChatSettingsModule extends Module
             return;
         }
         $timezone = ($params[0] ?? '') === 'timezone';
+        $mentions = ($params[0] ?? '') === 'mentions' && $this->bot->featureAvailable('ai_chat', $chatId);
         try {
             $notice = '';
             if ($timezone && count($params) > 1) {
@@ -44,13 +48,22 @@ class ChatSettingsModule extends Module
                     $ok = $repo->change($chatId, 'timezone', $zone === 'reset' ? '' : $zone, $actorId, $repo->get($chatId)['revision']);
                     $notice = $this->bot->t($ok ? 'settings.updated' : 'settings.stale');
                 }
+            } elseif ($mentions && count($params) > 1) {
+                try {
+                    $saved = $this->saveMentions($chatId, $actorId, array_slice($params, 1));
+                    $notice = $this->bot->t($saved ? 'settings.updated' : 'settings.stale');
+                } catch (\InvalidArgumentException) {
+                    $notice = $this->bot->t('settings.mentions_invalid', [
+                        'count' => ChatMentions::MAX_NAMES, 'length' => ChatMentions::MAX_LENGTH,
+                    ]);
+                }
             }
-            $panel = $this->panel($chatId, $timezone ? 'timezone' : '');
+            $panel = $this->panel($chatId, $mentions ? 'mentions' : ($timezone ? 'timezone' : ''));
             if ($notice !== '') { $panel['text'] = $notice . "\n\n" . $panel['text']; }
         }
         catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
-            $this->bot->sendInitiatorReply($message, $this->bot->t($timezone ? 'settings.save_failed' : 'settings.load_failed'), ['reply' => true]);
+            $this->bot->sendInitiatorReply($message, $this->bot->t($timezone || $mentions ? 'settings.save_failed' : 'settings.load_failed'), ['reply' => true]);
             return;
         }
         $result = $this->bot->sendInitiatorReply($message, $panel['text'], [
@@ -101,7 +114,8 @@ class ChatSettingsModule extends Module
             return true;
         }
         $feature = $parts[3];
-        if ((!in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset', 'timezone', 'timezone_reset'], true)
+        $mentions = in_array($feature, self::MENTION_ACTIONS, true);
+        if ((!$mentions && !in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset', 'timezone', 'timezone_reset'], true)
             && !array_key_exists($feature, ChatSettings::features()))
             || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
                 : !in_array($parts[4], ['0', '1'], true))) {
@@ -109,6 +123,7 @@ class ChatSettingsModule extends Module
             return true;
         }
         if ((array_key_exists($feature,ChatSettings::features()) && !$this->bot->featureAvailable($feature,$chatId))
+            || ($mentions && !$this->bot->featureAvailable('ai_chat', $chatId))
             || (in_array($feature,['welcome','welcome_reset'],true) && !$this->bot->featureAvailable('welcome_enabled',$chatId))) {
             $this->bot->answerCallbackQuery($queryId,$this->bot->t('settings.unknown'),true); return true;
         }
@@ -122,11 +137,22 @@ class ChatSettingsModule extends Module
                 'locale' => ['locale', $parts[4]],
                 default => [$feature, $parts[4] === '1'],
             };
-            if (!in_array($feature, ['refresh', 'language', 'welcome', 'timezone'], true)
-                && !$repository->change($chatId, $key, $value, $actorId, (int)$parts[2])) {
-                $noticeKey = 'settings.stale';
+            $revision = (int)$parts[2];
+            if ($mentions) {
+                $args = match ($feature) {
+                    'mentions_enabled' => [$value ? 'on' : 'off'],
+                    'mentions_username' => ['username', $value ? 'on' : 'off'],
+                    'mentions_names' => ['names', $value ? 'reset' : 'off'],
+                    'mentions_reset' => ['reset'],
+                    default => [],
+                };
+                $saved = !$args || $this->saveMentions($chatId, $actorId, $args, $revision);
+            } else {
+                $saved = in_array($feature, ['refresh', 'language', 'welcome', 'timezone'], true)
+                    || $repository->change($chatId, $key, $value, $actorId, $revision);
             }
-            $panel = $this->panel($chatId, str_replace('_reset', '', $feature));
+            if (!$saved) { $noticeKey = 'settings.stale'; }
+            $panel = $this->panel($chatId, $mentions ? 'mentions' : str_replace('_reset', '', $feature));
         } catch (\Throwable $error) {
             $this->bot->log('chat_settings_error=' . $error::class);
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.save_failed'), true);
@@ -137,11 +163,54 @@ class ChatSettingsModule extends Module
         return true;
     }
 
+    private function saveMentions(int $chatId, int $actor, array $args, ?int $revision = null): bool
+    {
+        $repository = $this->bot->chatSettingsRepository();
+        $settings = $repository->get($chatId);
+        $override = ChatMentions::edit($settings['config']['mentions'] ?? [], $args);
+        return $repository->change($chatId, 'mentions', $override, $actor, $revision ?? $settings['revision']);
+    }
+
+    private function mentionPanel(int $chatId, array $settings): array
+    {
+        $profile = $this->bot->themeProfile($chatId);
+        $override = $settings['config']['mentions'] ?? [];
+        $enabled = $override['enabled'] ?? true;
+        $username = $override['username'] ?? true;
+        $names = $override['names'] ?? array_unique(array_filter([
+            $profile['mention_pattern'] ?? null, $profile['alias_pattern'] ?? null,
+        ], 'is_string'));
+        $list = $names ? mb_strimwidth(implode(', ', $names), 0, 1200, '…') : $this->bot->t('settings.mentions_none');
+        $text = '<b>' . $this->bot->t('settings.mentions') . "</b>\n\n";
+        $text .= $this->bot->t(isset($override['names']) ? 'settings.mentions_custom' : 'settings.mentions_profile',
+            ['names' => htmlspecialchars($list, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')]);
+        $text .= "\n\n" . $this->bot->t('settings.mentions_usage');
+        $policy = $this->bot->chatAiPolicy($chatId);
+        if (!$settings['features']['ai_chat'] || ($policy['active'] && !$policy['enabled'])) {
+            $text .= "\n\n" . $this->bot->t('common.ai_chat_disabled');
+        }
+        $prefix = "cs|{$chatId}|{$settings['revision']}|";
+        $rows = [
+            [['text' => ($enabled ? '✅ ' : '⛔ ') . $this->bot->t('settings.mentions_enabled'),
+                'callback_data' => $prefix . 'mentions_enabled|' . (int)!$enabled]],
+            [['text' => ($username ? '✅ @' : '⛔ @') . ltrim($this->bot->telegramUsername(), '@'),
+                'callback_data' => $prefix . 'mentions_username|' . (int)!$username]],
+            [['text' => $this->bot->t($names ? 'settings.mentions_clear' : 'settings.mentions_restore'),
+                'callback_data' => $prefix . 'mentions_names|' . (int)!$names]],
+            [['text' => $this->bot->t('settings.mentions_reset'), 'callback_data' => $prefix . 'mentions_reset|0']],
+            [['text' => $this->bot->t('common.back'), 'callback_data' => $prefix . 'refresh|0']],
+        ];
+        return ['text' => $text, 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+    }
+
     private function panel(int $chatId, string $tab = ''): array
     {
         $repository = $this->bot->chatSettingsRepository();
         if ($repository === null) { throw new \RuntimeException('Chat settings storage unavailable'); }
         $settings = $repository->get($chatId);
+        if ($tab === 'mentions') {
+            return $this->mentionPanel($chatId, $settings);
+        }
         $rows = [];
         $timezone = $this->bot->t('settings.timezone', ['zone' => $settings['timezone']]);
         if ($tab === 'timezone') {
@@ -174,6 +243,10 @@ class ChatSettingsModule extends Module
             $enabled = $settings['features'][$key];
             $rows[] = [['text' => ($enabled ? '✅ ' : '⛔ ') . $this->bot->t('settings.' . $key),
                 'callback_data' => "cs|{$chatId}|{$settings['revision']}|{$key}|" . (int)!$enabled]];
+            if ($key === 'ai_chat') {
+                $rows[] = [['text' => $this->bot->t('settings.mentions'),
+                    'callback_data' => "cs|{$chatId}|{$settings['revision']}|mentions|0"]];
+            }
         }
         $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];

@@ -94,6 +94,10 @@ class Bot
             return;
         }
 
+        if ($update->type === 'chat_join_request') {
+            $this->updateJoinInbox($update);
+            return;
+        }
         $this->redactAndLog($incoming);
         if (!$this->passesAdmission($incoming)) {
             return;
@@ -126,6 +130,12 @@ class Bot
 
     private function redactAndLog(IncomingMessage $incoming): void
     {
+        $data = $incoming->data['callback_query']['data'] ?? null;
+        if (is_string($data) && Helpers\ModuleRegistry::installed()->callbackOwner($data) === 'join_requests') {
+            // The callback message can include names and links from the moderator's inbox.
+            $this->log('telegram_update=join_request_button');
+            return;
+        }
         if (preg_match('~^/code(?:@[A-Za-z0-9_]+)?(?:\s|_|$)~iu', (string)($incoming->data['message']['text'] ?? ''))) {
             $incoming->dbMessage = '[activation command redacted]';
         }
@@ -147,7 +157,11 @@ class Bot
                 $this->chatSettingsRepository(),
                 fn(int $chat, int $message, int $due) => $this->scheduleMessageCleanup($chat, $message, $due)
             );
-            return !$guard->handle($incoming->data);
+            $consumed = $guard->handle($incoming->data);
+            if ($incoming->envelope()->type === 'chat_member') {
+                $this->updateJoinInbox($incoming->envelope());
+            }
+            return !$consumed;
         } catch (\Throwable $error) {
             return $this->retryUpdate('bot_guard_error=', $error);
         }
@@ -282,7 +296,7 @@ class Bot
     private function handlePrivateAdminCommand(array $command): bool
     {
         if (($this->messageId !== 0 && !isset($command['ephemeral_message_id']))
-            || !preg_match('~^/chatsettings(?:@|\s|_|$)~iu', $command['text'] ?? '')) {
+            || !preg_match('~^/(?:chatsettings|joinrequests)(?:@|\s|_|$)~iu', $command['text'] ?? '')) {
             return false;
         }
         $id = $command['ephemeral_message_id'] ?? null;
@@ -304,6 +318,22 @@ class Bot
         return true;
     }
 
+    /** A request is neither a message nor membership. Do not log, register, greet or award its applicant. */
+    private function updateJoinInbox(Helpers\TelegramUpdate $update): void
+    {
+        if (!$update->chatId || $update->chatId >= 0 || !$update->senderId
+            || !in_array($update->payload['chat']['type'] ?? null, ['group', 'supergroup'], true)) { return; }
+        $this->chatId = $update->chatId;
+        try {
+            $this->db ??= $this->initDatabase();
+            if (!in_array('join_requests', $this->themeProfile()['modules'], true)) { return; }
+            [$inbox] = Helpers\ModuleRegistry::installed()->activate($this, ['join_requests']);
+            $inbox->receive($update);
+        } catch (\Throwable $error) {
+            $this->retryUpdate('join_request_error=', $error);
+        }
+    }
+
     // Reaction updates do not have a message, and anonymous reactions need no synthetic sender.
     private function processReaction(Helpers\TelegramUpdate $update): void
     {
@@ -317,8 +347,11 @@ class Bot
         $this->db ??= $this->initDatabase();
         $this->registerModules();
         $wallet = $this->getModule('wallet');
-        if ($wallet instanceof Modules\WalletModule) {
-            $wallet->handleReactionUpdate($this->incomingMessage->data);
+        try {
+            $consume = $wallet instanceof Modules\WalletModule ? $wallet->consumeReaction(...) : null;
+            (new Helpers\ReactionHandler($this))->handle($this->incomingMessage->data, $consume);
+        } catch (\Throwable $error) {
+            $this->retryUpdate('reaction_error=', $error);
         }
     }
 
@@ -379,9 +412,20 @@ class Bot
         $chatId = (int)($chatId ?? $this->chatId
             ?? $this->incomingMessage->data['message']['chat']['id']
             ?? $this->incomingMessage->data['callback_query']['message']['chat']['id'] ?? 0);
-        $theme = $chatId !== 0 ? ($this->chatSettingsRepository()?->get($chatId)['config']['theme'] ?? null) : null;
+        $chat = $chatId !== 0 ? ($this->chatSettingsRepository()?->get($chatId)['config'] ?? []) : [];
         require_once __DIR__.'/Helpers/RuntimePolicy.php';
-        return Helpers\BotProfile::resolve(Helpers\RuntimePolicy::forChat($this->config ?? [], $chatId), $theme);
+        $profile = Helpers\BotProfile::resolve(Helpers\RuntimePolicy::forChat($this->config ?? [], $chatId), $chat['theme'] ?? null);
+        $profile['chat_mentions'] = $chat['mentions'] ?? [];
+        return $profile;
+    }
+
+    public function recognizesMention(string $text, bool $aliasesOnly = false, int|string|null $chatId = null): bool
+    {
+        if (trim($text) === '' || str_starts_with(ltrim($text), '/')) {
+            return false;
+        }
+        require_once __DIR__ . '/Helpers/ChatMentions.php';
+        return Helpers\ChatMentions::matches($text, $this->telegramUsername(), $this->themeProfile($chatId), $aliasesOnly);
     }
 
     public function telegramUsername(): string
@@ -452,7 +496,7 @@ class Bot
             . '/bot' . $this->botApiToken;
     }
 
-    private function telegram(): TelegramApiClient
+    public function telegram(): TelegramApiClient
     {
         return $this->telegramClient;
     }

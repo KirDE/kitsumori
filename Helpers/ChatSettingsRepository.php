@@ -9,6 +9,7 @@ use InvalidArgumentException;
 use RuntimeException;
 
 require_once __DIR__ . '/ChatSettings.php';
+require_once __DIR__ . '/ChatMentions.php';
 require_once __DIR__ . '/ChatClock.php';
 require_once __DIR__ . '/BotProfile.php';
 require_once __DIR__ . '/RuntimePolicy.php';
@@ -40,6 +41,9 @@ final class ChatSettingsRepository
             . ' WHERE bot_name=? AND chat_id=?', [$this->botName, $chatId])->fetch(PDO::FETCH_ASSOC);
         $config = $row ? json_decode($row['config_json'], true, 32, JSON_THROW_ON_ERROR) : [];
         if (!is_array($config)) { throw new RuntimeException('Invalid chat configuration'); }
+        if (isset($config['mentions']) && (!is_array($config['mentions']) || !ChatMentions::valid($config['mentions']))) {
+            throw new RuntimeException('Invalid chat mention settings');
+        }
         require_once __DIR__ . '/BotProfile.php';
         $profile=BotProfile::resolve(RuntimePolicy::forChat($this->profileConfig,$chatId),$config['theme']??null);
         $flags = array_replace(ChatSettings::defaults($chatId, $this->superAdmins, $this->profileConfig['profanityChatIds']??[]),$profile['features']);
@@ -78,7 +82,7 @@ final class ChatSettingsRepository
     }
 
     /** CAS update + audit under the same per-chat lock used by admission enforcement. */
-    public function change(int $chatId, string $feature, bool|string $value, int $actorId, int $revision, ?int $now = null): bool
+    public function change(int $chatId, string $feature, bool|string|array $value, int $actorId, int $revision, ?int $now = null): bool
     {
         if ($feature==='theme') {
             if (!is_string($value)) { throw new InvalidArgumentException('Invalid theme'); }
@@ -86,6 +90,7 @@ final class ChatSettingsRepository
         }
         $valid = match ($feature) {
             'theme' => true, // Resolved above.
+            'mentions' => is_array($value) && ChatMentions::valid($value),
             'timezone' => $value === '' || ChatSettings::validTimezone($value),
             'locale' => is_string($value) && isset(Localization::LANGUAGES[$value]),
             'welcome_template' => is_string($value) && mb_strlen($value) <= 1000 && ($value === '' || trim($value) !== ''),
@@ -109,7 +114,13 @@ final class ChatSettingsRepository
                     return false;
                 }
                 $config = $current['config'];
-                if ($feature === 'timezone' && $value === '') {
+                if ($feature === 'mentions') {
+                    if ($value === []) {
+                        unset($config['mentions']);
+                    } else {
+                        $config['mentions'] = $value;
+                    }
+                } elseif ($feature === 'timezone' && $value === '') {
                     unset($config['timezone']);
                 } elseif (is_string($value)) {
                     $config[$feature] = $value;
@@ -121,11 +132,16 @@ final class ChatSettingsRepository
                     . ' SET config_json=?,revision=revision+1,updated_by=?,updated_at=? WHERE bot_name=? AND chat_id=? AND revision=?',
                     [json_encode((object)$config, JSON_THROW_ON_ERROR), $actorId, $now, $this->botName, $chatId, $revision]);
                 if ($changed->rowCount() !== 1) { throw new RuntimeException('Concurrent settings change'); }
-                $oldValue = $feature === 'timezone' ? ($current['config']['timezone'] ?? '')
-                    : (is_bool($value) ? (int)$current['features'][$feature] : $current[$feature]);
+                $oldValue = match ($feature) {
+                    'mentions' => json_encode((object)($current['config']['mentions'] ?? []), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
+                    'timezone' => $current['config']['timezone'] ?? '',
+                    default => is_bool($value) ? (int)$current['features'][$feature] : $current[$feature],
+                };
+                $newValue = is_array($value) ? json_encode((object)$value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)
+                    : (is_bool($value) ? (int)$value : $value);
                 $this->query('INSERT INTO ' . $this->table('bot_chat_settings_audit')
                     . ' (bot_name,chat_id,revision,setting_key,old_value,new_value,actor_id,changed_at) VALUES (?,?,?,?,?,?,?,?)',
-                    [$this->botName, $chatId, $revision + 1, $feature, $oldValue, (is_bool($value) ? (int)$value : $value), $actorId, $now]);
+                    [$this->botName, $chatId, $revision + 1, $feature, $oldValue, $newValue, $actorId, $now]);
                 if ($feature === 'bot_guard' && !$value) { $ledger->disable($chatId); }
                 if (in_array($feature, ['antispam','spam_fuzzy'], true) && !$value) {
                     require_once __DIR__ . '/SpamRepository.php';
