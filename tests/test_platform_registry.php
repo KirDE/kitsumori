@@ -1,0 +1,196 @@
+<?php
+declare(strict_types=1);
+
+use kirde\KobametalBot\Helpers\{BotProfile, PlatformConfig, PlatformDatabase, PlatformDeployment, RuntimePolicyRepository, SharedPlatform};
+
+require dirname(__DIR__).'/vendor/autoload.php';
+ini_set('zend.exception_ignore_args', '1');
+if (!getenv('TEST_MARIADB_HOST') || !getenv('TEST_MARIADB_DATABASE')) {
+    throw new RuntimeException('An isolated test database is required');
+}
+
+function expectRegistry(bool $condition, string $test): void
+{
+    if (!$condition) throw new RuntimeException($test);
+}
+
+function expectPrivate(string $text): void
+{
+    foreach (['fixture-private-', 'fixture-prompt-', 'fixture-alias-'] as $marker) {
+        expectRegistry(!str_contains($text, $marker), 'Unexpected plaintext in bootstrap, command output or database');
+    }
+}
+
+/** Run every operation in a new PHP process without inheriting operator overrides. */
+function invokeRegistry(string $file, array $command, ?array $patch = null, bool $success = true, string $bot = ''): string
+{
+    $env = ['BOT_PLATFORM_CONFIG_FILE'=>$file, 'BOT_ID'=>$bot];
+    $process = proc_open([PHP_BINARY, ...$command], [['pipe','r'], ['pipe','w'], ['redirect',1]],
+        $pipes, dirname(__DIR__), $env);
+    if (!is_resource($process)) throw new RuntimeException('Cannot start registry command');
+    if ($patch !== null) fwrite($pipes[0], json_encode($patch, JSON_THROW_ON_ERROR));
+    fclose($pipes[0]);
+    $out = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $status = proc_close($process);
+    if ($command[0] !== '-r') expectPrivate($out);
+    expectRegistry(($status === 0) === $success, 'Unexpected result for '.($command[0] === '-r' ? 'worker' : $command[1]));
+    return $out;
+}
+
+function probeRegistry(string $file, string $id): array
+{
+    $code = <<<'PHP'
+    require 'vendor/autoload.php';
+    use kirde\KobametalBot\Helpers\{RuntimeConfig,RuntimePolicy,BotProfile};
+    $c = RuntimeConfig::load();
+    $chat = RuntimePolicy::forChat($c, -42);
+    echo json_encode([
+        RuntimeConfig::botName($c), $c['alias'], $c['superAdminIds'],
+        $c['runtimeSettings']['activation_required'], $chat['runtimeSettings']['features']['welcome_enabled'],
+        BotProfile::prompt(BotProfile::resolve($c), 'question'),
+        $c['translationCatalogues']['en']['messages']['greeting'],
+        RuntimeConfig::shared()['jobs']['guard']['schedule'],
+    ], JSON_THROW_ON_ERROR);
+    PHP;
+    return json_decode(invokeRegistry($file, ['-r',$code], bot:$id), true, 32, JSON_THROW_ON_ERROR);
+}
+
+function checkRegistry(bool $existing): void
+{
+    $prefix = 'rg'.bin2hex(random_bytes(5)).'_';
+    $dir = sys_get_temp_dir().'/'.$prefix;
+    $file = $dir.'/registry.php';
+    $shared = [
+        'dbHost'=>getenv('TEST_MARIADB_HOST'), 'dbPort'=>getenv('TEST_MARIADB_PORT') ?: 3306,
+        'dbName'=>getenv('TEST_MARIADB_DATABASE'), 'dbUser'=>getenv('TEST_MARIADB_USER'),
+        'dbPass'=>(string)getenv('TEST_MARIADB_PASSWORD'), 'dbPrefix'=>$prefix,
+        'runtimeRoot'=>$dir.'/runtime', 'migrationGate'=>$dir.'/gate', 'migrationMarker'=>$dir.'/paused',
+        'runtimeSettingsSource'=>'database', 'superAdminIds'=>[101], 'timezone'=>'UTC',
+        'chatGptApiKey'=>'fixture-private-provider', 'logViewerPassword'=>'fixture-private-viewer',
+        'jobs'=>['guard'=>['script'=>'cli_bot_guard.php','schedule'=>'*/5 * * * *','args'=>[]]],
+    ];
+    $db = PlatformDatabase::connect($shared);
+    $profile = BotProfile::resolve(['profiles'=>[]]);
+    unset($profile['resourceRoot'], $profile['id']);
+    $profile['prompts'] = ['question.txt'=>'fixture-prompt-α'];
+    $p = [
+        'version'=>2, 'shared'=>$shared, 'profiles'=>['default'=>$profile],
+        'translations'=>['en'=>['messages'=>['greeting'=>'Hello 👋']]],
+        'deployment'=>['engineRoot'=>dirname(__DIR__), 'backupRoot'=>$dir.'/backup', 'webhookUrl'=>'https://example.invalid/fixture/'],
+    ];
+    foreach (['first', '007'] as $id) {
+        $p['bots'][$id] = [
+            'botName'=>'name_'.$id, 'storageBotName'=>'store_'.$id, 'alias'=>'fixture-alias-'.$id,
+            'botApiToken'=>'fixture-private-token-'.$id, 'webhookSecret'=>'fixture-private-hook-'.$id,
+            'superAdminIds'=>$id==='first' ? [102] : [103], 'developerNoticeRecipient'=>104,
+        ];
+    }
+    $tables = static fn() => array_filter($db->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN),
+        static fn($table) => str_starts_with($table, $prefix) && preg_match('/^[a-zA-Z0-9_]+$/D', $table));
+    expectRegistry(!$tables(), 'Synthetic database prefix collision');
+    expectRegistry(mkdir($dir,0700), 'Cannot create private registry directory');
+    try {
+        mkdir($dir.'/runtime',0700);
+        mkdir($dir.'/backup',0700);
+        $write = static function() use (&$p,$file): void {
+            file_put_contents($file, '<?php return '.var_export($p,true).';');
+            chmod($file,0600);
+        };
+        $write();
+        $schema = ['cli_platform.php','--schema'];
+        $cli = 'cli_platform_settings.php';
+        if ($existing) {
+            invokeRegistry($file,$schema);
+            $repo = new RuntimePolicyRepository($db,$prefix,'store_first');
+            $policy = SharedPlatform::initialPolicy(PlatformConfig::forBot($p,'first'));
+            $policy['activation_required'] = true;
+            expectRegistry($repo->write(0,$policy,101,0) && $repo->write(-42,['features'=>['welcome_enabled'=>false]],101,0),
+                'Seed pre-existing administrator overrides');
+            $db->exec("INSERT INTO {$prefix}bot_messages (bot_name,chat_id,user_id,message_id,type,message)
+                VALUES ('store_first',-42,201,1,'text','preserved')");
+            // Legacy installations can resolve a unique existing database via the migration gate.
+            unset($p['shared']['dbName']);
+            $write();
+        }
+        $secret = $p['bots']['first']['webhookSecret'];
+        $p['bots']['first']['webhookSecret'] = $p['bots']['007']['webhookSecret'];
+        $write();
+        invokeRegistry($file,[$cli,'--dry-run'],success:false);
+        $p['bots']['first']['webhookSecret'] = $secret;
+        $write();
+        $original = file_get_contents($file);
+        invokeRegistry($file,[$cli,'--dry-run']);
+        expectRegistry(file_get_contents($file)===$original && !glob($dir.'/backup/*') && !in_array($prefix.'bot_platform_config',$tables(),true),
+            'Dry run must leave the registry and database untouched');
+        invokeRegistry($file,[$cli,'--migrate']);
+        $backups = glob($dir.'/backup/*.php');
+        expectRegistry(count($backups)===2, 'Original registry and recovery bootstrap must be backed up');
+        foreach ([$file,...$backups] as $private) {
+            clearstatcache(true,$private);
+            expectRegistry((fileperms($private)&0777)===0600,'A registry file is accessible beyond its owner');
+        }
+        expectPrivate(file_get_contents($file));
+        $raw = require $file;
+        expectRegistry($raw['version']===3 && isset($raw['settingsKey']) && $raw['database']['dbName']===$shared['dbName']
+            && !array_diff(array_keys($raw),['version','database','settingsKey']),
+            'Customization fields must leave the bootstrap');
+        if (!$existing) invokeRegistry($file,$schema);
+        $snapshot = static fn() => $db->query("SELECT revision,payload FROM {$prefix}bot_platform_config")->fetchAll(PDO::FETCH_ASSOC);
+        $first = $snapshot();
+        expectRegistry(count($first)===1 && (int)$first[0]['revision']===1, 'Expected one initial revision');
+        expectPrivate($first[0]['payload']);
+        $status = invokeRegistry($file,[$cli,'--status']);
+        expectRegistry(str_contains($status, 'settings=database revision=1') && !str_contains($status,$raw['settingsKey']),
+            'Status must report the active revision without exposing the bootstrap key');
+        invokeRegistry($file,[$cli,'--migrate']);
+        expectRegistry($snapshot()===$first, 'Repeated import overwrote the current revision');
+        $platform = PlatformDeployment::read($file);
+        $resolved = $p;
+        $resolved['shared']['dbName'] = $shared['dbName'];
+        expectRegistry(PlatformConfig::readFile($file)===$resolved && $platform===($resolved+['_registryFile'=>$file])
+            && PlatformConfig::webhookIdentity($platform,'fixture-private-hook-007')==='007',
+            'Resolved platform must preserve routing, identities and provider credentials');
+        $expected = ['store_first','fixture-alias-first',[101,102],$existing,!$existing,'fixture-prompt-α','Hello 👋','*/5 * * * *'];
+        expectRegistry(probeRegistry($file,'first')===$expected,'Worker lost runtime policy, chat override, prompt or job');
+        $other = probeRegistry($file,'007');
+        expectRegistry($other===['store_007','fixture-alias-007',[101,103],false,true,'fixture-prompt-α','Hello 👋','*/5 * * * *'],
+            'Bot-specific policy leaked across identities');
+        $patch = [
+            ['path'=>['bots','first','alias'],'value'=>'fixture-alias-edited'],
+            ['path'=>['bots','first','developerNoticeRecipient'],'remove'=>true],
+        ];
+        $change = [$cli,'--patch','--revision=1'];
+        invokeRegistry($file,$change,[...$patch,['path'=>['bots','first','superAdminIds'],'value'=>[-1]]],false);
+        expectRegistry($snapshot()===$first,'Invalid multi-field patch must be atomic');
+        invokeRegistry($file,$change,$patch);
+        $second = $snapshot();
+        expectRegistry((int)$second[0]['revision']===2,'Successful patch must advance revision once');
+        expectPrivate($second[0]['payload']);
+        invokeRegistry($file,$change,[['path'=>['bots','first','alias'],'value'=>'fixture-alias-stale']],false);
+        invokeRegistry($file,[$cli,'--migrate']);
+        $expected[1] = 'fixture-alias-edited';
+        $reloaded = PlatformConfig::readFile($file);
+        expectRegistry(!isset($reloaded['bots']['first']['developerNoticeRecipient']) && $reloaded['bots']['007']===$p['bots']['007']
+            && probeRegistry($file,'first')===$expected && probeRegistry($file,'007')===$other, 'Updated state must survive restart');
+        invokeRegistry($file,[$cli,'--rollback']);
+        expectRegistry((require $file)===$p && $snapshot()===$second, 'Rollback must restore v2 and retain database edits');
+        invokeRegistry($file,[$cli,'--migrate']);
+        expectRegistry($snapshot()===$second && probeRegistry($file,'first')===$expected,
+            'Resuming after rollback must reactivate the edited snapshot');
+        if ($existing) {
+            expectRegistry($repo->get(0)===['settings'=>$policy,'revision'=>1] && $repo->get(-42)['revision']===1
+                && $db->query("SELECT message FROM {$prefix}bot_messages WHERE bot_name='store_first' AND chat_id=-42")->fetchColumn()==='preserved',
+                'Registration changed historical messages or runtime policy');
+        }
+    } finally {
+        foreach ($tables() as $table) $db->exec("DROP TABLE $table");
+        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($files as $item) $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+        rmdir($dir);
+    }
+}
+
+checkRegistry(false);
+checkRegistry(true);
+echo "platform_registry=fresh_and_existing_passed\n";

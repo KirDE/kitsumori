@@ -13,10 +13,23 @@ final class PlatformConfig
         'instaDownloaderRapidApiKey', 'rapidApiSpotifyKey', 'logViewerPassword', 'youtubeApiKey',
     ];
 
-    public static function readFile(string $file):array
+    public static function bootstrap(string $file): array
     {
         try{$raw=(static fn($path)=>require $path)($file);}catch(\Throwable){throw new \RuntimeException('Cannot load platform configuration');}
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');return $raw;
+    }
+
+    public static function readFile(string $file): array
+    {
+        $raw = self::bootstrap($file);
+        if (($raw['version'] ?? null) !== 3) return $raw;
+        try {
+            require_once __DIR__.'/PlatformRegistry.php';
+            return (new PlatformRegistry($raw))->read()['platform'];
+        } catch (\Throwable) {
+            // This method also runs before the public webhook has authenticated.
+            throw new \RuntimeException('Platform settings unavailable');
+        }
     }
 
     public static function load(string $file, string $botId): array

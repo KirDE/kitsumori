@@ -5,7 +5,7 @@ require __DIR__.'/vendor/autoload.php';
 use kirde\KobametalBot\Helpers\{PlatformDeployment,PlatformDatabase,PlatformGate,SharedPlatform};
 $p=PlatformDeployment::read();$mode=$argv[1]??'';
 $execute=static function(string $id,string $script,array $args=[])use($p):int{
- if(!preg_match('/^cli_[a-z0-9_]+\.php$/D',$script)||in_array($script,['cli_platform.php','cli_single_deployment.php'],true)||!is_file(__DIR__.'/'.$script))throw new InvalidArgumentException('Invalid platform task');
+ if(!preg_match('/^cli_[a-z0-9_]+\.php$/D',$script)||in_array($script,['cli_platform.php','cli_single_deployment.php','cli_platform_settings.php'],true)||!is_file(__DIR__.'/'.$script))throw new InvalidArgumentException('Invalid platform task');
  $env=getenv();unset($env['BOT_CONFIG_FILE']);$env['BOT_ID']=$id;$env['BOT_PLATFORM_CONFIG_FILE']=$p['_registryFile'];
  $process=proc_open(array_merge([PHP_BINARY,__DIR__.'/'.$script],$args),[0=>STDIN,1=>STDOUT,2=>STDERR],$pipes,__DIR__,$env);return is_resource($process)?proc_close($process):1;
 };

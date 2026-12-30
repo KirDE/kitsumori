@@ -3,14 +3,14 @@
 ## Contract
 
 The repository is a universal engine. A deployment has exactly one code installation,
-one HTTP invoker URL, one operator-owned configuration file outside the repository,
+one HTTP invoker URL, one operator-owned bootstrap file outside the repository,
 one common runtime directory, and one original family of database tables. Adding
 an identity does not create directories, adapters, configuration files, tables,
 prefixes, stores, cron entries or engine deployments.
 
 ```
 Telegram bots ──same HTTPS URL──> index.php
-                                  │ unique secret header -> external registry
+                                  │ unique secret header -> platform registry
                                   │ immutable request identity
                                   ├─ common tables (bot_name)
                                   ├─ common runtime (scoped keys/queue records)
@@ -27,7 +27,10 @@ ambiguous configuration returns 503. Requests never switch identities mid-proces
 
 Use `BOT_PLATFORM_CONFIG_FILE` in the web-server environment and global cron.
 Never commit the file, put it in the public document root, or print its contents.
-Restrict it to the service account. Version 2 contains:
+Restrict it to the service account. [Database settings and upgrades](platform-config.md)
+describes the active version 3 bootstrap, editing settings and recovery. The
+version 2 import format is also the resolved shape shared by all consumers.
+It contains these sections.
 
 - `shared`: service credentials, `dbName`, one `dbPrefix`, one `runtimeRoot`, migration
   gate/marker paths, and default jobs.
@@ -51,7 +54,7 @@ time. Existing timestamps are preserved.
 Keep `storageBotName` stable. It is the data partition key.
 The original installation-wide table prefix may remain; it is not multiplied by
 the number of bots. Runtime policy overrides remain in common tables by bot_name.
-Profiles and translations are reusable entries in the same file, not extra files.
+Profiles and translations are reusable entries in the same platform snapshot.
 
 To add a bot, atomically edit this one file: add its record (and an inline profile
 if required). The existing minute tick seeds its initial runtime policy, registers

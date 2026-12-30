@@ -4,7 +4,13 @@ if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 umask(0077);
 $options=getopt('',['package:','root:']);$package=$options['package']??'';$root=$options['root']??'';$configFile=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
 if(!is_file($package)||!str_starts_with($root,'/')||!is_file($configFile))throw new RuntimeException('Invalid deployment input');
-$p=require $configFile;$unified=($p['version']??null)===2;$lock=null;
+$p=require $configFile;
+if (($p['version'] ?? null) === 3) {
+    // The deploy helper runs from a private temporary location before extraction.
+    require_once $root.'/Helpers/PlatformConfig.php';
+    $p=\kirde\KobametalBot\Helpers\PlatformConfig::readFile($configFile);
+}
+$unified=($p['version']??null)===2;$lock=null;
 if($unified&&($p['deployment']['engineRoot']??null)!==$root)throw new RuntimeException('Deployment target mismatch');
 // Composer refuses to load on an unsuitable PHP version, which would stop every bot.
 // Check the command line and the website before anything changes.
