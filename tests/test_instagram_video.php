@@ -55,6 +55,8 @@ for arg do
         -i) input=$(basename "$arg" .mp4) ;;
         -c:v) video=$arg ;;
         -c:a) audio=$arg ;;
+        -preset) preset=$arg ;;
+        -threads) encode=$arg ;;
         -threads:v) decode=$arg ;;
         -frames:v) frames=$arg ;;
         -max_pixels) pixels=$arg ;;
@@ -64,7 +66,10 @@ for arg do
 done
 if [ "$video" = libx264 ]; then
     [ "$(ulimit -t)" = 90 ] && [ "$(ulimit -v)" = 2097152 ] || exit 3
-    [ "$decode" = 2 ] && [ "$frames" = 31 ] && [ "$pixels" = 16777216 ] || exit 4
+    expected=31
+    if [ "$input" = item_5 ]; then expected=3601; fi
+    [ "$decode" = 2 ] && [ "$encode" = 2 ] && [ "$frames" = "$expected" ] && [ "$pixels" = 16777216 ] || exit 4
+    [ "$preset" = ultrafast ] || exit 5
 fi
 printf '%s %s %s\n' "$input" "$video" "$audio" >> "$root/calls"
 if [ -f "$root/fail" ]; then exit 1; fi
@@ -74,8 +79,10 @@ SH);
     $cases = [['hevc','aac'], ['h264','opus'], ['h264','aac'], ['vp9',null], ['vp9','opus']];
     foreach ($cases as $index => [$video, $audio]) {
         $i = $index + 1;
-        file_put_contents("$root/input_$i", $streams($video, $audio));
-        file_put_contents("$root/item_$i", $streams('h264', $audio ? 'aac' : null));
+        // A 3,600-frame portrait VP9 Reel exhausted the CPU limit with veryfast.
+        $metadata = $i === 5 ? ['duration'=>120, 'avg_frame_rate'=>'30/1', 'nb_frames'=>'3600'] : [];
+        file_put_contents("$root/input_$i", $streams($video, $audio, $metadata));
+        file_put_contents("$root/item_$i", $streams('h264', $audio ? 'aac' : null, $metadata));
     }
     $reject('https://www.tiktok.com/@fixture/video/123', 'H.264');
     $album = LibreGet::verify($url);
