@@ -766,7 +766,9 @@ class InstagramModule extends Module
     /** Only the server-side worker restores the original reply context. */
     public function youtubeAllowed(array $job): bool
     {
-        return $job['expires_at'] > time() && $this->bot->botName === $job['bot_name'] && $this->bot->usesYoutubeNas()
+        $waiting = $job['attempts'] === 0 && array_key_exists('expires_at', $job) && $job['expires_at'] === null;
+        return ($waiting || ($job['expires_at'] ?? 0) > time())
+            && $this->bot->botName === $job['bot_name'] && $this->bot->usesYoutubeNas()
             && $this->bot->featureAvailable('media_youtube', $job['chat_id'])
             && $this->bot->downloadSourceAllowed($job['download_source'], $job['chat_id'])
             && $this->bot->chatMediaEnabled($job['canonical'], $job['chat_id'], $job['time']);

@@ -40,20 +40,24 @@ docker run -d --init --restart unless-stopped --read-only --cap-drop=ALL \
 
 ## Admission and scheduling
 
-The server stores private `.job` files in `runtimeRoot/data/youtube`. Every producer holds the same `admission.lock` while checking outstanding work and publishing a new file. The limits apply to all bots in the installation.
+With `shared.youtubeNas` configured, the server writes a private `.job` file in `runtimeRoot/data/youtube` even when the dispatcher is down or the NAS is busy or disconnected. Waiting jobs contain only metadata. They keep the original message time for activation checks. The 24-hour processing deadline starts on the first dispatch. Existing jobs with an assigned deadline retain it.
 
-| Scope | Maximum outstanding jobs |
-| --- | ---: |
-| One requester across all chats and bots | 2 |
-| One chat within a bot | 4 |
-| One bot across all chats | 8 |
-| Entire installation | 16 |
+Every producer holds the installation-wide `admission.lock` through deduplication, capacity checks and atomic publication. Each distinct supported video in a message can enter the queue under the shared limits below. There is no separate per-message cap. A duplicate for the same bot, chat, source message and video remains a success even at capacity.
 
-Each distinct video uses one slot at every level. For example, a sender with no outstanding work can queue up to two videos from a ten-link message. A duplicate for the same bot, chat, source message and video consumes no additional slot. The bot releases rejected source claims for manual retry. It never switches download providers when the queue is full.
+| Scope | Maximum stored jobs | Download starts per rolling minute |
+| --- | ---: | ---: |
+| One requester across all chats and bots | 32 | 2 |
+| One chat within a bot | 64 | 4 |
+| One bot across all chats | 128 | 8 |
+| Entire installation | 256 | 16 |
 
-The server derives a requester key from the Telegram sender ID. Channel and anonymous posts use the sending chat. Manual retries count against the person pressing Retry. Older records without sender information share a fallback budget for their source chat. The requester key stays on the server. Existing jobs keep their place and count toward capacity, including leased jobs and uploads awaiting processing. A slot opens when the server retires the `.job` file for delivery or cancellation.
+With enough storage slots, ten distinct links in one message create ten jobs. If two downloads for that requester start within a minute, the remaining jobs wait on disk until eligible. A processing limit never sends Retry or switches providers. If a storage limit rejects a link, the bot releases that link's source claim and offers Retry. Retrying the message skips links already queued or delivered. Storage counts include leased jobs and uploads until the server retires the `.job` file.
 
-The dispatcher gives each bot with pending work one turn per round, taking its oldest eligible job first. New arrivals cannot interrupt an active lease. Completed uploads have priority and use a separate rotation across bots, including while the NAS is offline. Reconnecting the NAS preserves both rotations. Restarting the dispatcher rebuilds each rotation from the oldest eligible file.
+The requester key comes from the Telegram sender ID. Channel and anonymous posts use the sending chat. Manual retries count against the person pressing Retry. Older records without sender information share the source chat's budget. Requester and chat keys stay on the server.
+
+The dispatcher rotates between bots and then between requesters within each bot, taking each requester's oldest eligible job first. Completed uploads have priority and use a separate rotation even offline. Reconnecting preserves both rotations. A dispatcher restart rebuilds the rotations from the oldest eligible files and restores the bounded start history from `starts.json`. Resuming a lease within the same window uses its original charge. An upload held for server processing keeps its charge until it is retired, even after the minute ends.
+
+When all pending work is temporarily limited, the broker schedules one wake-up at the earliest eligible time. A new file or a reconnect can trigger an earlier decision. There is no periodic queue scan.
 
 ## Delivery and recovery
 
@@ -66,7 +70,7 @@ The dispatcher gives each bot with pending work one turn per round, taking its o
 
 ## Offline checks
 
-After installing dependencies, run the following from the repository root. The transport test checks bot rotation, reconnects and recovery with an ephemeral certificate and in-memory TLS/WebSockets. The PHP queue test checks multi-link bursts, cross-bot budgets and two producers competing for the last slot using synthetic identities and fake Telegram delivery. The separate media test uses real FFmpeg fixtures.
+After installing dependencies, run the following from the repository root. The transport test checks requester and bot rotation, timed dispatch, reconnects and restart recovery with an ephemeral certificate and in-memory TLS/WebSockets. The PHP queue test checks rapid individual messages, multi-link bursts, long outages, cross-bot capacity and two producers competing for the last storage slot using synthetic identities and fake Telegram delivery. The separate media test uses real FFmpeg fixtures.
 
 ```sh
 node --test tests/youtube_wss.cjs
