@@ -326,11 +326,16 @@ Overlapping taps share a nonblocking lock. A retry tries every remaining link
 and keeps its warning if any delivery fails.
 
 Monthly quota recovery retains the source claim while the work is queued.
+The social queue accepts up to 10 pending links per chat and 100 per bot.
+If either limit is reached, new links keep Retry and older entries stay in
+place. The five-minute cooldown starts at the initial quota rejection.
 After handling a normal incoming message, the bot can retry one queued source
 using its original chat, message and forum topic. Continued quota rejection
 keeps the existing five-minute cooldown unless the configured key changes.
 During this cooldown, the worker can process a queued LibreGet link without
 resetting the RapidAPI timer. Paused Stories leave the queue with a Retry button.
+Stories waiting for the [chat's hourly allowance](instagram-stories.md) stay
+queued without blocking another eligible chat.
 
 ## Recoverable Instagram post processing
 

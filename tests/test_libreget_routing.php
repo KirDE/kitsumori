@@ -326,6 +326,70 @@ try {
         && $queueBot->uploads[1][3] === 91 && $queueBot->uploads[1][1]['message_thread_id'] === 3,
         'Once quota is available the queued Story returns to its original message and topic');
 
+    // Ten foreground lookups, a manual retry and a background lookup exhaust the original chat.
+    $links = array_map(fn($id) => "https://instagram.com/stories/fixture/$id/", range(1, 13));
+    $limitBot = new LibreRouteBot();
+    $limitBot->allowQuotaLookup = true;
+    $limitBot->chatId = -301;
+    $limited = new StoryRoute($limitBot);
+    $limited->instaDownload(implode(' ', array_slice($links, 0, 10)));
+    $limited->retryDownload($links[10]);
+    $job = array_replace($queued, ['chat_id'=>-301, 'url'=>$links[11]]);
+    $cache->set('pending_quota_downloads', [$job], 300);
+    $cache->delete('last_quota_retry_time');
+    $limitBot->chatId = -302;
+    $limited->processPendingDownloads();
+    routeCheck($limited->rapidRequests === array_slice($links, 0, 12) && count($limitBot->uploads) === 12
+        && $limitBot->uploads[11][2] === -301 && $limitBot->chatId === -302, 'Queued lookup uses the original chat');
+    $limitBot->chatId = -301;
+    $claims = $limitBot->claims;
+    $limited = new StoryRoute($limitBot);
+    $limited->instaDownload($links[12]);
+    $retry = $storyCallback($links[12]);
+    $retry['message']['chat']['id'] = -301;
+    $limited->handleCallback('retry_insta', $retry);
+    routeCheck(!$limited->rapidRequests && !$limited->requested && $limitBot->claims === $claims
+        && str_contains($limitBot->warnings[0][0] ?? '', 'limit') && str_contains($limitBot->warnings[0][1]['reply_markup'] ?? '', 'retry_insta')
+        && str_contains((string)end($limitBot->edits), 'limit') && !$limitBot->deletions,
+        'The thirteenth Story and Retry keep the warning without contacting a provider or retaining a claim');
+    $limited->responses[$reel] = [$video];
+    $limited->instaDownload($reel);
+    $blocked = array_replace($job, ['url'=>$links[12]]);
+    $cache->set('pending_quota_downloads', [$blocked, array_replace($blocked, ['chat_id'=>-302])], 300);
+    $limited->processPendingDownloads();
+    routeCheck($limited->requested === [$reel] && $limited->rapidRequests === [$links[12]]
+        && array_column(array_slice($limitBot->uploads, 12), 2) === [-301, -302]
+        && $cache->get('pending_quota_downloads') === [$blocked],
+        'An exhausted chat keeps its queued Story while a reel and another chat can still proceed');
+    $cache->set('instagram_story_lookups_-301', [time() - 3601, ...array_fill(0, 11, time())], 3600);
+    $limited->processPendingDownloads();
+    routeCheck($cache->get('pending_quota_downloads') === null && end($limitBot->uploads)[2] === -301,
+        'The queued Story resumes as soon as the oldest lookup leaves the rolling hour');
+
+    foreach ([10, 100] as $capacity) {
+        $fullBot = new LibreRouteBot();
+        $fullBot->allowQuotaLookup = true;
+        $fullBot->chatId = -400 - $capacity;
+        $full = new StoryRoute($fullBot);
+        $full->quotaExceeded = true;
+        $older = array_map(fn($i) => array_replace($job, [
+            'chat_id'=>$capacity === 10 ? $fullBot->chatId : -500 - $i, 'message_id'=>$i,
+        ]), range(1, $capacity - 1));
+        $cache->set('pending_quota_downloads', $older, 300);
+        $cache->delete('last_quota_retry_time');
+        $full->instaDownload($links[0]);
+        $full->processPendingDownloads();
+        routeCheck($full->rapidRequests === [$links[0]], 'Foreground quota rejection immediately pauses queue lookups');
+        $filled = $cache->get('pending_quota_downloads');
+        $claims = $fullBot->claims;
+        $full->instaDownload($links[1]);
+        routeCheck(count($filled) === $capacity && array_slice($filled, 0, -1) === $older
+            && $cache->get('pending_quota_downloads') === $filled && count($claims) === 1 && $fullBot->claims === $claims
+            && str_contains($fullBot->warnings[0][0] ?? '', 'queue')
+            && str_contains($fullBot->warnings[0][1]['reply_markup'] ?? '', 'retry_insta'),
+            "A full $capacity-item quota queue preserves existing work and offers Retry for the overflow");
+    }
+
     // Interleave an edit while Telegram has yet to acknowledge the original upload.
     $racing = new LibreRouteBot();
     $original = new LibreSocialRoute($racing);
