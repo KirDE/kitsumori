@@ -95,14 +95,21 @@ providerCheck($byModel['extract-fixture']['feature'] === 'memory' && $byModel['e
     'memory and embedding features');
 providerCheck($byModel[ProfileSpamMatcher::MODEL]['feature'] === 'moderation'
     && $byModel[ProfileSpamMatcher::MODEL]['requests'] === 2, 'both moderation adapters accounted');
+ProviderWire::$responses = [
+    [$structured(['spam'=>false,'confidence'=>0,'reason'=>'none','evidence'=>'']), 200],
+    [$structured(['rule_id'=>null,'same_abuse'=>false,'unsolicited_solicitation'=>false,'confidence'=>0,'reason'=>'none']), 200],
+];
 AiUsage::run($config, -2, static fn()=>'question', static function () {
     try {
         QwenAI::query('private');
         throw new \RuntimeException('Expected exhausted allowance');
     } catch (AiUsageLimit) {}
-    providerCheck(!(new ProfileSpamMatcher('fixture'))(['first_name'=>'private'])['available'], 'moderation unavailable on exhaustion');
+    providerCheck((new ProfileSpamMatcher('fixture'))(['first_name'=>'private'])['available']
+        && (new SemanticSpamMatcher('fixture'))('private', [['id'=>1,'example'=>'private']])['available'],
+        'An exhausted chat budget leaves profile and semantic moderation available');
 }, $ledger);
-providerCheck(ProviderWire::$calls === 13 && !$ledger->report(0, time()+1, -2), 'denial prevents all provider calls');
+providerCheck(ProviderWire::$calls === 15 && $ledger->report(0, time()+1, -2)[0]['requests'] === 2,
+    'Only anti-spam adapters reached the provider');
 AiUsage::run($config, -3, static fn()=>'question', static function () {
     foreach ([
         ['error'=>'upstream'], ['status'=>'failed'], ['code'=>'InvalidParameter','message'=>'private'],

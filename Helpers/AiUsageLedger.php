@@ -37,6 +37,22 @@ final readonly class AiUsageLedger
 
     public static function validate(array $policy): void
     {
+        if (array_key_exists('moderation', $policy)) {
+            if (!is_array($policy['moderation'])) throw new InvalidArgumentException('Invalid moderation policy');
+            self::validateBudget($policy['moderation']);
+            unset($policy['moderation']);
+        }
+        self::validateBudget($policy);
+    }
+
+    /** Profile and semantic anti-spam checks use an independent allowance. */
+    public static function budget(array $policy, string $feature): array
+    {
+        return $feature === 'moderation' ? ($policy['moderation'] ?? []) : $policy;
+    }
+
+    private static function validateBudget(array $policy): void
+    {
         foreach ($policy as $field=>$value) {
             $valid = match ($field) {
                 'tokenReservation' => is_int($value) && $value > 0,
@@ -81,19 +97,20 @@ final readonly class AiUsageLedger
             if ($existing->fetchColumn()) {
                 return ['allowed'=>false, 'warning'=>false, 'reason'=>'duplicate'];
             }
-            $hold = $this->policy['tokenReservation'] ?? 1;
+            $budget = self::budget($this->policy, $feature);
+            $hold = $budget['tokenReservation'] ?? 1;
             $warning = false;
-            $scopes = ['bot'=>$this->policy['bot'] ?? [], 'chat'=>$this->policy['chats'][$chatId] ?? []];
+            $scopes = ['bot'=>$budget['bot'] ?? [], 'chat'=>$budget['chats'][$chatId] ?? []];
             foreach ($scopes as $scope=>$caps) {
                 if (!$caps) { continue; }
-                $usage = $this->usage($day, $scope === 'chat' ? $chatId : null);
+                $usage = $this->usage($day, $scope === 'chat' ? $chatId : null, $feature === 'moderation');
                 foreach (['requests'=>1, 'tokens'=>$hold] as $metric=>$amount) {
                     if (!isset($caps[$metric])) { continue; }
                     $remaining = $caps[$metric] - (int)$usage[$metric];
                     if ($remaining < $amount) {
                         return ['allowed'=>false, 'warning'=>false, 'reason'=>$scope.'_'.$metric];
                     }
-                    $threshold = $caps[$metric] * ($this->policy['warnPercent'] ?? 80) / 100;
+                    $threshold = $caps[$metric] * ($budget['warnPercent'] ?? 80) / 100;
                     if ($usage[$metric] + $amount >= $threshold) { $warning = true; }
                 }
             }
@@ -104,10 +121,11 @@ final readonly class AiUsageLedger
         });
     }
 
-    private function usage(string $day, ?int $chatId): array
+    private function usage(string $day, ?int $chatId, bool $moderation): array
     {
         $sql = "SELECT COUNT(*) AS requests, COALESCE(SUM(accounted_tokens),0) AS tokens FROM {$this->table}
             WHERE bot_name=? AND utc_day=? AND state <> 'failed'";
+        $sql .= $moderation ? " AND feature = 'moderation'" : " AND feature <> 'moderation'";
         $params = [$this->botName, $day];
         if ($chatId !== null) {
             $sql .= ' AND chat_id=?';

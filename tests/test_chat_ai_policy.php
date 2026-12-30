@@ -196,7 +196,7 @@ try{
     };
     $dbUsage = new PDO('sqlite::memory:');
     $dbUsage->exec('CREATE TABLE bot_ai_usage_locks(bot_name TEXT PRIMARY KEY);
-        CREATE TABLE bot_ai_usage(bot_name TEXT, request_key TEXT, chat_id INTEGER, utc_day TEXT, state TEXT, accounted_tokens INTEGER);');
+        CREATE TABLE bot_ai_usage(bot_name TEXT, request_key TEXT, chat_id INTEGER, utc_day TEXT, state TEXT, feature TEXT, accounted_tokens INTEGER);');
     $ledger = new AiUsageLedger($dbUsage, '', '@fixture', $budget);
     $incoming = new IncomingMessage('fixture',json_encode(['message'=>['message_id'=>22,'date'=>1793570000,
         'chat'=>['id'=>-1001],'from'=>['id'=>7,'first_name'=>'Fixture'],'text'=>'/q Hello']]));

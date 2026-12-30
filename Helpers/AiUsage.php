@@ -18,7 +18,7 @@ final class AiUsage
         private \Closure $connect,
         private int $chatId,
         private \Closure $feature,
-        private bool $limited,
+        private array $policy,
     ) {}
 
     public static function run(#[\SensitiveParameter] array $config, int $chat, \Closure $feature,
@@ -28,7 +28,7 @@ final class AiUsage
         $policy = $config['aiUsage'] ?? [];
         $connect = static fn() => $ledger ?? new AiUsageLedger(PlatformDatabase::connect($config),
             $config['dbPrefix'], RuntimeConfig::botName($config), $policy);
-        self::$current = new self($connect, $chat, $feature, !empty($policy['bot']) || !empty($policy['chats'][$chat]));
+        self::$current = new self($connect, $chat, $feature, $policy);
         try {
             return $operation();
         } finally {
@@ -71,7 +71,8 @@ final class AiUsage
         } catch (\Throwable) {
             error_log('ai_usage=reservation_failed');
             // Telemetry alone must not disable AI. Configured budgets fail closed.
-            if (!$context->limited) return $send();
+            $budget = AiUsageLedger::budget($context->policy, $feature);
+            if (empty($budget['bot']) && empty($budget['chats'][$context->chatId])) return $send();
             $context->denied = 'unavailable';
             throw new AiUsageLimit('AI allowance unavailable');
         }

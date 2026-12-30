@@ -80,6 +80,7 @@ try {
     foreach ([
         ['bot'=>['requests'=>-1]], ['bot'=>['tokens'=>'10']], ['bot'=>['typo'=>1]], ['chats'=>[0=>[]]],
         ['chats'=>['wrong'=>['tokens'=>1]]], ['warnPercent'=>101], ['tokenReservation'=>0], ['unknown'=>true],
+        ['moderation'=>null], ['moderation'=>['moderation'=>[]]], ['moderation'=>['bot'=>['tokens'=>-1]]],
     ] as $invalid) {
         try {
             AiUsageLedger::validate($invalid);
@@ -148,6 +149,23 @@ try {
     $tokens->settle('z', false, null, null, null);
     ledgerCheck($tokens->reserve('over', 3, 'chat', 'm', 10)['reason'] === 'bot_tokens',
         'A measured overrun prevents the next call');
+
+    foreach (['requests','tokens'] as $metric) {
+        $caps = ['bot'=>[$metric=>1],'chats'=>[-1=>[$metric=>1]]];
+        foreach (['question','moderation'] as $first) {
+            $second = $first === 'moderation' ? 'question' : 'moderation';
+            $isolated = new AiUsageLedger($db, $prefix, $metric.$first, $caps + ['moderation'=>$caps]);
+            ledgerCheck($isolated->reserve('first', -1, $first, 'm', 10)['allowed']
+                && !$isolated->reserve('blocked', -1, $first, 'm', 10)['allowed']
+                && $isolated->reserve('second', -1, $second, 'm', 10)['allowed']
+                && !$isolated->reserve('also-blocked', -1, $second, 'm', 10)['allowed'],
+                'Separate bot and chat budgets for moderation and interactive traffic');
+            $isolated->settle('second', true, null, null, 2);
+            $isolated->settle('first', false, null, null, null);
+            ledgerCheck($isolated->reserve('retry', -1, $first, 'm', 10)['allowed'],
+                'Settlement and token overruns affect only the originating budget');
+        }
+    }
 
     $free = new AiUsageLedger($db, $prefix, 'reporting');
     foreach ([['chat','m'], ['chat','m'], ['chat','other'], ['image','m']] as $i=>[$feature, $model]) {

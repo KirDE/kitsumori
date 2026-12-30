@@ -16,12 +16,19 @@ allow 500 requests and 100,000 tokens per day, with a tighter cap in one chat.
   "aiUsage": {
     "bot": {"requests": 500, "tokens": 100000},
     "chats": {"-12345": {"requests": 20, "tokens": 8000}},
+    "moderation": {"bot": {"requests": 100, "tokens": 25000}},
     "tokenReservation": 250,
     "warnPercent": 80
   }
 }
 ```
 
+- Anti-spam profile and semantic checks use a separate budget. The main bot
+  and chat caps cover ordinary requests, including background memory jobs.
+  The optional `moderation` object accepts its own `bot`, `chats`,
+  `tokenReservation` and `warnPercent` with independent defaults. Omitting it
+  keeps anti-spam in reporting mode even if the main budget is exhausted.
+  Both pools appear in the report. Plan for the sum of their allowances.
 - Omit a scope or cap for no limit at that level. Caps are nonnegative integers.
   An explicit zero blocks calls in that scope. Chat keys are signed Telegram
   chat IDs. A chat cap applies only in that chat. Successful calls count against
