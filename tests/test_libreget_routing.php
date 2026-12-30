@@ -1,0 +1,248 @@
+<?php
+declare(strict_types=1);
+require dirname(__DIR__).'/vendor/autoload.php';
+
+use kirde\KobametalBot\{Bot, IncomingMessage, Instagram, Spotify};
+use kirde\KobametalBot\Helpers\{CacheHelper, ChatSettings};
+use kirde\KobametalBot\Modules\{InstagramModule, SpotifyModule};
+
+function routeCheck(bool $ok, string $reason): void
+{
+    if (!$ok) { throw new RuntimeException($reason); }
+}
+
+final class LibreRouteBot extends Bot
+{
+    public array $disabled = [], $claims = [], $uploads = [], $warnings = [], $edits = [], $deletions = [];
+    public bool $rejectNextPhoto = false;
+    public ?Closure $duringPhoto = null;
+
+    public function __construct() { $this->chatId = -12; $this->messageId = 34; }
+    public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
+    {
+        return !isset($message['sender_chat']);
+    }
+    public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool
+    {
+        return !in_array($feature, $this->disabled, true);
+    }
+    public function chatMediaEnabled(string $url, int|string|null $chatId = null, int $createdAt = 0): bool
+    {
+        return $this->chatFeatureEnabled(ChatSettings::mediaFeature($url) ?? '', $chatId);
+    }
+    private function key(string $action, string $payload): string
+    {
+        return "{$this->chatId}/{$this->messageId}/$action/$payload";
+    }
+    public function claimSourceMessageAction(string $action, string $payload): bool
+    {
+        $key = $this->key($action, $payload);
+        if (isset($this->claims[$key])) { return false; }
+        return $this->claims[$key] = true;
+    }
+    public function releaseSourceMessageAction(string $action, string $payload): void
+    {
+        unset($this->claims[$this->key($action, $payload)]);
+    }
+    public function getState($key) { throw new RuntimeException('Unexpected key lookup'); }
+    public function sendChatAction($action = 'typing', $params = []) {}
+    public function sendMediaGroup(array $paths, $params = [])
+    {
+        $this->uploads[] = [array_column($paths, 'path'), $params, $this->chatId, $this->messageId];
+        return ['ok' => count($paths) >= 2 && count($paths) <= 10];
+    }
+    public function sendPhoto($path, $params = [])
+    {
+        $this->uploads[] = [[$path], $params, $this->chatId, $this->messageId];
+        if ($this->duringPhoto) { ($this->duringPhoto)(); }
+        if ($this->rejectNextPhoto) {
+            $this->rejectNextPhoto = false;
+            return ['ok' => false, 'description' => 'Photo rejected'];
+        }
+        return ['ok' => true];
+    }
+    public function sendVideo($path, $params = [])
+    {
+        $this->uploads[] = [[$path], $params, $this->chatId, $this->messageId];
+        return ['ok' => true];
+    }
+    public function sendAudio($path, $params = [])
+    {
+        $this->uploads[] = [[$path], $params, $this->chatId, $this->messageId];
+        return ['ok' => true];
+    }
+    public function sendMessage($text, $params = []) { $this->warnings[] = [$text, $params]; }
+    public function editMessageText($chatId, $messageId, string $text, array $params = []) { $this->edits[] = $text; }
+    public function deleteMessage($chatId, $messageId) { $this->deletions[] = $messageId; }
+    public function t(string $key, array $parameters = [], int|string|null $chatId = null): string
+    {
+        return $key.' '.($parameters['error'] ?? '');
+    }
+    public function log($text) {}
+}
+
+final class LibreSocialRoute extends InstagramModule
+{
+    public array $requested = [], $responses = [], $resolved = [];
+    public int $legacyCalls = 0;
+    public ?Closure $afterDownload = null;
+    protected function waitBeforeRetry(int $seconds): void { throw new RuntimeException('Unexpected provider delay'); }
+    protected function createInstagram($url): Instagram
+    {
+        $this->legacyCalls++;
+        throw new RuntimeException('Unexpected legacy downloader');
+    }
+    protected function downloadWithLibreGet(string $url): array
+    {
+        $this->requested[] = $url;
+        $media = $this->responses[$url] ?? [];
+        if ($media instanceof Throwable) { throw $media; }
+        if ($this->afterDownload) { ($this->afterDownload)(); }
+        return ['title' => 'A &amp; B <item> #tag', 'media' => $media,
+            'resolved_url' => $this->resolved[$url] ?? explode('?', $url)[0]];
+    }
+}
+
+final class LibreSpotifyRoute extends SpotifyModule
+{
+    public array $clients = [];
+    protected function createSpotify(string $url): Spotify
+    {
+        $this->clients[] = $url;
+        return new class($url) extends Spotify {
+            public function __construct($url) { $this->url = 'https://open.spotify.com/track/'.basename($url); }
+            public function getMeta() {
+                return ['success'=>true, 'data'=>['title'=>'Fixture', 'artists'=>'Test', 'downloadLink'=>'fixture']];
+            }
+            public function download() { return basename($this->url).'.mp3'; }
+        };
+    }
+}
+
+$root = sys_get_temp_dir().'/libre-route-'.bin2hex(random_bytes(6));
+mkdir($root, 0700);
+putenv('BOT_PLATFORM_CONFIG_FILE='.$root.'/config.php');
+putenv('BOT_ID=fixture');
+$disabled = ($argv[1] ?? '') === 'spotify-disabled';
+$platform = ['version'=>2, 'shared'=>['runtimeRoot'=>$root, 'dbPrefix'=>'fixture_'],
+    'deployment'=>['webhookUrl'=>'https://example.invalid/fixture'],
+    'bots'=>['fixture'=>['botName'=>'SyntheticRoute', 'botApiToken'=>'fixture-token']]];
+if ($disabled) { $platform['shared']['spotifyDownloader'] = 'disabled'; }
+file_put_contents($root.'/config.php', '<?php return '.var_export($platform, true).';');
+try {
+    $bot = new LibreRouteBot();
+    $spotify = new LibreSpotifyRoute($bot);
+    $tracks = ['https://open.spotify.com/track/fixture', 'https://spoti.fi/example'];
+    $track = implode(' ', $tracks);
+    if ($disabled) {
+        $spotify->spotifyDownload($track);
+        routeCheck(count($bot->warnings) === 1 && str_contains($bot->warnings[0][0], 'Spotify downloads are disabled')
+            && isset($bot->warnings[0][1]['reply_markup']) && !$spotify->retryDownload($track)
+            && !$bot->claims && !$spotify->clients && !$bot->uploads,
+            'Disabled Spotify releases claims and offers Retry without resolving direct or short links');
+        return;
+    }
+    $social = new LibreSocialRoute($bot);
+    $cache = new CacheHelper();
+    $album = 'https://instagram.com/p/album/';
+    $photos = 'https://www.tiktok.com/@fixture/photo/123';
+    $photo = static fn(int $i): array => ['type' => 'photo', 'path' => "$i.jpg", 'source_kind' => 'instagram'];
+    $video = ['type' => 'video', 'path' => 'clip.mp4', 'width' => 80, 'height' => 60, 'duration' => 2];
+    $social->responses[$album] = [$photo(1), $video, $photo(2)];
+    $social->responses[$photos] = new RuntimeException('Timeout https://example.invalid/?token=test /tmp/private');
+    $source = [
+        'message_id' => 34, 'chat' => ['id' => -12, 'type' => 'supergroup'], 'date' => 1, 'from' => ['id' => 1],
+        'caption' => 'https://ddinstagram.com/p/album/ https://youtu.be/0123456789A https://instagram.com/profile/',
+        'caption_entities' => [['type' => 'text_link', 'url' => $photos, 'offset' => 0, 'length' => 1]],
+    ];
+    $bot->disabled = ['media_youtube'];
+    $social->handle(new IncomingMessage('fixture', json_encode(['message' => $source])), []);
+    routeCheck($social->requested === [$album, $photos], 'Only enabled media URLs and hidden caption links run');
+    routeCheck($bot->uploads[0][0] === ['1.jpg', 'clip.mp4', '2.jpg'] && $bot->uploads[0][1]['reply']
+        && $bot->uploads[0][1]['caption'] === '<blockquote expandable>A &amp; B &lt;item&gt;</blockquote>',
+        'Mixed album keeps source order, reply and escaped caption');
+    routeCheck(count($bot->warnings) === 1 && isset($bot->warnings[0][1]['reply_markup'])
+        && str_contains($bot->warnings[0][0], 'Timeout') && !str_contains($bot->warnings[0][0], 'private')
+        && !str_contains($bot->warnings[0][0], 'token=') && $cache->get('pending_quota_downloads') === null,
+        'A redacted failure offers Retry without entering the legacy queue');
+    $social->responses[$photos] = [$photo(3), $photo(4)];
+    $callback = ['message' => ['chat' => ['id' => -12], 'message_id' => 35, 'reply_to_message' => $source]];
+    $social->handleCallback('retry_insta', $callback);
+    $social->instaDownload("edit $album $photos");
+    routeCheck($social->requested === [$album, $photos, $photos] && $bot->deletions === [35]
+        && $bot->uploads[1][0] === ['3.jpg', '4.jpg'], 'Retry and edits skip confirmed links');
+
+    $long = 'https://instagram.com/p/long/';
+    $social->responses[$long] = array_map($photo, range(1, 11));
+    $bot->rejectNextPhoto = true;
+    $social->instaDownload($long);
+    routeCheck($social->retryDownload($long) === true && count($bot->uploads) === 5
+        && count($bot->uploads[2][0]) === 10 && $bot->uploads[3][0] === ['11.jpg']
+        && $bot->uploads[4][0] === ['11.jpg'] && $bot->uploads[4][1]['caption'] === '',
+        'An eleven-item album retries only its rejected single-photo tail');
+
+    $clip = 'https://vm.tiktok.com/short/';
+    $social->responses[$clip] = [$video];
+    $social->afterDownload = static function () use ($bot): void { $bot->disabled[] = 'media_tiktok'; };
+    $social->instaDownload($clip);
+    routeCheck(count($bot->uploads) === 5 && count($bot->warnings) === 2, 'Disabling during extraction prevents sending');
+    $bot->disabled = [];
+    $social->afterDownload = null;
+    $social->instaDownload($clip);
+    routeCheck($bot->uploads[5][1]['width'] === '80' && $bot->uploads[5][1]['duration'] === '2',
+        'Short-link video retries retain Telegram dimensions and duration');
+
+    $queued = ['chat_id' => -45, 'message_id' => 91, 'message_thread_id' => 3, 'url' => $album, 'time' => time()];
+    $cache->set('last_quota_retry_time', time(), 300);
+    $cache->set('pending_quota_downloads', [
+        $queued, array_replace($queued, ['message_id' => 92]),
+        array_replace($queued, ['message_id' => 93, 'download_source' => ['sender_chat' => ['id' => -999]]]),
+    ], 300);
+    $before = count($social->requested);
+    $social->processPendingDownloads();
+    routeCheck(count($cache->get('pending_quota_downloads')) === 2 && $bot->uploads[6][1]['message_thread_id'] === 3
+        && array_slice($bot->uploads[6], 2) === [-45, 91], 'One queued link per update uses original chat and thread');
+    $social->processPendingDownloads();
+    $social->processPendingDownloads();
+    routeCheck(count($social->requested) === $before + 2 && $bot->uploads[7][3] === 92
+        && $cache->get('pending_quota_downloads') === null && $bot->chatId === -12 && $bot->messageId === 34
+        && $social->legacyCalls === 0, 'No key lookup, cooldown, blocked channel, lost source or leaked context');
+    $social->responses[$album.'?share=123'] = [$photo(1), $video, $photo(2)];
+    $social->instaDownload($album.'?share=123');
+    routeCheck(count($bot->uploads) === 8, 'An edited alias of an acknowledged post cannot deliver twice');
+
+    // Platform snapshots are immutable. Test disabling Spotify in a separate worker.
+    $worker = proc_open([PHP_BINARY, __FILE__, 'spotify-disabled'], [], $pipes);
+    routeCheck(proc_close($worker) === 0, 'Disabled Spotify worker failed');
+    routeCheck($spotify->retryDownload($track), 'Restoring the default allows a retry of the same links');
+    $spotify->spotifyDownload($track);
+    routeCheck($spotify->clients === $tracks && array_column(array_slice($bot->uploads, 8), 0)
+        === [['fixture.mp3'], ['example.mp3']] && $social->legacyCalls === 0,
+        'Default Spotify delivery is independent from LibreGet, and edits skip confirmed tracks');
+
+    // Interleave an edit while Telegram has yet to acknowledge the original upload.
+    $racing = new LibreRouteBot();
+    $original = new LibreSocialRoute($racing);
+    $edited = new LibreSocialRoute($racing);
+    $short = 'https://vm.tiktok.com/another/';
+    $original->resolved[$short] = $photos;
+    $original->responses[$short] = $edited->responses[$photos] = [$photo(7)];
+    $racing->rejectNextPhoto = true;
+    $racing->duringPhoto = static function () use ($racing, $edited, $photos): void {
+        $racing->duringPhoto = null;
+        $edited->instaDownload($photos);
+    };
+    $original->instaDownload($short);
+    routeCheck($edited->requested === [$photos] && !$racing->claims && count($racing->warnings) === 1
+        && count($racing->uploads) === 1, 'An in-flight alias cannot retain a successful source claim or send twice');
+    routeCheck($edited->retryDownload($photos) && count($racing->uploads) === 2,
+        'Retrying the edit delivers after the first upload failed');
+    $original->instaDownload($short);
+    routeCheck(count($racing->uploads) === 2, 'The acknowledged direct retry also covers the short URL');
+    echo "libreget_routing=passed\n";
+} finally {
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($files as $file) { $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname()); }
+    rmdir($root);
+}

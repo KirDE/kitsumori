@@ -67,6 +67,9 @@ php tests/test_q_ai_chat_access.php
 php tests/test_q_service_reply_chain.php
 php tests/test_dispatch_topics.php
 php tests/test_media_reliability.php
+php tests/test_libreget.php
+php tests/test_libreget_media.php
+php tests/test_libreget_routing.php
 php tests/test_theme_game.php
 php tests/test_theme_feed.php
 php tests/test_babymetal_feed.php

@@ -20,13 +20,42 @@ if(preg_match('/^>=(\d+(?:\.\d+)*)$/D',$require['php']??'',$minimum)!==1)throw n
 // symfony/polyfill-mbstring requires iconv even when mbstring is loaded.
 $extensions=['pdo_mysql','iconv'];
 foreach(array_keys($require) as $name)if(str_starts_with($name,'ext-'))$extensions[]=substr($name,4);
-$probe='<?php echo json_encode(["php"=>PHP_VERSION,"missing"=>array_values(array_filter('.var_export($extensions,true).',fn($name)=>!extension_loaded($name)))]);';
-$demand=static function(string $place,?array $runtime) use($minimum):void{
+$libreGet = $unified && ($p['shared']['mediaDownloader'] ?? 'libreget') !== 'rapidapi';
+$probe='<?php $runtime=["php"=>PHP_VERSION,"missing"=>array_values(array_filter('.var_export($extensions,true).',fn($name)=>!extension_loaded($name)))];';
+if ($libreGet) {
+    // Test the website's actual PATH and PHP functions, without running a user URL or exposing paths.
+    $probe .= '$temp='.var_export(rtrim($p['shared']['runtimeRoot'], '/').'/temp',true).';';
+    $probe .= <<<'PHP'
+    $runtime['libreget'] = function_exists('proc_open') && function_exists('posix_kill');
+    $env = ['PATH'=>(getenv('LIBREGET_BIN_DIR', true) ?: '/opt/libreget/bin').':'.(getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin'),
+        'TMPDIR'=>$temp, 'FLATPAK_ID'=>'org.libreget.cli'];
+    $sink = tmpfile();
+    foreach (['libreget-cli','yt-dlp','node','ffmpeg','ffprobe'] as $tool) {
+        if (!$runtime['libreget'] || !$sink) { $runtime['libreget'] = false; break; }
+        $flag = in_array($tool,['ffmpeg','ffprobe'],true) ? '-version' : '--version';
+        $child = @proc_open(['timeout','-s','KILL','5','prlimit','--',$tool,$flag],[['pipe','r'],$sink,$sink],$pipes,null,$env);
+        if (!$child) { $runtime['libreget'] = false; break; }
+        fclose($pipes[0]);
+        $runtime['libreget'] = proc_close($child) === 0;
+    }
+    if ($sink) { fclose($sink); }
+    PHP;
+}
+$probe .= 'echo json_encode($runtime);';
+$demand=static function(string $place,?array $runtime) use($minimum,$libreGet):void{
  if(!isset($runtime['php'],$runtime['missing']))throw new RuntimeException($place.' PHP version could not be checked');
  if(version_compare($runtime['php'],$minimum[1],'<'))throw new RuntimeException($place.' uses PHP '.$runtime['php'].', but '.$minimum[1].' is required');
  if($runtime['missing'])throw new RuntimeException($place.' PHP lacks extensions: '.implode(', ',$runtime['missing']));
+ if($libreGet && empty($runtime['libreget']))throw new RuntimeException($place.' LibreGet dependencies unavailable. See docs/downloader-api.md');
 };
-$demand('Command line',['php'=>PHP_VERSION,'missing'=>array_values(array_filter($extensions,fn($name)=>!extension_loaded($name)))]);
+$process = proc_open([PHP_BINARY], [['pipe','r'],['pipe','w'],STDERR], $pipes);
+if (!$process) { throw new RuntimeException('CLI preflight unavailable'); }
+fwrite($pipes[0], $probe);
+fclose($pipes[0]);
+$cliRuntime = stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+if (proc_close($process) !== 0) { throw new RuntimeException('CLI preflight failed'); }
+$demand('Command line',json_decode($cliRuntime,true));
 if($unified&&is_dir($root)){
  $url=$p['deployment']['webhookUrl'];$directory='runtime-check-'.bin2hex(random_bytes(16));
  try{

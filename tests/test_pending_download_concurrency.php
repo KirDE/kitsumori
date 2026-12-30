@@ -25,7 +25,10 @@ class PendingFixtureInstagram extends Instagram {
   return [['type'=>'video','path'=>'fixture.mp4']];
  }
 }
-class PendingFixtureModule extends InstagramModule {protected function createInstagram($url):Instagram{return new PendingFixtureInstagram();}}
+class PendingFixtureModule extends InstagramModule {
+ protected function usesLibreGet(): bool { return false; }
+ protected function createInstagram($url):Instagram{return new PendingFixtureInstagram();}
+}
 if(($argv[1]??'')==='worker'){(new PendingFixtureModule(new PendingFixtureBot()))->processPendingDownloads();file_put_contents(getenv('PENDING_TEST_ROOT').'/done-'.getmypid(),'1');exit;}
 if(($argv[1]??'')==='other-bot'){
  $result=(new CacheHelper())->withLock('pending_quota_downloads_worker',fn()=>true,false);

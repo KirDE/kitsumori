@@ -21,6 +21,7 @@ class QuietDownloader extends Instagram {
  public function downloadAllMedia():array{return [];}
 }
 class QuietDownloadModule extends InstagramModule {
+ protected function usesLibreGet(): bool { return false; }
  public mixed $fixture=['success'=>false,'message'=>'Error: failed to get content.'];
  public int $clients=0;
  public array $delays=[];

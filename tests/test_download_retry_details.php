@@ -27,6 +27,7 @@ class DetailSpotify extends Spotify {
  public function getDownloadedDuration():?int{return $this->seconds;}
 }
 class DetailSpotifyModule extends SpotifyModule {
+ protected function usesSpotifyRapidApi(): bool { return true; }
  public DetailSpotify $client;
  protected function createSpotify(string $url):Spotify{return $this->client;}
 }
@@ -38,6 +39,7 @@ class DetailInstagram extends Instagram {
  public function getLastError():string{return 'HTTP 403 while downloading media';}
 }
 class DetailInstagramModule extends InstagramModule {
+ protected function usesLibreGet(): bool { return false; }
  public DetailInstagram $client;
  protected function waitBeforeRetry(int $seconds):void{}
  protected function createInstagram($url):Instagram{return $this->client;}

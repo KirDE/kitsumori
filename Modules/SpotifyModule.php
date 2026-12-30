@@ -6,6 +6,7 @@ use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Spotify;
 use kirde\KobametalBot\Helpers\DownloadError;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\MediaDownloader;
 use kirde\KobametalBot\Helpers\MediaLink;
 require_once __DIR__.'/../Helpers/MediaLink.php';
 
@@ -66,6 +67,10 @@ class SpotifyModule extends Module
         $spotify = null;
         $upload = false;
         try {
+            // A Spotify client resolves short links in its constructor.
+            if (!$this->usesSpotifyRapidApi()) {
+                return ['error' => 'Spotify downloads are disabled. Ask the bot operator to enable them, then retry.'];
+            }
             $spotify = $this->createSpotify($url);
             // A short URL and the direct URL can occur in the same source.
             if (MediaLink::isSpotifyShortLink($url) && $spotify->url !== '') {
@@ -109,6 +114,11 @@ class SpotifyModule extends Module
                 $this->bot->releaseSourceMessageAction('media_download', $claim);
             }
         }
+    }
+
+    protected function usesSpotifyRapidApi(): bool
+    {
+        return MediaDownloader::usesSpotifyRapidApi();
     }
 
     protected function createSpotify(string $url): Spotify

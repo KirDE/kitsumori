@@ -1,7 +1,167 @@
 # Shared downloader API
 
-Instagram, YouTube, TikTok, Facebook, X/Twitter and Pinterest use the provider's v3 API through
-`Helpers/SocialMediaV3.php`. Spotify retains its separate client/provider.
+## Selection and rollback
+
+Two independent platform settings apply to all bots, including new downloads,
+edits, Retry callbacks and queued work. There is no automatic provider fallback.
+
+| Key | Default | Other value |
+| --- | --- | --- |
+| `shared.mediaDownloader` | `libreget` for Instagram, TikTok, YouTube, Facebook, X/Twitter and Pinterest | `rapidapi` restores the legacy social client |
+| `shared.spotifyDownloader` | `rapidapi` with the existing `shared.rapidApiSpotifyKey` | `disabled` pauses Spotify downloads, including short links |
+
+LibreGet never reads the social key pool or calls RapidAPI. Individual
+Instagram Stories require the legacy social client. Unsupported Stories
+and paused Spotify links keep an explanatory failure and Retry.
+
+To restore the legacy social client, obtain the current revision with
+`php cli_platform_settings.php --status`, then use the
+[platform editor](platform-config.md#resolution-and-management) as the service account.
+
+```sh
+php cli_platform_settings.php --patch --revision="$revision" <<'JSON'
+[{"path":["shared","mediaDownloader"],"value":"rapidapi"}]
+JSON
+```
+
+Set the value to `libreget` with the next revision to switch back. To pause
+Spotify independently, use the same command with the following patch and a
+fresh revision. Set the value to `rapidapi` to resume.
+
+```json
+[{"path":["shared","spotifyDownloader"],"value":"disabled"}]
+```
+
+Version 2 installations edit the same shared keys in the single private file.
+The next request or worker sees the change. Keep the existing social keys for
+rollback. No new bot settings, migration, webhook, cron or restart is required.
+Existing delivery records, queued work and historical logs remain.
+
+## Linux installation and smoke test
+
+The [container build](../scripts/libreget/Dockerfile) pins the standalone
+[LibreGet v1.0.1 Linux x86-64 archive](https://github.com/OpenSelena/libreget/releases/tag/v1.0.1)
+and [yt-dlp 2026.12.12](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12)
+by SHA-256. The CLI reports `libreget 0.1.0` for this release. The extracted
+CLI digest is `86d7f607266baa4ac342d8e061726e792ed5c438a09e422568448bcea5003f9e`.
+The image includes Node 26.13.0, PHP 8.4 with cURL, GD and POSIX process
+controls, CA certificates, GNU timeout, util-linux prlimit, ffmpeg and ffprobe.
+The adapter selects LibreGet's bundled tool mode to avoid per-job engine updates.
+
+Run from the repository root on Linux or in WSL. Supply a private file with one
+authorized public post URL per line. Only the code needed for verification is
+mounted. The smoke command has no platform bootstrap or Telegram client. It
+reports sample numbers, media types, byte totals or safe diagnostics and exits
+nonzero on an empty input or any failure. A successful smoke test removes all media.
+
+```sh
+docker build --platform linux/amd64 -t kitsumori-libreget:1.0.1 scripts/libreget
+docker run --rm --network none kitsumori-libreget:1.0.1 libreget-cli --version
+docker run --rm -i --init --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+  --pids-limit=180 --cpus=2 --memory=5g --tmpfs /tmp:exec,size=4G \
+  -v "$PWD/Helpers:/engine/Helpers:ro" -v "$PWD/Instagram.php:/engine/Instagram.php:ro" \
+  -v "$PWD/scripts/libreget:/engine/scripts/libreget:ro" \
+  kitsumori-libreget:1.0.1 php /engine/scripts/libreget/smoke.php < "$authorized_urls"
+```
+
+For a containerized engine, copy the `bundle` stage into the PHP image's
+`/usr/local/bin/` and include the listed system dependencies. For host PHP,
+export only the three pinned binaries to an operator-owned directory outside
+the public tree. Workers and deployment checks prepend `/opt/libreget/bin`
+to the child process PATH. To use another directory set `LIBREGET_BIN_DIR`
+in **both** PHP-FPM and CLI worker environments. Keep that directory
+read-only to the bot. Use a Linux x86-64 glibc runtime.
+
+```sh
+private_bin=/opt/libreget/bin
+docker build --platform linux/amd64 --target bundle \
+  --output "type=local,dest=$private_bin" scripts/libreget
+```
+
+PHP invokes the tools directly. It needs no Docker socket or privileges.
+The runtime temp filesystem must allow the standalone yt-dlp bundle to
+unpack and execute. Allow outbound HTTPS to the enabled services and their
+media CDNs. Verify on the deployment network before switching. Deployment
+checks the selected engine's executables and process controls from CLI and
+web PHP before replacing files. Select `rapidapi` in advance if the host
+is still awaiting installation.
+
+## LibreGet behavior
+
+The adapter admits single-post URLs after the usual chat/channel checks.
+It follows at most three short-link redirects within the original service
+and strips tracking and playlist options. It uses argument arrays and a
+private working directory per job. The two nonblocking slots are shared
+across the installation. Each job gets 180 seconds including up to 40 for
+metadata, a per-file size limit and a monitored 4 GB workspace. Use an
+additional filesystem quota for a hard aggregate disk ceiling.
+
+Only a completed CLI result with matching output files is published.
+Numbered slides must be complete and unique, with at most 40 items. The
+TikTok extractor appends a suffix after truncating long captions. To avoid
+the Linux filename limit on those posts, the adapter reads LibreGet's
+native list of up to 15 photo formats, fetches only the listed TikTok CDN
+images over HTTPS without redirects and validates them under short local
+names. Signed links never go into logs or process arguments.
+
+Video must be strictly below 1,900,000,000 bytes. ffprobe verifies H.264,
+AAC when present, duration and display dimensions. FFmpeg remuxes for
+fast start and converts incompatible audio to AAC. Silent clips stay
+silent. Size and codec failures can request 720p and 480p within the
+original deadline. Sites may ignore a quality request. Missing media,
+unsupported outputs and partial albums retain Retry. Acknowledged groups
+are skipped on retry, including when a single final item failed.
+
+Temporary files are removed after the job. Verified files for Telegram
+use the existing shared media storage and video rotation. Captions use
+the CLI title, which may be shorter than the source description.
+`libreget_download` records in the bot-scoped Instagram log contain the
+service, elapsed time and item count or a controlled failure reason.
+Offline coverage lives in `tests/test_libreget*.php`.
+
+### Compatibility check on 2026-12-30
+
+Headless Debian container, ffmpeg 7.1.6. Read-only sampling of recent
+successful lookups from December 29–30. No private links, media, chat
+identities or credentials are stored here. Metadata success alone does
+not establish delivery. No messages were sent to Telegram.
+
+| Source and media | CLI info | Download and validation |
+| --- | --- | --- |
+| TikTok photos | 2/2 | Single image and all five slides recovered. Stock CLI failed on the long caption before the fix above. |
+| TikTok video | 3/3 | Two complete H.264/AAC MP4 files passed at 576×1024 (25.59 s and 20.70 s). The third post had no separate video-only rendition. |
+| Instagram photos | 1/2 | One image passed. The other post failed extraction, including on retry. |
+| Instagram video | 3/3 | One complete H.264/AAC MP4 passed at 720×1280 (79.83 s). Two video-only streams passed a separate decode check. |
+| Instagram Stories | Unsupported | CLI cannot verify the requested story ID |
+| YouTube video | 3/3 | One short video tested with an AVC stream selector, MP4 validated. Other two metadata only. |
+| X/Twitter video | 1/1 | Metadata only |
+| Facebook and Pinterest | No recent authorized sample | Offline URL checks only |
+| Spotify track | Rejected | Both CLI commands rejected a synthetic track offline. The separate RapidAPI route was tested with stubs. |
+| Generated H.264 clips on isolated loopback | 2/2 | Real CLI downloaded both. ffprobe confirmed silent and AAC variants. |
+
+The three complete social videos went through `LibreGet::download`, ffprobe
+and full FFmpeg decoding. One TikTok post initially returned HEVC at
+1080×1920, including on quality retries. Preferring muxed H.264 variants
+before the generic MP4 fallback fixed it. For the other three posts the
+test requested only isolated video streams from the bundled yt-dlp after
+CLI metadata lookup. Both Instagram streams decoded as VP9 at 1080×1920.
+Those checks do not establish Telegram compatibility or audio support.
+
+The [1,800+ sites](https://github.com/OpenSelena/libreget/blob/v1.0.1/README.md#what-libreget-downloads)
+include yt-dlp extractors. The [standalone CLI registry](https://github.com/OpenSelena/libreget/blob/v1.0.1/src-tauri/libreget-cli/src/commands/common.rs#L81-L99)
+does not load desktop plugins. LibreGet's [Spotify tools](https://github.com/OpenSelena/libreget/blob/v1.0.1/README.md#L424-L434)
+cover Spicetify and listening history. Both [Marketplace index URLs](https://github.com/OpenSelena/libreget/blob/v1.0.1/src-tauri/src/commands/plugins.rs#L250-L253)
+returned HTTP 404 during the check. No compatible Spotify full-track
+plugin was confirmed. The [pinned extractor](https://github.com/yt-dlp/yt-dlp/blob/2026.12.12/yt_dlp/extractor/unsupported.py#L21-L35)
+explicitly rejects Spotify track URLs.
+
+Mixed carousels, excessive size, lower quality, timeouts, file rejection,
+bot isolation and concurrent delivery are covered by offline tests.
+
+## RapidAPI mode
+
+The remaining sections describe the retained legacy social v3 and Spotify
+clients, including interpretation of old logs and quota handling.
 
 ## Credentials
 

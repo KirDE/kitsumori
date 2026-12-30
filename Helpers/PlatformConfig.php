@@ -93,6 +93,16 @@ final class PlatformConfig
         if (array_key_exists('botApiHost', $bot)) {
             throw new \RuntimeException('Telegram transport must be platform-owned');
         }
+        if (array_key_exists('mediaDownloader', $bot)
+            || (array_key_exists('mediaDownloader', $shared)
+                && !in_array($shared['mediaDownloader'], ['libreget', 'rapidapi'], true))) {
+            throw new \RuntimeException('Expected one shared media downloader (libreget or rapidapi)');
+        }
+        if (array_key_exists('spotifyDownloader', $bot)
+            || (array_key_exists('spotifyDownloader', $shared)
+                && !in_array($shared['spotifyDownloader'], ['rapidapi', 'disabled'], true))) {
+            throw new \RuntimeException('Expected one shared Spotify downloader (rapidapi or disabled)');
+        }
         foreach (self::SHARED_CREDENTIAL_FIELDS as $field) {
             if (array_key_exists($field, $bot)) {
                 throw new \RuntimeException('Service credentials must be platform-owned');

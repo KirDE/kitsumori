@@ -1,5 +1,9 @@
 # Instagram Story downloads
 
+This route is available in [RapidAPI mode](downloader-api.md#selection-and-rollback).
+LibreGet CLI v1.0.1 cannot verify a single story by media ID. The default
+mode reports the limitation without attempting a profile download.
+
 Story URLs resolve the numeric media ID to its lossless Instagram base-64
 shortcode and use the existing v3 media-details endpoint. No profile-story
 listing is requested. Tracking query parameters do not affect the selected ID.
