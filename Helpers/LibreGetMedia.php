@@ -16,7 +16,7 @@ final class LibreGetMedia
     private const INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm'];
 
     /** @param callable(array, int): string $run Bounded process runner shared by the job. */
-    public static function validate(string $path, callable $run): array
+    public static function validate(string $path, callable $run, bool $instagram = false): array
     {
         clearstatcache(true, $path);
         if (!str_starts_with($path, '/') || is_link($path) || !is_file($path)
@@ -25,7 +25,7 @@ final class LibreGetMedia
         }
         return match (strtolower(pathinfo($path, PATHINFO_EXTENSION))) {
             'jpg', 'jpeg', 'png', 'webp', 'avif' => self::photo($path),
-            'mp4', 'm4v', 'mov', 'mkv', 'webm' => self::video($path, $run),
+            'mp4', 'm4v', 'mov', 'mkv', 'webm' => self::video($path, $run, $instagram ? 'instagram' : null),
             default => throw new RuntimeException('Unsupported LibreGet file type'),
         };
     }
@@ -73,27 +73,34 @@ final class LibreGetMedia
         return [$video, $audio, $probe['format'] ?? []];
     }
 
-    private static function probe(string $path, callable $run, bool $allowTranscode = false): array
+    private static function probe(string $path, callable $run, ?string $inputPlatform = null): array
     {
         [$video, $audio, $format] = self::streams($path, $run);
-        if ($allowTranscode && (!$video || min($video['width'] ?? 0, $video['height'] ?? 0) < 1
-            || $video['height'] > 1080 || $video['width'] > 4096)) {
-            throw new RuntimeException('Invalid YouTube video');
-        }
-        if (!$allowTranscode && ($video['codec_name'] ?? '') !== 'h264') {
-            throw new LengthException('Telegram requires H.264 video');
+        if ($inputPlatform === 'youtube') {
+            if (!$video || min($video['width'] ?? 0, $video['height'] ?? 0) < 1
+                || $video['height'] > 1080 || $video['width'] > 4096) {
+                throw new RuntimeException('Invalid YouTube video');
+            }
+        } elseif (($video['codec_name'] ?? '') !== 'h264') {
+            if ($inputPlatform !== 'instagram') { throw new LengthException('Telegram requires H.264 video'); }
+            // Bound decoded frames on both axes while allowing full-height portrait reels.
+            if (empty($video['codec_name']) || min($video['width'] ?? 0, $video['height'] ?? 0) < 1
+                || max($video['width'], $video['height']) > 4096) {
+                throw new RuntimeException('Invalid Instagram video');
+            }
         }
         return [$video, $audio, $format];
     }
 
     public static function prepareYoutube(string $path, LibreGetJob $job, ?string $audioPath = null): array
     {
-        return self::video($path, $job->run(...), $job->directory, $audioPath);
+        return self::video($path, $job->run(...), 'youtube', $job->directory, $audioPath);
     }
 
-    private static function video(string $path, callable $run, ?string $youtubeOutput = null, ?string $audioPath = null): array
+    private static function video(string $path, callable $run, ?string $inputPlatform,
+        ?string $outputDirectory = null, ?string $audioPath = null): array
     {
-        [$original, $originalAudio] = self::probe($path, $run, $youtubeOutput !== null);
+        [$original, $originalAudio] = self::probe($path, $run, $inputPlatform);
         $inputs = [...self::INPUT, '-i', $path];
         $audioMap = '0:a:0?';
         if ($audioPath !== null) {
@@ -110,7 +117,7 @@ final class LibreGetMedia
         }
         $videoCodec = $original['codec_name'] === 'h264' ? ['copy']
             : ['libx264', '-threads', '2', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'];
-        $output = ($youtubeOutput ?? dirname($path)).'/'.bin2hex(random_bytes(12)).'.mp4';
+        $output = ($outputDirectory ?? dirname($path)).'/'.bin2hex(random_bytes(12)).'.mp4';
         $audioCodec = $originalAudio && ($originalAudio['codec_name'] ?? '') !== 'aac' ? 'aac' : 'copy';
         $run(['ffmpeg', '-nostdin', '-n', '-v', 'error', '-xerror', ...$inputs,
             '-map', '0:V:0', '-map', $audioMap, '-c:v', ...$videoCodec, '-c:a', $audioCodec,

@@ -97,7 +97,7 @@ final class LibreGet
                     }
                     $media = [];
                     foreach ($paths as $path) {
-                        $item = LibreGetMedia::validate($path, $job->run(...));
+                        $item = LibreGetMedia::validate($path, $job->run(...), instagram: $platform === 'instagram');
                         if (($type === 'Photo' || $photoPost) && $item['type'] !== 'photo'
                             || in_array($type, ['Video','Gif'], true) && $item['type'] !== 'video') {
                             throw new RuntimeException('LibreGet output did not match the requested media type');

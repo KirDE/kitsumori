@@ -68,6 +68,7 @@ php tests/test_q_service_reply_chain.php
 php tests/test_dispatch_topics.php
 php tests/test_media_reliability.php
 php tests/test_libreget.php
+php tests/test_instagram_video.php
 php tests/test_libreget_media.php
 php tests/test_libreget_routing.php
 php tests/test_youtube_queue.php
