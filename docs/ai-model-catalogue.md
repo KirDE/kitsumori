@@ -87,7 +87,10 @@ php cli_runtime_settings.php --show --chat-id=-53
 
 `--model` saves the canonical ID, preserves other fields and records the
 change in the runtime audit log. A revision conflict exits with code 2.
-Read the row again before retrying. An unknown, retired, excluded or
+Read the row and catalogue again before retrying. Database-backed platform
+edits and runtime policy writes lock the same platform revision. A concurrent
+platform change also causes a conflict, even if the chat row is unchanged.
+An unknown, retired, excluded or
 non-text model cannot be selected.
 
 ## Retire a model

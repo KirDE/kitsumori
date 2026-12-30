@@ -26,7 +26,7 @@ final class RuntimeConfig
     public static function configFile(): string { return self::registryFile(); }
     public static function raw(): array
     {
-        require_once __DIR__.'/PlatformConfig.php';$path=self::registryFile();$raw=PlatformConfig::readFile($path);
+        require_once __DIR__.'/PlatformConfig.php';$path=self::registryFile();$raw=PlatformConfig::readFile($path, withRevision: true);
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');
         if(isset($raw['bots'],$raw['version'])){
             require_once __DIR__.'/PlatformConfig.php';

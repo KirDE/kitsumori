@@ -160,7 +160,7 @@ function checkRegistry(bool $existing): void
         $platform = PlatformDeployment::read($file);
         $resolved = $p;
         $resolved['shared']['dbName'] = $shared['dbName'];
-        expectRegistry(PlatformConfig::readFile($file)===$resolved && $platform===($resolved+['_registryFile'=>$file])
+        expectRegistry(PlatformConfig::readFile($file)===$resolved && $platform===($resolved+['_platformRevision'=>1,'_registryFile'=>$file])
             && PlatformConfig::webhookIdentity($platform,'fixture-private-hook-007')==='007',
             'Resolved platform must preserve routing, identities and provider credentials');
         $expected = ['store_first','fixture-alias-first',[101,102],$existing,!$existing,'fixture-prompt-α','Hello 👋','*/5 * * * *'];
@@ -212,6 +212,25 @@ function checkRegistry(bool $existing): void
         expectRegistry(count($groups)===1 && $groups[0]['total_tokens']===3 && $groups[0]['bot_id']==='first'
             && !json_decode(invokeRegistry($file,$report,bot:'007'),true)['rows'], 'AI usage report respects the bot and UTC period');
         invokeRegistry($file,['cli_ai_usage.php','--from=2000-02-31'],success:false,bot:'first');
+        // Keep a writer open across a catalogue update. Both orderings must
+        // preserve a resolvable policy, including when the chat row is new.
+        $extended = ['default'=>$choice, 'models'=>$options+['seasonal'=>$options[$choice]]];
+        invokeRegistry($file,[$cli,'--patch','--revision=2'],[
+            ['path'=>['shared','aiModelCatalogue'],'value'=>$extended],
+        ]);
+        $loaded = PlatformConfig::load($file,'first');
+        $writer = new RuntimePolicyRepository($db,$prefix,'store_first',$loaded);
+        $retirement = [['path'=>['shared','aiModelCatalogue','models','seasonal','enabled'],'value'=>false]];
+        expectRegistry($writer->setModel(-66,'seasonal',102,0), 'Allow newly published model');
+        invokeRegistry($file,[$cli,'--patch','--revision=3'],$retirement,false);
+        expectRegistry($writer->setModel(-66,$choice,102,1), 'Migrate active model before retirement');
+        invokeRegistry($file,[$cli,'--patch','--revision=3'],$retirement);
+        expectRegistry(!$writer->setModel(-67,'seasonal',102,0) && $writer->get(-67)===null
+            && !$writer->write(-66,['ai'=>['model'=>'seasonal']],102,2)
+            && !$db->inTransaction() && probeRegistry($file,'first')===$expected,
+            'Stale model and full-policy writers cannot undo catalogue retirement');
+        $fresh = new RuntimePolicyRepository($db,$prefix,'store_first',PlatformConfig::load($file,'first'));
+        expectRegistry($fresh->setModel(-67,$choice,102,0), 'Fresh policy writer can save after conflict');
         if ($existing) {
             expectRegistry($repo->get(0)===['settings'=>$policy,'revision'=>1] && $repo->get(-42)['revision']===1
                 && $db->query("SELECT message FROM {$prefix}bot_messages WHERE bot_name='store_first' AND chat_id=-42")->fetchColumn()==='preserved',

@@ -504,38 +504,43 @@ class ChatGPT
             "model" => self::CURRENT_IMAGE_EDIT_MODEL,
             "prompt" => $prompt
         );
-        foreach ($images as $index => $image) {
-            $tmpFile = \kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()) . '/' . uniqid('img_', true) . '.png';
-            file_put_contents($tmpFile, $image);
-            $tmpFiles[] = $tmpFile;
-            $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
-        }
-
-        $headers = array(
-            'Authorization: Bearer ' . self::$apiKey
-        );
-        
-        // Ensure we log what we send (remove the curl file so log is clean)
-        $logData = $data;
-        foreach (array_keys($logData) as $key) {
-            if (str_starts_with($key, 'image[')) {
-                $logData[$key] = '[File Content Uploaded]';
+        try {
+            foreach ($images as $index => $image) {
+                $tmpFile = \kirde\KobametalBot\Helpers\RuntimeConfig::path('temp',sys_get_temp_dir()) . '/' . uniqid('img_', true) . '.png';
+                $tmpFiles[] = $tmpFile;
+                file_put_contents($tmpFile, $image);
+                $data['image[' . $index . ']'] = new \CURLFile($tmpFile, 'image/png', 'image_' . $index . '.png');
             }
-        }
-        $trace = self::logRequest($logData);
 
-        $ch = curl_init(self::$imageURL.'/edits');
-        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-        curl_setopt($ch, CURLOPT_TIMEOUT, self::IMAGE_TIMEOUT);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-        $response = self::transport($ch, self::CURRENT_IMAGE_EDIT_MODEL, 'image_edit');
-        $curlErr = ($response === false) ? curl_error($ch) : '';
-        curl_close($ch);
-        foreach ($tmpFiles as $tmpFile) {
-            @unlink($tmpFile);
+            $headers = array(
+                'Authorization: Bearer ' . self::$apiKey
+            );
+
+            // Ensure we log what we send (remove the curl file so log is clean)
+            $logData = $data;
+            foreach (array_keys($logData) as $key) {
+                if (str_starts_with($key, 'image[')) {
+                    $logData[$key] = '[File Content Uploaded]';
+                }
+            }
+            $trace = self::logRequest($logData);
+
+            $ch = curl_init(self::$imageURL.'/edits');
+            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
+            curl_setopt($ch, CURLOPT_TIMEOUT, self::IMAGE_TIMEOUT);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+            curl_setopt($ch, CURLOPT_POST, true);
+            curl_setopt($ch, CURLOPT_POSTFIELDS, $data);
+            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+            $response = self::transport($ch, self::CURRENT_IMAGE_EDIT_MODEL, 'image_edit');
+            $curlErr = ($response === false) ? curl_error($ch) : '';
+        } finally {
+            if (isset($ch) && $ch !== false) {
+                curl_close($ch);
+            }
+            foreach ($tmpFiles as $tmpFile) {
+                @unlink($tmpFile);
+            }
         }
 
         if ($response === false) {

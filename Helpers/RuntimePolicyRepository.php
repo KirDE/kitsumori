@@ -7,9 +7,11 @@ require_once __DIR__.'/RuntimePolicy.php';
 final class RuntimePolicyRepository
 {
     private array $catalogue;
+    private ?int $platformRevision;
     public function __construct(private \PDO $pdo,private string $prefix,private string $botName,#[\SensitiveParameter] array $config = [])
     {
         $this->catalogue = array_intersect_key($config, array_flip(['aiModelCatalogue','allowedAiModels','aiDefaultModel','aiStandardModel']));
+        $this->platformRevision = $config['_platformRevision'] ?? null;
         if(!preg_match('/^[A-Za-z0-9_]*$/',$prefix))throw new \InvalidArgumentException('Invalid prefix');
         $pdo->setAttribute(\PDO::ATTR_ERRMODE,\PDO::ERRMODE_EXCEPTION);
     }
@@ -56,6 +58,15 @@ final class RuntimePolicyRepository
         $mysql=$this->pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)==='mysql';
         $this->pdo->beginTransaction();
         try {
+            // Use the same lock order as catalogue retirement. A stale snapshot
+            // must never publish an override after its model has been removed.
+            if ($this->platformRevision !== null) {
+                require_once __DIR__.'/PlatformSettingsStore.php';
+                if (!PlatformSettingsStore::lockRevision($this->pdo, $this->prefix, $this->platformRevision)) {
+                    $this->pdo->rollBack();
+                    return false;
+                }
+            }
             // Serialize all scope changes on the default row to validate the merged policy atomically.
             $suffix=$mysql?' ON DUPLICATE KEY UPDATE bot_name=bot_name':' ON CONFLICT DO NOTHING';
             $this->query('INSERT INTO '.$this->table('')." (bot_name,chat_id,config_json) VALUES (?,0,'{}')".$suffix,[$this->botName]);

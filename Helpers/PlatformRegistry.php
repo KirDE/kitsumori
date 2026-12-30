@@ -12,6 +12,7 @@ final class PlatformRegistry
 {
     private const CONNECTION = ['dbHost', 'dbPort', 'dbUser', 'dbPass', 'dbName', 'dbPrefix'];
     private PlatformSettingsStore $store;
+    private \PDO $connection;
     private array $database;
 
     public function __construct(array $bootstrap)
@@ -23,7 +24,8 @@ final class PlatformRegistry
             throw new \RuntimeException('Invalid settings bootstrap');
         }
         $this->database = $db;
-        $this->store = new PlatformSettingsStore(PlatformDatabase::connect($db), $db['dbPrefix'], $key);
+        $this->connection = PlatformDatabase::connect($db);
+        $this->store = new PlatformSettingsStore($this->connection, $db['dbPrefix'], $key);
     }
 
     public static function bootstrap(array $platform): array
@@ -75,6 +77,25 @@ final class PlatformRegistry
         $previous = $this->read();
         if ($previous['revision'] !== $revision) throw new \RuntimeException('Stale settings revision');
         $platform = PlatformSettingsEditor::patch($previous['platform'], $edits);
+        $this->connection->beginTransaction();
+        try {
+            if (!PlatformSettingsStore::lockRevision($this->connection, $this->database['dbPrefix'], $revision)) {
+                throw new \RuntimeException('Stale settings revision');
+            }
+            $this->checkStoredModels($platform, $edits);
+            if (!$this->store->replace($revision, $this->split($platform))) {
+                throw new \RuntimeException('Concurrent settings update');
+            }
+            $this->connection->commit();
+        } catch (\Throwable $error) {
+            if ($this->connection->inTransaction()) $this->connection->rollBack();
+            throw $error;
+        }
+        return ['revision' => $revision + 1, 'platform' => $platform];
+    }
+
+    private function checkStoredModels(array $platform, array $edits): void
+    {
         // A platform edit must not strand an existing bot or chat on a retired model.
         foreach ($edits as $edit) {
             $path = $edit['path'];
@@ -85,15 +106,11 @@ final class PlatformRegistry
             foreach (array_keys($platform['bots']) as $id) {
                 $config = PlatformConfig::forBot($platform, (string)$id);
                 if (($config['runtimeSettingsSource'] ?? null) !== 'database') continue;
-                $policies = new RuntimePolicyRepository(PlatformDatabase::connect($config), $config['dbPrefix'],
+                $policies = new RuntimePolicyRepository($this->connection, $config['dbPrefix'],
                     RuntimeConfig::botName($config), $config);
                 if ($policies->get(0)) $policies->all();
             }
             break;
         }
-        if (!$this->store->replace($revision, $this->split($platform))) {
-            throw new \RuntimeException('Concurrent settings update');
-        }
-        return ['revision' => $revision + 1, 'platform' => $platform];
     }
 }

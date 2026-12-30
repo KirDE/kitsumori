@@ -19,13 +19,16 @@ final class PlatformConfig
         if(!is_array($raw))throw new \RuntimeException('Invalid configuration');return $raw;
     }
 
-    public static function readFile(string $file): array
+    public static function readFile(string $file, bool $withRevision = false): array
     {
         $raw = self::bootstrap($file);
         if (($raw['version'] ?? null) !== 3) return $raw;
         try {
             require_once __DIR__.'/PlatformRegistry.php';
-            return (new PlatformRegistry($raw))->read()['platform'];
+            $snapshot = (new PlatformRegistry($raw))->read();
+            $platform = $snapshot['platform'];
+            if ($withRevision) $platform['_platformRevision'] = $snapshot['revision'];
+            return $platform;
         } catch (\Throwable) {
             // This method also runs before the public webhook has authenticated.
             throw new \RuntimeException('Platform settings unavailable');
@@ -37,7 +40,7 @@ final class PlatformConfig
         if (!str_starts_with($file, '/') || !is_file($file)) {
             throw new \RuntimeException('Private platform configuration unavailable');
         }
-        $platform = self::readFile($file);
+        $platform = self::readFile($file, withRevision: true);
         return self::forBot($platform, $botId);
     }
 
@@ -109,6 +112,8 @@ final class PlatformConfig
         $global=ChatSettings::superAdmins(['superAdminIds'=>$shared['superAdminIds']??[]]);
         $local=ChatSettings::superAdmins(['superAdminIds'=>$bot['superAdminIds']??[]]);
         $resolved=array_replace(['superAdminIds'=>[], 'botApiHost'=>self::DEFAULT_BOT_API_HOST],$shared,$bot);
+        unset($resolved['_platformRevision']);
+        if (isset($platform['_platformRevision'])) $resolved['_platformRevision'] = $platform['_platformRevision'];
         $resolved['superAdminIds']=array_values(array_unique(array_merge($global,$local)));
         return $resolved;
     }

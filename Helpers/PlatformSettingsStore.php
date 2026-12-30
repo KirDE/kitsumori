@@ -98,6 +98,17 @@ final readonly class PlatformSettingsStore
         }
     }
 
+    /** Lock the platform row before reading or writing any runtime policy rows. */
+    public static function lockRevision(PDO $db, string $prefix, int $expected): bool
+    {
+        if (!$db->inTransaction() || !preg_match('/^[a-zA-Z0-9_]*$/D', $prefix) || $expected < 1) {
+            throw new InvalidArgumentException('Invalid platform revision lock');
+        }
+        $sql = "SELECT revision FROM `{$prefix}bot_platform_config` WHERE id = 1";
+        if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') $sql .= ' FOR UPDATE';
+        return (int)$db->query($sql)->fetchColumn() === $expected;
+    }
+
     /** Authenticate the old snapshot before writing. The conditional UPDATE fences concurrent editors. */
     public function replace(int $expectedRevision, #[SensitiveParameter] array $settings): bool
     {

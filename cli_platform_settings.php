@@ -71,7 +71,7 @@ try {
     $source = file_get_contents($file);
     $raw = PlatformConfig::bootstrap($file);
     $platform = PlatformDeployment::read($file);
-    unset($platform['_registryFile']);
+    unset($platform['_registryFile'], $platform['_platformRevision']);
     PlatformSettingsEditor::validate($platform);
     $database = ($raw['version'] ?? null) === 3;
     $registry = $database ? new PlatformRegistry($raw) : null;
