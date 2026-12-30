@@ -120,6 +120,18 @@ function checkRegistry(bool $existing): void
         $p['bots']['first']['webhookSecret'] = $secret;
         $write();
         $original = file_get_contents($file);
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $other = posix_getpwnam('nobody');
+            if ($other && chown($file, $other['uid'])) {
+                try {
+                    $failure = invokeRegistry($file, [$cli,'--migrate'], null, false);
+                    expectRegistry(str_contains($failure, 'stage=owner') && file_get_contents($file) === $original
+                        && !in_array($prefix.'bot_platform_config', $tables(), true), 'Reject a different bootstrap owner before import');
+                } finally {
+                    chown($file, 0);
+                }
+            }
+        }
         invokeRegistry($file,[$cli,'--dry-run']);
         expectRegistry(file_get_contents($file)===$original && !glob($dir.'/backup/*') && !in_array($prefix.'bot_platform_config',$tables(),true),
             'Dry run must leave the registry and database untouched');
