@@ -7,16 +7,6 @@ use kirde\KobametalBot\IncomingMessage;
 class SettingsModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'settings';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/settings'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.settings');

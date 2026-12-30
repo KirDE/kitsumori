@@ -2,6 +2,8 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
+use kirde\KobametalBot\TelegramApiClient;
+
 /** Private, instance-scoped deletion queue; survives web/CLI process restarts. */
 final class MessageCleanup
 {
@@ -70,7 +72,7 @@ final class MessageCleanup
     public static function configured(array $config): self
     {
         return new self(RuntimeConfig::path('data',dirname(__DIR__).'/data').'/message-cleanup',
-            new BotGuardApi(rtrim($config['botApiHost']??'http://127.0.0.1:8081','/').'/bot'.$config['botApiToken']),RuntimeConfig::botName($config));
+            new TelegramApiClient($config),RuntimeConfig::botName($config));
     }
     public static function wake(): void
     {

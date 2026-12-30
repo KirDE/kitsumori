@@ -100,8 +100,8 @@ $assertions = [
         OriginalMediaRepository::inferSourceKind($downloaded . '/post_0.jpg') === 'instagram' &&
         OriginalMediaRepository::inferSourceKind($generated . '/meme_1.png') === 'meme' &&
         OriginalMediaRepository::inferSourceKind($generated . '/1_edit_openai.png') === 'ai_edited',
-    '/if command module is registered by convention' =>
-        str_contains(file_get_contents(__DIR__ . '/../Modules/ImageFileModule.php'), "return ['/if'];"),
+    '/if command module is registered' =>
+        \kirde\KobametalBot\Helpers\ModuleRegistry::installed()->commands('image_file') === ['/if'],
     'sendPhoto records Telegram response mapping' =>
         str_contains(file_get_contents(__DIR__ . '/../Bot.php'), '$this->rememberOriginalImage('),
     'sendDocument preserves original filename' =>

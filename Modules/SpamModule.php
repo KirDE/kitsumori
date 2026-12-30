@@ -7,8 +7,6 @@ use kirde\KobametalBot\Helpers\CommandReply;
 
 class SpamModule extends Module
 {
-    public function getName():string{return 'spam';}
-    public function getCommands():array{return ['/spam','/unspam'];}
     public function getDescription():string{return $this->bot->t('spam.help');}
     public function isEnabledForUser(int $userId):bool{return $this->bot->canManageChatSettings((int)$this->bot->chatId,$userId);}
     public function handle(IncomingMessage $message,array $params):void

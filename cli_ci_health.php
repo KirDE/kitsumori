@@ -2,14 +2,15 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/vendor/autoload.php';
-use kirde\KobametalBot\Helpers\{PlatformConfig,BotGuardApi,PublicEntrypoints,WebhookSubscription};
+use kirde\KobametalBot\Helpers\{PlatformConfig,PublicEntrypoints,WebhookSubscription};
+use kirde\KobametalBot\TelegramApiClient;
 $file=getenv('BOT_PLATFORM_CONFIG_FILE')?:'';
 if(!is_file($file))throw new RuntimeException('External platform configuration required');
 $p=PlatformConfig::readFile($file);
 if(($p['version']??null)!==2||empty($p['bots']))throw new RuntimeException('Shared platform required');
 if(is_file($p['shared']['migrationMarker']))throw new RuntimeException('Maintenance remains active');
 $inspect=static function(array $c):array {
-    $api=new BotGuardApi(rtrim($c['botApiHost'],'/').'/bot'.$c['botApiToken']);
+    $api=new TelegramApiClient($c);
     return $api('getWebhookInfo',[]);
 };
 $probe=static function(array $c):bool {

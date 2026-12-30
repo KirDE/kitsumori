@@ -38,6 +38,10 @@ php tests/test_webhook_subscription.php
 php tests/test_platform_settings_editor.php
 php tests/test_platform_settings_store.php
 php tests/test_keyword_mutes.php
+php tests/test_update_routes.php
+php tests/test_message_pipeline.php
+php tests/test_telegram_api_client.php
+php tests/test_module_registry.php
 php tests/test_configured_alias.php
 php tests/test_callback_routing.php
 php tests/test_help_command_copy.php

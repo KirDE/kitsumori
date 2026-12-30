@@ -13,16 +13,6 @@ class SpotifyModule extends Module
 {
     private string $lastDownloadError = '';
 
-    public function getName(): string
-    {
-        return 'spotify';
-    }
-
-    public function getCommands(): array
-    {
-        return [];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.spotify');

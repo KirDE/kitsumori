@@ -3,7 +3,10 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\Bot;
+use kirde\KobametalBot\Helpers\ModuleRegistry;
 use kirde\KobametalBot\IncomingMessage;
+
+require_once __DIR__.'/../Helpers/ModuleRegistry.php';
 
 abstract class Module
 {
@@ -18,13 +21,19 @@ abstract class Module
      * Get the unique name of the module.
      * Used for settings and permissions.
      */
-    abstract public function getName(): string;
+    public function getName(): string
+    {
+        return ModuleRegistry::installed()->id($this);
+    }
 
     /**
      * Get the list of commands this module handles.
      * e.g., ['/help', '/start']
      */
-    abstract public function getCommands(): array;
+    public function getCommands(): array
+    {
+        return ModuleRegistry::installed()->commands($this->getName());
+    }
 
     /**
      * Get the description of the module for help text.

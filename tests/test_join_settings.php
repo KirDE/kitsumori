@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 use kirde\KobametalBot\{Bot,IncomingMessage};
-use kirde\KobametalBot\Helpers\{AntiSpam,ChatSettingsRepository,ChatSettings,JoinMessageCleaner,RuntimeConfig,WelcomeMessage};
+use kirde\KobametalBot\Helpers\{AntiSpam,ChatSettingsRepository,ChatSettings,JoinMessageCleaner,WelcomeMessage};
 use kirde\KobametalBot\Modules\{WelcomeModule,ChatSettingsModule};
 use Medoo\Medoo;
 require dirname(__DIR__).'/vendor/autoload.php';
@@ -93,7 +93,9 @@ $panel->handleCallback('cs|'.J_CHAT.'|'.$revision.'|welcome|0',$callback);jcheck
 change($r,'welcome_template','new');$panel->handleCallback('cs|'.J_CHAT.'|'.$revision.'|welcome_reset|0',$callback);
 jcheck($r->get(J_CHAT)['welcome_template']==='new','stale reset cannot overwrite newer welcome');
 $source=file_get_contents(dirname(__DIR__).'/Bot.php');
-jcheck(strpos($source,'$cleaner->handle')>strpos($source,'$guard->handle') && strpos($source,'$cleaner->handle')<strpos($source,'// check if a message exists'),'cleanup runs after admission protection and before archive deduplication');
+jcheck(strpos($source,'$this->passesAdmission(') < strpos($source,'$this->processMessage(')
+    && strpos($source,'$this->passesNewMessageChecks(') < strpos($source,'$this->archiveMessage('),
+    'cleanup runs after admission protection and before archive deduplication');
 
 // Use the real archive gate, per-chat policy and module registration. The only bot
 // in this join is the receiving bot itself, so admission never contacts Telegram.
@@ -101,20 +103,20 @@ final class JoinDelivery extends Bot
 {
     public array $sent = [];
 
-    public function __construct(Medoo $db, array $update, bool $enabled)
+    public static function deliver(Medoo $db, array $update, bool $enabled): self
     {
-        $this->db = $db;
         $base = [
             'modules' => ['welcome'], 'activation_required' => false,
             'features' => ChatSettings::defaults(J_CHAT, []),
             'ai' => ['enabled'=>false, 'model'=>'gpt-6-luna', 'web_search'=>false, 'images'=>false, 'image_analysis'=>false],
         ];
-        (new ReflectionProperty(RuntimeConfig::class, 'config'))->setValue(null, [
+        $bot = new self([
             'botName'=>'Join', 'botApiToken'=>'99:fixture', 'dbPrefix'=>'',
             'profiles'=>['default'=>['modules'=>[], 'features'=>[], 'legacy_reactions'=>false]],
             'runtimePolicies'=>[0=>$base, J_CHAT=>['modules'=>$enabled ? ['welcome'] : []]],
-        ]);
-        parent::__construct(null, null, json_encode($update, JSON_THROW_ON_ERROR));
+        ], $db);
+        $bot->processUpdate(new IncomingMessage($bot->telegramUsername(), json_encode($update, JSON_THROW_ON_ERROR)));
+        return $bot;
     }
 
     public function antiSpamService(): ?AntiSpam { return null; }
@@ -132,22 +134,22 @@ $db = new Medoo(['type'=>$d->getAttribute(PDO::ATTR_DRIVER_NAME), 'pdo'=>$d]);
 $join = joinUpdate();
 $join['message']['new_chat_members'] = [$user, ['id'=>99,'is_bot'=>true], ['id'=>12,'first_name'=>'Bob','is_bot'=>false]];
 change($r,'welcome_template','<hello> {name}');
-$sent = (new JoinDelivery($db,$join,true))->sent;
+$sent = (JoinDelivery::deliver($db,$join,true))->sent;
 jcheck(count($sent)===2 && str_contains($sent[0],'&lt;hello&gt;') && str_contains($sent[0],'Alice &lt;script&gt;')
     && str_contains($sent[1],'tg://user?id=12'),'enabled module greets each human with escaped template, skipping bots');
-jcheck(!(new JoinDelivery($db,$join,true))->sent, 'redelivery does not repeat greetings');
+jcheck(!(JoinDelivery::deliver($db,$join,true))->sent, 'redelivery does not repeat greetings');
 $join['message']['message_id']++;
-jcheck(!(new JoinDelivery($db,$join,false))->sent, 'removing the module stops greetings despite the saved flag');
+jcheck(!(JoinDelivery::deliver($db,$join,false))->sent, 'removing the module stops greetings despite the saved flag');
 jcheck($r->get(J_CHAT)['welcome_template']==='<hello> {name}', 'disabled module preserves template');
 $other = $join;
 $other['message']['chat']['id'] = J_CHAT-1;
 jcheck($r->change(J_CHAT-1,'locale','en',800,0), 'second chat selects English');
-$sent = (new JoinDelivery($db,$other,false))->sent;
+$sent = (JoinDelivery::deliver($db,$other,false))->sent;
 jcheck(count($sent)===2 && str_starts_with($sent[0],'Welcome, '), 'second chat retains its module and locale');
 change($r,'welcome_enabled',false);
 foreach ([true,false] as $enabled) {
     $join['message']['message_id']++;
-    jcheck(!(new JoinDelivery($db,$join,$enabled))->sent, 'disabled chat flag always suppresses greetings');
+    jcheck(!(JoinDelivery::deliver($db,$join,$enabled))->sent, 'disabled chat flag always suppresses greetings');
 }
 jcheck($db->count('bot_messages')===5,'independent service messages archived once even without greetings');
 echo 'join_settings_checks='.$checks." passed\n";

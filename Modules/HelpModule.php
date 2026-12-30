@@ -7,16 +7,6 @@ use kirde\KobametalBot\IncomingMessage;
 class HelpModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'help';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/help', '/start'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.help');

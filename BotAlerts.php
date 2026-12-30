@@ -26,7 +26,7 @@ class BotAlerts
 
     public function __construct()
     {
-        $this->bot = new Bot(null, null, '{}');
+        $this->bot = new Bot(Helpers\RuntimeConfig::load());
         $this->bot->db = $this->bot->initDatabase();
     }
 
@@ -171,13 +171,12 @@ class BotAlerts
     public function send($text, $param = [])
     {
         $sendParams = [
-            'chatId' => $param['chat_id'] ?? null,
             'nopreview' => $param['nopreview'] ?? false,
             'expand' => $this->alert === 'stats',
         ];
 
         $this->deliveryStarted = true;
-        $result = $this->bot->sendMessage($text, $sendParams);
+        $result = $this->bot->sendOutbound($param['chat_id'], $text, $sendParams);
         if (empty($result['ok'])) {
             $this->deliveryFailed = true;
             return $result;

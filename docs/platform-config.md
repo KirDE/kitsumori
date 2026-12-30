@@ -17,7 +17,9 @@ with an explicit database name, create the empty database and private directorie
 and install the engine files. For an existing installation leave its registry
 in place. Keep the file and writable backup directory outside the web root,
 accessible only to the service account. Run as that account, with the same
-absolute configuration path and PHP binary as the scheduler.
+absolute configuration path and PHP binary as the scheduler. The service
+account must own the file. A privileged login must switch to that account
+before migration or rollback to keep the 0600 bootstrap readable by PHP.
 
 ```sh
 php cli_platform_settings.php --dry-run

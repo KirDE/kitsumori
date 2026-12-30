@@ -110,7 +110,7 @@ final class PlatformSettingsEditor
     {
         if (isset($options['initialRuntimePolicy'])) { RuntimePolicy::validate($options['initialRuntimePolicy'], true); }
         if (isset($options['timezone'])) { new \DateTimeZone($options['timezone']); }
-        WebhookSubscription::desired($options);
+        WebhookSubscription::validateOverride($options);
         self::check(is_array($options['jobs'] ?? []));
         foreach ($options['jobs'] ?? [] as $name => $job) {
             if ($job === false) { continue; }

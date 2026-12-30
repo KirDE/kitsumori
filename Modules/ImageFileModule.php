@@ -8,16 +8,6 @@ use kirde\KobametalBot\IncomingMessage;
 
 final class ImageFileModule extends Module
 {
-    public function getName(): string
-    {
-        return 'image_file';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/if'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.imagefile');

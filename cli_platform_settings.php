@@ -29,7 +29,8 @@ function publishPrivate(string $path, string $contents, ?string $previous = null
             // Hard-link creation fails atomically if a previous backup already exists.
             if (!link($temporary, $path)) throw new RuntimeException();
         } else {
-            if (file_get_contents($path) !== $previous || !rename($temporary, $path)) throw new RuntimeException();
+            if (fileowner($path) !== fileowner($temporary) || file_get_contents($path) !== $previous
+                || !rename($temporary, $path)) throw new RuntimeException();
             if (function_exists('opcache_invalidate')) @opcache_invalidate($path, true);
         }
     } finally {
@@ -53,6 +54,13 @@ try {
         throw new RuntimeException();
     }
 
+    // Atomic replacement creates a new 0600 file. A privileged shell would
+    // otherwise silently lock the web server out, even on a rollback.
+    $stage = 'owner';
+    if (in_array($mode, ['--migrate', '--rollback', '--dry-run'], true)
+        && function_exists('posix_geteuid') && fileowner($file) !== posix_geteuid()) {
+        throw new RuntimeException();
+    }
     $stage = 'validation';
     // Lock the enclosing directory rather than the file we will atomically replace.
     // Read-only checks create neither files nor database tables.

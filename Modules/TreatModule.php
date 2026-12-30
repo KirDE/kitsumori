@@ -19,16 +19,6 @@ class TreatModule extends Module
         $this->cache = new CacheHelper();
     }
 
-    public function getName(): string
-    {
-        return 'treat';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/treat', '/sweetness', '/toptreat'];
-    }
-
     public function description(): string
     {
         return $this->bot->t('help.treat');

@@ -636,16 +636,6 @@ class QuestionModule extends Module
         ]);
     }
 
-    public function getName(): string
-    {
-        return 'question';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/question', '/q', '/lyrics', '/l'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.question').' '.$this->bot->t('lyrics.help');

@@ -11,16 +11,6 @@ use kirde\KobametalBot\Helpers\BotProfile;
 class PsychoModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'psycho';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/psycho', '/p'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.psycho');

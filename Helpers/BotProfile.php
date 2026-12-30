@@ -2,20 +2,11 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
+require_once __DIR__.'/ModuleRegistry.php';
+
 /** Themes are trusted packages, not bot credentials or model/spending tiers. */
 final class BotProfile
 {
-    private const MODULES = [
-        'ai'=>'AiModule','chat'=>'ChatModule','chat_settings'=>'ChatSettingsModule',
-        'eva'=>'EvaModule','game'=>'GameModule','help'=>'HelpModule','image_edit'=>'ImageEditModule',
-        'image_file'=>'ImageFileModule','image'=>'ImageModule','instagram'=>'InstagramModule',
-        'meme'=>'MemeModule','music'=>'MusicModule','psycho'=>'PsychoModule','question'=>'QuestionModule',
-        'settings'=>'SettingsModule','song'=>'SongModule','spam'=>'SpamModule','spotify'=>'SpotifyModule',
-        'summary'=>'SummaryModule','translate'=>'TranslateModule','treat'=>'TreatModule',
-        'user'=>'UserModule','wallet'=>'WalletModule','welcome'=>'WelcomeModule',
-        'code'=>'CodeModule','bottle'=>'BottleModule',
-    ];
-
     private static function root(array $config): ?string
     {
         $root=$config['profileRoot']??(getenv('BOT_PROFILE_ROOT')?:null);
@@ -34,6 +25,7 @@ final class BotProfile
     }
     public static function resolve(array $config, ?string $chatTheme = null): array
     {
+        $registry = ModuleRegistry::installed();
         $default=$config['botProfile']??'default';
         $allowed=$config['allowedProfiles']??[$default];
         if (!is_string($default)||!is_array($allowed)||!array_is_list($allowed)||!in_array($default,$allowed,true)) {
@@ -49,16 +41,14 @@ final class BotProfile
         elseif ($root!==null) { $profile=require $root.'/'.$selected.'/profile.php'; }
         else {
             $profile=['title'=>'Assistant','translations'=>[],'passive_private'=>false,'mention_pattern'=>null,
-                'modules'=>['ai','chat','chat_settings','help','question','settings','spam','summary','translate'],
+                'modules'=>$registry->defaults(),
                 'legacy_reactions'=>false,'legacy_commands'=>false,'activation_required'=>false,'passive_activated'=>false,'features'=>[]];
         }
         if (!is_array($profile)) { throw new \InvalidArgumentException('Invalid external profile'); }
         $profile['resourceRoot']=$root===null?null:$root.'/'.$selected;
         // Downloaders are shared core capabilities, independent of the chat theme.
-        $profile['modules'] = array_values(array_unique(array_merge($profile['modules'], ['instagram','spotify'])));
-        $profile['features'] = array_replace(array_fill_keys([
-            'media_spotify','media_instagram','media_youtube','media_tiktok','media_facebook','media_twitter','media_pinterest',
-        ], true), $profile['features']);
+        $profile['modules'] = array_values(array_unique(array_merge($profile['modules'], $registry->defaults(shared:true))));
+        $profile['features'] = array_replace($registry->featureDefaults(shared:true), $profile['features']);
         if (isset($config['runtimeSettings'])) {
             require_once __DIR__.'/RuntimePolicy.php';
             RuntimePolicy::validate($config['runtimeSettings'],true);
@@ -73,16 +63,7 @@ final class BotProfile
 
     public static function classes(array $profile): array
     {
-        $classes=[];
-        foreach ($profile['modules'] as $module) {
-            if (!isset(self::MODULES[$module]) || isset($classes[$module])) { throw new \InvalidArgumentException('Invalid profile module'); }
-            $classes[$module]='kirde\\KobametalBot\\Modules\\'.self::MODULES[$module];
-        }
-        foreach (['question'=>['ai'],'chat'=>['ai'],'image'=>['ai','wallet'],'game'=>['ai','wallet'],
-            'meme'=>['ai','wallet'],'image_edit'=>['ai','wallet'],'treat'=>['wallet'],'summary'=>['ai'],'translate'=>['ai'],'music'=>['ai'],'psycho'=>['ai'],'user'=>['ai']] as $module=>$dependencies) {
-            if (isset($classes[$module]) && array_diff($dependencies,array_keys($classes))) { throw new \InvalidArgumentException('Missing module dependency'); }
-        }
-        return $classes;
+        return ModuleRegistry::installed()->classes($profile['modules']);
     }
 
     public static function prompt(array $profile, string $mode, bool $private = true): string

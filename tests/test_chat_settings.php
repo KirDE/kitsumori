@@ -132,7 +132,7 @@ check(count($bot->cleanups)===1 && $bot->cleanups[0][0]===CS_CHAT && $bot->clean
     && $bot->cleanups[0][2]>=$opened+120 && $bot->cleanups[0][2]<=time()+120,'only the settings reply is scheduled for cleanup after two minutes');
 check(str_contains($bot->sent[0][0],'нет подтверждённого права'),'missing bot capability shown without changing desired setting');
 $keyboard=json_decode($bot->sent[0][1]['reply_markup'],true)['inline_keyboard'];
-check(count($keyboard)===count(ChatSettings::FEATURES)+5-(int)!$bot->featureAvailable('image_generation'),'available feature switches, language, time zone, spam rules and refresh');
+check(count($keyboard)===count(ChatSettings::features())+5-(int)!$bot->featureAvailable('image_generation'),'available feature switches, language, time zone, spam rules and refresh');
 check(count(array_filter($keyboard,fn($row)=>str_contains($row[0]['text'],'Europe/Berlin') && str_contains($row[0]['callback_data'],'|timezone|')))===1,'panel displays the effective time zone');
 foreach($keyboard as $buttons){check(strlen($buttons[0]['callback_data'])<=64,'callback fits Telegram limit');check(str_contains($buttons[0]['callback_data'],'|'.CS_CHAT.'|'),'panel stays bound to current chat, ignores arbitrary target argument');}
 $data='cs|'.CS_CHAT.'|0|media_youtube|0';

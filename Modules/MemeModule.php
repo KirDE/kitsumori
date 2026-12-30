@@ -10,16 +10,6 @@ class MemeModule extends Module
     private const DRAFT_PREFIX = 'meme_pending_v2_';
     private const DRAFT_TTL = 7 * 86400;
 
-    public function getName(): string
-    {
-        return 'meme';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/meme'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.meme');

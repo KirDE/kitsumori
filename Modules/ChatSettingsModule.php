@@ -12,8 +12,6 @@ require_once dirname(__DIR__) . '/Helpers/Localization.php';
 
 class ChatSettingsModule extends Module
 {
-    public function getName(): string { return 'chat_settings'; }
-    public function getCommands(): array { return ['/chatsettings']; }
     public function getDescription(): string { return $this->bot->t('help.chatsettings'); }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -92,7 +90,7 @@ class ChatSettingsModule extends Module
         $chatId = (int)($callbackQuery['message']['chat']['id'] ?? 0);
         $actorId = (int)($callbackQuery['from']['id'] ?? 0);
         $target = CommandReply::panelTarget($callbackQuery);
-        if (!preg_match('/^cs\|(-?[1-9][0-9]*)\|([0-9]+)\|([a-z_]+)\|([a-z0-9]+)$/D', $callbackData, $parts)
+        if (!preg_match('/^cs\|(-?[1-9][0-9]*)\|([0-9]+)\|([a-z][a-z0-9_]*)\|([a-z0-9]+)$/D', $callbackData, $parts)
             || (string)$chatId !== $parts[1] || $chatId !== (int)$this->bot->chatId
             || $target === null) {
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.invalid_panel'), true);
@@ -104,13 +102,13 @@ class ChatSettingsModule extends Module
         }
         $feature = $parts[3];
         if ((!in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset', 'timezone', 'timezone_reset'], true)
-            && !array_key_exists($feature, ChatSettings::FEATURES))
+            && !array_key_exists($feature, ChatSettings::features()))
             || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
                 : !in_array($parts[4], ['0', '1'], true))) {
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.unknown'), true);
             return true;
         }
-        if ((array_key_exists($feature,ChatSettings::FEATURES) && !$this->bot->featureAvailable($feature,$chatId))
+        if ((array_key_exists($feature,ChatSettings::features()) && !$this->bot->featureAvailable($feature,$chatId))
             || (in_array($feature,['welcome','welcome_reset'],true) && !$this->bot->featureAvailable('welcome_enabled',$chatId))) {
             $this->bot->answerCallbackQuery($queryId,$this->bot->t('settings.unknown'),true); return true;
         }
@@ -171,7 +169,7 @@ class ChatSettingsModule extends Module
             return ['text' => $this->bot->t('settings.choose_language'),
                 'keyboard' => json_encode(['inline_keyboard' => $rows], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
         }
-        foreach (ChatSettings::FEATURES as $key => $label) {
+        foreach (array_keys(ChatSettings::features()) as $key) {
             if (!$this->bot->featureAvailable($key,$chatId)) { continue; }
             $enabled = $settings['features'][$key];
             $rows[] = [['text' => ($enabled ? '✅ ' : '⛔ ') . $this->bot->t('settings.' . $key),

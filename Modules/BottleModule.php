@@ -4,8 +4,6 @@ namespace kirde\KobametalBot\Modules;
 use kirde\KobametalBot\IncomingMessage;
 class BottleModule extends Module
 {
-    public function getName(): string { return 'bottle'; }
-    public function getCommands(): array { return ['/бутылка','/bottle']; }
     public function getDescription(): string { return $this->bot->t('activation.bottle_help'); }
     public function handle(IncomingMessage $message,array $params): void
     {

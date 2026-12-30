@@ -11,16 +11,6 @@ use kirde\KobametalBot\IncomingMessage;
 class UserModule extends Module
 {
 
-    public function getName(): string
-    {
-        return 'user';
-    }
-
-    public function getCommands(): array
-    {
-        return ['/user', '/u'];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.user');

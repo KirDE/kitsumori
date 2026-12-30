@@ -29,16 +29,6 @@ class AiModule extends Module
         new QwenAI();
     }
 
-    public function getName(): string
-    {
-        return 'ai';
-    }
-
-    public function getCommands(): array
-    {
-        return [];
-    }
-
     public function getDescription(): string
     {
         return $this->bot->t('help.ai');

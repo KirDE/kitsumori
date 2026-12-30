@@ -226,7 +226,11 @@ spCheck((int)$db->query("SELECT COUNT(*) FROM bot_moderation_events WHERE state=
 class SpamPanelBot extends Bot{
  public array $roles=[],$answers=[],$edits=[],$markupEdits=[];
  public ?AntiSpam $fakeAntiSpam=null;
- public function __construct(PDO $pdo){$this->db=(object)['pdo'=>$pdo];$this->chatId=SP_CHAT;$this->botName='@SpamTest';$this->adminIds=[800];(new ReflectionProperty(Bot::class,'config'))->setValue($this,['superAdminIds'=>[800],'dbPrefix'=>'']);}
+ public function __construct(PDO $pdo){
+    parent::__construct(['superAdminIds'=>[800],'dbPrefix'=>'','botName'=>'PublicFixtureBot','storageBotName'=>'@SpamTest',
+        'botApiToken'=>'99:fixture','botApiHost'=>'http://127.0.0.1:1']);
+    $this->db=(object)['pdo'=>$pdo];$this->chatId=SP_CHAT;
+ }
  public function checkMemberStatus($chatId,$userId,?array &$user=null){return $this->roles[$chatId.':'.$userId]??'member';}
  public function answerCallbackQuery($id,$text=null,$alert=false){$this->answers[]=[$id,$text,$alert];}
  public function editMessageText($chatId,$id,string $text,array $params=[]){$this->edits[]=[$chatId,$id,$text,$params];}
@@ -659,8 +663,7 @@ spCheck(count($firstAttempts)===1,'confirmed private part is not resent after a 
 spCheck(count($api->calls('banChatMember'))===2,'multipart notification retry never replays ban');
 foreach($payload['parts'] as $part){spCheck(strlen(mb_convert_encoding($part,'UTF-16LE','UTF-8'))<=8192,'debug part respects Telegram UTF16 length');}
 // Exercise actual bot-to-service wiring without network calls.
-$factoryBot=new SpamPanelBot(spDatabase());$factoryBot->botApiToken='99:fixture';$factoryBot->urlBase='http://127.0.0.1:1';
-(new ReflectionProperty(Bot::class,'config'))->setValue($factoryBot,['superAdminIds'=>[800],'dbPrefix'=>'','botName'=>'PublicFixtureBot']);
+$factoryBot=new SpamPanelBot(spDatabase());
 $factoryService=$factoryBot->antiSpamService();
 spCheck((new ReflectionProperty(AntiSpam::class,'botUsername'))->getValue($factoryService)==='PublicFixtureBot','factory supplies protocol identity');
 spCheck((new ReflectionProperty(AntiSpam::class,'botName'))->getValue($factoryService)==='@SpamTest','factory preserves storage identity');

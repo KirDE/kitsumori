@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
+require_once __DIR__.'/Helpers/TelegramUpdate.php';
 
 // Incoming message
 class IncomingMessage
@@ -12,6 +13,12 @@ class IncomingMessage
     public $botName = '';
     public $customEmojis = [];
     public $dbMessage = '';
+    private Helpers\TelegramUpdate $update;
+
+    public function envelope(): Helpers\TelegramUpdate
+    {
+        return $this->update;
+    }
 
     public function __construct($botName = null, $inputData = null)
     {
@@ -25,6 +32,11 @@ class IncomingMessage
         // Text
         //error_log($this->dataString);
         $this->data = json_decode($this->dataString, true);
+        $this->update = Helpers\TelegramUpdate::parse(is_array($this->data) ? $this->data : []);
+        if (!$this->update->supported()) {
+            $this->type = null;
+            return;
+        }
 
         // Pre-flatten rich messages to text so that rules, command parsing,
         // reply-based commands, and passive modules run seamlessly.
