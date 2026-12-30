@@ -2,17 +2,18 @@
 
 ## Selection and rollback
 
-Two independent platform settings apply to all bots, including new downloads,
+Three independent platform settings apply to all bots, including new downloads,
 edits, Retry callbacks and queued work. There is no automatic provider fallback.
 
 | Key | Default | Other value |
 | --- | --- | --- |
-| `shared.mediaDownloader` | `libreget` for Instagram, TikTok, YouTube, Facebook, X/Twitter and Pinterest | `rapidapi` restores the legacy social client |
+| `shared.mediaDownloader` | `libreget` for Instagram posts and Reels, TikTok, YouTube, Facebook, X/Twitter and Pinterest | `rapidapi` restores the legacy social client for those links |
+| `shared.instagramStoriesDownloader` | `rapidapi` for [individual Instagram Stories](instagram-stories.md) with the existing `shared.instaDownloaderRapidApiKeys` pool | `disabled` pauses Story downloads |
 | `shared.spotifyDownloader` | `rapidapi` with the existing `shared.rapidApiSpotifyKey` | `disabled` pauses Spotify downloads, including short links |
 
-LibreGet never reads the social key pool or calls RapidAPI. Individual
-Instagram Stories require the legacy social client. Unsupported Stories
-and paused Spotify links keep an explanatory failure and Retry.
+Each link in a message uses its own route. LibreGet never reads the social key
+pool or calls RapidAPI. Paused Stories and Spotify links keep an explanatory
+failure and Retry. Changing the social client leaves both switches untouched.
 
 To restore the legacy social client, obtain the current revision with
 `php cli_platform_settings.php --status`, then use the
@@ -25,8 +26,14 @@ JSON
 ```
 
 Set the value to `libreget` with the next revision to switch back. To pause
-Spotify independently, use the same command with the following patch and a
-fresh revision. Set the value to `rapidapi` to resume.
+Stories only, use the same command with this patch and a fresh revision.
+
+```json
+[{"path":["shared","instagramStoriesDownloader"],"value":"disabled"}]
+```
+
+To pause Spotify only, use the following patch. Set either switch to
+`rapidapi` to resume that service.
 
 ```json
 [{"path":["shared","spotifyDownloader"],"value":"disabled"}]
@@ -34,7 +41,7 @@ fresh revision. Set the value to `rapidapi` to resume.
 
 Version 2 installations edit the same shared keys in the single private file.
 The next request or worker sees the change. Keep the existing social keys for
-rollback. No new bot settings, migration, webhook, cron or restart is required.
+Stories and rollback. No new bot settings, migration, webhook, cron or restart is required.
 Existing delivery records, queued work and historical logs remain.
 
 ## Linux installation and smoke test
@@ -132,7 +139,7 @@ not establish delivery. No messages were sent to Telegram.
 | TikTok video | 3/3 | Two complete H.264/AAC MP4 files passed at 576×1024 (25.59 s and 20.70 s). The third post had no separate video-only rendition. |
 | Instagram photos | 1/2 | One image passed. The other post failed extraction, including on retry. |
 | Instagram video | 3/3 | One complete H.264/AAC MP4 passed at 720×1280 (79.83 s). Two video-only streams passed a separate decode check. |
-| Instagram Stories | Unsupported | CLI cannot verify the requested story ID |
+| Instagram Stories | Unsupported | CLI cannot verify the requested story ID. The separate RapidAPI route is covered by offline tests. |
 | YouTube video | 3/3 | One short video tested with an AVC stream selector, MP4 validated. Other two metadata only. |
 | X/Twitter video | 1/1 | Metadata only |
 | Facebook and Pinterest | No recent authorized sample | Offline URL checks only |
@@ -322,7 +329,8 @@ Monthly quota recovery retains the source claim while the work is queued.
 After handling a normal incoming message, the bot can retry one queued source
 using its original chat, message and forum topic. Continued quota rejection
 keeps the existing five-minute cooldown unless the configured key changes.
-Once the queue can advance, subsequent updates can process the next item.
+During this cooldown, the worker can process a queued LibreGet link without
+resetting the RapidAPI timer. Paused Stories leave the queue with a Retry button.
 
 ## Recoverable Instagram post processing
 

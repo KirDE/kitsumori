@@ -181,7 +181,8 @@ class InstagramModule extends Module
                 }
             }
             if (!$reserved) { return true; }
-            if (!$this->usesLibreGet() && array_filter($reserved, $this->isInstagramMediaUrl(...))) {
+            if (array_filter($reserved, fn(string $url) =>
+                $this->isInstagramMediaUrl($url) && $this->downloaderFor($url) === 'rapidapi')) {
                 $admitted = Instagram::tryRetryDelay(function (int $seconds) use ($onStart): void {
                     if ($onStart) { $onStart(); }
                     $this->waitBeforeRetry($seconds);
@@ -275,7 +276,15 @@ class InstagramModule extends Module
 
         $path = $this->getUrlPath($url);
         return preg_match('~^/(?:p|reel|reels|tv)/[^/?#]+/?$~i', $path) === 1
-            || preg_match('~^/stories/[^/?#]+/\d+/?$~i', $path) === 1;
+            || MediaLink::instagramStoryId($url) !== null;
+    }
+
+    private function downloaderFor(string $url): string
+    {
+        if (MediaLink::instagramStoryId($url) !== null) {
+            return MediaDownloader::usesInstagramStoriesRapidApi() ? 'rapidapi' : 'disabled';
+        }
+        return $this->usesLibreGet() ? 'libreget' : 'rapidapi';
     }
 
     private function isYoutubeMediaUrl(string $url): bool
@@ -457,27 +466,37 @@ class InstagramModule extends Module
             return;
         }
 
-        // Existing queue entries belong to the source message. They survive
-        // a provider switch, but only RapidAPI has a key-dependent cooldown.
-        if (!$this->usesLibreGet() && !$this->admitQuotaRetry($cache)) { return; }
-
         // Normalize under the short queue-mutation lock. New arrivals remain
         // writable while a worker is downloading or uploading a large file.
         $pending = $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache): array {
             $unique = [];
-            foreach ($cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [] as $item) {
+            $queued = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
+            foreach ($queued as $item) {
                 $unique[$item['chat_id'] . '_' . $item['message_id'] . '_' . md5($item['url'])] = $item;
             }
             $items = array_values($unique);
-            $this->updatePendingCache($cache, $items);
+            if ($items !== $queued) { $this->updatePendingCache($cache, $items); }
             return $items;
         });
 
-        $item = $pending[0] ?? null;
-        if (!$item || !$this->retryPendingItem($item)) { return; }
+        // A Story waiting for RapidAPI quota must not stall older LibreGet work.
+        // Check the shared key pool at most once and still process just one item.
+        $quotaReady = null;
+        foreach ($pending as $item) {
+            $rapidApi = $this->downloaderFor($item['url']) === 'rapidapi';
+            if ($rapidApi && !($quotaReady ??= $this->admitQuotaRetry($cache))) { continue; }
+            if ($this->retryPendingItem($item)) {
+                $this->acknowledgePendingDownload($cache, $item, $rapidApi);
+            }
+            return;
+        }
+    }
+
+    private function acknowledgePendingDownload(CacheHelper $cache, array $item, bool $rapidApi): void
+    {
         // Acknowledge only this source against the latest queue, never
         // overwrite new arrivals with the worker's stale snapshot.
-        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item): void {
+        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item, $rapidApi): void {
             $latest = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
             $latest = array_filter($latest, static fn(array $queued): bool =>
                 (string)$queued['chat_id'] !== (string)$item['chat_id']
@@ -486,7 +505,7 @@ class InstagramModule extends Module
             $this->updatePendingCache($cache, array_values($latest));
             // Only a quota rejection needs a cooldown. Let the next webhook
             // pick up the next item if the provider has recovered.
-            if ($latest && !$this->usesLibreGet()) { $cache->delete('last_quota_retry_time'); }
+            if ($latest && $rapidApi) { $cache->delete('last_quota_retry_time'); }
         });
     }
 
@@ -559,7 +578,11 @@ class InstagramModule extends Module
         try {
             // Revalidate old queue entries too. Extraction failures for an
             // admitted link must keep Retry available, never switch providers.
-            if ($this->usesLibreGet()) {
+            $downloader = $this->downloaderFor($url);
+            if ($downloader === 'disabled') {
+                return ['status' => 'error', 'message' => 'Instagram Stories downloads are disabled. Ask the bot operator to enable them, then retry.'];
+            }
+            if ($downloader === 'libreget') {
                 $normalized = $this->normalizeDownloadableUrl($url);
                 if ($normalized === null) {
                     return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
@@ -616,10 +639,12 @@ class InstagramModule extends Module
                 ];
             }
 
+            $storyId = MediaLink::instagramStoryId($url);
             return [
                 'status' => 'success',
                 'message' => '',
                 'media' => $media,
+                'resolved_url' => $storyId === null ? null : 'instagram:story:'.$storyId,
                 'caption' => $this->buildCaption($meta),
             ];
         } catch (\Throwable $error) {

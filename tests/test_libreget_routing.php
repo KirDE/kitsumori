@@ -15,6 +15,7 @@ final class LibreRouteBot extends Bot
 {
     public array $disabled = [], $claims = [], $uploads = [], $warnings = [], $edits = [], $deletions = [];
     public bool $rejectNextPhoto = false;
+    public bool $allowQuotaLookup = false;
     public ?Closure $duringPhoto = null;
 
     public function __construct() { $this->chatId = -12; $this->messageId = 34; }
@@ -44,7 +45,11 @@ final class LibreRouteBot extends Bot
     {
         unset($this->claims[$this->key($action, $payload)]);
     }
-    public function getState($key) { throw new RuntimeException('Unexpected key lookup'); }
+    public function getState($key)
+    {
+        if ($this->allowQuotaLookup && $key === 'instaDownloaderRapidApiKey') { return null; }
+        throw new RuntimeException('Unexpected key lookup');
+    }
     public function sendChatAction($action = 'typing', $params = []) {}
     public function sendMediaGroup(array $paths, $params = [])
     {
@@ -81,7 +86,7 @@ final class LibreRouteBot extends Bot
     public function log($text) {}
 }
 
-final class LibreSocialRoute extends InstagramModule
+class LibreSocialRoute extends InstagramModule
 {
     public array $requested = [], $responses = [], $resolved = [];
     public int $legacyCalls = 0;
@@ -100,6 +105,25 @@ final class LibreSocialRoute extends InstagramModule
         if ($this->afterDownload) { ($this->afterDownload)(); }
         return ['title' => 'A &amp; B <item> #tag', 'media' => $media,
             'resolved_url' => $this->resolved[$url] ?? explode('?', $url)[0]];
+    }
+}
+
+final class StoryRoute extends LibreSocialRoute
+{
+    public array $rapidRequests = [], $waits = [];
+    public bool $quotaExceeded = false;
+    protected function waitBeforeRetry(int $seconds): void { $this->waits[] = $seconds; }
+    protected function createInstagram($url): Instagram
+    {
+        $this->rapidRequests[] = $url;
+        return new class($this->quotaExceeded) extends Instagram {
+            public function __construct(private bool $quotaExceeded) {}
+            public function getMeta() {
+                return $this->quotaExceeded ? ['success'=>false, 'message'=>'MONTHLY quota exceeded']
+                    : ['success'=>true, 'title'=>'Story'];
+            }
+            public function downloadAllMedia(): array { return [['type'=>'photo', 'path'=>'story.jpg']]; }
+        };
     }
 }
 
@@ -128,9 +152,39 @@ $platform = ['version'=>2, 'shared'=>['runtimeRoot'=>$root, 'dbPrefix'=>'fixture
     'deployment'=>['webhookUrl'=>'https://example.invalid/fixture'],
     'bots'=>['fixture'=>['botName'=>'SyntheticRoute', 'botApiToken'=>'fixture-token']]];
 if ($disabled) { $platform['shared']['spotifyDownloader'] = 'disabled'; }
+$storiesDisabled = ($argv[1] ?? '') === 'stories-disabled';
+if ($storiesDisabled) {
+    $platform['shared']['instagramStoriesDownloader'] = 'disabled';
+    $platform['shared']['mediaDownloader'] = $argv[2];
+}
 file_put_contents($root.'/config.php', '<?php return '.var_export($platform, true).';');
 try {
     $bot = new LibreRouteBot();
+    $story = 'https://instagram.com/stories/fixture.user/123456/?igsh=original';
+    $storyCallback = static fn(string $text) => ['message'=>['chat'=>['id'=>-12], 'message_id'=>35,
+        'reply_to_message'=>['message_id'=>34, 'text'=>$text]]];
+    if ($storiesDisabled) {
+        $stories = new StoryRoute($bot);
+        $stories->instaDownload($story);
+        $stories->handleCallback('retry_insta', $storyCallback($story));
+        routeCheck(count($bot->warnings) === 1 && isset($bot->warnings[0][1]['reply_markup'])
+            && str_contains($bot->warnings[0][0], 'disabled') && str_contains((string)end($bot->edits), 'disabled')
+            && !$bot->claims && !$bot->uploads && !$bot->deletions
+            && !$stories->requested && !$stories->rapidRequests && !$stories->waits,
+            'Disabled Stories and Retry contact neither client and keep the link retryable');
+        $cache = new CacheHelper();
+        $bot->claimSourceMessageAction('media_download', $story);
+        $cache->set('pending_quota_downloads', [[
+            'chat_id'=>$bot->chatId, 'message_id'=>$bot->messageId, 'url'=>$story, 'time'=>time(),
+        ]], 300);
+        $stories->processPendingDownloads();
+        routeCheck($cache->get('pending_quota_downloads') === null && !$bot->claims
+            && !$stories->requested && !$stories->rapidRequests && !$bot->uploads
+            && count($bot->warnings) === 2 && str_contains($bot->warnings[1][0], 'disabled')
+            && str_contains($bot->warnings[1][1]['reply_markup'] ?? '', 'retry_insta'),
+            'A disabled queued Story releases its claim and offers Retry without accessing a provider or key');
+        return;
+    }
     $spotify = new LibreSpotifyRoute($bot);
     $tracks = ['https://open.spotify.com/track/fixture', 'https://spoti.fi/example'];
     $track = implode(' ', $tracks);
@@ -219,6 +273,58 @@ try {
     routeCheck($spotify->clients === $tracks && array_column(array_slice($bot->uploads, 8), 0)
         === [['fixture.mp3'], ['example.mp3']] && $social->legacyCalls === 0,
         'Default Spotify delivery is independent from LibreGet, and edits skip confirmed tracks');
+
+    foreach (['libreget', 'rapidapi'] as $provider) {
+        $worker = proc_open([PHP_BINARY, __FILE__, 'stories-disabled', $provider], [], $pipes);
+        routeCheck(proc_close($worker) === 0, "Disabled Stories with $provider failed");
+    }
+    $storyBot = new LibreRouteBot();
+    $stories = new StoryRoute($storyBot);
+    $stories->handleCallback('retry_insta_2', $storyCallback($story));
+    routeCheck($stories->rapidRequests === [$story] && !$stories->requested && $storyBot->deletions === [35]
+        && count($storyBot->uploads) === 1,
+        'Restoring the default Stories provider allows the same link to be retried');
+    $stories->instaDownload(str_replace('igsh=original', 'igsh=edited', $story));
+    routeCheck(count($storyBot->uploads) === 1 && !$storyBot->warnings, 'Changing igsh never republishes a Story');
+    $stories->instaDownload(str_replace('/123456/', '/123457/', $story));
+    routeCheck(count($storyBot->uploads) === 2, 'A different Story by the same author remains eligible');
+
+    $storyBot = new LibreRouteBot();
+    $stories = new StoryRoute($storyBot);
+    $reel = 'https://instagram.com/reel/fixture/';
+    $stories->responses[$reel] = [$video];
+    $storyBot->rejectNextPhoto = true;
+    $stories->instaDownload("$story $reel");
+    routeCheck($stories->rapidRequests === [$story] && $stories->requested === [$reel]
+        && count($storyBot->warnings) === 1 && !$stories->waits,
+        'A mixed message sends only the Story to RapidAPI and still delivers the reel after a rejected photo');
+    $stories->handleCallback('retry_insta', $storyCallback("$story $reel"));
+    routeCheck($stories->rapidRequests === [$story, $story] && $stories->requested === [$reel]
+        && $stories->waits === [Instagram::RETRY_DELAY_SECONDS] && $storyBot->deletions === [35]
+        && array_column($storyBot->uploads, 0) === [['story.jpg'], ['clip.mp4'], ['story.jpg']],
+        'Retry waits once for the outstanding Story and skips the acknowledged LibreGet reel');
+
+    $queueBot = new LibreRouteBot();
+    $queueBot->allowQuotaLookup = true;
+    $mixed = new StoryRoute($queueBot);
+    $mixed->quotaExceeded = true;
+    $mixed->responses[$reel] = [$video];
+    $jobs = [array_replace($queued, ['url'=>$story]), array_replace($queued, ['url'=>$reel, 'message_id'=>92])];
+    $cache->set('pending_quota_downloads', $jobs, 300);
+    $mixed->processPendingDownloads();
+    routeCheck($cache->get('pending_quota_downloads') === $jobs && $mixed->rapidRequests === [$story]
+        && !$queueBot->uploads, 'A Story quota rejection keeps the queue and starts the RapidAPI cooldown');
+    $mixed->processPendingDownloads();
+    $mixed->processPendingDownloads();
+    routeCheck($mixed->rapidRequests === [$story] && $mixed->requested === [$reel]
+        && $cache->get('pending_quota_downloads') === [$jobs[0]] && $queueBot->uploads[0][3] === 92,
+        'The queued reel can pass a paused Story without resetting the quota cooldown');
+    $mixed->quotaExceeded = false;
+    $cache->delete('last_quota_retry_time');
+    $mixed->processPendingDownloads();
+    routeCheck($mixed->rapidRequests === [$story, $story] && $cache->get('pending_quota_downloads') === null
+        && $queueBot->uploads[1][3] === 91 && $queueBot->uploads[1][1]['message_thread_id'] === 3,
+        'Once quota is available the queued Story returns to its original message and topic');
 
     // Interleave an edit while Telegram has yet to acknowledge the original upload.
     $racing = new LibreRouteBot();

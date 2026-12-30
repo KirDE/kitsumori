@@ -100,6 +100,11 @@ function readRapidApiReport(string $path): array
 }
 
 try{
+ $story = new TransientPost('https://instagram.com/stories/fixture.user/18446744073709551615/?igsh=share');
+ $story->responses = [['{"metadata":{"additionalData":{"pk":18446744073709551615}},'
+    .'"contents":[{"images":[{"url":"https://media.example/story.jpg"}]}]}', 200, 0]];
+ recoveryCheck($story->getMeta()['success'] && count($story->calls) === 1,
+    'A numeric Story ID beyond signed 64-bit survives the raw RapidAPI response without rounding');
  $missing = ['{"error":{"code":"not_found","message":"temporarily not found","details":{"retry":true}}}', 200, 0];
  $success = ['{"error":null,"metadata":{"pk":18446744073709551619,"extra":{}},'
     .'"contents":[{"images":[{"url":"https://media.example/photo.jpg"}],"videos":['
