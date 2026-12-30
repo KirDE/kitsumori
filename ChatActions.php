@@ -122,8 +122,7 @@ class ChatActions
 
     public function aliasCheck(string $textMessage): bool
     {
-        if (str_starts_with(ltrim($textMessage), '/') ||
-            !self::containsAlias($textMessage,$this->bot->themeProfile()['alias_pattern']??null)) {
+        if (!$this->bot->recognizesMention($textMessage, aliasesOnly: true)) {
             return false;
         }
 

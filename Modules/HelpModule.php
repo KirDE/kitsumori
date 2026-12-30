@@ -3,6 +3,7 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
+use kirde\KobametalBot\Helpers\CommandCatalogue;
 
 class HelpModule extends Module
 {
@@ -19,22 +20,9 @@ class HelpModule extends Module
         $text = $this->bot->t('help.title');
         $text .= $this->bot->t('help.intro');
 
-        $modules = $this->bot->getModules();
         $commandEntries = [];
-
-        foreach ($modules as $module) {
-            // Check if user has permission to use this module
-            if (!$module->isEnabledForUser($this->bot->userId)) {
-                continue;
-            }
-
-            $commands = $module->getCommands();
-            if (empty($commands)) {
-                // Skip modules without commands in help list (like Instagram/Spotify which are passive)
-                continue;
-            }
-
-            $description = $this->formatDescriptionCommands($module->getDescription());
+        foreach (CommandCatalogue::entries($this->bot) as [$commands, $html]) {
+            $description = $this->formatDescriptionCommands($html);
             $commandsStr = self::formatCommandRows($commands);
             $commandEntries[] = $commandsStr . '<p>└ <i>' . $description . '</i></p>';
         }

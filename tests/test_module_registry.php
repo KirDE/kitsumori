@@ -44,6 +44,7 @@ final class SampleModule extends Module
 
 $sample = [
     'class'=>SampleModule::class, 'commands'=>['/fixture'], 'requires'=>['help'], 'callbacks'=>['fixture|'],
+    'updates'=>['fixture_event'],
     'features'=>['fixture_enabled'=>['default'=>true, 'legacy'=>false]],
 ];
 $oldFeatures = ChatSettings::defaults(0, []);
@@ -68,7 +69,7 @@ $registry = new ModuleRegistry($definitions);
 foreach ([['sample'], ['help','help'], ['unregistered'], [SampleModule::class], ['../sample.php']] as $invalid) {
     registryReject(fn()=>RuntimePolicy::validate(['modules'=>$invalid]), 'invalid module selection');
 }
-registryCheck($registry->updates(['help','wallet'])===['message_reaction'] && !$registry->updates(['help']),
+registryCheck($registry->updates(['help','sample'])===['fixture_event'] && !$registry->updates(['help','wallet']),
     'Update ownership follows the selection');
 $profile = BotProfile::resolve(['profiles'=>['default'=>['features'=>['media_spotify'=>false], 'modules'=>['help']]]]);
 registryCheck($profile['modules']===['help','instagram','spotify'] && !$profile['features']['media_spotify'],

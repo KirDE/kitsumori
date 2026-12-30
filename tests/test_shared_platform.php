@@ -86,11 +86,11 @@ check($repo->get(0)===['settings'=>$initial,'revision'=>2], 'onboarding never re
 $healthy = new RuntimePolicyRepository($db, 'sched_', 'store_healthy');
 $base = $healthy->get(0);
 $base['settings']['modules'] = ['help'];
-check($healthy->write(0, $base['settings'], 123, $base['revision']), 'start with no reaction consumers');
+check($healthy->write(0, $base['settings'], 123, $base['revision']), 'start with no join request consumers');
 $service->reconcile();
-check(!in_array('message_reaction', $webhooks['store_healthy']['allowed_updates'], true), 'disabled reaction handler');
-check($healthy->write(-501, ['modules'=>['wallet']], 123, 0), 'chat-only reaction consumer');
-check($service->reconcile()['healthy']['changed'] && in_array('message_reaction', $webhooks['store_healthy']['allowed_updates'], true),
+check(!in_array('chat_join_request', $webhooks['store_healthy']['allowed_updates'], true), 'disabled join request handler');
+check($healthy->write(-501, ['modules'=>['join_requests']], 123, 0), 'chat-only join request consumer');
+check($service->reconcile()['healthy']['changed'] && in_array('chat_join_request', $webhooks['store_healthy']['allowed_updates'], true),
     'webhook follows a new chat policy without a registry edit');
 check(!$service->reconcile()['healthy']['changed'], 'effective subscription remains stable');
 $manual = $platform;

@@ -706,12 +706,7 @@ class QuestionModule extends Module
     public function explicitlyMentioned(IncomingMessage $message): bool
     {
         $text = trim((string)($message->data['message']['text'] ?? $message->data['message']['caption'] ?? ''));
-        if ($text === '' || str_starts_with($text, '/')) return false;
-        $profile = $this->bot->themeProfile();
-        $username = ltrim($this->bot->telegramUsername(), '@');
-        return ($username !== '' && preg_match('/(?<![\p{L}\p{N}_@])@'.preg_quote($username, '/').'(?![\p{L}\p{N}_])/iu', $text) === 1)
-            || \kirde\KobametalBot\Helpers\BotProfile::mentioned($profile, $text, $username)
-            || \kirde\KobametalBot\ChatActions::containsAlias($text, $profile['alias_pattern'] ?? null);
+        return $this->bot->recognizesMention($text, chatId: $message->data['message']['chat']['id'] ?? null);
     }
 
     /** Direct replies to any of this bot's output are dialogue candidates, not

@@ -8,6 +8,18 @@ return [
     'timezone_reset' => 'Use bot default ({zone})',
     'timezone_invalid' => 'Unknown time zone. The setting is unchanged.',
     'ai_chat' => '🤖 AI chat (/q, /c, Bot)',
+    'mentions' => '💬 How to address the bot',
+    'mentions_enabled' => 'Respond to mentions',
+    'mentions_profile' => 'Profile names and patterns — <code>{names}</code>',
+    'mentions_custom' => 'Names in this chat — <code>{names}</code>',
+    'mentions_none' => 'none',
+    'mentions_clear' => 'Ignore names',
+    'mentions_restore' => 'Restore profile names',
+    'mentions_reset' => 'Reset all mention settings',
+    'mentions_usage' => 'Replace the names and aliases with a comma-separated list using <code>/chatsettings mentions names NAME, ALIAS</code>.
+
+The first switch controls all mentions. The second enables replies to the bot’s @username. The /q and /question commands work independently of these switches.',
+    'mentions_invalid' => 'Check the command. Use up to {count} names of at most {length} characters each. Start with a letter or digit. Settings are unchanged.',
     'image_generation' => '🎨 Image tools',
     'profanity_filter' => '🤬 Profanity filter',
 

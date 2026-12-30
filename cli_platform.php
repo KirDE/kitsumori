@@ -2,7 +2,7 @@
 declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 require __DIR__.'/vendor/autoload.php';
-use kirde\KobametalBot\Helpers\{PlatformDeployment,PlatformDatabase,PlatformGate,SharedPlatform};
+use kirde\KobametalBot\Helpers\{JoinRequestInbox,PlatformDeployment,PlatformDatabase,PlatformGate,RuntimeConfig,SharedPlatform};
 $p=PlatformDeployment::read();$mode=$argv[1]??'';
 $execute=static function(string $id,string $script,array $args=[])use($p):int{
  if(!preg_match('/^cli_[a-z0-9_]+\.php$/D',$script)||in_array($script,['cli_platform.php','cli_single_deployment.php','cli_platform_settings.php'],true)||!is_file(__DIR__.'/'.$script))throw new InvalidArgumentException('Invalid platform task');
@@ -23,6 +23,11 @@ if(in_array($mode,['--tick','--work','--reconcile'],true)){
  // Deployment checks must still report failure after inspecting every bot.
  // A periodic tick continues with the queue even when a webhook failed.
  if($mode==='--reconcile')exit(array_column($webhooks,'error') ? 1 : 0);
+ // Expire old application data even after the operator switches the inbox off.
+ foreach($p['bots'] ?? [] as $bot){
+  try{(new JoinRequestInbox($db,$p['shared']['dbPrefix'],RuntimeConfig::botName($bot)))->expire(time());}
+  catch(Throwable){error_log('join_request_expiry_failed');}
+ }
  echo 'enqueued='.$service->enqueue().PHP_EOL;
  $log=$p['shared']['runtimeRoot'].'/logs/platform-worker.log';if(!is_dir(dirname($log)))mkdir(dirname($log),0700,true);
  // Detached workers inherit open descriptors. Release the tick lease explicitly

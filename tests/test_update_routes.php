@@ -35,25 +35,26 @@ routeCheck(!$parse(['message' => [], 'callback_query' => []])->envelope()->suppo
 
 $profiles = [
     'minimal' => ['modules' => ['help'], 'features' => [], 'activation_required' => false],
-    'social' => ['modules' => ['help', 'wallet'], 'features' => [], 'activation_required' => false],
+    'social' => ['modules' => ['help', 'join_requests'], 'features' => [], 'activation_required' => false],
 ];
 $minimal = ['profiles' => $profiles, 'botProfile' => 'minimal'];
 $social = ['profiles' => $profiles, 'botProfile' => 'social'];
 $core = TelegramUpdate::CORE;
 sort($core);
-$react = array_merge($core, ['message_reaction']);
-sort($react);
+routeCheck(in_array('message_reaction', $core, true), 'statistics do not depend on wallet');
+$join = array_merge($core, ['chat_join_request']);
+sort($join);
 routeCheck(WebhookSubscription::plan($minimal)['updates'] === $core, 'no unhandled subscription by default');
-routeCheck(WebhookSubscription::plan($social)['updates'] === $react, 'module contributes event');
-routeCheck(WebhookSubscription::plan($minimal + ['allowedProfiles' => ['minimal','social']])['updates'] === $react,
+routeCheck(WebhookSubscription::plan($social)['updates'] === $join, 'module contributes event');
+routeCheck(WebhookSubscription::plan($minimal + ['allowedProfiles' => ['minimal','social']])['updates'] === $join,
     'an eligible chat theme contributes its handler');
 $policy = SharedPlatform::initialPolicy($minimal);
-$overridden = $minimal + ['runtimePolicies' => [0 => $policy, -103 => ['modules' => ['wallet']]]];
-routeCheck(WebhookSubscription::plan($overridden)['updates'] === $react, 'chat policy adds a handler');
+$overridden = $minimal + ['runtimePolicies' => [0 => $policy, -103 => ['modules' => ['join_requests']]]];
+routeCheck(WebhookSubscription::plan($overridden)['updates'] === $join, 'chat policy adds a handler');
 routeCheck(WebhookSubscription::plan($social + ['runtimePolicies' => [0 => $policy]])['updates'] === $core,
     'effective database policy supersedes profile');
 $explicit = WebhookSubscription::plan($overridden + ['allowedUpdates' => $core]);
-routeCheck($explicit === ['updates' => $core, 'missing' => ['message_reaction']], 'operator exclusion reported');
+routeCheck($explicit === ['updates' => $core, 'missing' => ['chat_join_request']], 'operator exclusion reported');
 $default = WebhookSubscription::plan($overridden + ['allowedUpdates' => []]);
 routeCheck($default['updates'] === [] && $default['missing'] === ['chat_member','message_reaction'],
     'empty list represents the Telegram default');
