@@ -74,6 +74,19 @@ final class PlatformConfig
             $shared['translationCatalogues']=$platform['translations']??[];
             $shared['_platformVersion']=2;
         }
+        if (array_key_exists('aiModelCatalogue', $bot)) {
+            throw new \RuntimeException('The model catalogue must be platform-owned');
+        }
+        foreach ([$shared, $bot] as $scope) {
+            if (array_key_exists('allowedAiModels', $scope)
+                && (!is_array($scope['allowedAiModels']) || !array_is_list($scope['allowedAiModels']))) {
+                throw new \RuntimeException('Expected a list of permitted models');
+            }
+        }
+        if (isset($shared['allowedAiModels'], $bot['allowedAiModels'])
+            && array_diff($bot['allowedAiModels'], $shared['allowedAiModels'])) {
+            throw new \RuntimeException('Bot may only narrow permitted models');
+        }
         if (array_key_exists('botApiHost', $bot)) {
             throw new \RuntimeException('Telegram transport must be platform-owned');
         }

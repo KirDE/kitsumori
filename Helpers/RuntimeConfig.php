@@ -63,7 +63,7 @@ final class RuntimeConfig
         if (($config['runtimeSettingsSource']??null)==='database') {
             require_once __DIR__.'/RuntimePolicyRepository.php';
             require_once __DIR__.'/PlatformDatabase.php';
-            $repository=new RuntimePolicyRepository(PlatformDatabase::connect($config),$config['dbPrefix'],self::botName($config));
+            $repository=new RuntimePolicyRepository(PlatformDatabase::connect($config),$config['dbPrefix'],self::botName($config),$config);
             if(($config['_platformVersion']??1)===2){
                 require_once __DIR__.'/SharedPlatform.php';
                 SharedPlatform::seedPolicy($repository,$config);

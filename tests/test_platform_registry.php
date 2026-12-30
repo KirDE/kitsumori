@@ -173,6 +173,12 @@ function checkRegistry(bool $existing): void
             ['path'=>['bots','first','developerNoticeRecipient'],'remove'=>true],
         ];
         $change = [$cli,'--patch','--revision=1'];
+        $catalogue = ['default'=>'new', 'models'=>['new'=>[
+            'text'=>true, 'web_search'=>false, 'images'=>false, 'image_analysis'=>false,
+        ]]];
+        invokeRegistry($file,$change,[['path'=>['shared','aiModelCatalogue'],'value'=>$catalogue]],false);
+        invokeRegistry($file,$change,[['path'=>['shared','aiUsage'],'value'=>['bot'=>['tokens'=>-1]]]],false);
+        expectRegistry($snapshot()===$first,'Invalid caps and retirement of an active model are rejected');
         invokeRegistry($file,$change,[...$patch,['path'=>['bots','first','superAdminIds'],'value'=>[-1]]],false);
         expectRegistry($snapshot()===$first,'Invalid multi-field patch must be atomic');
         invokeRegistry($file,$change,$patch);
@@ -190,6 +196,22 @@ function checkRegistry(bool $existing): void
         invokeRegistry($file,[$cli,'--migrate']);
         expectRegistry($snapshot()===$second && probeRegistry($file,'first')===$expected,
             'Resuming after rollback must reactivate the edited snapshot');
+        $options = json_decode(invokeRegistry($file, ['cli_runtime_settings.php','--models'], bot:'first'), true);
+        $choice = array_key_first($options);
+        $set = ['cli_runtime_settings.php','--model='.$choice,'--actor=102','--chat-id=-54'];
+        invokeRegistry($file,[...$set,'--revision=invalid'],success:false,bot:'first');
+        invokeRegistry($file,[...$set,'--revision=0'],bot:'first');
+        invokeRegistry($file,[...$set,'--revision=0'],success:false,bot:'first');
+        $saved = json_decode(invokeRegistry($file,['cli_runtime_settings.php','--show','--chat-id=-54'], bot:'first'),true);
+        expectRegistry($saved['settings'] === ['ai'=>['model'=>$choice]], 'Model selector persisted only the requested override');
+        $ledger = new \kirde\KobametalBot\Helpers\AiUsageLedger($db, $prefix, 'store_first');
+        $ledger->reserve('attempt', -54, 'question', $choice, 86400);
+        $ledger->settle('attempt', true, 0, 3, 3);
+        $report = ['cli_ai_usage.php','--from=1970-01-02','--until=1970-01-03','--chat-id=-54'];
+        $groups = json_decode(invokeRegistry($file,$report,bot:'first'),true)['rows'];
+        expectRegistry(count($groups)===1 && $groups[0]['total_tokens']===3 && $groups[0]['bot_id']==='first'
+            && !json_decode(invokeRegistry($file,$report,bot:'007'),true)['rows'], 'AI usage report respects the bot and UTC period');
+        invokeRegistry($file,['cli_ai_usage.php','--from=2000-02-31'],success:false,bot:'first');
         if ($existing) {
             expectRegistry($repo->get(0)===['settings'=>$policy,'revision'=>1] && $repo->get(-42)['revision']===1
                 && $db->query("SELECT message FROM {$prefix}bot_messages WHERE bot_name='store_first' AND chat_id=-42")->fetchColumn()==='preserved',

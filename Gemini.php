@@ -3,6 +3,8 @@
 namespace kirde\KobametalBot;
 require_once __DIR__.'/Helpers/RuntimeConfig.php';
 
+use kirde\KobametalBot\Helpers\AiUsage;
+
 use kirde\KobametalBot\Helpers\StringsHelper;
 
 
@@ -51,7 +53,7 @@ class Gemini
         self::log(self::sanitizeForLog($data));
 
         // Call streaming API
-        $responseText = static::callStream($url, $data);
+        $responseText = static::callStream($url, $data, $model);
         if (is_array($responseText) && isset($responseText['error'])) {
             $error = is_string($responseText['error']) ? $responseText['error'] : json_encode($responseText['error'], JSON_UNESCAPED_SLASHES);
             return 'API Error: ' . $error;
@@ -113,7 +115,7 @@ class Gemini
         ];
 
         self::log(self::sanitizeForLog($data));
-        $response = static::call($url, $data);
+        $response = static::call($url, $data, $model);
 
         if (isset($response['error'])) {
             $error = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
@@ -159,7 +161,7 @@ class Gemini
         $maxRetries = 5;
 
         do {
-            $response = static::callWithApiKeyHeader($url, $data);
+            $response = static::callWithApiKeyHeader($url, $data, $model);
 
             if (isset($response['error'])) {
                 $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
@@ -244,7 +246,7 @@ class Gemini
 
         do {
             $authError = false;
-            $response = static::callWithApiKeyHeader($url, $data);
+            $response = static::callWithApiKeyHeader($url, $data, $model);
 
             if (isset($response['error'])) {
                 $msg = isset($response['error']['message']) ? $response['error']['message'] : (is_string($response['error']) ? $response['error'] : json_encode($response['error'], JSON_UNESCAPED_SLASHES));
@@ -329,7 +331,7 @@ class Gemini
         return self::$apiBase . '/' . rawurlencode($model) . ':' . $method . '?key=' . urlencode(self::$apiKey);
     }
 
-    private static function call($url, $data)
+    private static function call($url, $data, string $model = self::CURRENT_MODEL)
     {
         $headers = [
             'Content-Type: application/json'
@@ -343,7 +345,9 @@ class Gemini
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
-        $response = curl_exec($ch);
+        $response = AiUsage::request(
+            trim($model), static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE)
+        );
 
         if ($response === false) {
             $err = 'Error: ' . curl_error($ch);
@@ -365,7 +369,7 @@ class Gemini
     }
 
     // Non-stream call that authenticates using x-goog-api-key header (no ?key in URL)
-    private static function callWithApiKeyHeader($url, $data)
+    private static function callWithApiKeyHeader($url, $data, string $model = self::IMAGE_MODEL)
     {
         $headers = [
             'Content-Type: application/json',
@@ -380,7 +384,9 @@ class Gemini
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
 
-        $response = curl_exec($ch);
+        $response = AiUsage::request(
+            trim($model), static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE)
+        );
         if ($response === false) {
             $err = 'Error: ' . curl_error($ch);
             curl_close($ch);
@@ -400,7 +406,7 @@ class Gemini
     }
 
     // Streaming call for image generation (SSE)
-    private static function callStream($url, $data)
+    private static function callStream($url, $data, string $model = self::CURRENT_MODEL)
     {
         $headers = [
             'Content-Type: application/json',
@@ -415,7 +421,9 @@ class Gemini
         curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
         curl_setopt($ch, CURLOPT_TIMEOUT, 60);
 
-        $response = curl_exec($ch);
+        $response = AiUsage::request(
+            trim($model), static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE)
+        );
         if ($response === false) {
             $err = 'Error: ' . curl_error($ch);
             curl_close($ch);

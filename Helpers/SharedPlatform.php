@@ -37,7 +37,7 @@ final class SharedPlatform
                 $c=PlatformConfig::forBot($this->platform,(string)$id);
                 $name=RuntimeConfig::botName($c);
                 if(($c['runtimeSettingsSource']??null)==='database'){
-                    self::seedPolicy(new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name),$c);
+                    self::seedPolicy(new RuntimePolicyRepository($this->db,$c['dbPrefix'],$name,$c),$c);
                 }
                 $stage='webhook_inspection';
                 $plan=WebhookSubscription::plan($c,$this->db);

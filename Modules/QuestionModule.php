@@ -2,6 +2,8 @@
 
 namespace kirde\KobametalBot\Modules;
 require_once dirname(__DIR__).'/Helpers/AiResult.php';
+require_once dirname(__DIR__).'/Helpers/AiUsage.php';
+use kirde\KobametalBot\Helpers\AiUsage;
 use kirde\KobametalBot\Helpers\AiResult;
 require_once dirname(__DIR__).'/Helpers/LyricsCommand.php';
 require_once dirname(__DIR__).'/Helpers/ChatClock.php';
@@ -1190,7 +1192,7 @@ class QuestionModule extends Module
             || $this->bot->themeProfile()['id']!==$profile['id']) { return; }
 
         if ($isExplicitQuestionCommand && $this->isAiFailureResponse($response)
-            && $this->bot->chatAiPolicy()['model'] !== \kirde\KobametalBot\Helpers\ChatAiPolicy::LUNA) {
+            && AiUsage::denied() === null && $this->bot->allowsProviderFallback()) {
             $fixed .= "\nВ этом резервном ответе инструменты архива недоступны. Не изображай их вызовы и не выдумывай исторические результаты; прямо обозначь, если для ответа нужен недоступный поиск.";
             foreach (['gemini', 'qwen'] as $fallbackProvider) {
                 $this->bot->log('QuestionModule: empty/error response for explicit /q; trying ' . $fallbackProvider . ' fallback.');
@@ -1203,7 +1205,7 @@ class QuestionModule extends Module
                     $response = '';
                 }
 
-                if (!$this->isAiFailureResponse($response)) {
+                if (AiUsage::denied() !== null || !$this->isAiFailureResponse($response)) {
                     break;
                 }
             }
@@ -1220,7 +1222,8 @@ class QuestionModule extends Module
 
         if ($this->isAiFailureResponse($response)) {
             if ($isExplicitQuestionCommand) {
-                $this->bot->sendMessage($this->bot->t('common.model_failed'), [
+                $this->bot->sendMessage($this->bot->t(AiUsage::denied() === null
+                    ? 'common.model_failed' : 'common.ai_quota_exhausted'), [
                     'reply_to_message_id' => $myMessageId
                 ]);
             }

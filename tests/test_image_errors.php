@@ -30,7 +30,8 @@ class FailureBot extends Bot{
  }
  public function getModule(string $n):?Module{$this->moduleLookups++;return ['ai'=>$this->ai,'wallet'=>$this->wallet][$n]??null;}
  public function chatAiPolicy(int|string|null $id=null):array{
-  return ['images'=>$this->imageToolsEnabled,'image_analysis'=>$this->imageToolsEnabled,'image_access_granted'=>$this->imageToolsGranted];
+  return ['model'=>\kirde\KobametalBot\Helpers\ChatAiPolicy::ASTRA,
+   'images'=>$this->imageToolsEnabled,'image_analysis'=>$this->imageToolsEnabled,'image_access_granted'=>$this->imageToolsGranted];
  }
  public function chatRestriction($reply=true):bool{return $this->legacyRestricted;}
  public function getSettings($id){return ['image_edit'=>(int)!$this->legacyRestricted];}

@@ -30,6 +30,7 @@ return [
     'summary_cooldown' => 'Acabas de pedir un resumen. Vuelve a intentarlo en un minuto.',
     'summary_truncated' => 'Había demasiados mensajes: el resumen solo incluye los últimos {count}.',
     'q_disabled' => 'El comando /q está desactivado en este chat.',
+    'ai_quota_exhausted' => 'Cuota de IA no disponible. Las cuotas diarias se renuevan a las 00:00 UTC.',
     'model_failed' => 'No se pudo obtener una respuesta del modelo. Vuelve a intentar /q en un minuto.',
     'ai_unavailable' => 'Error: el módulo de IA no está disponible.',
     'or' => ' o ',

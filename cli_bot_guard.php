@@ -64,7 +64,10 @@ try {
         (string)($config['botUsername']??$config['botName']),new \kirde\KobametalBot\Helpers\ProfileSpamMatcher((string)($config['chatGptApiKey']??'')));
     $spamChats=$spamRepo->chats();
     foreach($spamChats as $chatId){
-        try{$spam->tick($chatId);}
+        try {
+            \kirde\KobametalBot\Helpers\AiUsage::run($config, (int)$chatId,
+                static fn() => 'moderation', static fn() => $spam->tick($chatId));
+        }
         catch(Throwable $error){fwrite(STDERR,'antispam_worker_error='.$error::class.PHP_EOL);$failed=true;}
     }
     echo 'guest_guard_worker_version=1'.PHP_EOL;

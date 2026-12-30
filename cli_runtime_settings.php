@@ -12,10 +12,27 @@ $c=kirde\KobametalBot\Helpers\RuntimeConfig::raw();
 require_once __DIR__.'/Helpers/PlatformDatabase.php';
 $pdo = \kirde\KobametalBot\Helpers\PlatformDatabase::connect($c);
 $identity=(string)($c['storageBotName']??('@'.$c['botName']));
-$r=new kirde\KobametalBot\Helpers\RuntimePolicyRepository($pdo,$c['dbPrefix'],$identity);
-$options=getopt('',['seed','show','file:','chat-id:','revision:','actor:']);
+$r=new kirde\KobametalBot\Helpers\RuntimePolicyRepository($pdo,$c['dbPrefix'],$identity,$c);
+$options=getopt('',['seed','show','models','model:','file:','chat-id:','revision:','actor:']);
 $id=(int)($options['chat-id']??0);
-if(isset($options['seed'])) {
+if (isset($options['models']) || isset($options['model'])) {
+    $models = new kirde\KobametalBot\Helpers\AiModelCatalogue($c);
+    if (isset($options['models'])) {
+        echo json_encode($models->choices(), JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
+        exit;
+    }
+    if (($c['runtimeSettingsSource'] ?? null) !== 'database' || !isset($options['revision'], $options['actor'])
+        || filter_var($options['actor'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]) === false
+        || filter_var($options['revision'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>0]]) === false
+        || filter_var($options['chat-id'] ?? 0, FILTER_VALIDATE_INT) === false) {
+        throw new InvalidArgumentException('Invalid model edit');
+    }
+    if (!$r->setModel($id, $options['model'], (int)$options['actor'], (int)$options['revision'])) {
+        fwrite(STDERR,"Revision conflict\n");
+        exit(2);
+    }
+    echo "Database model updated.\n";
+}elseif(isset($options['seed'])) {
     if(($c['runtimeSettingsSource']??null)==='database'){echo "Runtime policy already activated; no settings overwritten.\n";exit(0);}
     $profile=kirde\KobametalBot\Helpers\BotProfile::resolve($c);
     $ai=kirde\KobametalBot\Helpers\ChatAiPolicy::resolve($c,-999999999999);
@@ -45,4 +62,10 @@ if(isset($options['seed'])) {
     echo json_encode($r->get($id),JSON_PRETTY_PRINT|JSON_THROW_ON_ERROR).PHP_EOL;
 }else{fwrite(STDERR,"Use --seed, --show or --file=policy.json --chat-id=0 --revision=N --actor=ID\n");exit(1);}
 
-}catch(Throwable $error){fwrite(STDERR,"runtime_settings_error=".$error::class.PHP_EOL);exit(1);}
+}catch(Throwable $error){
+    $reason = in_array($error->getMessage(), ['Unknown model','Retired model','Model unavailable for this bot',
+        'Model cannot answer chat requests','Unknown permitted model','Unknown default model','Invalid model edit'], true)
+        ? $error->getMessage() : $error::class;
+    fwrite(STDERR,"runtime_settings_error=".$reason.PHP_EOL);
+    exit(1);
+}

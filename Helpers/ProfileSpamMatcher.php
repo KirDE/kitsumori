@@ -44,7 +44,11 @@ PROMPT;
                 curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_POST=>true,CURLOPT_CONNECTTIMEOUT=>3,CURLOPT_TIMEOUT=>15,
                     CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.$this->key],
                     CURLOPT_POSTFIELDS=>json_encode($request,JSON_THROW_ON_ERROR)]);
-                $raw=curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
+                $raw = AiUsage::request(
+                    self::MODEL, static fn() => curl_exec($ch), static fn() => (int)curl_getinfo($ch, CURLINFO_HTTP_CODE),
+                    'moderation'
+                );
+                $code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
                 if($code!==200 || !is_string($raw)){return ['available'=>false,'error_code'=>$code];}
                 $response=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
             }

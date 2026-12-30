@@ -132,6 +132,7 @@ class ImageEditModule extends Module
         if (count($images) > 1) {
             $prompt = 'Use the first supplied image as the primary image to edit. Use all following images from the same album as additional visual references. ' . $prompt;
         }
+        if (!$this->bot->allowsProviderFallback()) $forcedProvider = AiModule::CHATGPT;
         $providers = $forcedProvider !== null
             ? [$forcedProvider]
             : [AiModule::CHATGPT, AiModule::GEMINI, AiModule::QWEN];
@@ -141,6 +142,9 @@ class ImageEditModule extends Module
             $usedProvider = $provider;
             try {
                 $imageResponse = $ai->imageEdit($images, $prompt, $provider);
+            } catch (\kirde\KobametalBot\Helpers\AiUsageLimit $limit) {
+                $order->cancel();
+                throw $limit;
             } catch (\Throwable $e) {
                 $imageResponse = ['error' => 'Provider exception: ' . $e->getMessage()];
             }

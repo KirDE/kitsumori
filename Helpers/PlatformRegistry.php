@@ -75,6 +75,22 @@ final class PlatformRegistry
         $previous = $this->read();
         if ($previous['revision'] !== $revision) throw new \RuntimeException('Stale settings revision');
         $platform = PlatformSettingsEditor::patch($previous['platform'], $edits);
+        // A platform edit must not strand an existing bot or chat on a retired model.
+        foreach ($edits as $edit) {
+            $path = $edit['path'];
+            $key = $path[0] === 'shared' ? $path[1] : ($path[2] ?? null);
+            if (!in_array($key, ['aiModelCatalogue','allowedAiModels','aiDefaultModel','aiStandardModel'], true)) {
+                continue;
+            }
+            foreach (array_keys($platform['bots']) as $id) {
+                $config = PlatformConfig::forBot($platform, (string)$id);
+                if (($config['runtimeSettingsSource'] ?? null) !== 'database') continue;
+                $policies = new RuntimePolicyRepository(PlatformDatabase::connect($config), $config['dbPrefix'],
+                    RuntimeConfig::botName($config), $config);
+                if ($policies->get(0)) $policies->all();
+            }
+            break;
+        }
         if (!$this->store->replace($revision, $this->split($platform))) {
             throw new \RuntimeException('Concurrent settings update');
         }
