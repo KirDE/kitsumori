@@ -622,6 +622,10 @@ class InstagramModule extends Module
                 $source ??= $this->bot->incomingMessage->data['message'] ?? [];
                 $item = $pending ?? [
                     'url'=>$url, 'chat_id'=>$this->bot->chatId, 'message_id'=>$this->bot->messageId,
+                    // A retry is requested by the person pressing the button. Never
+                    // charge an unrelated incoming update for older quota work.
+                    'requester_id'=>$retry ? $this->bot->userId
+                        : ($source['sender_chat']['id'] ?? $source['from']['id'] ?? $this->bot->userId),
                     'message_thread_id'=>!empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,
                     'time'=>time(), 'download_source'=>$source,
                 ];
@@ -734,6 +738,7 @@ class InstagramModule extends Module
 
             $source = $this->bot->incomingMessage->data['message'] ?? [];
             $pending[] = [
+                ...($this->isYoutubeMediaUrl($url) ? ['requester_id'=>$source['sender_chat']['id'] ?? $this->bot->userId] : []),
                 'chat_id' => $this->bot->chatId,
                 'message_id' => $this->bot->messageId,
                 'message_thread_id' => !empty($source['is_topic_message']) ? ($source['message_thread_id'] ?? null) : null,

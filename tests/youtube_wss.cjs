@@ -34,7 +34,8 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
         '-keyout', dir + '/key', '-out', dir + '/cert'], {stdio: 'ignore'});
     const cert = fs.readFileSync(dir + '/cert');
     const received = [], offers = [], messages = [];
-    const enqueue = n => fs.writeFileSync(dir + '/' + key(n) + '.job', 'private');
+    const enqueue = (n, owner = 'fixture') =>
+        fs.writeFileSync(dir + '/' + key(n) + '.job', JSON.stringify({bot_name: owner, requester: 'private'}));
     const run = async id => {
         const base = dir + '/' + id;
         if (!fs.existsSync(base + '.ready')) {
@@ -142,6 +143,42 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     closed = session(ws, async () => { throw Error('private upstream text'); });
     await until(() => received.length === 5);
     assert.deepEqual(received[4], {id: key(5), data: null});
+    ws.terminate();
+    await closed;
+    await delay(40);
+    server.close();
+    await delay(20);
+
+    // At restart both already-uploaded work and queued downloads are backlogged.
+    // The first bot's older files must not monopolize either stage.
+    for (const n of [6, 7, 8]) {
+        enqueue(n, n === 8 ? 'b' : 'a');
+        fs.mkdirSync(dir + '/' + key(n) + '.ready');
+    }
+    for (const n of [9, 10, 11]) enqueue(n, 'a');
+    for (const n of [12, 13]) enqueue(n, 'b');
+    enqueue(14, 'c');
+    server = start();
+    await until(() => received.length === 8);
+    assert.deepEqual(received.slice(-3).map(r => r.id), [6, 8, 7].map(key));
+    const before = offers.length;
+    ws = client();
+    await once(ws, 'open');
+    ws.send('{"type":"sync"}');
+    await until(() => offers.length === before + 1 && messages.at(-1)?.type === 'job');
+    assert.equal(offers.at(-1), key(9));
+    const disconnected = once(ws, 'close');
+    ws.terminate();
+    await disconnected;
+    await until(() => !fs.existsSync(dir + '/' + key(9) + '.part'));
+
+    // Reconnect must not give the interrupted bot another turn ahead of b and c.
+    ws = client();
+    closed = session(ws, acquire);
+    await until(() => received.length === 14);
+    assert.deepEqual(offers.slice(before), [9, 12, 14, 9, 13, 10, 11].map(key));
+    assert.deepEqual(received.slice(-6).map(r => r.id), offers.slice(before + 1));
+    assert(messages.filter(m => m.type === 'job').every(m => Object.keys(m).sort().join() === 'lease,type,video'));
     ws.terminate();
     await closed;
 });

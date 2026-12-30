@@ -20,6 +20,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
     const expected = digest().update('Bearer ' + token).digest();
     let peer, active, busy = false, synced = false, alive = false;
     const blocked = new Set();
+    const lastOwner = {ready: null, pending: null};
 
     server.on('upgrade', (req, socket, head) => {
         const supplied = digest().update(req.headers.authorization || '').digest();
@@ -103,6 +104,39 @@ function broker({dir, path, token, php, cli}, run = async id => {
         pump();
     }
 
+    function nextJob() {
+        const online = synced && peer.readyState === WebSocket.OPEN;
+        const queues = {ready: new Map(), pending: new Map()};
+        for (const file of fs.readdirSync(dir).sort()) {
+            if (!jobName.test(file) || blocked.has(file)) continue;
+            const ready = fs.existsSync(dir + '/' + file.slice(0, -4) + '.ready');
+            if (!ready && !online) continue;
+            const queue = ready ? queues.ready : queues.pending;
+            try {
+                const {bot_name: owner} = JSON.parse(fs.readFileSync(dir + '/' + file, 'utf8'));
+                if (typeof owner !== 'string' || !owner) throw Error();
+                if (!queue.has(owner)) queue.set(owner, file);
+            } catch {
+                blocked.add(file);
+                console.error('youtube_job=deferred');
+            }
+        }
+
+        // Drain uploads first, even offline. Keep the two rotations independent
+        // so finishing an upload cannot advance another bot's download turn.
+        const stage = queues.ready.size ? 'ready' : 'pending';
+        const queue = queues[stage];
+        if (!queue.size) return;
+        const owners = [...queue.keys()];
+        let next = owners[0]; // Oldest file on the first turn.
+        if (lastOwner[stage] !== null) {
+            owners.sort();
+            next = owners.find(owner => owner > lastOwner[stage]) ?? owners[0];
+        }
+        lastOwner[stage] = next;
+        return queue.get(next);
+    }
+
     async function pump() {
         if (busy || active) return;
         busy = true;
@@ -110,9 +144,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
             for (;;) {
                 // Register the watcher before reconciliation. Drain again after every awaited
                 // operation, including arrivals during processing and reconnects.
-                const files = fs.readdirSync(dir).filter(name => jobName.test(name) && !blocked.has(name)).sort();
-                const file = files.find(name => fs.existsSync(dir + '/' + name.slice(0, -4) + '.ready'))
-                    ?? (synced && peer.readyState === WebSocket.OPEN ? files[0] : undefined);
+                const file = nextJob();
                 if (!file) return;
                 const id = file.slice(0, -4);
                 const base = dir + '/' + id;

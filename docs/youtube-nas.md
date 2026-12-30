@@ -30,17 +30,34 @@ docker run -d --init --restart unless-stopped --read-only --cap-drop=ALL \
   -e YOUTUBE_NAS_URL -e YOUTUBE_NAS_TOKEN_FILE=/run/secrets/nas youtube-nas
 ```
 
+## Admission and scheduling
+
+The server stores private `.job` files in `runtimeRoot/data/youtube`. Every producer holds the same `admission.lock` while checking outstanding work and publishing a new file. The limits apply to all bots in the installation.
+
+| Scope | Maximum outstanding jobs |
+| --- | ---: |
+| One requester across all chats and bots | 2 |
+| One chat within a bot | 4 |
+| One bot across all chats | 8 |
+| Entire installation | 16 |
+
+Each distinct video uses one slot at every level. For example, a sender with no outstanding work can queue up to two videos from a ten-link message. A duplicate for the same bot, chat, source message and video consumes no additional slot. The bot releases rejected source claims for manual retry. It never switches download providers when the queue is full.
+
+The server derives a requester key from the Telegram sender ID. Channel and anonymous posts use the sending chat. Manual retries count against the person pressing Retry. Older records without sender information share a fallback budget for their source chat. The requester key stays on the server. Existing jobs keep their place and count toward capacity, including leased jobs and uploads awaiting processing. A slot opens when the server retires the `.job` file for delivery or cancellation.
+
+The dispatcher gives each bot with pending work one turn per round, taking its oldest eligible job first. New arrivals cannot interrupt an active lease. Completed uploads have priority and use a separate rotation across bots, including while the NAS is offline. Reconnecting the NAS preserves both rotations. Restarting the dispatcher rebuilds each rotation from the oldest eligible file.
+
 ## Delivery and recovery
 
-- The worker sends `sync` once on connect or reconnect. The server watches the spool before scanning and pushes jobs sequentially. Idle connections use 25-second ping/pong for liveness, not queue polling. Reconnect backoff is bounded at one minute.
-- Private `.job` files live in `runtimeRoot/data/youtube`. Admission is limited to 10 outstanding jobs per chat and 100 per bot. The worker checks ownership, activation, channel policy and job age before retrieval and delivery. A lease lasts 15 minutes; the download budget is 10 minutes. A disconnect invalidates the old lease. At most three dispatches are attempted.
+- The worker sends `sync` once on connect or reconnect. The server watches the spool before scanning and pushes jobs sequentially. Idle connections use 25-second ping/pong for liveness without polling the queue. Reconnect backoff is bounded at one minute.
+- The server checks ownership, activation, channel policy and job age before retrieval and delivery. A lease lasts 15 minutes and the download budget is 10 minutes. A disconnect invalidates the old lease. At most three dispatches are attempted.
 - Binary chunks of at most 256 KiB use the same WSS connection. Only a file smaller than 1,900,000,000 bytes with matching length and SHA-256 can become a completed `.ready` result. Incomplete `.part` transfers are discarded on disconnect or dispatcher restart. Completed results can be processed while the NAS is offline.
 - `youtube_job=deferred` means a job was held for the next sync. Check configuration, database availability, maintenance state and free space, then reconnect. A surviving `.sending` file means Telegram delivery may have occurred. Reconcile manually rather than replaying an uncertain send.
 - To roll back, pause new admissions, drain the queue, stop the dispatcher and NAS, and remove `shared.youtubeNas`. Keep the shared runtime and history. Pending jobs remain on disk until re-enabled.
 
 ## Offline checks
 
-After installing dependencies, run the following from the repository root. The transport test uses an ephemeral certificate and TLS/WebSockets in memory; PHP tests use fake Telegram delivery and separate real FFmpeg fixtures.
+After installing dependencies, run the following from the repository root. The transport test checks bot rotation, reconnects and recovery with an ephemeral certificate and in-memory TLS/WebSockets. The PHP queue test checks multi-link bursts, cross-bot budgets and two producers competing for the last slot using synthetic identities and fake Telegram delivery. The separate media test uses real FFmpeg fixtures.
 
 ```sh
 node --test tests/youtube_wss.cjs

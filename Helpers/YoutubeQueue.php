@@ -9,6 +9,11 @@ use RuntimeException;
 /** One private spool. Only the server knows which bot, chat and message own a job. */
 final class YoutubeQueue
 {
+    private const PER_REQUESTER = 2;
+    private const PER_CHAT = 4;
+    private const PER_BOT = 8;
+    private const PLATFORM = 16;
+
     public static function directory(array $shared): string
     {
         $dir = RuntimeConfig::sharedPath('data', $shared).'/youtube';
@@ -26,6 +31,15 @@ final class YoutubeQueue
         return LibreGetSource::resolve($url);
     }
 
+    /** A Telegram sender can use several chats and bots. Legacy items may only identify the chat. */
+    private static function requester(array $item): string
+    {
+        $source = $item['download_source'] ?? [];
+        $id = $item['requester_id'] ?? $source['sender_chat']['id'] ?? $source['from']['id'] ?? null;
+        if (!is_int($id) || $id === 0) { $id = (int)$item['chat_id']; }
+        return hash('sha256', 'telegram:'.$id);
+    }
+
     public static function enqueue(array $item, int $retry, string $owner): bool
     {
         $config = RuntimeConfig::load();
@@ -35,7 +49,7 @@ final class YoutubeQueue
         $dir = self::directory($config);
         $source = $item['download_source'] ?? [];
         $job = [
-            'bot_name'=>$owner,
+            'bot_name'=>$owner, 'requester'=>self::requester($item),
             'chat_id'=>(int)$item['chat_id'], 'message_id'=>(int)$item['message_id'],
             'message_thread_id'=>$item['message_thread_id'] ?? null,
             'time'=>(int)($item['time'] ?? 1), 'url'=>$item['url'], 'canonical'=>self::canonical($item['url']),
@@ -48,23 +62,37 @@ final class YoutubeQueue
         }
         if (!empty($source['is_automatic_forward'])) { $job['download_source']['is_automatic_forward'] = true; }
 
-        return (new CacheHelper())->withLock('youtube_admission', static function () use ($dir, $job): bool {
-            $total = $chat = 0;
-            foreach (glob($dir.'/*.job') as $path) {
-                $raw = @file_get_contents($path);
-                if ($raw === false) { continue; } // Concurrent completion.
-                $other = json_decode($raw, true, flags: JSON_THROW_ON_ERROR);
-                if ($other['bot_name'] !== $job['bot_name']) { continue; }
+        // CacheHelper locks are bot-scoped. All producers must hold the same lock
+        // from the capacity check through the atomic publication of the new job.
+        $lock = fopen("$dir/admission.lock", 'c');
+        if (!$lock) { throw new RuntimeException('YouTube queue unavailable'); }
+        try {
+            if (!flock($lock, LOCK_EX)) { throw new RuntimeException('YouTube queue unavailable'); }
+            $total = $bot = $chat = $requester = 0;
+            foreach (new \FilesystemIterator($dir) as $entry) {
+                if ($entry->getExtension() !== 'job') { continue; }
                 ++$total;
+                $raw = @file_get_contents($entry->getPathname());
+                if ($raw === false) { continue; } // Concurrent completion.
+                $other = json_decode($raw, true);
+                if (!isset($other['bot_name'], $other['chat_id'], $other['message_id'])) { continue; }
+                if (($other['requester'] ?? self::requester($other)) === $job['requester']) { ++$requester; }
+                if ($other['bot_name'] !== $job['bot_name']) { continue; }
+                ++$bot;
                 if ($other['chat_id'] !== $job['chat_id']) { continue; }
                 ++$chat;
-                if ($other['message_id'] === $job['message_id'] && $other['url'] === $job['url']) { return true; }
+                if ($other['message_id'] === $job['message_id'] && ($other['canonical'] ?? null) === $job['canonical']) {
+                    return true;
+                }
             }
-            if ($chat >= 10 || $total >= 100) { return false; }
+            if ($requester >= self::PER_REQUESTER || $chat >= self::PER_CHAT
+                || $bot >= self::PER_BOT || $total >= self::PLATFORM) { return false; }
             $id = sprintf('%016d', (int)(microtime(true) * 1e6)).'-'.bin2hex(random_bytes(16));
             self::write("$dir/$id.job", $job);
             return true;
-        });
+        } finally {
+            fclose($lock);
+        }
     }
 
     private static function write(string $path, array $job): void
