@@ -14,12 +14,14 @@ COPY --from=tools /tools/libreget-cli /libreget-cli
 
 FROM node:26.13.0-bookworm-slim AS nas
 WORKDIR /app
-COPY --chmod=0444 package.json package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  && apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=tools /tools/yt-dlp /usr/local/bin/yt-dlp
-COPY --chmod=0444 protocol.cjs nas.cjs ./
+COPY protocol.cjs nas.cjs ./
+# Container Manager can use the classic builder, without BuildKit COPY flags.
+RUN chmod 0444 package.json package-lock.json protocol.cjs nas.cjs
 USER 65534:65534
 CMD ["node", "nas.cjs"]
 
