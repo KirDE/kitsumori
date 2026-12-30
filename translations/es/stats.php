@@ -57,7 +57,7 @@ No hay mensajes en este período.',
     'row' => '{emoji} <b>{type}:</b> {name} — {count}',
     'top_message' => ', <a href=\'\'{url}\'\'>mensaje destacado</a> de {name} — {count}',
     'coins' => '
-<b>🪙 FoxCoins en este período:</b>
+<b>{emoji} {currency} en este período:</b>
 ',
     'combo_title' => '
 <b>🔥 {text} más largo:</b>

@@ -5,7 +5,7 @@ require_once dirname(__DIR__).'/Helpers/AiResult.php';
 use kirde\KobametalBot\Helpers\AiResult;
 
 use kirde\KobametalBot\IncomingMessage;
-use kirde\KobametalBot\BabymetalSongs;
+use kirde\KobametalBot\Helpers\MusicCatalogue;
 use kirde\KobametalBot\Helpers\BotProfile;
 
 class PsychoModule extends Module
@@ -20,8 +20,9 @@ class PsychoModule extends Module
     {
         if (!$this->requireAiText()) { return; }
         $profile = $this->bot->themeProfile();
+        $catalogue = MusicCatalogue::resolve($profile);
         if (trim(implode(' ', $params)) === '') {
-            $song = BabymetalSongs::randomSongName($profile);
+            $song = $catalogue->randomTitle();
             if ($song === null) {
                 $this->bot->sendMessage($this->bot->t('common.music_unavailable'), ['reply' => true]);
                 return;
@@ -32,7 +33,7 @@ class PsychoModule extends Module
         $fixed = BotProfile::choice($profile, 'psycho',
             'Offer a playful interpretation of what a listener might enjoy about this song. '
             . 'Avoid diagnoses. Respond in the language of the request using Markdown.');
-        $songs = BabymetalSongs::allSongNames($profile);
+        $songs = $catalogue->titles;
         if ($songs) {
             $fixed .= "\nSong titles: " . implode(', ', $songs);
         }

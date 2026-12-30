@@ -57,7 +57,7 @@ return [
     'row' => '{emoji} <b>{type}:</b> {name} — {count} шт.',
     'top_message' => ', <a href=\'\'{url}\'\'>топ-сообщение</a> от {name} — {count} шт.',
     'coins' => '
-<b>🪙 FoxCoins за период:</b>
+<b>{emoji} {currency} за период:</b>
 ',
     'combo_title' => '
 <b>🔥 Самый длинный {text}:</b>

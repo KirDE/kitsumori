@@ -30,7 +30,7 @@ return [
     'spotify' => 'Download tracks from Spotify.',
     'summary' => 'Summarize chat messages.',
     'translate' => 'Translate the message you replied to.',
-    'treat' => 'Treat active chat members with coins. /toptreat shows the most generous members.',
+    'treat' => 'Treat active chat members with {currency}. /toptreat shows the most generous members.',
     'user' => 'Analyze a user’s messages (admins only).',
-    'wallet' => 'Manage and check your FoxCoins balance.',
+    'wallet' => 'Manage and check your {currency} balance.',
 ];

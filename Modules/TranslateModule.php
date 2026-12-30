@@ -49,7 +49,7 @@ class TranslateModule extends Module
         }
 
         // Explicit translation targets override the chat language.
-        $targetLang = \kirde\KobametalBot\Helpers\Localization::LANGUAGE_NAMES[$this->bot->chatLocale()];
+        $targetLang = $this->bot->languages()->englishName($this->bot->chatLocale());
         if (!empty($params)) {
              // params is array
             $targetLang = trim(implode(' ', $params));

@@ -40,7 +40,10 @@ Here are optional settings for an existing profile. The values are illustrative.
     'psycho' => 'Explain the appeal of this song to its listener.',
     'game' => 'Identify the song shown in the picture.',
 ],
-'songs' => ['Example title', 'Another title'],
+'songs' => [
+    ['id'=>'sample-a', 'title'=>'Example title', 'asset'=>'Collection/First.mp3'],
+    ['id'=>'sample-b', 'title'=>'Another title', 'asset'=>'Second.flac'],
+],
 'stats_words' => ['example', 'example festival'],
 'feed' => [
     'terms' => ['Example', 'Example Festival'],
@@ -61,9 +64,10 @@ Here are optional settings for an existing profile. The values are illustrative.
   accepts a string or a list of alternatives. Empty options fall back to
   theme-neutral instructions. Explicit user requests take precedence over
   random topics. The engine appends the meme JSON and game token protocols.
-- Move the old `BabymetalSongs::SONGS` titles into `songs`. Without a list,
-  `/song` and an empty `/psycho` report an unavailable library. Users can
-  still provide a title to `/psycho`. The shared audio library is unchanged.
+- Configure the [shared music library](single-deployment-migration.md#shared-music-library)
+  through the active profile's `songs` list. Without a list, `/song`, `/music`
+  and an empty `/psycho` report an unavailable library. Users can still
+  provide a title to `/psycho`.
 - For the original four-panel picture set `legacy_meme_template` to `true`.
   Otherwise the engine draws two neutral faces. Use profile translation
   mappings and the shared inline catalogues for branded greetings and labels.

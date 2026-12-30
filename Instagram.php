@@ -1154,12 +1154,13 @@ class Instagram
         $timestamp = date('Y-m-d H:i:s');
         if (is_array($text) && ($text['event'] ?? null) === 'rapidapi_metadata_attempt') {
             $timestamp = str_replace('T', ' ', substr($text['started_at'], 0, 19));
-            $text = json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
-        } elseif (is_array($text)) {
-            $text = print_r($text, true);
+            // The monthly report reads this bot-tagged JSON envelope directly.
+            $record = $timestamp.';'.json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)."\n";
+        } else {
+            $record = Helpers\RuntimeConfig::logRecord(is_array($text) ? print_r($text, true) : $text, $this->botName);
         }
         $filename = $directory.'/instaLog_'.substr($timestamp, 0, 7).'.txt';
-        file_put_contents($filename, $timestamp.';'.$text."\n", FILE_APPEND | LOCK_EX);
+        file_put_contents($filename, $record, FILE_APPEND | LOCK_EX);
     }
 
 }

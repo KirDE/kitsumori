@@ -3,8 +3,9 @@
 namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
-use kirde\KobametalBot\BabymetalSongs;
+use kirde\KobametalBot\Helpers\AiResult;
 use kirde\KobametalBot\Helpers\Music;
+use kirde\KobametalBot\Helpers\MusicCatalogue;
 
 class MusicModule extends Module
 {
@@ -16,38 +17,31 @@ class MusicModule extends Module
 
     public function handle(IncomingMessage $message, array $params): void
     {
-        $songList = BabymetalSongs::songFiles();
-        if ($songList === []) {
+        $catalogue = MusicCatalogue::resolve($this->bot->themeProfile());
+        $candidates = $catalogue->candidates();
+        if (!$candidates) {
             $this->bot->sendMessage($this->bot->t('common.music_unavailable'), ['reply' => true]);
             return;
         }
-        if (empty($params)) {
-            $track = $songList[array_rand($songList)];
-        } else {
-            $request = implode(' ', $params);
-            // Common title fragments (including missing final letters) need no model.
-            $matches = array_values(array_filter($songList, static fn($path) =>
-                mb_stripos(pathinfo($path, PATHINFO_FILENAME), trim($request)) !== false));
-            if ($matches !== []) {
-                $track = $matches[array_rand($matches)];
-            } else {
-                if (!$this->requireAiText()) { return; }
-                $fixed = 'Select a song from the supplied file list. Output only one exact filepath, '
-                    . 'without quotes or commentary. If none matches, output an empty string. File list: '
-                    . json_encode($songList, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-                $track = trim($this->bot->getModule('ai')->query($request, $fixed));
-            }
+        $request = trim(implode(' ', $params));
+        $track = $catalogue->choose($request);
+        if ($track === null) {
+            if (!$this->requireAiText()) return;
+            $fixed = 'Select the matching track. Output only its exact ID, or an empty string if none matches. Tracks: '
+                . json_encode($candidates, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+            $id = AiResult::attempt(fn() => $this->bot->getModule('ai')->query($request, $fixed));
+            $track = $catalogue->byId(trim($id ?? ''));
         }
-        // Never upload model-invented paths, URLs, or other local files.
-        if (!in_array($track, $songList, true) || !is_file($track) || !is_readable($track)) {
+        // Recheck the destination and file after a potentially slow model request.
+        if (!$track || MusicCatalogue::resolve($this->bot->themeProfile())->byId($track['id']) !== $track) {
             $this->bot->sendMessage($this->bot->t('common.music_not_found'), ['reply' => true]);
             return;
         }
 
-        $music = new Music($track);
-        $this->bot->sendAudio($track, [
+        $music = new Music($track['path']);
+        $this->bot->sendAudio($track['path'], [
             'reply' => true,
-            'title' => $music->getTitle(),
+            'title' => $track['title'],
             'performer' => $music->getArtist(),
             'duration' => $music->getDuration(),
         ]);

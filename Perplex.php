@@ -140,7 +140,7 @@ class Perplex
     {
 		$filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/gptLog_' . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
-		$log = date("Y-m-d H:i:s") . ';' . $text . "\n";
-		file_put_contents($filename, $log, FILE_APPEND);
+        $log = Helpers\RuntimeConfig::logRecord($text);
+        file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
 	}
 }

@@ -30,7 +30,7 @@ return [
     'spotify' => 'Descargar canciones de Spotify.',
     'summary' => 'Resumir los mensajes del chat.',
     'translate' => 'Traducir el mensaje al que respondes.',
-    'treat' => 'Invitar a los miembros activos del chat con monedas. /toptreat muestra a los más generosos.',
+    'treat' => 'Invitar a los miembros activos del chat con {currency}. /toptreat muestra a los más generosos.',
     'user' => 'Analizar los mensajes de un usuario (solo administradores).',
-    'wallet' => 'Gestionar y consultar tu saldo de FoxCoins.',
+    'wallet' => 'Gestionar y consultar tu saldo de {currency}.',
 ];

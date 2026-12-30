@@ -6,6 +6,7 @@ use kirde\KobametalBot\ChatGPT;
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\AiResult;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\EconomyFormatter;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
 class TreatModule extends Module
@@ -21,7 +22,7 @@ class TreatModule extends Module
 
     public function description(): string
     {
-        return $this->bot->t('help.treat');
+        return (new EconomyFormatter($this->bot))->text('help.treat');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -38,7 +39,7 @@ class TreatModule extends Module
     
     public function getDescription(): string
     {
-        return $this->bot->t('help.treat');
+        return (new EconomyFormatter($this->bot))->text('help.treat');
     }
 
     public function preProcess(IncomingMessage $message): void
@@ -73,7 +74,7 @@ class TreatModule extends Module
             return;
         }
 
-        $costPerUser = self::TREAT_COST * WalletModule::FOX_SCALE; // 1 Token
+        $costPerUser = self::TREAT_COST * WalletModule::SCALE; // 1 Token
         $totalCost = count($activeUsers) * $costPerUser;
 
         // Check balance via DB directly or Wallet module?
@@ -88,13 +89,13 @@ class TreatModule extends Module
         ]);
         $balance = $wallet ? (int)$wallet['balance_milli'] : 0;
 
+        $economy = new EconomyFormatter($this->bot, $chatId);
+        $msg = $economy->text('treat.intro');
+        $msg .= $economy->text('treat.balance', ['amount' => EconomyFormatter::amount($balance)]);
+        $msg .= $economy->text('treat.cost', ['cost' => self::TREAT_COST]);
+        $msg .= $economy->text('treat.total', ['amount' => number_format($totalCost / WalletModule::SCALE, 0)]);
         if ($balance < $totalCost) {
-            $msg = $this->bot->t('treat.intro');
-            $msg .= $this->bot->t('treat.balance', ['amount' => number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ')]);
-            $msg .= $this->bot->t('treat.cost', ['cost' => self::TREAT_COST]);
-            $msg .= $this->bot->t('treat.total', ['amount' => number_format($totalCost / WalletModule::FOX_SCALE)]);
-            $msg .= $this->bot->t('treat.insufficient');
-            
+            $msg .= $economy->text('treat.insufficient');
             $this->bot->sendMessage($msg, ['reply' => true]);
             return;
         }
@@ -135,7 +136,7 @@ class TreatModule extends Module
             return;
         }
         if (!$spendResult['spent']) {
-            $this->bot->sendMessage($this->bot->t('wallet.debit_failed'));
+            $this->bot->sendMessage($economy->text('wallet.debit_failed'));
             return;
         }
         
@@ -165,28 +166,10 @@ class TreatModule extends Module
 
         // Final Output
         $senderName = !empty($message->data['message']['from']['username']) ? "@" . $message->data['message']['from']['username'] : $message->data['message']['from']['first_name'];
-        $newBalance = ($balance - $totalCost) / WalletModule::FOX_SCALE;
-        
-        // Deduction Message
-        $msg = $this->bot->t('treat.intro');
-        $msg .= $this->bot->t('treat.balance', ['amount' => number_format($balance / WalletModule::FOX_SCALE, 2, '.', ' ')]);
-        $msg .= $this->bot->t('treat.cost', ['cost' => 1]);
-        $msg .= $this->bot->t('treat.total', ['amount' => number_format($totalCost / WalletModule::FOX_SCALE, 0)]);
-        $msg .= $this->bot->t('treat.debit');
-
-        // Prepare AI Prompt based on a situation
-        if ($isAlone) {
-             $prompt = "Напиши короткое, смешное сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' хотел угостить всех '$text', но в чате никого нет, поэтому он ест это сам.\n" .
-                      "Сделай акцент на одиночестве (forever alone), но с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
-                      "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
-        } else {
-            $prompt = "Напиши короткое, веселое сообщение в чат.\n" .
-                      "Ситуация: Пользователь '$senderName' угощает всех участников чата.\n" .
-                      "Предмет угощения (или текст пользователя): '$text'.\n" .
-                      "Задача: Сформулируй фразу типа '$senderName угощает всех $text', но сделай это грамматически правильно, с юмором и лёгким стёбом. Заменяй нецензурные слова на безопасные аналоги.\n" .
-                      "Используй 1-2 эмодзи. Выведи ТОЛЬКО текст сообщения. Не модифицируй имя пользователя.";
-        }
+        $msg .= $economy->text('treat.debit', ['emoji' => $economy->emoji('spend')]);
+        $prompt = $economy->prompt('treat', $isAlone ? 'treat.prompt_alone' : 'treat.prompt_group', [
+            'name' => $senderName, 'text' => $text,
+        ]);
 
         // The treat is already paid for. A disabled provider must not suppress the receipt.
         $aiMsg = AiResult::attempt(fn() => $this->bot->getModule('ai')?->query(
@@ -195,15 +178,13 @@ class TreatModule extends Module
         if ($aiMsg !== null) {
             $msg .= htmlspecialchars(trim($aiMsg), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "\n\n";
         } else {
-            // Fallbacks
-             if ($isAlone) {
-                $msg .= $this->bot->th('treat.alone', ['name' => $senderName, 'text' => $text]);
-            } else {
-                $msg .= $this->bot->th('treat.fallback', ['name' => $senderName, 'text' => $text]);
-            }
+            $msg .= $economy->text($isAlone ? 'treat.alone' : 'treat.fallback', [
+                'name' => htmlspecialchars($senderName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                'text' => htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+            ]);
         }
-        $msg .= $this->bot->t('treat.level') . implode("\n", $beneficiaries) . "\n\n";
-        $msg .= "FoxCoins: <code>" . number_format($newBalance, 2, '.', ' ') . "</code>\n";
+        $msg .= $economy->text('treat.level') . implode("\n", $beneficiaries) . "\n\n";
+        $msg .= $economy->text('treat.remaining', ['amount' => EconomyFormatter::amount($balance - $totalCost)]);
         $msg .= $this->bot->t('treat.count', ['count' => $totalTreats]);
 
         $this->bot->sendMessage($msg, ['reply' => true]);
@@ -342,10 +323,10 @@ class TreatModule extends Module
             return;
         }
 
-        $text = $this->bot->t('treat.generous');
+        $text = (new EconomyFormatter($this->bot, $chatId))->text('treat.generous');
         $index = 1;
         foreach ($topTreats as $user) {
-            $spent = (int)$user['total_spent_milli'] / WalletModule::FOX_SCALE;
+            $spent = (int)$user['total_spent_milli'] / WalletModule::SCALE;
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$user['user_id'], $user) . "</code>";
             
             $medal = "<b>" . $index . ".</b> ";

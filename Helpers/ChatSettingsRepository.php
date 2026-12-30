@@ -18,7 +18,8 @@ require_once __DIR__ . '/BotGuardRepository.php';
 
 final class ChatSettingsRepository
 {
-    public function __construct(private PDO $pdo, private string $prefix, private string $botName, private array $superAdmins = [], private array $profileConfig = [])
+    public function __construct(private PDO $pdo, private string $prefix, private string $botName, private array $superAdmins = [], private array $profileConfig = [],
+        private ?LanguageCatalogue $languages = null)
     {
         if (!preg_match('/^[A-Za-z0-9_]*$/', $prefix)) {
             throw new InvalidArgumentException('Invalid database prefix');
@@ -59,7 +60,12 @@ final class ChatSettingsRepository
         if (!is_string($welcome) || mb_strlen($welcome)>1000) { throw new RuntimeException('Invalid welcome template'); }
         return ['welcome_key'=>$profile['welcome_key']??'common.welcome', 'theme'=>$profile['id'], 'welcome_template' => $welcome, 'revision' => (int)($row['revision'] ?? 0), 'features' => $flags,
             'timezone' => ChatSettings::validTimezone($config['timezone'] ?? null) ? $config['timezone'] : $this->defaultTimezone(),
-            'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => Localization::locale($config['locale'] ?? 'ru')];
+            'active_since' => $config['active_since'] ?? [], 'config' => $config, 'locale' => $this->languages()->locale($config['locale'] ?? null)];
+    }
+
+    public function languages(): LanguageCatalogue
+    {
+        return $this->languages ??= new LanguageCatalogue($this->profileConfig);
     }
 
     public function defaultTimezone(): string
@@ -92,7 +98,7 @@ final class ChatSettingsRepository
             'theme' => true, // Resolved above.
             'mentions' => is_array($value) && ChatMentions::valid($value),
             'timezone' => $value === '' || ChatSettings::validTimezone($value),
-            'locale' => is_string($value) && isset(Localization::LANGUAGES[$value]),
+            'locale' => is_string($value) && isset($this->languages()->names[$value]),
             'welcome_template' => is_string($value) && mb_strlen($value) <= 1000 && ($value === '' || trim($value) !== ''),
             default => array_key_exists($feature, ChatSettings::features()) && is_bool($value),
         };

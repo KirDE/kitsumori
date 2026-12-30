@@ -9,6 +9,7 @@ use SensitiveParameter;
 
 // The deployment probe can load the registry before Composer is available.
 require_once __DIR__ . '/PlatformConfig.php';
+require_once __DIR__ . '/LanguageCatalogue.php';
 require_once __DIR__ . '/RuntimeConfig.php';
 require_once __DIR__ . '/RuntimePolicy.php';
 require_once __DIR__ . '/SharedPlatform.php';
@@ -65,9 +66,11 @@ final class PlatformSettingsEditor
                 }
             }
             self::validateOptions($shared);
+            new LanguageCatalogue(['translationCatalogues'=>$platform['translations'] ?? []] + $shared);
             $seen = [];
             foreach ($platform['bots'] as $id => $record) {
                 $config = PlatformConfig::forBot($platform, (string)$id);
+                new LanguageCatalogue($config);
                 self::validateOptions($record);
                 self::check(!array_intersect(['_platformVersion', 'migrationGate', 'migrationMarker', 'profiles',
                     'translationCatalogues', 'runtimePolicies'], array_keys($record)));

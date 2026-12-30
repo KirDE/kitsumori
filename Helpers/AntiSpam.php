@@ -78,7 +78,7 @@ final class AntiSpam
         $address = $ephemeral ? CommandReply::ephemeralParameters($message, true)
             : ['reply_to_message_id' => $message['message_id']];
         if ($address === null) { return null; }
-        $text = Localization::html('spam.'.$key, $params, $this->settings->get($chat)['locale']);
+        $text = Localization::html('spam.'.$key, $params, $this->settings->get($chat)['locale'], $this->settings->languages());
         $response = $this->call('sendMessage', $address + [
             'chat_id' => $chat, 'text' => $text, 'parse_mode' => 'HTML', 'disable_web_page_preview' => true,
         ]);
@@ -483,7 +483,7 @@ final class AntiSpam
     }
     private function banReasonText(array $metadata,string $locale):string
     {
-        return Localization::text('spam.ban_reason_'.($metadata['ban_reason']??'unavailable'),[],$locale);
+        return Localization::text('spam.ban_reason_'.($metadata['ban_reason']??'unavailable'),[],$locale,$this->settings->languages());
     }
 
     private function queueDebug(array $event,int $now):void
@@ -494,13 +494,13 @@ final class AntiSpam
         $banned=!empty($metadata['ban_performed']);
         $evidence=$metadata['debug']??[];
         $header=Localization::text('spam.debug_notice',[
-            'outcome'=>Localization::text($banned?'spam.debug_banned':'spam.debug_deleted',[],$locale),
+            'outcome'=>Localization::text($banned?'spam.debug_banned':'spam.debug_deleted',[],$locale,$this->settings->languages()),
             'bot'=>$this->botName,'source'=>$evidence['source']??'','chat'=>(string)$event['chat_id'],
             'author'=>$evidence['author']??'','user'=>(string)$event['user_id'],
             'method'=>$metadata['method']??$event['kind'],'reason'=>$this->banReasonText($metadata,$locale),
-        ],$locale)."\n";
+        ],$locale,$this->settings->languages())."\n";
         if(!empty($metadata['profile_evidence'])){
-            $header.=Localization::text('spam.debug_profile_evidence',['evidence'=>$metadata['profile_evidence']],$locale)."\n";
+            $header.=Localization::text('spam.debug_profile_evidence',['evidence'=>$metadata['profile_evidence']],$locale,$this->settings->languages())."\n";
         }
         $text=(string)($evidence['text']??'[message text unavailable]');$parts=[];
         // A Unicode code point can take two of Telegram's UTF-16 code units.
@@ -520,7 +520,7 @@ final class AntiSpam
             $args=['chat_id'=>$d['recipient'],'text'=>$d['parts'][$i],'disable_web_page_preview'=>true];
             if($i===0 && !empty($d['allow_undo'])){
                 $args['reply_markup']=json_encode(['inline_keyboard'=>[[[
-                    'text'=>Localization::text('spam.undo_ban',[],$this->settings->get($d['recipient'])['locale']),
+                    'text'=>Localization::text('spam.undo_ban',[],$this->settings->get($d['recipient'])['locale'],$this->settings->languages()),
                     'callback_data'=>'sp|undo|'.base64_encode(hex2bin($key)),
                 ]]]],JSON_THROW_ON_ERROR);
             }

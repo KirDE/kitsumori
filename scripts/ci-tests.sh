@@ -47,6 +47,9 @@ php tests/test_command_menus.php
 php tests/test_message_pipeline.php
 php tests/test_telegram_api_client.php
 php tests/test_module_registry.php
+php tests/test_language_catalogue.php
+php tests/test_economy_presentation.php
+php tests/test_log_bot_scope.php
 php tests/test_configured_alias.php
 php tests/test_callback_routing.php
 php tests/test_help_command_copy.php

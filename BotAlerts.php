@@ -184,8 +184,11 @@ class BotAlerts
 
         // Log the message
         $logFile = Helpers\RuntimeConfig::path('logs',__DIR__.'/logs').'/alerts_log_' . date("Y-m") . ".txt";
-        $logMessage = date("Y-m-d H:i:s") . "; Alert: " . ($_GET['alert'] ?? 'unknown') . "; Chat: " . ($param['chat_id'] ?? 'N/A') . "; " . $text . "\n";
-        file_put_contents($logFile, $logMessage, FILE_APPEND);
+        $logMessage = Helpers\RuntimeConfig::logRecord(
+            " Alert: " . ($_GET['alert'] ?? 'unknown') . "; Chat: " . ($param['chat_id'] ?? 'N/A') . "; " . $text,
+            $this->bot->botName
+        );
+        file_put_contents($logFile, $logMessage, FILE_APPEND | LOCK_EX);
         return $result;
     }
 }

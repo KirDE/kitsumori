@@ -57,7 +57,7 @@ No messages in this period.',
     'row' => '{emoji} <b>{type}:</b> {name} — {count}',
     'top_message' => ', <a href=\'\'{url}\'\'>top message</a> by {name} — {count}',
     'coins' => '
-<b>🪙 FoxCoins in this period:</b>
+<b>{emoji} {currency} in this period:</b>
 ',
     'combo_title' => '
 <b>🔥 Longest {text}:</b>

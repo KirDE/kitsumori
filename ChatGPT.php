@@ -646,7 +646,7 @@ class ChatGPT
 		$filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/gptLog_' . date("Y-m") . ".txt";
 		$text = is_array($array) ? print_r($array, true) : $array;
         $tag = $trace === '' ? '' : ($request ? '[request ' : '[response ') . $trace . '] ';
-        $log = date("Y-m-d H:i:s") . ';' . $tag . $text . "\n";
+        $log = Helpers\RuntimeConfig::logRecord($tag.$text);
         file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
 	}
 

@@ -25,7 +25,7 @@ if (!$walletModule) {
     die("WalletModule not found.\n");
 }
 
-echo "Starting retroactive import of messages into FoxCoin wallets...\n";
+echo "Starting retroactive import of messages into wallets...\n";
 
 // Configuration for retro-import
 $imageCost = 10000; // 10.0 tokens

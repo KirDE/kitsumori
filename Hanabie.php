@@ -220,7 +220,7 @@ class Hanabie
     {
         $filename = Helpers\RuntimeConfig::path('logs',__DIR__.'/logs').'/hanabie_log_' . date("Y-m") . ".txt";
         $text = is_array($text) ? print_r($text, true) : $text;
-        $log = date("Y-m-d H:i:s") . "; " . $text . "\n";
-        file_put_contents($filename, $log, FILE_APPEND);
+        $log = Helpers\RuntimeConfig::logRecord(' '.$text, $this->bot->botName);
+        file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
     }
 }

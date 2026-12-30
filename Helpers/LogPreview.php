@@ -170,7 +170,7 @@ final class LogPreview
             $id = '';
         }
         $details = self::fields([
-            'Bot'=>$data['bot_name'] ?? null, 'Artist'=>$fields['artists'] ?? null,
+            'Artist'=>$fields['artists'] ?? null,
             'Song'=>$fields['title'] ?? null, 'Album'=>$fields['album'] ?? null,
             'Track ID'=>$id, 'HTTP'=>$http, 'Status'=>$data['status'] ?? null,
         ]);

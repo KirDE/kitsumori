@@ -117,7 +117,7 @@ class ChatSettingsModule extends Module
         $mentions = in_array($feature, self::MENTION_ACTIONS, true);
         if ((!$mentions && !in_array($feature, ['refresh', 'language', 'locale', 'welcome', 'welcome_reset', 'timezone', 'timezone_reset'], true)
             && !array_key_exists($feature, ChatSettings::features()))
-            || ($feature === 'locale' ? !isset(\kirde\KobametalBot\Helpers\Localization::LANGUAGES[$parts[4]])
+            || ($feature === 'locale' ? !isset($this->bot->languages()->names[$parts[4]])
                 : !in_array($parts[4], ['0', '1'], true))) {
             $this->bot->answerCallbackQuery($queryId, $this->bot->t('settings.unknown'), true);
             return true;
@@ -230,7 +230,7 @@ class ChatSettingsModule extends Module
             return ['text'=>$text,'keyboard'=>json_encode(['inline_keyboard'=>$rows],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)];
         }
         if ($tab === 'language') {
-            foreach (\kirde\KobametalBot\Helpers\Localization::LANGUAGES as $locale => $name) {
+            foreach ($this->bot->languages()->names as $locale => $name) {
                 $rows[] = [['text' => ($settings['locale'] === $locale ? '✅ ' : '') . $name,
                     'callback_data' => "cs|{$chatId}|{$settings['revision']}|locale|{$locale}"]];
             }
@@ -248,7 +248,7 @@ class ChatSettingsModule extends Module
                     'callback_data' => "cs|{$chatId}|{$settings['revision']}|mentions|0"]];
             }
         }
-        $rows[] = [['text' => $this->bot->t('settings.language', ['language' => \kirde\KobametalBot\Helpers\Localization::LANGUAGES[$settings['locale']]]),
+        $rows[] = [['text' => $this->bot->t('settings.language', ['language' => $this->bot->languages()->names[$settings['locale']]]),
             'callback_data' => "cs|{$chatId}|{$settings['revision']}|language|0"]];
         $rows[] = [['text' => $timezone, 'callback_data' => "cs|{$chatId}|{$settings['revision']}|timezone|0"]];
         if ($this->bot->featureAvailable('welcome_enabled',$chatId)) $rows[] = [['text' => $this->bot->t('settings.welcome_editor'), 'callback_data' => "cs|{$chatId}|{$settings['revision']}|welcome|0"]];

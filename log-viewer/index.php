@@ -46,9 +46,14 @@ header('Cache-Control: no-store');
             <main id="viewer">
                 <div class="heading">
                     <h1 id="current-title">Logs</h1>
-                    <label class="month"><i data-lucide="calendar-days"></i>
-                        <select id="months-list" aria-label="Archive month"></select>
-                    </label>
+                    <div class="scope">
+                        <label><i data-lucide="bot"></i>
+                            <select id="bot-list" aria-label="Bot"><option value="">All bots</option></select>
+                        </label>
+                        <label><i data-lucide="calendar-days"></i>
+                            <select id="months-list" aria-label="Archive month"></select>
+                        </label>
+                    </div>
                 </div>
                 <div class="filters">
                     <label class="search"><i data-lucide="search"></i>

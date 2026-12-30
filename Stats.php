@@ -2,6 +2,7 @@
 
 namespace kirde\KobametalBot;
 
+use kirde\KobametalBot\Helpers\EconomyFormatter;
 use kirde\KobametalBot\Helpers\StringsHelper;
 
 /**
@@ -605,47 +606,48 @@ class Stats
             $message .= "\n";
         }
 
-        // FoxCoin statistics
+        // Economy statistics
         try {
-            $foxStats = $this->countFoxCoinStats($hours, $chatId, $dateFrom, $dateTo);
-            if (!empty($foxStats)) {
-                $foxUserIds = [];
-                foreach ($foxStats as $cat) {
-                    if (!empty($cat['user_id'])) $foxUserIds[] = $cat['user_id'];
+            $economyStats = $this->countEconomyStats($hours, $chatId, $dateFrom, $dateTo);
+            if (!empty($economyStats)) {
+                $economyUserIds = [];
+                foreach ($economyStats as $cat) {
+                    if (!empty($cat['user_id'])) $economyUserIds[] = $cat['user_id'];
                 }
-                $foxUserIds = array_unique($foxUserIds);
-                $foxUserData = [];
-                if (!empty($foxUserIds)) {
-                    $foxUsers = $this->db()->select("bot_users", [
+                $economyUserIds = array_unique($economyUserIds);
+                $economyUserData = [];
+                if (!empty($economyUserIds)) {
+                    $economyUsers = $this->db()->select("bot_users", [
                         "user_id", "user_first_name", "user_last_name", "user_username"
                     ], [
                         "AND" => [
                             "bot_name" => $this->botName(),
-                            "user_id" => $foxUserIds
+                            "user_id" => $economyUserIds
                         ]
                     ]);
-                    foreach ($foxUsers as $fu) {
-                        $foxUserData[$fu['user_id']] = $fu;
+                    foreach ($economyUsers as $fu) {
+                        $economyUserData[$fu['user_id']] = $fu;
                     }
                 }
 
-                $message .= $this->bot->t('stats.coins', [], $chatId);
-                $foxLabels = [
-                    'earned' => ['💰', $this->bot->t('stats.earned', [], $chatId)],
-                    'spent' => ['💸', $this->bot->t('stats.spent', [], $chatId)],
-                    'penalties' => ['🚨', $this->bot->t('stats.penalties', [], $chatId)],
+                $economy = new EconomyFormatter($this->bot, $chatId);
+                $message .= $economy->text('stats.coins', ['emoji' => $economy->emoji('coin')]);
+                $economyLabels = [
+                    'earned' => [$economy->emoji('earn'), $economy->text('stats.earned')],
+                    'spent' => [$economy->emoji('spend'), $economy->text('stats.spent')],
+                    'penalties' => [$economy->emoji('penalty'), $economy->text('stats.penalties')],
                 ];
-                foreach ($foxLabels as $key => [$emoji, $label]) {
-                    if (!empty($foxStats[$key])) {
-                        $uid = $foxStats[$key]['user_id'];
-                        $amount = number_format($foxStats[$key]['amount'] / 1000, 2, '.', ' ');
-                        $mention = StringsHelper::formatTelegramMention((int)$uid, $foxUserData[$uid] ?? null);
+                foreach ($economyLabels as $key => [$emoji, $label]) {
+                    if (!empty($economyStats[$key])) {
+                        $uid = $economyStats[$key]['user_id'];
+                        $amount = EconomyFormatter::amount((int)$economyStats[$key]['amount']);
+                        $mention = StringsHelper::formatTelegramMention((int)$uid, $economyUserData[$uid] ?? null);
                         $message .= "{$emoji} <b>{$label}:</b> {$mention} — <code>{$amount}</code>\n";
                     }
                 }
             }
         } catch (\Exception $e) {
-            // Silently skip FoxCoin stats if query fails
+            // Silently skip economy stats if query fails
         }
 
         // Longest combo-streak statistic (placed before new kitsunes section)
@@ -1016,9 +1018,9 @@ class Stats
     }
 
     /**
-     * Count FoxCoin earnings, spendings and penalties for the given period
+     * Count earnings, spendings and penalties for the given period
      */
-    private function countFoxCoinStats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
+    private function countEconomyStats(int $hours, ?int $chatId, ?string $dateFrom = null, ?string $dateTo = null): array
     {
         $where = [
             "AND" => [

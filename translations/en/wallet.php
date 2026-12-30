@@ -4,41 +4,41 @@ declare(strict_types=1);
 
 return [
     'unavailable' => 'Error: the wallet module is unavailable.',
-    'debit_failed' => 'Could not debit coins. Please try again later.',
-    'no_earnings' => 'Nobody has earned FoxCoins in this chat yet.',
+    'debit_failed' => 'Could not debit {currency}. Please try again later.',
+    'no_earnings' => 'Nobody has earned {currency} in this chat yet.',
     'no_debt' => 'Nobody in this chat has a negative balance. Well done!',
-    'no_spending' => 'Nobody has spent FoxCoins in this chat yet.',
+    'no_spending' => 'Nobody has spent {currency} in this chat yet.',
     'no_fines' => 'Nobody has been fined in this chat yet.',
     'no_swearing' => 'Nobody has used profanity in this chat yet.',
     'no_transactions' => 'You have no transactions in this chat yet.',
     'rebuilt' => '✅ Wallets rebuilt successfully from ledger.',
-    'balance' => '{emoji} Your balance: <code>{balance}</code> <b>FoxCoins</b>
+    'balance' => '{emoji} Your balance: <code>{balance}</code> <b>{currency}</b>
 ',
     'reserved' => 'Reserved: <code>{amount}</code>
 ',
     'available' => 'Available: <code>{amount}</code>
 ',
-    'top' => '{emoji} <b>FoxCoins leaders in this chat:</b>
+    'top' => '{emoji} <b>Highest balances in this chat ({currency})</b>
 
 ',
-    'spenders' => '{emoji} <b>Top FoxCoins spenders in this chat:</b>
+    'spenders' => '{emoji} <b>Top spenders in this chat ({currency})</b>
 
 ',
-    'debtors' => '📉 <b>Top FoxCoins debtors:</b>
+    'debtors' => '{emoji} <b>Largest debts ({currency})</b>
 
 ',
-    'fines' => '🚨 <b>Top offenders</b>
+    'fines' => '{emoji} <b>Top offenders</b>
 
 ',
-    'unit' => '<i>in FoxCoins</i>
+    'unit' => '<i>in {currency}</i>
 
 ',
-    'profanity' => '💩 <b>Top profanity users</b>
+    'profanity' => '💩 <b>Top profanity users ({currency})</b>
 
 ',
     'profanity_row' => '{medal}{name} — <code>{count}</code> times (<code>{amount}</code>)
 ',
-    'details' => ' <b>FoxCoins breakdown</b>
+    'details' => ' <b>Transaction breakdown ({currency})</b>
 
 ',
     'earned' => ' <b>Earned:</b>
@@ -74,4 +74,5 @@ return [
     'type_COMBO_STREAK_REWARD' => 'Combo participation (reward)',
     'type_CHAT_REWARD' => 'Other chat activity',
     'type_TREAT_SPEND' => 'Treats',
+    'currency' => 'coins',
 ];

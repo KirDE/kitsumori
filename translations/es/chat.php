@@ -23,7 +23,7 @@ return [
     'correction_7' => 'Reformula el mensaje así:',
     'correction_8' => 'Reformula el mensaje así:',
     'correction_9' => 'Reformula el mensaje así:',
-    'deduction' => '{emoji} Se han descontado <b>{cost}</b> FoxCoins por grosería.',
+    'deduction' => '{emoji} Se han descontado <b>{cost}</b> {currency} por grosería.',
     'combo' => '😈 <b>¡Se ha roto el c-c-combo de {messages} mensajes de {users} miembros!</b>',
     'penalty' => ' <b>Multa por romper el combo:</b>
 ',
@@ -33,4 +33,9 @@ return [
     'no_reward' => '{emoji} <code>{name}</code> — sin recompensa (se editó el mensaje)
 ',
     'unknown_command' => '❌ Comando desconocido. ¿Querías decir: {commands}?',
+    'penalty_row' => '{emoji} <code>{name}</code> − <code>{amount}</code> {currency}',
+    'reward_row' => '{emoji} <code>{name}</code> + <code>{amount}</code> {currency}
+',
+    'penalty_prompt' => 'Reformula el mensaje claramente ofensivo sin palabrotas. Si no es posible, sugiere una alternativa cortés. Si es inocuo, incluso con una transliteración parecida, devuelve exactamente false.',
+    'participant' => 'Participante',
 ];

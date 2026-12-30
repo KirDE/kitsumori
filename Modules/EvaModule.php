@@ -141,13 +141,14 @@ class EvaModule extends Module
 
         return [
             'text' => implode("\n", $lines),
-            'reply_markup' => self::buildTopEvaKeyboard($pageIndex, $pageCount, $this->bot->chatLocale($chatId)),
+            'reply_markup' => self::buildTopEvaKeyboard($pageIndex, $pageCount, $this->bot->chatLocale($chatId), $this->bot->languages()),
             'page_index' => $pageIndex,
             'page_count' => $pageCount,
         ];
     }
 
-    public static function buildTopEvaKeyboard(int $pageIndex, int $pageCount, string $locale = 'ru'): string
+    public static function buildTopEvaKeyboard(int $pageIndex, int $pageCount, ?string $locale = null,
+        ?\kirde\KobametalBot\Helpers\LanguageCatalogue $languages = null): string
     {
         if ($pageCount <= 1) {
             return json_encode(['inline_keyboard' => []]);
@@ -157,7 +158,7 @@ class EvaModule extends Module
         $buttons = [];
         if ($pageIndex > 0) {
             $buttons[] = [
-                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.back', [], $locale),
+                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.back', [], $locale, $languages),
                 'callback_data' => 'eva_top|' . ($pageIndex - 1),
             ];
         }
@@ -167,7 +168,7 @@ class EvaModule extends Module
         ];
         if ($pageIndex < $pageCount - 1) {
             $buttons[] = [
-                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.next', [], $locale),
+                'text' => \kirde\KobametalBot\Helpers\Localization::text('common.next', [], $locale, $languages),
                 'callback_data' => 'eva_top|' . ($pageIndex + 1),
             ];
         }

@@ -294,6 +294,6 @@ class QwenAI
     {
         $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/qwenLog_' . date('Y-m') . '.txt';
         $text = is_array($data) ? print_r($data, true) : (string)$data;
-        file_put_contents($filename, date('Y-m-d H:i:s') . ';' . $text . "\n", FILE_APPEND);
+        file_put_contents($filename, Helpers\RuntimeConfig::logRecord($text), FILE_APPEND | LOCK_EX);
     }
 }

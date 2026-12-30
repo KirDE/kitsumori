@@ -808,21 +808,21 @@ class QuestionModule extends Module
         $memoryCommand = strtolower(trim((string)($params[0] ?? '')));
         if ($memoryCommand === 'memory' && count($params) === 1) {
             $memory = $this->getUserMemory($chatId, $userId);
-            $layered=$this->bot->memoryResearch($chatId)?->personal((string)$userId,(int)$message->data['message']['message_id'])??'';
+            $layered=$this->bot->memoryResearch($chatId)?->personal((string)$userId,(int)$message->data['message']['message_id'],
+                $this->bot->chatLocale($chatId),$this->bot->languages())??'';
             if($layered!=='')$memory.="\n\n".$layered;
             $this->sendServiceDialogResponse($message, $memory !== ''
-                ? "Я помню о тебе:\n" . $memory
-                : 'У меня пока нет сохранённой долгосрочной памяти о тебе.');
+                ? $this->bot->th('memory.saved', ['memory'=>$memory], $chatId)
+                : $this->bot->th('memory.empty', [], $chatId));
             return;
         }
         if ($memoryCommand === 'forget' && count($params) > 1) {
             if (count($params) !== 2 || !preg_match('/^[a-f0-9]{64}$/D', (string)$params[1])) {
-                $this->sendServiceDialogResponse($message,
-                    'Чтобы удалить одну запись, отправь /q forget ID с 64-значным шестнадцатеричным ID из /q memory. Чтобы удалить всю свою память, отправь /q forget.');
+                $this->sendServiceDialogResponse($message, $this->bot->th('memory.usage', [], $chatId));
                 return;
             }
             $ok=$this->bot->memoryResearch($chatId)?->forgetEntry((string)$userId,(string)$params[1],(int)$message->data['message']['message_id'])??false;
-            $this->sendServiceDialogResponse($message,$ok?'Эта запись удалена из памяти.':'Не найдена доступная тебе запись с таким ID.');
+            $this->sendServiceDialogResponse($message, $this->bot->th($ok ? 'memory.removed' : 'memory.missing', [], $chatId));
             return;
         }
         if ($memoryCommand === 'forget' && count($params) === 1) {
@@ -832,7 +832,7 @@ class QuestionModule extends Module
                 'chat_id' => $chatId,
                 'user_id' => $userId
             ]]);
-            $this->sendServiceDialogResponse($message, 'Я удалил сохранённую долгосрочную память о тебе. Исходные сообщения чата остаются в архиве.');
+            $this->sendServiceDialogResponse($message, $this->bot->th('memory.cleared', [], $chatId));
             return;
         }
 

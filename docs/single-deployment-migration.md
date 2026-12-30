@@ -214,8 +214,30 @@ Alert jobs report failed or partial delivery to the scheduler with exit 70.
 
 ### Shared music library
 
-`/music` and `/m` read MP3/FLAC files recursively from `shared.runtimeRoot/songs`.
-The release-local `songs` directory is used only by legacy installations without
-an external runtime root. Missing/empty libraries return a localized response;
-model-selected paths must belong to the discovered readable library before any
-upload. Case-insensitive title fragments can select tracks without a model call.
+All profiles use one storage root at `shared.runtimeRoot/songs`. To keep existing
+tracks available, list the authorized assets explicitly in each profile's
+`songs` setting using the [settings editor](platform-config.md#resolution-and-management).
+There is no automatic access to unlisted files. Use the same relative asset in
+multiple profiles for deliberate sharing. Files stay in place across releases.
+
+An example settings patch for a synthetic profile follows.
+
+```json
+[{"path":["profiles","example","songs"],"value":[
+  {"id":"first","title":"Example title","asset":"Collection/First.mp3"},
+  {"id":"second","title":"Another title","asset":"Second.flac"}
+]}]
+```
+
+Use unique IDs of up to 80 ASCII letters, digits, underscores or hyphens,
+starting with a letter or digit. Paths are relative to the songs root. Missing,
+empty or unreadable files, duplicate IDs, symlinks, parent-directory references
+and unsupported formats are excluded. The profile's available tracks supply
+`/song`, `/psycho` and `/music` (also `/m`). A legacy list of plain string titles
+still works for `/song` and `/psycho`. When moving to records, replace the whole
+list. Plain strings mixed with records are ignored.
+
+Playback accepts an exact track ID, a case-insensitive title fragment or an
+empty request for a random track. For other lookups the model receives only
+the current catalogue's IDs and titles. The selected ID and file must still
+belong to the destination profile when the search completes.

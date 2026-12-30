@@ -4,41 +4,41 @@ declare(strict_types=1);
 
 return [
     'unavailable' => 'Error: el módulo de cartera no está disponible.',
-    'debit_failed' => 'No se pudieron descontar las monedas. Inténtalo más tarde.',
-    'no_earnings' => 'Todavía nadie ha ganado FoxCoins en este chat.',
+    'debit_failed' => 'No se pudieron descontar {currency}. Inténtalo más tarde.',
+    'no_earnings' => 'Todavía nadie ha ganado {currency} en este chat.',
     'no_debt' => 'Nadie en este chat tiene saldo negativo. ¡Bien hecho!',
-    'no_spending' => 'Todavía nadie ha gastado FoxCoins en este chat.',
+    'no_spending' => 'Todavía nadie ha gastado {currency} en este chat.',
     'no_fines' => 'Todavía nadie ha recibido una multa en este chat.',
     'no_swearing' => 'Todavía nadie ha dicho palabrotas en este chat.',
     'no_transactions' => 'Todavía no tienes transacciones en este chat.',
     'rebuilt' => '✅ Carteras reconstruidas a partir del registro.',
-    'balance' => '{emoji} Tu saldo: <code>{balance}</code> <b>FoxCoins</b>
+    'balance' => '{emoji} Tu saldo: <code>{balance}</code> <b>{currency}</b>
 ',
     'reserved' => 'Reservado: <code>{amount}</code>
 ',
     'available' => 'Disponible: <code>{amount}</code>
 ',
-    'top' => '{emoji} <b>Líderes de FoxCoins en este chat:</b>
+    'top' => '{emoji} <b>Líderes de {currency} en este chat:</b>
 
 ',
-    'spenders' => '{emoji} <b>Quienes más FoxCoins gastan en este chat:</b>
+    'spenders' => '{emoji} <b>Quienes más {currency} gastan en este chat:</b>
 
 ',
-    'debtors' => '📉 <b>Mayores deudores de FoxCoins:</b>
+    'debtors' => '{emoji} <b>Mayores deudores de {currency}:</b>
 
 ',
-    'fines' => '🚨 <b>Clasificación de infractores</b>
+    'fines' => '{emoji} <b>Clasificación de infractores</b>
 
 ',
-    'unit' => '<i>en FoxCoins</i>
+    'unit' => '<i>en {currency}</i>
 
 ',
-    'profanity' => '💩 <b>Quienes más palabrotas dicen</b>
+    'profanity' => '💩 <b>Quienes más palabrotas dicen ({currency})</b>
 
 ',
     'profanity_row' => '{medal}{name} — <code>{count}</code> veces (<code>{amount}</code>)
 ',
-    'details' => ' <b>Desglose de FoxCoins</b>
+    'details' => ' <b>Desglose de {currency}</b>
 
 ',
     'earned' => ' <b>Ganado:</b>
@@ -74,4 +74,5 @@ return [
     'type_COMBO_STREAK_REWARD' => 'Participación en combo (recompensa)',
     'type_CHAT_REWARD' => 'Otra actividad del chat',
     'type_TREAT_SPEND' => 'Invitaciones',
+    'currency' => 'monedas',
 ];

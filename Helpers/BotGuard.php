@@ -273,13 +273,14 @@ final class BotGuard
         if ($notice === null) {
             return;
         }
-        $locale = $this->settings?->get($chatId)['locale'] ?? 'ru';
+        $locale = $this->settings?->get($chatId)['locale'] ?? null;
+        $languages = $this->settings?->languages();
         $text = Localization::text('moderation.summary', ['bots' => (int)$notice['notice_bots'],
-            'users' => (int)$notice['notice_users']], $locale);
+            'users' => (int)$notice['notice_users']], $locale, $languages);
         if ($missingRights) {
-            $text .= Localization::text('moderation.missing_rights', [], $locale);
+            $text .= Localization::text('moderation.missing_rights', [], $locale, $languages);
         } elseif ((int)$notice['notice_errors'] > 0) {
-            $text .= Localization::text('moderation.pending', [], $locale);
+            $text .= Localization::text('moderation.pending', [], $locale, $languages);
         }
         $result = $this->call('sendMessage', ['chat_id' => $chatId, 'text' => $text, 'disable_notification' => true]);
         if (!empty($result['ok'])) {
