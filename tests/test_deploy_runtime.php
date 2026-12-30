@@ -21,7 +21,8 @@ $socket = stream_socket_server('tcp://127.0.0.1:0');
 $address = stream_socket_get_name($socket, false);
 fclose($socket);
 file_put_contents($work . '/config.php', '<?php return ' . var_export(['version' => 2,
-    'shared' => ['migrationMarker' => $work . '/marker', 'migrationGate' => $work . '/gate', 'runtimeRoot' => $work],
+    'shared' => ['migrationMarker' => $work . '/marker', 'migrationGate' => $work . '/gate', 'runtimeRoot' => $work,
+        'mediaDownloader' => 'rapidapi'],
     'deployment' => ['engineRoot' => $root, 'webhookUrl' => "http://$address/"]], true) . ';');
 // With fixture.json present the server answers like a website on another PHP version.
 file_put_contents($work . '/router.php', '<?php if (is_file(__DIR__ . "/fixture.json")) { readfile(__DIR__ . "/fixture.json"); return; }
@@ -46,6 +47,25 @@ $refused = static function (string $output, string $reason) use ($work, $root): 
     runtimeCheck(scandir($root) === ['.', '..'] && !is_file($work . '/marker'), 'nothing changed: ' . $reason);
 };
 try {
+    $legacy = require $work.'/config.php';
+    $local = $legacy;
+    unset($local['shared']['mediaDownloader']);
+    $path = getenv('PATH');
+    mkdir($work.'/bin');
+    symlink('/usr/bin/tar', $work.'/bin/tar');
+    symlink('/usr/bin/gzip', $work.'/bin/gzip');
+    file_put_contents($work.'/config.php', '<?php return '.var_export($local,true).';');
+    putenv('PATH='.$work.'/bin');
+    $refused($deploy(['php'=>'>=8.4.1']), 'Command line LibreGet dependencies unavailable');
+    foreach (['libreget-cli','yt-dlp','node','ffmpeg','ffprobe'] as $name) {
+        symlink('/usr/bin/true', $work.'/bin/'.$name);
+    }
+    putenv('PATH='.$work.'/bin:'.$path);
+    file_put_contents($work.'/fixture.json', '{"php":"8.4.30","missing":[],"libreget":false}');
+    $refused($deploy(['php'=>'>=8.4.1']), 'Website LibreGet dependencies unavailable');
+    unlink($work.'/fixture.json');
+    putenv('PATH='.$path);
+    file_put_contents($work.'/config.php', '<?php return '.var_export($legacy,true).';');
     $refused($deploy(['php' => '>=99.0']), 'Command line uses PHP ' . PHP_VERSION);
     $refused($deploy(['php' => '>=8.1', 'ext-fixture' => '*']), 'Command line PHP lacks extensions: fixture');
     $refused($deploy(['php' => '^8.1']), 'Package PHP requirement unavailable');

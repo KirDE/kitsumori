@@ -46,6 +46,9 @@ Environment `production` allows deployment from branch `main` only. It stores:
 Values are transferred through secret-setting stdin, never committed or printed.
 The existing approved production SSH identity is preserved during migration;
 no additional server account, privilege or network exposure is introduced.
+Before deploying the default LibreGet mode, install the
+[shared CLI bundle and dependencies](downloader-api.md#linux-installation-and-smoke-test).
+The deployment helper checks both PHP environments before replacing the engine.
 The host key is pinned; deployment must not use unauthenticated `ssh-keyscan`.
 Provider keys and bot tokens remain only in the external operator configuration.
 An unused legacy CI-only API-key variable is intentionally not copied.

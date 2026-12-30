@@ -7,6 +7,8 @@ use kirde\KobametalBot\Instagram;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\DownloadError;
+use kirde\KobametalBot\Helpers\LibreGet;
+use kirde\KobametalBot\Helpers\MediaDownloader;
 use kirde\KobametalBot\Helpers\MediaLink;
 require_once __DIR__.'/../Helpers/MediaLink.php';
 
@@ -141,7 +143,7 @@ class InstagramModule extends Module
                     $keep = true;
                 } elseif ($download['status'] !== 'success') {
                     $failure = [$url, $download['message']];
-                } elseif ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                } elseif ($this->sendDownloadedMedia($download, $url)) {
                     $keep = true;
                 } else {
                     $failure = [$url, $this->lastDownloadError];
@@ -179,7 +181,7 @@ class InstagramModule extends Module
                 }
             }
             if (!$reserved) { return true; }
-            if (array_filter($reserved, $this->isInstagramMediaUrl(...))) {
+            if (!$this->usesLibreGet() && array_filter($reserved, $this->isInstagramMediaUrl(...))) {
                 $admitted = Instagram::tryRetryDelay(function (int $seconds) use ($onStart): void {
                     if ($onStart) { $onStart(); }
                     $this->waitBeforeRetry($seconds);
@@ -196,7 +198,7 @@ class InstagramModule extends Module
                 if ($download['status'] !== 'success') {
                     $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
                     $failed = true;
-                } elseif ($this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+                } elseif ($this->sendDownloadedMedia($download, $url)) {
                     unset($reserved[$url]);
                 } else {
                     $failed = true;
@@ -455,29 +457,16 @@ class InstagramModule extends Module
             return;
         }
 
-        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-        $currentApiKey = hash('sha256', json_encode(Instagram::configuredApiKeys($config))
-            . Instagram::selectApiKey($config, $this->bot->getState('instaDownloaderRapidApiKey')));
-
-        $lastApiKey = $cache->get('last_tried_api_key');
-        $lastRetryTime = (int)$cache->get('last_quota_retry_time');
-
-        $apiKeyChanged = ($currentApiKey !== $lastApiKey);
-        $cooldownPassed = (time() - $lastRetryTime >= 300); // 5 minutes cooldown
-
-        if (!$apiKeyChanged && !$cooldownPassed) {
-            return;
-        }
-
-        $cache->set('last_tried_api_key', $currentApiKey, self::PENDING_DOWNLOADS_TTL);
-        $cache->set('last_quota_retry_time', time(), self::PENDING_DOWNLOADS_TTL);
+        // Existing queue entries belong to the source message. They survive
+        // a provider switch, but only RapidAPI has a key-dependent cooldown.
+        if (!$this->usesLibreGet() && !$this->admitQuotaRetry($cache)) { return; }
 
         // Normalize under the short queue-mutation lock. New arrivals remain
         // writable while a worker is downloading or uploading a large file.
         $pending = $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache): array {
             $unique = [];
             foreach ($cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [] as $item) {
-                $unique[$item['chat_id'] . '_' . md5($item['url'])] = $item;
+                $unique[$item['chat_id'] . '_' . $item['message_id'] . '_' . md5($item['url'])] = $item;
             }
             $items = array_values($unique);
             $this->updatePendingCache($cache, $items);
@@ -497,8 +486,22 @@ class InstagramModule extends Module
             $this->updatePendingCache($cache, array_values($latest));
             // Only a quota rejection needs a cooldown. Let the next webhook
             // pick up the next item if the provider has recovered.
-            if ($latest) { $cache->delete('last_quota_retry_time'); }
+            if ($latest && !$this->usesLibreGet()) { $cache->delete('last_quota_retry_time'); }
         });
+    }
+
+    private function admitQuotaRetry(CacheHelper $cache): bool
+    {
+        $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
+        $currentApiKey = hash('sha256', json_encode(Instagram::configuredApiKeys($config))
+            . Instagram::selectApiKey($config, $this->bot->getState('instaDownloaderRapidApiKey')));
+        if ($currentApiKey === $cache->get('last_tried_api_key')
+            && time() - (int)$cache->get('last_quota_retry_time') < 300) {
+            return false;
+        }
+        $cache->set('last_tried_api_key', $currentApiKey, self::PENDING_DOWNLOADS_TTL);
+        $cache->set('last_quota_retry_time', time(), self::PENDING_DOWNLOADS_TTL);
+        return true;
     }
 
     /**
@@ -541,7 +544,7 @@ class InstagramModule extends Module
                 return;
             }
 
-            if (!$this->sendDownloadedMedia($download['media'], $download['caption'], $url)) {
+            if (!$this->sendDownloadedMedia($download, $url)) {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
                 if ($this->bot->chatMediaEnabled($url)) { $this->sendRetryMessage($this->lastDownloadError); }
             }
@@ -552,13 +555,29 @@ class InstagramModule extends Module
 
     private function downloadMediaForUrl(string $url, bool $background = false): array
     {
-        // Ignore only URL shapes for which no downloader endpoint exists. A
-        // provider's missing/private/empty result for a supported URL is still
-        // a failed attempt and must retain the error plus explicit Retry UI.
-        if (\kirde\KobametalBot\Helpers\SocialMediaV3::requestUrl($url) === null) {
-            return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
-        }
         try {
+            // Revalidate old queue entries too. Extraction failures for an
+            // admitted link must keep Retry available, never switch providers.
+            if ($this->usesLibreGet()) {
+                $normalized = $this->normalizeDownloadableUrl($url);
+                if ($normalized === null) {
+                    return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
+                }
+                $result = $this->downloadWithLibreGet($normalized);
+                if (empty($result['media'])) {
+                    return ['status' => 'error', 'message' => 'LibreGet returned no media'];
+                }
+                return [
+                    'status' => 'success',
+                    'message' => '',
+                    'media' => $result['media'],
+                    'resolved_url' => $result['resolved_url'] ?? $normalized,
+                    'caption' => $this->buildCaption($result),
+                ];
+            }
+            if (\kirde\KobametalBot\Helpers\SocialMediaV3::requestUrl($url) === null) {
+                return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
+            }
             $instagram = $this->createInstagram($url);
             $meta = $instagram->getMeta();
             // Report one summary per lookup, including manual retries. Do not
@@ -672,23 +691,45 @@ class InstagramModule extends Module
         return '<blockquote expandable>' . htmlspecialchars($caption, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</blockquote>';
     }
 
-    private function sendDownloadedMedia(array $media, string $caption, string $sourceUrl): bool
+    private function sendDownloadedMedia(array $download, string $sourceUrl): bool
     {
         try {
-            if (!$this->bot->chatMediaEnabled($sourceUrl)) { return false; }
-            if (count($media) === 1) { return $this->sendSingleMedia($media[0], $caption); }
-            foreach (array_chunk($media, 10) as $chunkIdx => $chunk) {
+            $chunks = array_chunk($download['media'], 10);
+            // Keep the original reservation for existing edits and queued links.
+            // Short links and direct equivalents share delivery acknowledgements.
+            $identity = $download['resolved_url'] ?? $sourceUrl;
+            $track = isset($download['resolved_url']) || count($chunks) > 1;
+            foreach ($chunks as $chunkIdx => $chunk) {
                 if (!$this->bot->chatMediaEnabled($sourceUrl)) { return false; }
-                $params = $this->pendingReplyParams + ['reply' => true];
-                if ($chunkIdx === 0) { $params['caption'] = $caption; $params['parse_mode'] = 'html'; }
-                $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo', $this->pendingReplyParams);
-                if (!$this->confirmedMediaDelivery($this->bot->sendMediaGroup($chunk, $params))) { return false; }
+                // A failed later group releases the link for retry. Keep each
+                // acknowledged group so a retry never republishes its siblings.
+                $action = 'media_chunk_' . $chunkIdx;
+                if ($track && !$this->bot->claimSourceMessageAction($action, $identity)) { continue; }
+                $sent = false;
+                try {
+                    $sent = $this->sendMediaChunk($chunk, $chunkIdx === 0 ? $download['caption'] : '');
+                    if (!$sent) { return false; }
+                } finally {
+                    if (!$sent && $track) {
+                        $this->bot->releaseSourceMessageAction($action, $identity);
+                    }
+                }
             }
-            return true;
+            return $chunks !== [];
         } catch (\Throwable $error) {
             $this->lastDownloadError = DownloadError::text($error, $this->bot->t('downloads.telegram_media_failed'));
             return false;
         }
+    }
+
+    private function sendMediaChunk(array $chunk, string $caption): bool
+    {
+        // Telegram accepts groups of two to ten. A singleton tail needs its own send.
+        if (count($chunk) === 1) { return $this->sendSingleMedia($chunk[0], $caption); }
+        $params = $this->pendingReplyParams + ['reply' => true];
+        if ($caption !== '') { $params['caption'] = $caption; $params['parse_mode'] = 'html'; }
+        $this->bot->sendChatAction($this->hasVideo($chunk) ? 'upload_video' : 'upload_photo', $this->pendingReplyParams);
+        return $this->confirmedMediaDelivery($this->bot->sendMediaGroup($chunk, $params));
     }
 
     private function confirmedMediaDelivery(mixed $response): bool
@@ -744,9 +785,16 @@ class InstagramModule extends Module
         }
     }
 
-    /**
-     * Factory method for Instagram downloader instance (overridable in tests).
-     */
+    protected function usesLibreGet(): bool
+    {
+        return MediaDownloader::usesLibreGet();
+    }
+
+    protected function downloadWithLibreGet(string $url): array
+    {
+        return LibreGet::download($url);
+    }
+
     protected function createInstagram($url): Instagram
     {
         return new Instagram($url, $this->bot);

@@ -34,6 +34,14 @@ class RecoveryModule extends InstagramModule {
  protected function waitBeforeRetry(int $seconds):void{$this->steps[]=[end($this->bot->edited),$seconds];}
  protected function createInstagram($url):Instagram{$this->steps[]='download';return new RecoveryDownloader($this->fixture,$this->media);}
 }
+// The first callback can initialize RuntimeConfig. Never cache an operator's local settings.
+$originalTimezone = date_default_timezone_get();
+$root=sys_get_temp_dir().'/post-retry-'.bin2hex(random_bytes(5));mkdir($root,0700);$config=$root.'/config.php';
+$settings = ['mediaDownloader'=>'rapidapi','instaDownloaderRapidApiKeys' => ['verified-one', 'verified-two'], 'runtimeRoot' => $root,
+    'storageBotName' => 'downloader-fixture', 'timezone' => 'Pacific/Auckland'];
+file_put_contents($config, '<?php return '.var_export($settings, true).';');
+putenv('BOT_PLATFORM_CONFIG_FILE');
+putenv('BOT_CONFIG_FILE='.$config);
 $b=new RecoveryBot();$m=new RecoveryModule($b);$url='https://www.instagram.com/p/DfTpQCKIaR0/?rpxt=fixture';
 $m->instaDownload($url);recoveryCheck($b->claims===[]&&count($b->sent)===1&&str_contains($b->sent[0],'not found'),'missing response reports failure and does not permanently claim a post');
 $m->fixture=['success'=>true,'title'=>'','links'=>[]];$b->reply=['ok'=>false,'description'=>'Bad Request: PHOTO_INVALID'];$m->instaDownload($url);
@@ -64,11 +72,6 @@ $b=new RecoveryBot();$m=new RecoveryModule($b);$pending=new ReflectionMethod($m,
 $pending->invoke($m,['url'=>$url,'chat_id'=>-999,'message_id'=>5,'time'=>1]);
 recoveryCheck(end($b->releases)===[-999,5]&&$b->chatId===-123&&$b->messageId===1,'pending content failure releases the correct original scope');
 
-$root=sys_get_temp_dir().'/post-retry-'.bin2hex(random_bytes(5));mkdir($root,0700);$config=$root.'/config.php';
-$settings = ['instaDownloaderRapidApiKeys' => ['verified-one', 'verified-two'], 'runtimeRoot' => $root,
-    'storageBotName' => 'downloader-fixture', 'timezone' => 'Pacific/Auckland'];
-file_put_contents($config, '<?php return '.var_export($settings, true).';');
-putenv('BOT_CONFIG_FILE='.$config);
 class TransientPost extends Instagram {
  public array $calls=[];public array $responses=[];public int $index=0;
  public array $delays=[];
@@ -96,7 +99,6 @@ function readRapidApiReport(string $path): array
     return json_decode(implode("\n", $lines), true, flags: JSON_THROW_ON_ERROR);
 }
 
-$originalTimezone = date_default_timezone_get();
 try{
  $missing = ['{"error":{"code":"not_found","message":"temporarily not found","details":{"retry":true}}}', 200, 0];
  $success = ['{"error":null,"metadata":{"pk":18446744073709551619,"extra":{}},'

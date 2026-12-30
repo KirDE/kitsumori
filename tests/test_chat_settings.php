@@ -217,6 +217,7 @@ final class SettingsDownloader extends Instagram {
     public function downloadAllMedia():array{return [['type'=>'photo','path'=>'fake-test-photo']];}
 }
 final class SettingsInstagram extends InstagramModule {
+    protected function usesLibreGet(): bool { return false; }
     public array $requested=[];public ?Closure $hook=null;
     protected function createInstagram($url):Instagram{$this->requested[]=$url;return new SettingsDownloader($this->hook);}
 }

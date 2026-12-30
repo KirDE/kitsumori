@@ -44,6 +44,17 @@ $platform = [
     ],
 ];
 Editor::validate($platform);
+$switched = Editor::patch($platform, [['path'=>['shared','mediaDownloader'],'value'=>'rapidapi']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'rapidapi'
+    && PlatformConfig::forBot($switched, '0042')['mediaDownloader'] === 'rapidapi', 'One downloader switch for every bot');
+$switched = Editor::patch($switched, [['path'=>['shared','mediaDownloader'],'value'=>'libreget']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'libreget', 'Return to the local downloader');
+$switched = Editor::patch($switched, [['path'=>['shared','spotifyDownloader'],'value'=>'disabled']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['spotifyDownloader'] === 'disabled'
+    && PlatformConfig::forBot($switched, '0042')['spotifyDownloader'] === 'disabled', 'Pause Spotify for every bot');
+$switched = Editor::patch($switched, [['path'=>['shared','spotifyDownloader'],'value'=>'rapidapi']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['spotifyDownloader'] === 'rapidapi'
+    && PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'libreget', 'Restore Spotify independently');
 $original = $platform;
 $before = PlatformConfig::forBot($platform, '0042');
 $patch = [
@@ -91,6 +102,8 @@ foreach ([
     ['bots','42','alias',0], ['bots','42','alias',false], ['bots','42','__proto__'], ['bots','42',"null\0key"],
     ['shared','dbUser'], ['shared','dbPrefix'], ['shared','runtimeRoot'], ['shared','botApiHost'],
     ['shared','migrationMarker'], ['shared','profileRoot'], ['shared','youtubeApiKeyFile'],
+    ['shared','mediaDownloader'], ['bots','42','mediaDownloader'],
+    ['shared','spotifyDownloader'], ['bots','42','spotifyDownloader'],
 ] as $path) {
     rejectEdit(fn()=>Editor::patch($edited,[['path'=>$path, 'value'=>'fixture-private-bad']]),'restricted or malformed path');
 }

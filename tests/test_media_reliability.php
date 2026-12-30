@@ -71,6 +71,7 @@ final class MediaFixtureBot extends Bot
 
 final class MediaFixtureInstagram extends InstagramModule
 {
+    protected function usesLibreGet(): bool { return false; }
     public int $waits = 0;
     protected function waitBeforeRetry(int $seconds): void { $this->waits++; }
     protected function createInstagram($url): Instagram
