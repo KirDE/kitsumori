@@ -12,6 +12,7 @@ require_once __DIR__ . '/PlatformConfig.php';
 require_once __DIR__ . '/ChatAiPolicy.php';
 require_once __DIR__ . '/AiUsageLedger.php';
 require_once __DIR__ . '/LanguageCatalogue.php';
+require_once __DIR__ . '/MusicCatalogueSync.php';
 require_once __DIR__ . '/RuntimeConfig.php';
 require_once __DIR__ . '/RuntimePolicy.php';
 require_once __DIR__ . '/SharedPlatform.php';
@@ -31,6 +32,7 @@ final class PlatformSettingsEditor
     private const JOB_SCRIPTS = [
         'cli_alert.php', 'cli_apply_decay.php', 'cli_babymetal_feed.php', 'cli_bot_guard.php',
         'cli_memory_dispatch.php', 'cli_memory_worker.php', 'cli_message_cleanup.php',
+        MusicCatalogueSync::SCRIPT,
     ];
 
     private static function check(bool $valid): void
@@ -80,7 +82,12 @@ final class PlatformSettingsEditor
                     ChatAiPolicy::resolve($config, -1);
                 }
                 new LanguageCatalogue($config);
-                self::validateOptions($record);
+                self::validateOptions($record, $config['botProfile'] ?? 'default');
+                if (($record['jobs'][MusicCatalogueSync::JOB]['script'] ?? null) === MusicCatalogueSync::SCRIPT) {
+                    $target = $config['botProfile'] ?? 'default';
+                    self::check(isset($platform['profiles'][$target])
+                        && MusicCatalogueSync::structured($platform['profiles'][$target]['songs'] ?? []));
+                }
                 self::check(!array_intersect(['_platformVersion', 'migrationGate', 'migrationMarker', 'profiles',
                     'translationCatalogues', 'runtimePolicies'], array_keys($record)));
                 foreach (['botName', 'botApiToken', 'webhookSecret', 'storageBotName', 'botUsername'] as $field) {
@@ -118,7 +125,7 @@ final class PlatformSettingsEditor
         return preg_match('/^([0-9]+):/', $token, $match) ? 'id:' . ltrim($match[1], '0') : 'opaque:' . $token;
     }
 
-    private static function validateOptions(array $options): void
+    private static function validateOptions(array $options, ?string $profile = null): void
     {
         if (array_key_exists('aiUsage', $options)) { AiUsageLedger::validate($options['aiUsage']); }
         if (isset($options['timezone'])) { new \DateTimeZone($options['timezone']); }
@@ -129,6 +136,9 @@ final class PlatformSettingsEditor
             self::check(is_array($job) && preg_match('/^[a-z0-9_-]+$/D', (string)$name) === 1
                 && preg_match('/^cli_[a-z0-9_]+\.php$/D', $job['script'] ?? '') === 1
                 && is_array($job['args'] ?? []) && array_is_list($job['args'] ?? []));
+            if ($job['script'] === MusicCatalogueSync::SCRIPT) {
+                self::check($profile !== null && $name === MusicCatalogueSync::JOB && ($job['args'] ?? []) === [$profile]);
+            }
             foreach ($job['args'] ?? [] as $arg) {
                 self::check(is_scalar($arg) && !str_contains((string)$arg, "\0"));
             }

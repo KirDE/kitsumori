@@ -56,6 +56,72 @@ function probeRegistry(string $file, string $id): array
     return json_decode(invokeRegistry($file, ['-r',$code], bot:$id), true, 32, JSON_THROW_ON_ERROR);
 }
 
+function checkMusicSync(string $file, PDO $db, Closure $snapshot): void
+{
+    $start = PlatformDeployment::read($file);
+    $revision = $start['_platformRevision'];
+    $profile = 'fixture-library';
+    $script = 'cli_music_sync.php';
+    $job = ['script'=>$script, 'schedule'=>'*/5 * * * *', 'args'=>[$profile]];
+    $jobPath = ['bots','first','jobs','music_sync'];
+    $change = ['cli_platform_settings.php','--patch','--revision='.$revision];
+    $settings = [
+        ['path'=>['profiles',$profile],'value'=>$start['profiles']['default']],
+        ['path'=>['bots','first','botProfile'],'value'=>$profile],
+    ];
+    $before = $snapshot();
+    invokeRegistry($file,$change,[...$settings,['path'=>['shared','jobs','music_sync'],'value'=>$job]],false);
+    invokeRegistry($file,$change,[...$settings,['path'=>$jobPath,'value'=>['args'=>['default']]+$job]],false);
+    expectRegistry($snapshot()===$before, 'Reject shared and mismatched music sync jobs atomically');
+    invokeRegistry($file,$change,[...$settings,['path'=>$jobPath,'value'=>$job]]);
+    $configured = PlatformDeployment::read($file);
+
+    $root = $configured['shared']['runtimeRoot'].'/songs';
+    $asset = 'Collection/01. Quiet.mp3';
+    expectRegistry(mkdir($root.'/Collection',0700,true), 'Cannot create synthetic music library');
+    $ffmpeg = proc_open(['ffmpeg','-nostdin','-loglevel','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo',
+        '-t','2','-c:a','libmp3lame',$root.'/'.$asset], [], $pipes);
+    expectRegistry(is_resource($ffmpeg) && proc_close($ffmpeg)===0 && touch($root.'/'.$asset,time()-120),
+        'Cannot generate a settled, silent MP3');
+    $before = $snapshot();
+    invokeRegistry($file,[$script,$profile,'--preview'],bot:'first');
+    invokeRegistry($file,[$script,$profile],bot:'007');
+    invokeRegistry($file,[$script,'default'],bot:'first');
+    expectRegistry($snapshot()===$before, 'Preview and out-of-scope workers must leave settings untouched');
+
+    // Let the common scheduler choose the identity and arguments. Only launch the music worker.
+    $scheduler = new SharedPlatform($configured,$db,static fn()=>['ok'=>true]);
+    $slot = intdiv(time(),300)*300;
+    $runs = [];
+    $scheduler->enqueue($slot);
+    $scheduler->work(static function(string $id, string $task, array $args) use ($file,$script,&$runs): int {
+        if ($task === $script) {
+            $runs[] = [$id,$args];
+            invokeRegistry($file,[$task,...$args],bot:$id);
+        }
+        return 0;
+    },$slot);
+    expectRegistry($runs===[['first',[$profile]]], 'Only the opted-in bot runs music sync');
+    $saved = PlatformDeployment::read($file);
+    $songs = $saved['profiles'][$profile]['songs'] ?? [];
+    expectRegistry(array_column($songs,'asset')===[$asset] && !empty($songs[0]['title']) && !empty($songs[0]['id']),
+        'Scheduled scan adds a playable catalogue entry');
+    $configured['profiles'][$profile]['songs'] = $songs;
+    ++$configured['_platformRevision'];
+    expectRegistry($saved===$configured, 'Only the selected catalogue and its revision changed');
+    $after = $snapshot();
+    invokeRegistry($file,[$script,$profile],bot:'first');
+    expectRegistry($snapshot()===$after, 'Repeated music sync must not write a new revision');
+
+    invokeRegistry($file,['cli_platform_settings.php','--patch','--revision='.$saved['_platformRevision']],
+        [['path'=>$jobPath,'value'=>false]]);
+    $disabled = $snapshot();
+    expectRegistry(copy($root.'/'.$asset,$root.'/Later.mp3') && touch($root.'/Later.mp3',time()-120),
+        'Cannot add a second asset');
+    invokeRegistry($file,[$script,$profile],bot:'first');
+    expectRegistry($snapshot()===$disabled, 'An already queued sync must respect a disabled job');
+}
+
 function checkRegistry(bool $existing): void
 {
     $prefix = 'rg'.bin2hex(random_bytes(5)).'_';
@@ -236,6 +302,7 @@ function checkRegistry(bool $existing): void
                 && $db->query("SELECT message FROM {$prefix}bot_messages WHERE bot_name='store_first' AND chat_id=-42")->fetchColumn()==='preserved',
                 'Registration changed historical messages or runtime policy');
         }
+        checkMusicSync($file,$db,$snapshot);
     } finally {
         foreach ($tables() as $table) $db->exec("DROP TABLE $table");
         $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);

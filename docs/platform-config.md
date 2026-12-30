@@ -86,6 +86,9 @@ invalid batch fails without partial changes. A successful edit increments the
 revision and is visible to subsequent requests and workers. A second migration
 preserves the current revision. Operations report counts and revisions only.
 
+The optional [music sync job](single-deployment-migration.md#automatic-additions)
+uses the same revision check when adding tracks to a profile.
+
 ## Recovery
 
 Run `php cli_platform_settings.php --rollback` to restore the original file

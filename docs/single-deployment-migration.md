@@ -217,7 +217,7 @@ Alert jobs report failed or partial delivery to the scheduler with exit 70.
 All profiles use one storage root at `shared.runtimeRoot/songs`. To keep existing
 tracks available, list the authorized assets explicitly in each profile's
 `songs` setting using the [settings editor](platform-config.md#resolution-and-management).
-There is no automatic access to unlisted files. Use the same relative asset in
+By default, unlisted files stay private. Use the same relative asset in
 multiple profiles for deliberate sharing. Files stay in place across releases.
 
 An example settings patch for a synthetic profile follows.
@@ -241,3 +241,35 @@ Playback accepts an exact track ID, a case-insensitive title fragment or an
 empty request for a random track. For other lookups the model receives only
 the current catalogue's IDs and titles. The selected ID and file must still
 belong to the destination profile when the search completes.
+
+#### Automatic additions
+
+On a database-backed installation, the common scheduler can add new tracks to
+one profile. Enabling this job authorizes **all current and future eligible
+files** under the shared `songs` directory for that profile. All bots or chats
+using that profile see the additions. Choose a dedicated profile when only one
+bot should receive them. Start with an empty list or structured song entries.
+
+Apply a settings patch like this one, replacing the example bot and profile.
+The single argument must match the bot's default profile. A shared job is
+rejected.
+
+```json
+[{"path":["bots","example","jobs","music_sync"],"value":{
+  "script":"cli_music_sync.php","schedule":"*/5 * * * *","args":["library"]
+}}]
+```
+
+The worker checks subdirectories every five minutes with this schedule.
+It skips hidden files and directories, symlinks, empty files, and files
+modified in the last minute. Upload to a temporary name and rename the
+finished file to `.mp3` or `.flac`. The worker checks format, duration and
+file stability before import. Titles come from filenames and version folders.
+Existing records keep their titles and IDs. A scan without additions leaves
+the database revision unchanged.
+
+To preview the next scan, use the same environment as the scheduler and run
+`BOT_ID=example php cli_music_sync.php library --preview`. Set the job to
+`false` to stop future imports. Removing a file makes it unavailable for
+playback and keeps its catalogue record. Renaming a file creates a new entry.
+Removing only the record while leaving the file in place will reimport it.
