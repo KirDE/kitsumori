@@ -226,9 +226,10 @@ class Spotify
     public function log($text)
     {
         $filename = \kirde\KobametalBot\Helpers\RuntimeConfig::path('logs',__DIR__.'/logs') . '/spotifyLog_' . date("Y-m") . ".txt";
+        $lookup = is_array($text) && ($text['event'] ?? null) === 'spotify_track_lookup';
         $text = is_array($text) ? json_encode($text, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) : $text;
         $text = Helpers\RapidApiLog::redact($text, [$this->apiKey]);
-        $log = date("Y-m-d H:i:s") . ';' . $text . "\n";
+        $log = $lookup ? date("Y-m-d H:i:s").';'.$text."\n" : Helpers\RuntimeConfig::logRecord($text, $this->botName);
         file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
     }
 

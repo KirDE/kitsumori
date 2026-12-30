@@ -8,7 +8,7 @@ const sources = {
     alerts_log: ['Alerts', 'Bell'], hanabie_log: ['Shop', 'ShoppingBag'], archive: ['Other archives', 'Archive']
 };
 const sourceInfo = type => Object.hasOwn(sources, type) ? sources[type] : [type.replaceAll(/[_-]/g, ' '), 'Logs'];
-const state = { type: '', month: '', months: {}, page: 1, level: '', search: '' };
+const state = { type: '', month: '', bot: '', months: {}, page: 1, level: '', search: '' };
 const list = $('#logs-list-wrapper');
 let currentRequest, searchTimer, toastTimer;
 
@@ -101,6 +101,7 @@ function showViewer() {
         const saved = JSON.parse(localStorage.getItem(storageKey));
         state.type = saved?.type || '';
         state.month = saved?.month || '';
+        state.bot = typeof saved?.bot === 'string' ? saved.bot : '';
     } catch { /* Storage is optional. */ }
     state.page = 1;
     load(true);
@@ -125,13 +126,19 @@ function select(type, month = state.month) {
     picker.value = state.month;
     if (type) {
         try {
-            localStorage.setItem(storageKey, JSON.stringify({type, month: state.month}));
+            localStorage.setItem(storageKey, JSON.stringify({type, month: state.month, bot: state.bot}));
         } catch { /* Reload falls back to the first available source. */ }
     }
 }
 
-function catalogue({logTypes, availableLogs}) {
+function catalogue({logTypes, availableLogs, bots = []}) {
     state.months = availableLogs;
+    const picker = $('#bot-list');
+    picker.replaceChildren(new Option('All bots', ''));
+    for (const bot of bots) picker.add(new Option(bot, bot));
+    // Keep an archived bot selected when it is no longer configured.
+    if (state.bot && !bots.includes(state.bot)) picker.add(new Option(state.bot, state.bot));
+    picker.value = state.bot;
     const nav = $('#log-type-tabs');
     const mobile = $('#mobile-type');
     nav.replaceChildren();
@@ -201,12 +208,17 @@ async function load(refresh = false) {
             return empty('No log files available.');
         }
         state.search = $('#search-bar').value.trim();
-        const {type, month, page, search, level} = state;
-        const result = await api('get_entries', {type, month, page, search, level, limit: 25}, {signal});
+        const {type, month, bot, page, search, level} = state;
+        const result = await api('get_entries', {type, month, bot, page, search, level, limit: 25}, {signal});
+        const picker = $('#bot-list');
+        const listed = new Set(Array.from(picker.options, option => option.value));
+        for (const owner of result.bots || []) {
+            if (!listed.has(owner)) picker.add(new Option(owner, owner));
+        }
         state.page = result.page;
         pagination(result.total, result.limit);
         if (!result.entries.length) return empty('No matching entries in this month.');
-        const rows = result.entries.map(entry => card(entry, {type, month, id: entry.id}, signal));
+        const rows = result.entries.map(entry => card(entry, {type, month, bot, id: entry.id}, signal));
         list.replaceChildren(...rows);
     } catch (error) {
         if (signal.aborted) return;
@@ -217,6 +229,11 @@ async function load(refresh = false) {
 
 $('#refresh-button').addEventListener('click', () => load(true));
 $('#mobile-type').addEventListener('change', event => changeType(event.target.value));
+$('#bot-list').addEventListener('change', event => {
+    state.bot = event.target.value;
+    select(state.type);
+    newPage();
+});
 $('#months-list').addEventListener('change', event => {
     select(state.type, event.target.value);
     newPage();
@@ -248,7 +265,14 @@ function card(entry, ref, signal) {
     time.dateTime = entry.timestamp.replace(' ', 'T');
     time.append(node('strong', '', clock), day);
     const summary = node('span', 'summary');
-    summary.append(node('strong', '', entry.title));
+    const headline = node('span', 'headline');
+    if (!ref.bot) {
+        const origin = node('span', entry.bot ? 'origin' : 'origin unknown', entry.bot || 'Unattributed');
+        origin.title = entry.bot || 'Platform or legacy record without a bot identity';
+        headline.append(origin);
+    }
+    headline.append(node('strong', '', entry.title));
+    summary.append(headline);
     const snippet = Object.values(entry.preview || {}).find(Boolean);
     if (entry.subtitle) summary.append(node('small', '', entry.subtitle));
     if (snippet && !entry.subtitle.includes(snippet.slice(0, 60))) {

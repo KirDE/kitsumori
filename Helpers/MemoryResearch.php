@@ -89,12 +89,18 @@ final class MemoryResearch
         ksort($maps);return ['periods'=>$maps,'candidate_complete'=>$data['candidate_complete'],'backfill'=>$this->repo->cursors(),'archive_processing'=>$this->archiveProcessing(),'summary_basis'=>'Evidence map, not an exhaustive narrative. Expand highlighted source IDs; originals outrank derived memory.'];
     }
     public function forgetEntry(string $user,string $key,int $cutoff):bool {return $this->repo->forgetEntry($user,$key,$cutoff);}
-    public function personal(string $user,int $cutoff):string
+    public function personal(string $user,int $cutoff,?string $locale=null,?LanguageCatalogue $languages=null):string
     {
         $r=$this->search(['query'=>'','participant_id'=>$user,'kind'=>'all','date_from'=>null,'date_to'=>null,'limit'=>16],$cutoff);
         if(!$r['entries'])return '';
-        $lines=['Source-backed memory (selection; use history tools for more):'];
-        foreach($r['entries'] as $e)$lines[]=$e['kind'].'/'.$e['modality'].' '.$e['occurred_at'].' — '.$e['title'].': '.$e['content'].' [memory ID '.$e['entry_key'].'; sources '.implode(',',array_column($e['sources'],'message_id')).']';
+        $lines=[Localization::text('memory.entries', [], $locale, $languages)];
+        foreach($r['entries'] as $e) {
+            $lines[]=Localization::text('memory.entry', [
+                'kind'=>$e['kind'], 'modality'=>$e['modality'], 'date'=>$e['occurred_at'],
+                'title'=>$e['title'], 'content'=>$e['content'], 'id'=>$e['entry_key'],
+                'sources'=>implode(',',array_column($e['sources'],'message_id')),
+            ], $locale, $languages);
+        }
         return implode("\n",$lines);
     }
     public function forget(string $user,int $cutoff):void {$this->repo->forget($user,$cutoff);}

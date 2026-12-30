@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
+require_once __DIR__.'/EconomyFormatter.php';
 
 use kirde\KobametalBot\Bot;
 use kirde\KobametalBot\IncomingMessage;
@@ -46,7 +47,7 @@ final class ImageOrder
                 if (($result['error'] ?? null) === 'INSUFFICIENT_FUNDS') {
                     self::sendInsufficient($bot, $costMilli);
                 } else {
-                    $bot->sendMessage($bot->t('images.payment_failed'), ['reply' => true]);
+                    $bot->sendMessage((new EconomyFormatter($bot))->text('images.payment_failed'), ['reply' => true]);
                 }
                 return null;
             }
@@ -81,10 +82,11 @@ final class ImageOrder
         $hasWallet = $balance !== 0 || $bot->db->has('bot_wallets', ['AND' => [
             'bot_name' => $bot->botName, 'user_id' => $bot->userId,
         ]]);
-        $bot->sendMessage($hasWallet ? $bot->t('images.insufficient', [
-            'emoji' => '<tg-emoji emoji-id="5474251756546331691">💸</tg-emoji>',
+        $economy = new EconomyFormatter($bot);
+        $bot->sendMessage($hasWallet ? $economy->text('images.insufficient', [
+            'emoji' => $economy->emoji('spend'),
             'cost' => $costMilli / 1000,
-            'balance' => number_format($balance / 1000, 2, '.', ' '),
-        ]) : $bot->t('images.wallet_missing'), ['reply' => true]);
+            'balance' => EconomyFormatter::amount($balance),
+        ]) : $economy->text('images.wallet_missing'), ['reply' => true]);
     }
 }

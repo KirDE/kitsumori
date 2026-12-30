@@ -142,16 +142,14 @@ assertLocale($displayType->invoke($wallet,'text','')==='Mensajes','wallet transa
 assertLocale($displayType->invoke($wallet,'unknown','REACTION_ROUNDING_ADJUSTMENT')==='Reacciones recibidas','rounding adjustment stays grouped with received reactions');
 assertLocale($displayType->invoke($wallet,'unrecognized','')==='unrecognized','unknown machine transaction types preserved');
 // Test missing-key fallback independently without weakening catalogue completeness checks.
-$translatorProperty=new ReflectionProperty(Localization::class,'translator'); $savedTranslator=$translatorProperty->getValue();
-$fallback=new \Symfony\Component\Translation\Translator('ru'); $fallback->setFallbackLocales(['ru']);
-$fallback->addLoader('array',new \Symfony\Component\Translation\Loader\ArrayLoader());
-$fallback->addResource('array',['only_ru'=>'Запасной текст'],'ru','test+intl-icu');
-$translatorProperty->setValue(null,$fallback);
+$fallback = new \kirde\KobametalBot\Helpers\LanguageCatalogue([
+    'translationCatalogues'=>['ru'=>['test'=>['only_ru'=>'Запасной текст']]],
+]);
 $errorLog=ini_get('error_log'); $fallbackLog=tempnam(sys_get_temp_dir(),'engine_locale_log_');ini_set('error_log',$fallbackLog);
 try {
-    assertLocale(Localization::text('test.only_ru',[],'es')==='Запасной текст','missing Spanish message uses Russian fallback');
+    assertLocale(Localization::text('test.only_ru',[],'es',$fallback)==='Запасной текст','missing Spanish message uses Russian fallback');
     assertLocale(str_contains(file_get_contents($fallbackLog),'locale=es key=test.only_ru'),'missing-key diagnostic contains locale/key only');
-} finally { $translatorProperty->setValue(null,$savedTranslator); ini_set('error_log',$errorLog);unlink($fallbackLog); }
+} finally { ini_set('error_log',$errorLog);unlink($fallbackLog); }
 // A background worker obtains the destination locale from persistent storage.
 $ledger=new BotGuardRepository($pdo,'','@LocaleTest'); $ledger->ensureChat(-100001); $ledger->addNotice(-100001,'bot');
 $notifications=[]; $guard=new BotGuard($ledger,function($method,$args)use(&$notifications){$notifications[]=[$method,$args];return ['ok'=>true];},99,$repository);

@@ -14,7 +14,7 @@ class WelcomeModule extends Module
         if ($message->type !== 'new_chat_members') { return; }
         $settings = $this->bot->chatSettingsRepository()->get((int)$this->bot->chatId);
         foreach ($message->data['message']['new_chat_members'] as $member) {
-            $welcome = WelcomeMessage::render($settings, $member);
+            $welcome = WelcomeMessage::render($settings, $member, $this->bot->languages());
             if ($welcome !== null) { $this->bot->sendMessage($welcome); }
         }
     }

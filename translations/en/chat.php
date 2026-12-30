@@ -23,7 +23,7 @@ return [
     'correction_7' => 'Please rephrase it like this:',
     'correction_8' => 'Please rephrase it like this:',
     'correction_9' => 'Please rephrase it like this:',
-    'deduction' => '{emoji} Debited: <b>{cost}</b> FoxCoins for rudeness.',
+    'deduction' => '{emoji} Debited: <b>{cost}</b> {currency} for rudeness.',
     'combo' => '😈 <b>C-c-combo of {messages} messages from {users} members broken!</b>',
     'penalty' => ' <b>Combo-breaking fine:</b>
 ',
@@ -33,4 +33,9 @@ return [
     'no_reward' => '{emoji} <code>{name}</code> — no reward (message was edited)
 ',
     'unknown_command' => '❌ Unknown command. Did you mean: {commands}?',
+    'penalty_row' => '{emoji} <code>{name}</code> − <code>{amount}</code> {currency}',
+    'reward_row' => '{emoji} <code>{name}</code> + <code>{amount}</code> {currency}
+',
+    'penalty_prompt' => 'Rewrite a clearly offensive message without profanity. If that is impossible, suggest a polite alternative. For harmless text, including similar transliteration, return exactly false.',
+    'participant' => 'Member',
 ];

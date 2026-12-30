@@ -24,10 +24,14 @@ if (session_status() === PHP_SESSION_NONE) {
 header('Content-Type: application/json; charset=utf-8');
 header('X-Content-Type-Options: nosniff');
 
-// The viewer shares the application's immutable instance configuration.
+use kirde\KobametalBot\Helpers\{LogArchive, LogPreview, PlatformConfig, RapidApiLog, RuntimeConfig};
+
+// Use the same configuration snapshot for authorization and the bot selector.
 require_once dirname(__DIR__).'/Helpers/RuntimeConfig.php';
+require_once dirname(__DIR__).'/Helpers/PlatformConfig.php';
 require_once dirname(__DIR__).'/Helpers/LoginThrottle.php';
-$config=\kirde\KobametalBot\Helpers\RuntimeConfig::shared();
+$platform = PlatformConfig::readFile(RuntimeConfig::registryFile());
+$config = RuntimeConfig::shared($platform);
 $savedPassword=$config['logViewerPassword']??null;
 $authKey=isset($config['instanceId'])?'log_viewer_auth_'.hash('sha256',$config['instanceId']):'log_viewer_auth';
 
@@ -100,20 +104,26 @@ if ($action === 'logout') {
 session_write_close();
 header('Cache-Control: no-store');
 require_once dirname(__DIR__).'/Helpers/LogArchive.php';
-use kirde\KobametalBot\Helpers\{LogArchive, LogPreview, RapidApiLog, RuntimeConfig};
 
-$archive = new LogArchive(RuntimeConfig::sharedPath('logs', $config));
+$type = queryText('type');
+$archive = new LogArchive(RuntimeConfig::sharedPath('logs', $config), $type, queryText('bot'));
 if ($action === 'init') {
-    echo json_encode(['authenticated'=>true] + $archive->catalogue());
+    $bots = [];
+    foreach ($platform['bots'] ?? [$platform] as $definition) {
+        if (is_array($definition) && (isset($definition['storageBotName']) || isset($definition['botName']))) {
+            $bots[] = RuntimeConfig::botName($definition);
+        }
+    }
+    natcasesort($bots);
+    echo json_encode(['authenticated'=>true, 'bots'=>array_values(array_unique($bots))] + $archive->catalogue());
     exit;
 }
 if (!in_array($action, ['get_entries', 'entry', 'download'], true)) {
     sendError('Invalid action');
 }
 require_once dirname(__DIR__).'/Helpers/LogPreview.php';
-$type = queryText('type');
 $month = queryText('month');
-$sources = $archive->sources($type, $month);
+$sources = $archive->sources($month);
 if (!$sources) {
     sendError('Log file not found', 404);
 }
@@ -128,7 +138,7 @@ if ($type === 'instaLog') {
 
 if ($action !== 'get_entries') {
     [$position, $digest] = array_pad(explode('.', queryText('id'), 2), 2, '');
-    $raw = LogArchive::read($sources, $position, $digest);
+    $raw = $archive->read($sources, $position, $digest);
     if (!$raw) {
         sendError('This entry changed. Refresh the archive.', 404);
     }
@@ -163,7 +173,7 @@ $limit = min(100, max(1, (int)($_GET['limit'] ?? 25)));
 $timestamps = [];
 foreach ($archive->index($sources) as $position=>$timestamp) {
     if ($level !== '' || $search !== '') {
-        $raw = LogArchive::read($sources, $position);
+        $raw = $archive->read($sources, $position);
         if (!$raw) { continue; }
         $entry = parseEntry($raw, $type, $keys, $archive, $sources);
         unset($raw);
@@ -173,12 +183,13 @@ foreach ($archive->index($sources) as $position=>$timestamp) {
     }
     $timestamps[$position] = $timestamp;
 }
+// Stable sort preserves filename and byte order for equal timestamps across pages.
 arsort($timestamps, SORT_STRING);
 $total = count($timestamps);
 $page = min($page, max(1, (int)ceil($total / $limit)));
 $entries = [];
 foreach (array_slice($timestamps, ($page - 1) * $limit, $limit, true) as $position=>$timestamp) {
-    $raw = LogArchive::read($sources, $position);
+    $raw = $archive->read($sources, $position);
     if (($raw['timestamp'] ?? null) !== $timestamp) { continue; }
     $entry = parseEntry($raw, $type, $keys, $archive, $sources);
     $entry['id'] = $raw['id'];
@@ -186,8 +197,19 @@ foreach (array_slice($timestamps, ($page - 1) * $limit, $limit, true) as $positi
     unset($raw, $entry['content']);
     $entries[] = $entry;
 }
-echo json_encode(compact('entries', 'total', 'page', 'limit'), JSON_INVALID_UTF8_SUBSTITUTE);
+$bots = array_filter($archive->owners(), fn(string $name) => visibleOwner($name, $keys) !== null);
+natcasesort($bots);
+$bots = array_values($bots);
+echo json_encode(compact('entries', 'total', 'page', 'limit', 'bots'), JSON_INVALID_UTF8_SUBSTITUTE);
 exit;
+
+function visibleOwner(?string $name, array $keys): ?string
+{
+    if ($name !== null && $keys && RapidApiLog::redact($name, $keys) !== $name) {
+        return null;
+    }
+    return $name;
+}
 
 function queryText(string $key): string {
     $value = $_GET[$key] ?? '';
@@ -236,7 +258,6 @@ function metadataAttemptEntry(string $timestamp, array $attempt, array $keys): a
         'subtitle' => "$kind · Attempt #$number".($slot ? " · Key #$slot" : ''),
         'badge' => $success ? 'success' : 'error',
         'details' => array_filter([
-            'Bot' => $attempt['bot_name'] ?? null,
             'Lookup ID' => $attempt['lookup_id'] ?? null,
             'Limit' => $attempt['limit'] ?? null,
             'Error code' => $attempt['error_code'] ?? null,
@@ -274,8 +295,8 @@ function parseEntry(array $raw, string $type, array $keys, ?LogArchive $archive 
         $content = $header.($body !== '' && $header !== '' ? "\n" : '').$body;
         $details = [];
         if ($type === 'log' && str_contains($header, ';') && !str_starts_with(ltrim($header), '{')) {
-            [$user, $username, $function, $bot] = array_pad(explode(';', $header, 5), 4, '');
-            $details = array_filter(['Bot'=>preg_replace('/^bot_name=/', '', $bot), 'User ID'=>$user,
+            [$user, $username, $function] = array_pad(explode(';', $header, 4), 3, '');
+            $details = array_filter(['User ID'=>$user,
                 'Username'=>$username !== '' ? '@'.$username : '', 'Function'=>$function]);
             $content = $body;
         } elseif ($type === 'instaLog' && $body !== '' && !preg_match('/^\s*(?:Array|[{\[])/', $header)) {
@@ -289,7 +310,7 @@ function parseEntry(array $raw, string $type, array $keys, ?LogArchive $archive 
         $entry = compact('timestamp', 'details', 'content');
         if ($type === 'log') {
             $entry += telegramSummary($content);
-            $entry['subtitle'] = implode(' · ', array_filter([$details['Bot'] ?? '', $details['Function'] ?? '']));
+            $entry['subtitle'] = $details['Function'] ?? '';
         }
     }
 
@@ -304,6 +325,10 @@ function parseEntry(array $raw, string $type, array $keys, ?LogArchive $archive 
         }
     }
     $entry['details'] += $known['details'] ?? [];
+    $entry['bot'] = visibleOwner($raw['bot'], $keys);
+    if ($entry['bot'] !== null) {
+        $entry['details'] = ['Bot'=>$entry['bot']] + $entry['details'];
+    }
     if (isset($entry['response_label']) && !empty($known['subtitle'])) {
         $entry['subtitle'] .= ' · '.$known['subtitle'];
     }

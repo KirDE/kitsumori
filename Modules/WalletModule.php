@@ -4,6 +4,7 @@ namespace kirde\KobametalBot\Modules;
 
 use kirde\KobametalBot\IncomingMessage;
 use kirde\KobametalBot\Helpers\CacheHelper;
+use kirde\KobametalBot\Helpers\EconomyFormatter;
 use kirde\KobametalBot\Helpers\ReactionHandler;
 use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\WalletLedger;
@@ -11,13 +12,7 @@ use PDO;
 
 class WalletModule extends Module
 {
-    const FOX_SCALE = 1000;
-
-    const EMOJI_GROWTH = "5474302746398083206";
-    const EMOJI_EARN   = "5188429809075652179";
-    const EMOJI_SPEND  = "5474251756546331691";
-    const EMOJI_COIN   = "5474165603797340555";
-    const EMOJI_WALLET = "5474231875142721755";
+    public const SCALE = 1000;
 
     /**
      * Configuration for token rewards.
@@ -151,7 +146,7 @@ class WalletModule extends Module
 
     public function getDescription(): string
     {
-        return $this->bot->t('help.wallet');
+        return (new EconomyFormatter($this->bot))->text('help.wallet');
     }
 
     public function handle(IncomingMessage $message, array $params): void
@@ -245,7 +240,7 @@ class WalletModule extends Module
                     'user_id' => $recipientId,
                 ],
             ]) ?? 0);
-            if ($balance < 10 * self::FOX_SCALE) {
+            if ($balance < 10 * self::SCALE) {
                 $amountMilli = (int)round($amountMilli * 1.5);
                 $meta['low_balance_boost'] = 1.5;
             }
@@ -314,18 +309,15 @@ class WalletModule extends Module
         $balanceMilli = $wallet ? (int)$wallet['balance_milli'] : 0;
         $reservedMilli = $wallet ? (int)$wallet['reserved_milli'] : 0;
         
-        $balance = $balanceMilli / self::FOX_SCALE;
-        $available = ($balanceMilli - $reservedMilli) / self::FOX_SCALE;
-        
-        $walletEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_WALLET . "\">💰</tg-emoji>";
-        $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
-        $text = $walletEmoji;
-        $text .= $this->bot->t('wallet.balance', ['emoji' => $coinEmoji, 'balance' => number_format($balance, 2, '.', ' ')]);
+        $economy = new EconomyFormatter($this->bot, $chatId);
+        $text = $economy->emoji('wallet') . $economy->text('wallet.balance', [
+            'emoji' => $economy->emoji('coin'), 'balance' => EconomyFormatter::amount($balanceMilli),
+        ]);
         if ($reservedMilli > 0) {
-            $text .= $this->bot->t('wallet.reserved', ['amount' => number_format($reservedMilli / self::FOX_SCALE, 2, '.', ' ')]);
-            $text .= $this->bot->t('wallet.available', ['amount' => number_format($available, 2, '.', ' ')]);
+            $text .= $economy->text('wallet.reserved', ['amount' => EconomyFormatter::amount($reservedMilli)]);
+            $text .= $economy->text('wallet.available', ['amount' => EconomyFormatter::amount($balanceMilli - $reservedMilli)]);
         }
-        
+
         $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
 
@@ -335,6 +327,7 @@ class WalletModule extends Module
     private function showTopHolders(IncomingMessage $message): void
     {
         $chatId = $message->data['message']['chat']['id'];
+        $economy = new EconomyFormatter($this->bot, $chatId);
         $botName = $this->bot->botName;
 
         // Join with bot_users to get usernames
@@ -359,14 +352,14 @@ class WalletModule extends Module
         ]);
 
         if (empty($topHolders)) {
-            $this->bot->sendMessage($this->bot->t('wallet.no_earnings'));
+            $this->bot->sendMessage($economy->text('wallet.no_earnings'));
             return;
         }
 
-        $text = $this->bot->t('wallet.top', ['emoji' => '<tg-emoji emoji-id="' . self::EMOJI_COIN . '">🏆</tg-emoji>']);
+        $text = $economy->text('wallet.top', ['emoji' => $economy->emoji('top')]);
         $index = 1;
         foreach ($topHolders as $holder) {
-            $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
+            $balance = EconomyFormatter::amount((int)$holder['balance_milli']);
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder) . "</code>";
             
             $medal = "";
@@ -375,7 +368,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🥉 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . $balance . "</code>\n";
             $index++;
         }
 
@@ -388,6 +381,7 @@ class WalletModule extends Module
     private function showBottomHolders(IncomingMessage $message): void
     {
         $chatId = $message->data['message']['chat']['id'];
+        $economy = new EconomyFormatter($this->bot, $chatId);
         $botName = $this->bot->botName;
 
         // Join with bot_users to get usernames
@@ -413,17 +407,17 @@ class WalletModule extends Module
         ]);
 
         if (empty($bottomHolders)) {
-            $this->bot->sendMessage($this->bot->t('wallet.no_debt'));
+            $this->bot->sendMessage($economy->text('wallet.no_debt'));
             return;
         }
 
-        $text = $this->bot->t('wallet.debtors');
+        $text = $economy->text('wallet.debtors', ['emoji' => $economy->emoji('debt')]);
         $index = 1;
         foreach ($bottomHolders as $holder) {
-            $balance = (int)$holder['balance_milli'] / self::FOX_SCALE;
+            $balance = EconomyFormatter::amount((int)$holder['balance_milli']);
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$holder['user_id'], $holder) . "</code>";
             
-            $text .= "<b>" . $index . ".</b> " . $name . " — <code>" . number_format($balance, 2, '.', ' ') . "</code>\n";
+            $text .= "<b>" . $index . ".</b> " . $name . " — <code>" . $balance . "</code>\n";
             $index++;
         }
 
@@ -436,6 +430,7 @@ class WalletModule extends Module
     private function showTopSpenders(IncomingMessage $message): void
     {
         $chatId = $message->data['message']['chat']['id'];
+        $economy = new EconomyFormatter($this->bot, $chatId);
         $botName = $this->bot->botName;
 
         // Query ledger for negative amounts, sum them up
@@ -462,14 +457,14 @@ class WalletModule extends Module
         ]);
 
         if (empty($topSpenders)) {
-            $this->bot->sendMessage($this->bot->t('wallet.no_spending'));
+            $this->bot->sendMessage($economy->text('wallet.no_spending'));
             return;
         }
 
-        $text = $this->bot->t('wallet.spenders', ['emoji' => '<tg-emoji emoji-id="' . self::EMOJI_SPEND . '">💸</tg-emoji>']);
+        $text = $economy->text('wallet.spenders', ['emoji' => $economy->emoji('spend')]);
         $index = 1;
         foreach ($topSpenders as $spender) {
-            $spent = (int)$spender['total_spent_milli'] / self::FOX_SCALE;
+            $spent = EconomyFormatter::amount((int)$spender['total_spent_milli']);
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$spender['user_id'], $spender) . "</code>";
             
             $medal = "";
@@ -478,7 +473,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🪙 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " — <code>" . number_format($spent, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . $spent . "</code>\n";
             $index++;
         }
 
@@ -491,6 +486,7 @@ class WalletModule extends Module
     private function showTopPenalties(IncomingMessage $message): void
     {
         $chatId = $message->data['message']['chat']['id'];
+        $economy = new EconomyFormatter($this->bot, $chatId);
         $botName = $this->bot->botName;
 
         // Query ledger for specific penalty reasons, sum absolute amounts
@@ -517,15 +513,15 @@ class WalletModule extends Module
         ]);
 
         if (empty($topPenalties)) {
-            $this->bot->sendMessage($this->bot->t('wallet.no_fines'), ['reply' => true]);
+            $this->bot->sendMessage($economy->text('wallet.no_fines'), ['reply' => true]);
             return;
         }
 
-        $text = $this->bot->t('wallet.fines');
-        $text .= $this->bot->t('wallet.unit');
+        $text = $economy->text('wallet.fines', ['emoji' => $economy->emoji('penalty')]);
+        $text .= $economy->text('wallet.unit');
         $index = 1;
         foreach ($topPenalties as $penalty) {
-            $amount = (int)$penalty['total_penalty_milli'] / self::FOX_SCALE;
+            $amount = EconomyFormatter::amount((int)$penalty['total_penalty_milli']);
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$penalty['user_id'], $penalty) . "</code>";
             
             if ($index === 1) $medal = "👹 ";
@@ -533,7 +529,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "💀 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $medal . $name . " — <code>" . number_format($amount, 2, '.', ' ') . "</code>\n";
+            $text .= $medal . $name . " — <code>" . $amount . "</code>\n";
             $index++;
         }
 
@@ -577,11 +573,12 @@ class WalletModule extends Module
             return;
         }
 
-        $text = $this->bot->t('wallet.profanity');
+        $economy = new EconomyFormatter($this->bot, $chatId);
+        $text = $economy->text('wallet.profanity');
         $index = 1;
         foreach ($topShit as $shit) {
             $count = (int)$shit['violation_count'];
-            $amount = (int)$shit['total_penalty_milli'] / self::FOX_SCALE;
+            $amount = EconomyFormatter::amount((int)$shit['total_penalty_milli']);
             $name = "<code>" . StringsHelper::formatTelegramMention((int)$shit['user_id'], $shit) . "</code>";
             
             if ($index === 1) $medal = "🤬 ";
@@ -589,7 +586,7 @@ class WalletModule extends Module
             elseif ($index === 3) $medal = "🤡 ";
             else $medal = "<b>" . $index . ".</b> ";
 
-            $text .= $this->bot->t('wallet.profanity_row', ['medal' => $medal, 'name' => $name, 'count' => $count, 'amount' => number_format($amount, 2, '.', ' ')]);
+            $text .= $economy->text('wallet.profanity_row', ['medal' => $medal, 'name' => $name, 'count' => $count, 'amount' => $amount]);
             $index++;
         }
 
@@ -645,31 +642,28 @@ class WalletModule extends Module
             }
         }
 
-        $growthEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_GROWTH . "\">📊</tg-emoji>";
-        $text = $growthEmoji . $this->bot->t('wallet.details');
-
-        $earningEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_EARN . "\">🪙</tg-emoji>";
-        $spendingEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_SPEND . "\">🔥</tg-emoji>";
-        $coinEmoji = "<tg-emoji emoji-id=\"" . self::EMOJI_COIN . "\">🪙</tg-emoji>";
+        $economy = new EconomyFormatter($this->bot, $chatId);
+        $text = $economy->emoji('growth') . $economy->text('wallet.details');
 
         if (!empty($earnings)) {
-            $text .= $earningEmoji . $this->bot->t('wallet.earned');
+            $text .= $economy->emoji('earn') . $economy->text('wallet.earned');
             foreach ($earnings as $label => $sum) {
-                $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
+                $text .= "• " . $label . ": <code>" . EconomyFormatter::amount($sum) . "</code>\n";
             }
-            $text .= $this->bot->t('wallet.total_earned', ['amount' => number_format($totalEarned / self::FOX_SCALE, 2, '.', ' ')]);
+            $text .= $economy->text('wallet.total_earned', ['amount' => EconomyFormatter::amount($totalEarned)]);
         }
 
         if (!empty($spendings)) {
-            $text .= $spendingEmoji . $this->bot->t('wallet.spent');
+            $text .= $economy->emoji('spend') . $economy->text('wallet.spent');
             foreach ($spendings as $label => $sum) {
-                $text .= "• " . $label . ": <code>" . number_format($sum / self::FOX_SCALE, 2, '.', ' ') . "</code>\n";
+                $text .= "• " . $label . ": <code>" . EconomyFormatter::amount($sum) . "</code>\n";
             }
-            $text .= $this->bot->t('wallet.total_spent', ['amount' => number_format($totalSpent / self::FOX_SCALE, 2, '.', ' ')]);
+            $text .= $economy->text('wallet.total_spent', ['amount' => EconomyFormatter::amount($totalSpent)]);
         }
 
-        $balance = ($totalEarned - $totalSpent) / self::FOX_SCALE;
-        $text .= $this->bot->t('wallet.net', ['emoji' => $coinEmoji, 'amount' => number_format($balance, 2, '.', ' ')]);
+        $text .= $economy->text('wallet.net', [
+            'emoji' => $economy->emoji('coin'), 'amount' => EconomyFormatter::amount($totalEarned - $totalSpent),
+        ]);
 
         $this->bot->sendMessage($text, ['reply' => true, 'parse_mode' => 'html']);
     }
@@ -810,7 +804,7 @@ class WalletModule extends Module
                 ]
             ]) ?? 0);
 
-            if ($currentBalanceMilli < 10 * self::FOX_SCALE) {
+            if ($currentBalanceMilli < 10 * self::SCALE) {
                 $amountMilli = (int)($amountMilli * 1.5);
                 $meta['low_balance_boost'] = 1.5;
             }

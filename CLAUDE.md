@@ -42,10 +42,11 @@ There is no build step — this is plain PHP served directly by a web server via
 - `Instagram.php` / `Spotify.php` — download/lookup clients used by `InstagramModule`/`SpotifyModule` for carousels, reels, and Spotify link normalization (including short-link expansion).
 - `Stats.php` — user/chat activity statistics.
 - `BotAlerts.php` / `alerts.php` — admin alerting.
-- `Eva.php`, `Hanabie.php`, `BabymetalSongs.php` — BABYMETAL/fan-content specific data and behavior.
+- `Eva.php`, `Hanabie.php` — profile-driven community features.
 
 ### Helpers (`Helpers/`)
 
+- `MusicCatalogue.php` — resolves the active profile's track identifiers, titles and audio assets.
 - `StringsHelper.php` — Telegram mention/HTML formatting, rich-message flattening, string truncation.
 - `ApiRateLimiter.php` — static `throttle()` used to space out calls to rate-limited third-party APIs.
 - `CacheHelper.php` — simple file-backed cache (`get`/`set`/`delete`/`gc`) used for things like API quota caching.

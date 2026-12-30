@@ -23,7 +23,7 @@ return [
     'correction_7' => 'Давай, пока админы не в курсе, исправляй это:',
     'correction_8' => 'Пока админы не узнали, сделай так, как нужно:',
     'correction_9' => 'У тебя есть время исправить до того, как я скажу админам:',
-    'deduction' => '{emoji} Списано: <b>{cost}</b> FoxCoins за допущенную грубость.',
+    'deduction' => '{emoji} Штраф за грубость ({currency}): <b>{cost}</b>.',
     'combo' => '😈 <b>Кккомбо из {messages} сообщений от {users} участников прервано!</b>',
     'penalty' => ' <b>Штраф за прерывание:</b>
 ',
@@ -33,4 +33,9 @@ return [
     'no_reward' => '{emoji} <code>{name}</code> — без награды (сообщение было отредактировано)
 ',
     'unknown_command' => '❌ Неизвестная команда. Возможно, вы имели в виду: {commands}?',
+    'penalty_row' => '{emoji} <code>{name}</code> − <code>{amount}</code> {currency}',
+    'reward_row' => '{emoji} <code>{name}</code> + <code>{amount}</code> {currency}
+',
+    'penalty_prompt' => 'Перепиши явно оскорбительное сообщение без мата. Если это невозможно, предложи вежливую альтернативу. Для безобидного текста, включая похожий транслит, выведи только false.',
+    'participant' => 'Участник',
 ];

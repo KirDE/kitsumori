@@ -36,10 +36,11 @@ final class RuntimeConfig
         }
         return $raw;
     }
-    public static function shared(): array
+    public static function shared(?array $platform = null): array
     {
-        require_once __DIR__.'/PlatformConfig.php';$p=PlatformConfig::readFile(self::registryFile());
-        return isset($p['bots'])?($p['shared']??[]):$p;
+        require_once __DIR__.'/PlatformConfig.php';
+        $platform ??= PlatformConfig::readFile(self::registryFile());
+        return isset($platform['bots']) ? ($platform['shared'] ?? []) : $platform;
     }
     public static function sharedPath(string $kind, ?array $config = null): string
     {
@@ -48,6 +49,11 @@ final class RuntimeConfig
         $dir=$root.'/'.$kind;if(!is_dir($dir)&&!mkdir($dir,0700,true)&&!is_dir($dir))throw new \RuntimeException('Shared path unavailable');return $dir;
     }
     public static function botName(array $config): string {return (string)($config['storageBotName']??('@'.($config['botName']??'')));}
+    public static function logRecord(string $content, ?string $owner = null): string
+    {
+        require_once __DIR__.'/LogArchive.php';
+        return LogArchive::record($content, $owner ?? self::botName(self::$config ?? []));
+    }
     public static function load(): array
     {
         if (self::$config!==null) { return self::$config; }

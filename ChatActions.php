@@ -2,6 +2,8 @@
 
 namespace kirde\KobametalBot;
 
+use kirde\KobametalBot\Helpers\EconomyFormatter;
+
 class ChatActions
 {
     private Bot $bot;
@@ -41,16 +43,14 @@ class ChatActions
                 $this->bot->t('chat.correction_8'),
                 $this->bot->t('chat.correction_9')
             ];
-            $fixed = "Если сообщение явно оскорбительного характера, то перепиши его без мата. 
-            Если невозможно переписать, то напиши короткое милое предложение от первого лица, описывающее тебя.
-            В сообщении может быть транслит, не являющийся оскорбительным, но пишущийся похоже.
-            Если сообщение нормальное - напиши 'false'";
+            $economy = new EconomyFormatter($this->bot);
+            $fixed = $economy->prompt('penalty', 'chat.penalty_prompt');
             $reply = Helpers\AiResult::attempt(fn() => $this->bot->getModule('ai')?->query($message, $fixed));
             if (!$this->bot->chatFeatureEnabled('profanity_filter')) { return; }
             // Transport failures must not become moderation replies or coin penalties.
             if ($reply !== null && strcasecmp(trim($reply), 'false') !== 0) {
                 $deductionMessage = "";
-                $costMilli = 2000; // 2.0 FoxCoins
+                $costMilli = 2000;
                 
                 // Try to deduct tokens
                 $walletModule = $this->bot->getModule('wallet');
@@ -73,8 +73,9 @@ class ChatActions
                         return;
                     }
                     if ($spend['spent'] && $spend['spent_milli'] > 0) {
-                        $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                        $deductionMessage = "\n\n" . $this->bot->t('chat.deduction', ['emoji' => $spendEmoji, 'cost' => $spend['spent_milli'] / 1000]);
+                        $deductionMessage = "\n\n" . $economy->text('chat.deduction', [
+                            'emoji' => $economy->emoji('spend'), 'cost' => $spend['spent_milli'] / 1000,
+                        ]);
                     }
                 }
 
@@ -348,13 +349,12 @@ class ChatActions
 
                 if ($spend['spent'] && $spend['spent_milli'] > 0) {
                     $actualSpentMilli = (int)$spend['spent_milli'];
-                    $actualSpent = $actualSpentMilli / 1000;
-                    
-                    $spendEmoji = "<tg-emoji emoji-id=\"5474251756546331691\">💸</tg-emoji>";
-                    $alertEmoji = "<tg-emoji emoji-id=\"5474302746398083206\">🚨</tg-emoji>";
-                    
-                    $transactionInfo .= "\n\n" . $alertEmoji . $this->bot->t('chat.penalty');
-                    $transactionInfo .= $spendEmoji . " <code>{$breakerName}</code> — <code>" . number_format($actualSpent, $actualSpentMilli % 10 ? 3 : 2, '.', ' ') . "</code> FoxCoins";
+                    $economy = new EconomyFormatter($this->bot, $chatId);
+                    $transactionInfo .= "\n\n" . $economy->emoji('penalty') . $economy->text('chat.penalty');
+                    $transactionInfo .= $economy->text('chat.penalty_row', [
+                        'emoji' => $economy->emoji('spend'), 'name' => $breakerName,
+                        'amount' => EconomyFormatter::amount($actualSpentMilli, precise: true),
+                    ]);
                     if ($actualSpentMilli < $penaltyMilli) {
                         $transactionInfo .= $this->bot->t('chat.all_balance');
                     }
@@ -382,19 +382,16 @@ class ChatActions
                     $rewardPerParticipantMilli = (int)floor($actualSpentMilli / $usersCount);
                     
                     if ($rewardPerParticipantMilli > 0) {
-                        $earnEmoji = "<tg-emoji emoji-id=\"5188429809075652179\">🎁</tg-emoji>";
-                        $starEmoji = "<tg-emoji emoji-id=\"5474165603797340555\">⭐</tg-emoji>";
-                        $editEmoji = "✏️";
-                        
-                        $transactionInfo .= "\n\n" . $earnEmoji . $this->bot->t('chat.rewards');
+                        $transactionInfo .= "\n\n" . $economy->emoji('earn') . $economy->text('chat.rewards');
+                        $participant = $this->bot->t('chat.participant');
                         foreach ($uniqueParticipantsIds as $participantId) {
-                            $pData = $participantsDataMap[$participantId] ?? ['username' => '', 'first_name' => 'Участник'];
+                            $pData = $participantsDataMap[$participantId] ?? ['username' => '', 'first_name' => $participant];
                             $pName = !empty($pData['username']) ? "@" . $pData['username'] : $pData['first_name'];
                             $pName = htmlspecialchars($pName);
 
                             // Deny reward if user edited their streak message
                             if (in_array($participantId, $editedUserIds)) {
-                                $transactionInfo .= $this->bot->t('chat.no_reward', ['emoji' => $editEmoji, 'name' => $pName]);
+                                $transactionInfo .= $economy->text('chat.no_reward', ['emoji' => $economy->emoji('edit'), 'name' => $pName]);
                                 continue;
                             }
 
@@ -408,7 +405,10 @@ class ChatActions
                             );
                             
                             if ($award['awarded']) {
-                                $transactionInfo .= $starEmoji . " <code>{$pName}</code> + <code>" . number_format($rewardPerParticipantMilli / 1000, $rewardPerParticipantMilli % 10 ? 3 : 2, '.', ' ') . "</code>\n";
+                                $transactionInfo .= $economy->text('chat.reward_row', [
+                                    'emoji' => $economy->emoji('reward'), 'name' => $pName,
+                                    'amount' => EconomyFormatter::amount($rewardPerParticipantMilli, precise: true),
+                                ]);
                             }
                         }
                     }

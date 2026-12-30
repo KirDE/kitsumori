@@ -67,7 +67,7 @@ class AiModule extends Module
     {
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
-        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
         if (!$policy['web_search']) {
             $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
@@ -84,7 +84,7 @@ class AiModule extends Module
     {
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
-        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
         if (!$policy['web_search']) {
             $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
@@ -104,7 +104,7 @@ class AiModule extends Module
     ): array {
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
-        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
         if (!$policy['web_search']) {
             $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
@@ -132,7 +132,7 @@ class AiModule extends Module
         if (!$this->bot->chatAiPolicy()['image_analysis']) { return $this->bot->t('common.ai_images_disabled'); }
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
-        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
         if (!$policy['web_search']) {
             $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";
@@ -158,7 +158,7 @@ class AiModule extends Module
         if (!$this->bot->chatAiPolicy()['image_analysis']) { return ['error' => $this->bot->t('common.ai_images_disabled')]; }
         $this->bot->sendChatAction('typing');
         require_once dirname(__DIR__) . '/Helpers/Localization.php';
-        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale());
+        $fixedPrompt .= \kirde\KobametalBot\Helpers\Localization::responseInstruction($this->bot->chatLocale(), $this->bot->languages());
         $policy = $this->bot->chatAiPolicy();
         if (!$policy['web_search']) {
             $fixedPrompt .= "\nWeb search and image generation/editing are disabled in this chat. Visual analysis of supplied attachments is allowed; do not claim to browse.";

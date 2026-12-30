@@ -476,7 +476,7 @@ class Bot
         require_once __DIR__ . '/Helpers/ChatSettings.php';
         if (!isset($this->db->pdo) || !$this->db->pdo instanceof PDO) { return null; }
         require_once __DIR__ . '/Helpers/ChatSettingsRepository.php';
-        return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds, $this->config ?? []);
+        return new Helpers\ChatSettingsRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName, $this->adminIds, $this->config ?? [], $this->languages());
     }
 
     public function spamRepository(): ?Helpers\SpamRepository
@@ -519,14 +519,22 @@ class Bot
         $queue->schedule($chat,$message,$due);Helpers\MessageCleanup::wake();
     }
 
+    private ?Helpers\LanguageCatalogue $languageCatalogue = null;
+
+    public function languages(): Helpers\LanguageCatalogue
+    {
+        require_once __DIR__.'/Helpers/LanguageCatalogue.php';
+        return $this->languageCatalogue ??= new Helpers\LanguageCatalogue($this->config ?? []);
+    }
+
     public function chatLocale(int|string|null $chatId = null): string
     {
         require_once __DIR__ . '/Helpers/Localization.php';
         try {
-            return Helpers\Localization::locale($this->chatSettingsRepository()?->get((int)($chatId ?? $this->chatId))['locale'] ?? 'ru');
+            return $this->chatSettingsRepository()?->get((int)($chatId ?? $this->chatId))['locale'] ?? $this->languages()->default;
         } catch (\Throwable $error) {
             $this->log('chat_locale_error=' . $error::class);
-            return 'ru';
+            return $this->languages()->default;
         }
     }
 
@@ -555,13 +563,13 @@ class Bot
     {
         require_once __DIR__ . '/Helpers/Localization.php';
         $key=$this->themeProfile($chatId)['translations'][$key]??$key;
-        return Helpers\Localization::text($key, $parameters, $this->chatLocale($chatId));
+        return Helpers\Localization::text($key, $parameters, $this->chatLocale($chatId), $this->languages());
     }
 
     public function th(string $key, array $parameters = [], int|string|null $chatId = null): string
     {
         require_once __DIR__ . '/Helpers/Localization.php';
-        return Helpers\Localization::html($key, $parameters, $this->chatLocale($chatId));
+        return Helpers\Localization::html($key, $parameters, $this->chatLocale($chatId), $this->languages());
     }
 
     public function chatFeatureEnabled(string $feature, int|string|null $chatId = null): bool
@@ -1477,7 +1485,20 @@ class Bot
         if (isset($params['ephemeral_message_parameters'])) {
             $post += array_intersect_key($params, array_flip(['ephemeral_message_parameters', 'message_thread_id', 'reply_parameters']));
         }
-        return $this->send($this->urlBase . '/' . $method, $this->withTopic($post, $params));
+        $post = $this->withTopic($post, $params);
+        $url = $this->urlBase . '/' . $method;
+        $result = $this->send($url, $post);
+        // Keep the receipt and its routing if the bot cannot send a custom emoji.
+        // Retry only an explicit rejection, never an ambiguous delivery or a debit.
+        if ($method === 'sendMessage' && strtolower($post['parse_mode'] ?? '') === 'html'
+            && str_contains($post['text'] ?? '', '<tg-emoji ')
+            && ($result['ok'] ?? null) === false && ($result['error_code'] ?? null) === 400
+            && !isset($result['delivery_uncertain'])
+            && preg_match('/custom[ _-]?emoji|tg-emoji/i', $result['description'] ?? '')) {
+            $post['text'] = preg_replace('~<tg-emoji\s+[^>]*>|</tg-emoji>~', '', $post['text']);
+            return $this->send($url, $post);
+        }
+        return $result;
     }
 
     /** Send the full answer without pagination; only rendered Markdown tables need rich delivery. */
@@ -2148,13 +2169,16 @@ class Bot
 		} else {
 			$text = (string)$text;
 		}
-		$log = date("Y-m-d H:i:s") . ';' . $this->userId . ';' . $this->userName . ';' . $this->function . ";bot_name=".$this->botName.";\n" . $text . "\n";
+        $log = Helpers\RuntimeConfig::logRecord(
+            $this->userId.';'.$this->userName.';'.$this->function.';bot_name='.$this->botName.";\n".$text,
+            $this->botName
+        );
 		
 		$dir = dirname($filename);
 		if (!is_dir($dir)) {
 			mkdir($dir, 0777, true);
 		}
-		file_put_contents($filename, $log, FILE_APPEND);
+        file_put_contents($filename, $log, FILE_APPEND | LOCK_EX);
 	}
 
     /**

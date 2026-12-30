@@ -5,23 +5,21 @@ declare(strict_types=1);
 return [
     'default' => '¡invita a todos los que están activos! 🍬',
     'empty' => 'No hay miembros activos a los que invitar ahora. 😔',
-    'intro' => 'Veamos si tienes suficientes monedas para las invitaciones...
-...
-...
+    'intro' => 'Invitaciones para miembros activos
 ',
-    'balance' => 'Tienes <code>{amount}</code> FoxCoins.
+    'balance' => 'Saldo ({currency}): <code>{amount}</code>
 ',
-    'cost' => 'Cada invitación cuesta {cost}.
+    'cost' => 'Coste por miembro ({currency}): <code>{cost}</code>
 ',
-    'total' => 'Total: <code>{amount}</code> FoxCoins.
+    'total' => 'Total ({currency}): <code>{amount}</code>
 ',
-    'insufficient' => '¡No alcanza! 🦊',
-    'debit' => 'Entonces me llevo esas monedas con cuidado 🦊
+    'insufficient' => 'Saldo insuficiente.',
+    'debit' => '{emoji} Pago realizado.
 
 ',
     'alone' => '{name} {text}
 
-No hay nadie... ¡Me lo comeré todo yo! 🦊🍕 Para siempre solo...
+¡Una invitación para ti! 🍬
 
 ',
     'fallback' => '¡Atención!
@@ -38,7 +36,11 @@ No hay nadie... ¡Me lo comeré todo yo! 🦊🍕 Para siempre solo...
 
 ',
     'no_generous' => 'Todavía nadie ha invitado a los miembros de este chat. 🍬',
-    'generous' => '🍬 <b>Miembros más generosos (invitaciones):</b>
+    'generous' => '🍬 <b>Miembros más generosos (invitaciones): ({currency})</b>
 
 ',
+    'remaining' => 'Saldo restante ({currency}): <code>{amount}</code>
+',
+    'prompt_alone' => 'Escribe un mensaje breve y amable. {name} disfruta a solas de una invitación. Descripción: {text}. Conserva el nombre y devuelve solo el mensaje.',
+    'prompt_group' => 'Escribe un mensaje breve y amable. {name} invita a todo el grupo. Descripción: {text}. Conserva el nombre y devuelve solo el mensaje.',
 ];

@@ -8,10 +8,16 @@ final class LogArchive
 {
     private array $files = [];
     private array $requests = [];
+    private array $owners = [];
     private const HEADER = '/^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d);/';
+    private const PREFIX_BYTES = 20;
+    private const WINDOW = 65536;
 
-    public function __construct(string $directory)
-    {
+    public function __construct(
+        string $directory,
+        private readonly string $type = '',
+        private readonly string $bot = '',
+    ) {
         foreach (scandir($directory) as $file) {
             if (!preg_match('/^([a-zA-Z0-9_-]+)_(\d{4}-(?:0[1-9]|1[0-2]))\.txt$/D', $file, $m)) {
                 continue;
@@ -43,9 +49,70 @@ final class LogArchive
         return ['logTypes'=>array_map('strval', array_keys($months)), 'availableLogs'=>(object)$months];
     }
 
-    public function sources(string $type, string $month): array
+    public function sources(string $month): array
     {
-        return $this->files[$type][$month] ?? [];
+        return $this->files[$this->type][$month] ?? [];
+    }
+
+    /** Include retired bot identities discovered while indexing this month. */
+    public function owners(): array
+    {
+        return array_values($this->owners);
+    }
+
+    /**
+     * Frame text logs without changing ordinary content or existing core fields.
+     * Quote continuation lines that could otherwise start a forged record. Only
+     * records with a framing tag are unquoted, so legacy bodies stay untouched.
+     */
+    public static function record(string $content, string $owner): string
+    {
+        $content = preg_replace('/\n(?=!*+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d;)/', "\n!", $content);
+        return date('Y-m-d H:i:s').';[bot '.rawurlencode($owner).'] '.$content."\n";
+    }
+
+    /** Read ownership only from a log header or a recognized provider envelope. */
+    private function identity(string $line): array
+    {
+        $header = rtrim(substr($line, self::PREFIX_BYTES), "\r\n");
+        $owner = null;
+        $offset = self::PREFIX_BYTES;
+        if (preg_match('/^\[bot ([a-zA-Z0-9._%~-]{0,1200})\] /', $header, $match)) {
+            $offset += strlen($match[0]);
+            $name = rawurldecode($match[1]);
+            if (rawurlencode($name) === $match[1]) {
+                $owner = $name;
+            }
+        } elseif ($this->type === 'log' && preg_match('/^-?\d*;[^;]*;[^;]*;bot_name=(.+);$/D', $header, $match)) {
+            $owner = $match[1];
+        } elseif (str_starts_with($header, '{')) {
+            $event = match ($this->type) {
+                'instaLog' => 'rapidapi_metadata_attempt',
+                'spotifyLog' => 'spotify_track_lookup',
+                default => null,
+            };
+            if ($event !== null) {
+                // Both writers put these fields before the potentially huge response.
+                // Keep indexing bounded even when the response is several MiB long.
+                if (preg_match('~^(\{"event":"[a-z_]+",(?:"api_version":\d+,)?"bot_name":"(?:[^"\\\\]++|\\\\.)*+")[,}]~',
+                    substr($header, 0, 2048), $match)) {
+                    $header = $match[1].'}';
+                }
+                $data = json_decode($header, true, 32);
+                if (($data['event'] ?? null) === $event) {
+                    $owner = $data['bot_name'] ?? null;
+                }
+            }
+        }
+        if (!is_string($owner) || $owner === '@' || !preg_match('/^[^\x00-\x1f\x7f]{1,100}$/uD', $owner)) {
+            $owner = null;
+        }
+        return [$owner, $offset];
+    }
+
+    private function accepts(?string $owner): bool
+    {
+        return $this->bot === '' || $owner === $this->bot;
     }
 
     /** Index physical line starts without allocating a multi-megabyte line. */
@@ -58,13 +125,19 @@ final class LogArchive
             }
             try {
                 $start = true;
-                while (($line = fgets($handle, 65537)) !== false) {
+                while (($line = fgets($handle, self::WINDOW + 1)) !== false) {
                     if ($start && preg_match(self::HEADER, $line, $m)) {
-                        $position = $source.'-'.(ftell($handle) - strlen($line));
-                        if (preg_match('/\G\[request ([a-f0-9]{24})\] /', $line, $request, 0, 20)) {
-                            $this->requests[$source][$request[1]] = $position;
+                        [$owner, $offset] = $this->identity($line);
+                        if ($this->accepts($owner)) {
+                            if ($owner !== null) {
+                                $this->owners[$owner] = $owner;
+                            }
+                            $position = $source.'-'.(ftell($handle) - strlen($line));
+                            if ($this->type === 'gptLog' && preg_match('/\G\[request ([a-f0-9]{24})\] /', $line, $request, 0, $offset)) {
+                                $this->requests[$source][$owner ?? ''][$request[1]] = $position;
+                            }
+                            yield $position => $m[1];
                         }
-                        yield $position => $m[1];
                     }
                     $start = str_ends_with($line, "\n");
                 }
@@ -78,20 +151,20 @@ final class LogArchive
     public function question(array $sources, array $response, string $trace): ?string
     {
         $source = explode('-', $response['id'], 2)[0];
-        $position = $this->requests[$source][$trace] ?? null;
+        $position = $this->requests[$source][$response['bot'] ?? ''][$trace] ?? null;
         if ($position === null) {
             return null;
         }
-        $request = self::read($sources, $position);
+        $request = $this->read($sources, $position);
         $prefix = '[request '.$trace.'] ';
-        if (!$request || !str_starts_with($request['header'], $prefix)) {
+        if (!$request || $request['bot'] !== $response['bot'] || !str_starts_with($request['header'], $prefix)) {
             return null;
         }
         return substr($request['header'], strlen($prefix))."\n".$request['body'];
     }
 
     /** Recheck the boundary and record digest so rotation cannot open another entry. */
-    public static function read(array $sources, string $position, ?string $digest = null): ?array
+    public function read(array $sources, string $position, ?string $digest = null): ?array
     {
         if (!preg_match('/^([a-f0-9]{16})-(\d{1,19})$/D', $position, $match) || !isset($sources[$match[1]])) {
             return null;
@@ -105,13 +178,20 @@ final class LogArchive
             if ($offset && (fseek($handle, $offset - 1) !== 0 || fgetc($handle) !== "\n")) {
                 return null;
             }
-            $line = fgets($handle);
+            $line = fgets($handle, self::WINDOW + 1);
             if ($line === false || !preg_match(self::HEADER, $line, $header)) {
                 return null;
             }
+            [$owner, $offset] = $this->identity($line);
+            if (!$this->accepts($owner)) {
+                return null;
+            }
+            if (!str_ends_with($line, "\n")) {
+                $line .= fgets($handle);
+            }
             $body = '';
             $atStart = true;
-            while (($chunk = fgets($handle, 65537)) !== false) {
+            while (($chunk = fgets($handle, self::WINDOW + 1)) !== false) {
                 if ($atStart && preg_match(self::HEADER, $chunk)) {
                     break;
                 }
@@ -125,10 +205,14 @@ final class LogArchive
             if ($digest !== null && $digest !== $actual) {
                 return null;
             }
+            if ($offset > self::PREFIX_BYTES) {
+                $body = preg_replace('/^!(?=!*+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d;)/m', '', $body);
+            }
             return [
                 'id' => $position.'.'.$actual,
+                'bot' => $owner,
                 'timestamp' => $header[1],
-                'header' => rtrim(substr($line, 20), "\r\n"),
+                'header' => rtrim(substr($line, $offset), "\r\n"),
                 'body' => rtrim($body, "\r\n"),
             ];
         } finally {

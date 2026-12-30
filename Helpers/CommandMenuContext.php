@@ -39,7 +39,7 @@ final class CommandMenuContext extends Bot
                 $this->settings = json_decode(gzinflate(base64_decode($encoded, true)), true, 32, JSON_THROW_ON_ERROR);
             }
         }
-        $this->language = $language === '' ? parent::chatLocale() : Localization::locale($language);
+        $this->language = $language === '' ? parent::chatLocale() : $this->languages()->locale($language);
         if ($language !== '' && $this->language !== $language) throw new \InvalidArgumentException('Unknown menu locale');
         $this->registerModules();
     }

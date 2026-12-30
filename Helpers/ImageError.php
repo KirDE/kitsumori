@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
+require_once __DIR__.'/EconomyFormatter.php';
 
 /** Shared failure contract for image generation/editing. Never surface raw provider payloads. */
 final class ImageError
@@ -30,7 +31,7 @@ final class ImageError
         $text = is_array($error) ? json_encode($error) : (is_string($error) ? $error : '');
         if ($category === 'safety' && preg_match('/safety_violations=\[abuse\]/i', $text)) $reason = ' (abuse)';
         $label = ['chatgpt'=>'OpenAI','gemini'=>'Google Gemini','qwen'=>'Qwen'][$provider] ?? 'AI';
-        return $bot->t('images.error_'.$category, ['provider'=>$label,'reason'=>$reason]);
+        return (new EconomyFormatter($bot))->text('images.error_'.$category, ['provider'=>$label,'reason'=>$reason]);
     }
 
     public static function log(object $bot, mixed $response, string $provider): void

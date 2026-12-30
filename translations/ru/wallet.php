@@ -4,41 +4,41 @@ declare(strict_types=1);
 
 return [
     'unavailable' => 'Ошибка: модуль кошелька недоступен.',
-    'debit_failed' => 'Ошибка при списании коинов. Попробуйте позже.',
-    'no_earnings' => 'В этом чате пока никто не заработал FoxCoins.',
+    'debit_failed' => 'Не удалось списать средства ({currency}). Попробуйте позже.',
+    'no_earnings' => 'В этом чате пока никто не заработал {currency}.',
     'no_debt' => 'В этом чате пока ни у кого нет отрицательного баланса. Все молодцы!',
-    'no_spending' => 'В этом чате пока никто не тратил FoxCoins.',
+    'no_spending' => 'В этом чате пока никто не тратил {currency}.',
     'no_fines' => 'В этом чате пока никого не штрафовали.',
     'no_swearing' => 'В этом чате пока никто не ругался.',
     'no_transactions' => 'У вас пока не было транзакций в этом чате.',
     'rebuilt' => '✅ Кошельки восстановлены из журнала операций.',
-    'balance' => '{emoji} У вас на счету: <code>{balance}</code> <b>FoxCoins</b>
+    'balance' => '{emoji} Баланс ({currency}): <code>{balance}</code>
 ',
     'reserved' => 'В резерве: <code>{amount}</code>
 ',
     'available' => 'Доступно: <code>{amount}</code>
 ',
-    'top' => '{emoji} <b>Лидеры FoxCoins в этом чате:</b>
+    'top' => '{emoji} <b>Лидеры по балансу ({currency})</b>
 
 ',
-    'spenders' => '{emoji} <b>Топ транжир FoxCoins в этом чате:</b>
+    'spenders' => '{emoji} <b>Лидеры по расходам ({currency})</b>
 
 ',
-    'debtors' => '📉 <b>Злостные должники FoxCoins:</b>
+    'debtors' => '{emoji} <b>Должники ({currency})</b>
 
 ',
-    'fines' => '🚨 <b>Топ злостных нарушителей</b>
+    'fines' => '{emoji} <b>Топ злостных нарушителей</b>
 
 ',
-    'unit' => '<i>в FoxCoins</i>
+    'unit' => '<i>Валюта — {currency}</i>
 
 ',
-    'profanity' => '💩 <b>Топ матершинников</b>
+    'profanity' => '💩 <b>Топ матершинников ({currency})</b>
 
 ',
     'profanity_row' => '{medal}{name} — <code>{count}</code> раз(а) (на <code>{amount}</code>)
 ',
-    'details' => ' <b>Детализация FoxCoins</b>
+    'details' => ' <b>История операций ({currency})</b>
 
 ',
     'earned' => ' <b>Заработано:</b>
@@ -74,4 +74,5 @@ return [
     'type_COMBO_STREAK_REWARD' => 'Участие в комбо (награда)',
     'type_CHAT_REWARD' => 'Прочее общение',
     'type_TREAT_SPEND' => 'Угощения',
+    'currency' => 'монеты',
 ];
