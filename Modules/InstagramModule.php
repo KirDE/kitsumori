@@ -19,6 +19,9 @@ class InstagramModule extends Module
     private array $pendingReplyParams = [];
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
+    private const MAX_PENDING_PER_CHAT = 10;
+    private const MAX_PENDING_PER_BOT = 100;
+    private const STORY_LOOKUPS_PER_CHAT_HOUR = 12;
 
     public function getDescription(): string
     {
@@ -139,8 +142,9 @@ class InstagramModule extends Module
                 $download = $this->downloadMediaForUrl($url);
                 if (!$this->bot->chatMediaEnabled($url) || $download['status'] === 'unsupported') { continue; }
                 if ($download['status'] === 'quota') {
-                    $this->queuePendingDownload($url);
-                    $keep = true;
+                    $this->rememberQuotaRejection(new CacheHelper());
+                    $keep = $this->queuePendingDownload($url);
+                    if (!$keep) { $failure = [$url, 'The download queue is full. Retry later.']; }
                 } elseif ($download['status'] !== 'success') {
                     $failure = [$url, $download['message']];
                 } else {
@@ -484,43 +488,46 @@ class InstagramModule extends Module
         $quotaReady = null;
         foreach ($pending as $item) {
             $rapidApi = $this->downloaderFor($item['url']) === 'rapidapi';
-            if ($rapidApi && !($quotaReady ??= $this->admitQuotaRetry($cache))) { continue; }
-            if ($this->retryPendingItem($item)) {
-                $this->acknowledgePendingDownload($cache, $item, $rapidApi);
-            }
+            if ($rapidApi && !($quotaReady ??= $this->quotaRetryReady($cache))) { continue; }
+            $done = $this->retryPendingItem($item);
+            if ($done === null) { continue; }
+            if ($done) { $this->acknowledgePendingDownload($cache, $item); }
+            else { $this->rememberQuotaRejection($cache); }
             return;
         }
     }
 
-    private function acknowledgePendingDownload(CacheHelper $cache, array $item, bool $rapidApi): void
+    private function acknowledgePendingDownload(CacheHelper $cache, array $item): void
     {
         // Acknowledge only this source against the latest queue, never
         // overwrite new arrivals with the worker's stale snapshot.
-        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item, $rapidApi): void {
+        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $item): void {
             $latest = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
             $latest = array_filter($latest, static fn(array $queued): bool =>
                 (string)$queued['chat_id'] !== (string)$item['chat_id']
                 || (string)$queued['message_id'] !== (string)$item['message_id']
                 || $queued['url'] !== $item['url']);
             $this->updatePendingCache($cache, array_values($latest));
-            // Only a quota rejection needs a cooldown. Let the next webhook
-            // pick up the next item if the provider has recovered.
-            if ($latest && $rapidApi) { $cache->delete('last_quota_retry_time'); }
         });
     }
 
-    private function admitQuotaRetry(CacheHelper $cache): bool
+    private function quotaKeyHash(): string
     {
         $config = \kirde\KobametalBot\Helpers\RuntimeConfig::load();
-        $currentApiKey = hash('sha256', json_encode(Instagram::configuredApiKeys($config))
+        return hash('sha256', json_encode(Instagram::configuredApiKeys($config))
             . Instagram::selectApiKey($config, $this->bot->getState('instaDownloaderRapidApiKey')));
-        if ($currentApiKey === $cache->get('last_tried_api_key')
-            && time() - (int)$cache->get('last_quota_retry_time') < 300) {
-            return false;
-        }
-        $cache->set('last_tried_api_key', $currentApiKey, self::PENDING_DOWNLOADS_TTL);
+    }
+
+    private function quotaRetryReady(CacheHelper $cache): bool
+    {
+        return time() - (int)$cache->get('last_quota_retry_time') >= 300
+            || $this->quotaKeyHash() !== $cache->get('last_tried_api_key');
+    }
+
+    private function rememberQuotaRejection(CacheHelper $cache): void
+    {
+        $cache->set('last_tried_api_key', $this->quotaKeyHash(), self::PENDING_DOWNLOADS_TTL);
         $cache->set('last_quota_retry_time', time(), self::PENDING_DOWNLOADS_TTL);
-        return true;
     }
 
     /**
@@ -535,17 +542,16 @@ class InstagramModule extends Module
         }
     }
 
-    /**
-     * Retries a single pending item. Returns true if it should be removed from the queue.
-     */
-    private function retryPendingItem(array $item): bool
+    /** Remove completed items, stop on provider quota, skip locally limited chats. */
+    private function retryPendingItem(array $item): ?bool
     {
         if (!$this->bot->downloadSourceAllowed($item['download_source'] ?? [], $item['chat_id'])) { return true; }
         $url = $item['url'];
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
-        $download = $this->downloadMediaForUrl($url, true);
+        $download = $this->downloadMediaForUrl($url, true, $item['chat_id']);
         if (!$this->bot->chatMediaEnabled($url, $item['chat_id'], (int)($item['time'] ?? 1))) { return true; }
 
+        if ($download['status'] === 'limited') { return null; }
         if ($download['status'] === 'quota') {
             return false;
         }
@@ -573,7 +579,22 @@ class InstagramModule extends Module
         return true;
     }
 
-    private function downloadMediaForUrl(string $url, bool $background = false): array
+    /** Reserve before contacting RapidAPI, including failed attempts, edits and retries. */
+    private function admitStoryLookup(int|string $chatId): bool
+    {
+        $cache = new CacheHelper();
+        $key = 'instagram_story_lookups_'.$chatId;
+        return $cache->withLock('instagram_story_admission', static function () use ($cache, $key): bool {
+            $now = time();
+            $recent = array_values(array_filter($cache->get($key) ?? [], static fn(int $at) => $at > $now - 3600));
+            if (count($recent) >= self::STORY_LOOKUPS_PER_CHAT_HOUR) { return false; }
+            $recent[] = $now;
+            $cache->set($key, $recent, 3600);
+            return true;
+        });
+    }
+
+    private function downloadMediaForUrl(string $url, bool $background = false, int|string|null $sourceChat = null): array
     {
         try {
             // Revalidate old queue entries too. Extraction failures for an
@@ -601,6 +622,10 @@ class InstagramModule extends Module
             }
             if (\kirde\KobametalBot\Helpers\SocialMediaV3::requestUrl($url) === null) {
                 return ['status' => 'unsupported', 'message' => 'Unsupported media URL'];
+            }
+            $storyId = MediaLink::instagramStoryId($url);
+            if ($storyId !== null && !$this->admitStoryLookup($sourceChat ?? $this->bot->chatId)) {
+                return ['status' => 'limited', 'message' => 'This chat reached its hourly Instagram Stories limit. Retry later.'];
             }
             $instagram = $this->createInstagram($url);
             $meta = $instagram->getMeta();
@@ -639,7 +664,6 @@ class InstagramModule extends Module
                 ];
             }
 
-            $storyId = MediaLink::instagramStoryId($url);
             return [
                 'status' => 'success',
                 'message' => '',
@@ -663,17 +687,19 @@ class InstagramModule extends Module
         return stripos($message, 'MONTHLY quota') !== false;
     }
 
-    private function queuePendingDownload(string $url): void
+    private function queuePendingDownload(string $url): bool
     {
         $cache = new CacheHelper();
-        $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $url): void {
+        return $cache->withLock(self::PENDING_DOWNLOADS_CACHE_KEY, function () use ($cache, $url): bool {
             $pending = $cache->get(self::PENDING_DOWNLOADS_CACHE_KEY) ?? [];
 
+            $inChat = 0;
             foreach ($pending as $item) {
-                if ($item['chat_id'] == $this->bot->chatId && $item['message_id'] == $this->bot->messageId && $item['url'] === $url) {
-                    return;
-                }
+                if ($item['chat_id'] != $this->bot->chatId) { continue; }
+                if ($item['message_id'] == $this->bot->messageId && $item['url'] === $url) { return true; }
+                ++$inChat;
             }
+            if ($inChat >= self::MAX_PENDING_PER_CHAT || count($pending) >= self::MAX_PENDING_PER_BOT) { return false; }
 
             $source = $this->bot->incomingMessage->data['message'] ?? [];
             $pending[] = [
@@ -686,6 +712,7 @@ class InstagramModule extends Module
             ];
 
             $cache->set(self::PENDING_DOWNLOADS_CACHE_KEY, $pending, self::PENDING_DOWNLOADS_TTL);
+            return true;
         });
     }
 
