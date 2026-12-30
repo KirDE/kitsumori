@@ -48,17 +48,17 @@ $initial = SharedPlatform::initialPolicy(PlatformConfig::forBot($platform,'inspe
 $initial['activation_required'] = true;
 $platform['bots']['inspect']['initialRuntimePolicy'] = $initial;
 $platform['bots']['inspect']['developerNoticeRecipient'] = 901;
-$urls = $alerts = [];
-$api = static function(array $config, string $method, array $params) use (&$urls,&$alerts): array {
+$webhooks = $alerts = [];
+$api = static function(array $config, string $method, array $params) use (&$webhooks,&$alerts): array {
     $name = $config['storageBotName'];
     if ($method==='sendMessage') {
         $alerts[] = [$name,$params];
         throw new RuntimeException('Mocked delivery failure');
     }
     if ($name==='store_inspect') throw new RuntimeException($config['botApiToken']);
-    if ($method==='getWebhookInfo') return ['ok'=>true,'result'=>['url'=>$urls[$name]??'']];
+    if ($method==='getWebhookInfo') return ['ok'=>true,'result'=>$webhooks[$name]??['url'=>'']];
     if ($name==='store_register') return ['ok'=>false];
-    if ($name==='store_healthy') $urls[$name] = $params['url'];
+    if ($name==='store_healthy') $webhooks[$name] = ['url'=>$params['url'],'allowed_updates'=>$params['allowed_updates']];
     return ['ok'=>true];
 };
 $service = new SharedPlatform($platform,$db,$api);

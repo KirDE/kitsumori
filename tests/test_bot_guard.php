@@ -317,7 +317,6 @@ try { new BotGuardRepository($db,'unsafe;','@Koba'); } catch (RuntimeException) 
 check($invalid,'table prefix validated');
 $botSource=file_get_contents(dirname(__DIR__).'/Bot.php');
 check(strpos($botSource,'BotGuard::supports')<strpos($botSource,"// Reaction updates"),'guard runs before message-only initialization');
-check(str_contains($botSource,"if (!empty(\$new_member['is_bot']))"),'bots never receive a welcome');
 check(str_contains($botSource,'http_response_code(503)'),'DB/locking failure requests webhook redelivery');
 function guest(int $bot=201,int $actor=10,int $message=501,int $at=GUARD_TIME): array {
     return ['update_id'=>$message,'message'=>['message_id'=>$message,'date'=>$at,

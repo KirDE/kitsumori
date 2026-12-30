@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 namespace kirde\KobametalBot\Modules;
+use kirde\KobametalBot\Helpers\WelcomeMessage;
 use kirde\KobametalBot\IncomingMessage;
 
 class WelcomeModule extends Module
@@ -9,6 +10,17 @@ class WelcomeModule extends Module
     public function getName(): string { return 'welcome'; }
     public function getCommands(): array { return ['/setwelcome']; }
     public function getDescription(): string { return $this->bot->t('settings.welcome_editor'); }
+
+    public function preProcess(IncomingMessage $message): void
+    {
+        if ($message->type !== 'new_chat_members') { return; }
+        $settings = $this->bot->chatSettingsRepository()->get((int)$this->bot->chatId);
+        foreach ($message->data['message']['new_chat_members'] as $member) {
+            $welcome = WelcomeMessage::render($settings, $member);
+            if ($welcome !== null) { $this->bot->sendMessage($welcome); }
+        }
+    }
+
     public function handle(IncomingMessage $message,array $params): void
     {
         $m=$message->data['message']??[];$chat=(int)($m['chat']['id']??0);$actor=(int)($m['from']['id']??0);
