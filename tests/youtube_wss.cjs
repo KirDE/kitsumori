@@ -10,6 +10,7 @@ const {once} = require('node:events');
 const {execFileSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {broker} = require('../scripts/libreget/broker.cjs');
+const {DispatchWindow} = require('../scripts/libreget/dispatch.cjs');
 const {session, connect, download} = require('../scripts/libreget/nas.cjs');
 const {chunk, limit, digest} = require('../scripts/libreget/protocol.cjs');
 
@@ -35,8 +36,8 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
         '-keyout', dir + '/key', '-out', dir + '/cert'], {stdio: 'ignore'});
     const cert = fs.readFileSync(dir + '/cert');
     const received = [], offers = [], messages = [];
-    const enqueue = (n, owner = 'fixture') =>
-        fs.writeFileSync(dir + '/' + key(n) + '.job', JSON.stringify({bot_name: owner, requester: 'private'}));
+    const enqueue = (n, owner = 'fixture', requester = String(n)) =>
+        fs.writeFileSync(dir + '/' + key(n) + '.job', JSON.stringify({bot_name: owner, requester, chat_id: -n}));
     const run = async id => {
         const base = dir + '/' + id;
         if (!fs.existsSync(base + '.ready')) {
@@ -191,7 +192,8 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     }
     fs.writeFileSync(dir + '/' + key(6) + '.ready/video', bytes);
     fs.writeFileSync(dir + '/' + key(6) + '.ready/audio', audio);
-    for (const n of [9, 10, 11]) enqueue(n, 'a');
+    for (const n of [9, 10]) enqueue(n, 'a', 'first');
+    enqueue(11, 'a', 'second');
     for (const n of [12, 13]) enqueue(n, 'b');
     enqueue(14, 'c');
     server = start();
@@ -213,11 +215,79 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     ws = client();
     closed = session(ws, acquire);
     await until(() => received.length === 14);
-    assert.deepEqual(offers.slice(before), [9, 12, 14, 9, 13, 10, 11].map(key));
+    assert.deepEqual(offers.slice(before), [9, 12, 14, 11, 13, 9, 10].map(key));
     assert.deepEqual(received.slice(-6).map(r => r.id), offers.slice(before + 1));
     assert(messages.filter(m => m.type === 'job').every(m => Object.keys(m).sort().join() === 'lease,type,video'));
     ws.terminate();
     await closed;
+    await delay(40);
+    server.close();
+    await delay(20);
+
+    // Two downloads for the same requester on different bots exhaust one window.
+    // Retain the third job through a restart, then wake once without another push.
+    t.mock.timers.enable({apis: ['Date', 'setTimeout'], now: Date.now() + 120_000});
+    const offset = offers.length;
+    enqueue(15, 'a', 'shared');
+    server = start();
+    ws = client();
+    const hold = Promise.withResolvers();
+    closed = session(ws, async (...args) => {
+        await hold.promise;
+        return acquire(...args);
+    });
+    await until(() => offers.length === offset + 1);
+    enqueue(16, 'b', 'shared');
+    enqueue(17, 'a', 'shared');
+    await delay(30);
+    assert.deepEqual(offers.slice(offset), [key(15)], 'Only one download while new jobs arrive');
+    hold.resolve();
+    await until(() => received.length === 16);
+    assert.deepEqual(offers.slice(offset), [15, 16].map(key));
+    assert(fs.existsSync(dir + '/' + key(17) + '.job'));
+    ws.terminate();
+    await closed;
+    await delay(40);
+    server.close();
+    await delay(20);
+    server = start();
+    ws = client();
+    closed = session(ws, acquire);
+    await until(() => messages.at(-1)?.type === 'synced');
+    enqueue(18, 'a', 'another');
+    await until(() => received.length === 17);
+    t.mock.timers.tick(59_999);
+    assert.deepEqual(offers.slice(offset), [15, 16, 18].map(key));
+    t.mock.timers.tick(1);
+    await until(() => received.length === 18);
+    assert.deepEqual(offers.slice(offset), [15, 16, 18, 17].map(key));
+    ws.terminate();
+    await closed;
+});
+
+test('download starts are bounded across requesters, chats, bots and restarts', t => {
+    const dir = fs.mkdtempSync('/tmp/youtube-starts-');
+    t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+    const now = Date.now();
+    t.mock.timers.enable({apis: ['Date'], now});
+    const window = new DispatchWindow(dir);
+    const job = n => ({file: key(n) + '.job', owner: n < 8 ? 'a' : 'b', chat: Math.floor(n / 4), requester: Math.floor(n / 2)});
+    for (let n = 0; n < 16; ++n) {
+        assert.equal(window.eligibleAt(job(n), now), now);
+        window.record(job(n));
+        if (n === 1) assert.equal(window.eligibleAt({...job(2), owner:'b', chat:7, requester:0}, now), now + 60_000);
+        if (n === 3) assert.equal(window.eligibleAt({...job(4), chat:0}, now), now + 60_000);
+        if (n === 7) assert.equal(window.eligibleAt({...job(8), owner:'a'}, now), now + 60_000);
+    }
+    const restored = new DispatchWindow(dir);
+    assert.equal(restored.eligibleAt(job(0), now), now, 'Reconnect resumes a previously charged lease');
+    const fresh = {...job(16), owner:'c'};
+    assert.equal(restored.eligibleAt(fresh, now), now + 60_000);
+    restored.refresh(now + 60_001, [key(0) + '.ready', key(1) + '.ready']);
+    assert.equal(restored.eligibleAt({...fresh, requester:0}, now + 60_001), Infinity, 'Deferred uploads still count');
+    assert.equal(restored.eligibleAt(fresh, now + 60_001), now + 60_001);
+    restored.refresh(now + 60_001, []);
+    assert.equal(restored.eligibleAt({...fresh, requester:0}, now + 60_001), now + 60_001);
 });
 
 test('NAS prefers 1080p and separate audio, then falls back to a combined stream', async () => {

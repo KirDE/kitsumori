@@ -9,10 +9,11 @@ use RuntimeException;
 /** One private spool. Only the server knows which bot, chat and message own a job. */
 final class YoutubeQueue
 {
-    private const PER_REQUESTER = 2;
-    private const PER_CHAT = 4;
-    private const PER_BOT = 8;
-    private const PLATFORM = 16;
+    // Bound the metadata spool separately from the broker's download budgets.
+    private const PER_REQUESTER = 32;
+    private const PER_CHAT = 64;
+    private const PER_BOT = 128;
+    private const PLATFORM = 256;
 
     public static function directory(array $shared): string
     {
@@ -53,7 +54,7 @@ final class YoutubeQueue
             'chat_id'=>(int)$item['chat_id'], 'message_id'=>(int)$item['message_id'],
             'message_thread_id'=>$item['message_thread_id'] ?? null,
             'time'=>(int)($item['time'] ?? 1), 'url'=>$item['url'], 'canonical'=>self::canonical($item['url']),
-            'retry'=>$retry, 'attempts'=>0, 'expires_at'=>time()+86400, 'download_source'=>[],
+            'retry'=>$retry, 'attempts'=>0, 'expires_at'=>null, 'download_source'=>[],
         ];
         foreach (['chat','sender_chat'] as $field) {
             if (isset($source[$field]['type'])) {
@@ -131,6 +132,8 @@ final class YoutubeQueue
         $title = '';
         if ($module->youtubeAllowed($job)) {
             if (!is_dir($ready) && $job['attempts'] < 3) {
+                // Start the deadline on first dispatch. Never extend an existing deadline.
+                $job['expires_at'] ??= time() + 86400;
                 ++$job['attempts'];
                 self::write($path, $job);
                 return ['video'=>substr($job['canonical'], -11)];

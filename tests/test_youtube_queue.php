@@ -90,6 +90,15 @@ try {
     checkNas($job['bot_name'] === 'ownerA' && $job['canonical'] === $canonical
         && !preg_match('/private|tracking|token|sender_id/', json_encode($job)), 'Minimal context');
     checkNas(YoutubeQueue::owner($platform, $job['bot_name']) === 'a', 'Owner from platform');
+    checkNas($job['attempts'] === 0 && $job['expires_at'] === null && $module->youtubeAllowed($job),
+        'Offline waiting has no processing deadline');
+    checkNas(!$module->youtubeAllowed(array_replace($job, ['attempts'=>1])), 'Only unstarted jobs can wait without a deadline');
+    checkNas(!$module->youtubeAllowed(array_replace($job, ['expires_at'=>time()-1])), 'Honor legacy deadlines before dispatch');
+    $job['time'] = time() - 172800;
+    checkNas(YoutubeQueue::process($dir, $id, $job, $bot) === ['video'=>'TEST1234567'], 'Dispatch after a long outage');
+    $job = $load($id);
+    checkNas($job['attempts'] === 1 && $job['expires_at'] > time() + 86390 && $module->youtubeAllowed($job),
+        'Persist the first attempt and processing deadline before dispatch');
     $foreign = new InstagramModule(new NasBot(PlatformConfig::forBot($platform, 'b')));
     checkNas(!$foreign->youtubeAllowed($job), 'Never deliver to another bot');
     $bad = $platform;
@@ -103,8 +112,6 @@ try {
     $bot->since = time()+1;
     checkNas(!$module->youtubeAllowed($job), 'Respect active_since');
     $bot->since = 0;
-    checkNas(YoutubeQueue::process($dir, $id, $job, $bot) === ['video'=>'TEST1234567'] && $load($id)['attempts'] === 1,
-        'Persist attempt before dispatch');
 
     // Exercise the real bounded runner and storage with deterministic, offline tool doubles.
     file_put_contents("$root/ffprobe", <<<'SH'
@@ -197,9 +204,10 @@ SH);
     $legacy = $load($id);
     unset($legacy['requester']);
     file_put_contents("$dir/$id.job", json_encode($legacy, JSON_THROW_ON_ERROR));
-    checkNas(YoutubeQueue::enqueue(array_replace($legacy, ['message_id'=>18]), 0, 'ownerA')
-        && !YoutubeQueue::enqueue(array_replace($legacy, ['message_id'=>19]), 0, 'ownerA'),
-        'Older jobs without requester metadata count toward the source chat fallback');
+    for ($message = 18; $message <= 49; ++$message) {
+        checkNas(YoutubeQueue::enqueue(array_replace($legacy, ['message_id'=>$message]), 0, 'ownerA') === ($message <= 48),
+            'Older jobs without requester metadata count toward the source chat fallback');
+    }
     $bot->since = time()+1;
     foreach (glob("$dir/*.job") as $path) {
         $id = basename($path, '.job');
@@ -248,31 +256,63 @@ SH);
 
     $bot->since = 0;
     $bot->chatId = -101;
+    // Three ordinary messages from the same user arrive before the first download finishes.
+    for ($i = 0; $i < 3; ++$i) {
+        $bot->messageId = 25 + $i;
+        $request = ['chat'=>['id'=>-101,'type'=>'supergroup'], 'message_id'=>$bot->messageId, 'from'=>['id'=>92],
+            'date'=>time() - 12 + $i * 6, 'text'=>"https://youtu.be/SYNTHETIC0$i"];
+        $bot->incomingMessage = new IncomingMessage('fixture', json_encode(['message'=>$request]));
+        $module->handle($bot->incomingMessage, []);
+        if ($i === 0) {
+            $id = $next();
+            checkNas(YoutubeQueue::process($dir, $id, $load($id), $bot) === ['video'=>'SYNTHETIC00'], 'Busy NAS');
+        }
+    }
+    $requests = array_map(fn($path) => $load(basename($path, '.job')), glob("$dir/*.job"));
+    checkNas(array_column($requests, 'message_id') === [25,26,27] && array_column($requests, 'attempts') === [1,0,0]
+        && count($bot->errors) === 2 && count($module->local) === 1, 'Keep the third request without Retry or fallback');
+    $bot->since = time()+1;
+    foreach (glob("$dir/*.job") as $path) {
+        $id = basename($path, '.job');
+        YoutubeQueue::process($dir, $id, $load($id), $bot);
+    }
+    $bot->since = 0;
     $bot->messageId = 30;
+    $links = array_map(fn($i) => "https://youtu.be/SYNTHETIC0$i", range(0, 9));
     $burst = ['chat'=>['id'=>-101,'type'=>'supergroup'], 'message_id'=>30, 'from'=>['id'=>92],
-        'text'=>implode(' ', array_map(fn($i) => "https://youtu.be/SYNTHETIC0$i", range(0, 9)))];
+        'text'=>implode(' ', $links).' '.YoutubeQueue::canonical($links[0])];
     $bot->incomingMessage = new IncomingMessage('fixture', json_encode(['message'=>$burst]));
     $module->handle($bot->incomingMessage, []);
     $files = glob("$dir/*.job");
-    checkNas(count($files) === 2 && count($bot->errors) === 3 && count($module->local) === 1,
-        'One message cannot fill the queue or fall back to another provider');
+    $queued = array_map(fn($path) => $load(basename($path, '.job'))['canonical'], $files);
+    checkNas($queued === array_map(YoutubeQueue::canonical(...), $links)
+        && count($bot->errors) === 2 && count($module->local) === 1,
+        'Queue every distinct video in one message without Retry, duplicates or provider fallback');
     $first = $load($next());
     checkNas($first['requester'] === $retryKey && !isset($first['download_source']['from']),
         'The same person has one budget across messages and retries');
-    checkNas($bot->claimSourceMessageAction('media_download', YoutubeQueue::canonical('https://youtu.be/SYNTHETIC09')),
-        'A rejected link releases its source claim');
-
     $admit = static fn(int $chat, int $user) => YoutubeQueue::enqueue([
         'url'=>$canonical, 'message_id'=>$user, 'chat_id'=>$chat, 'requester_id'=>$user, 'time'=>time(),
     ], 0, 'ownerA');
+    foreach (range(1, 32 - count($links)) as $i) { checkNas($admit(-200-$i, 92), 'Backlog across chats'); }
     checkNas(!$admit(-102, 92), 'Changing chat cannot bypass the requester limit');
-    checkNas($admit(-101, 93) && $admit(-101, 94) && !$admit(-101, 95), 'Chat limit across users');
-    for ($i=1; $i<=5; $i++) {
-        checkNas($admit(-200-$i, 100+$i) === ($i <= 4), 'Bot limit across chats');
-    }
+    // An edit adds one new video while the requester is at the storage limit.
+    $burst['text'] .= ' '.$canonical;
+    $bot->incomingMessage = new IncomingMessage('fixture', json_encode(['message'=>$burst]));
+    $module->handle($bot->incomingMessage, []);
+    checkNas(count(glob("$dir/*.job")) === 32 && count($bot->errors) === 3
+        && isset($bot->errors[2]['reply_markup']) && count($module->local) === 1
+        && $bot->claimSourceMessageAction('media_download', $canonical)
+        && !$bot->claimSourceMessageAction('media_download', YoutubeQueue::canonical($links[9])),
+        'Real storage refusal offers Retry and releases only the rejected link');
+    $bot->releaseSourceMessageAction('media_download', $canonical);
+    foreach (range(1, 64 - count($links)) as $i) { checkNas($admit(-101, 1000+$i), 'Backlog within a chat'); }
+    checkNas(!$admit(-101, 95), 'Chat limit across users');
+    foreach (range(1, 128 - count(glob("$dir/*.job"))) as $i) { checkNas($admit(-300-$i, 2000+$i), 'Backlog across users'); }
+    checkNas(!$admit(-401, 96), 'Bot limit across chats');
 
     // Independent PHP processes have immutable platform identities. The first
-    // producer tries the same user on another bot, then fills seven free slots.
+    // producer tries the same user on another bot, then leaves one free slot.
     $producer = static function (string $botId, int ...$users): array {
         $code = <<<'PHP'
 require 'vendor/autoload.php';
@@ -296,7 +336,7 @@ PHP;
         checkNas(proc_close($proc) === 0, 'Producer finished');
         return $value;
     };
-    checkNas($result($producer('b', 92, ...range(201, 207))) === '01111111', 'One requester budget across bots');
+    checkNas($result($producer('b', 92, ...range(3001, 3127))) === '0'.str_repeat('1', 127), 'One requester budget across bots');
     $lock = fopen("$dir/admission.lock", 'c');
     checkNas(flock($lock, LOCK_EX), 'Hold admission until both contenders start');
     $left = $producer('b', 301);
@@ -305,11 +345,13 @@ PHP;
     fclose($lock);
     $race = [$result($left), $result($right)];
     sort($race);
-    checkNas($race === ['0','1'] && count(glob("$dir/*.job")) === 16, 'Exactly one producer takes the last slot');
-    checkNas(YoutubeQueue::enqueue($first, 0, 'ownerA') && count(glob("$dir/*.job")) === 16,
+    checkNas($race === ['0','1'] && count(glob("$dir/*.job")) === 256, 'Exactly one producer takes the last slot');
+    checkNas(YoutubeQueue::enqueue($first, 0, 'ownerA') && count(glob("$dir/*.job")) === 256,
         'An identical source stays idempotent at capacity');
     unlink($files[0]);
-    checkNas($admit(-102, 92), 'Completion frees both user and platform capacity');
+    checkNas($module->retryDownload($burst['text']) === true && count(glob("$dir/*.job")) === 256
+        && !$bot->claimSourceMessageAction('media_download', $canonical),
+        'Completion frees capacity for Retry of only the rejected link');
     echo "youtube_queue=passed\n";
 } finally {
     LibreGetJob::remove($root);

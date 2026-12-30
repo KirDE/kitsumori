@@ -7,6 +7,7 @@ const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const {WebSocketServer, WebSocket} = require('ws');
 const {limit, chunk, videoId, tokenPattern, digest} = require('./protocol.cjs');
+const {DispatchWindow, Rotation} = require('./dispatch.cjs');
 
 const jobName = /^\d{16}-[a-f0-9]{32}\.job$/;
 
@@ -20,7 +21,9 @@ function broker({dir, path, token, php, cli}, run = async id => {
     const expected = digest().update('Bearer ' + token).digest();
     let peer, active, busy = false, synced = false, alive = false;
     const blocked = new Set();
-    const lastOwner = {ready: null, pending: null};
+    const starts = new DispatchWindow(dir);
+    const rotations = {ready: new Rotation(), pending: new Rotation()};
+    let wake;
 
     server.on('upgrade', (req, socket, head) => {
         const supplied = digest().update(req.headers.authorization || '').digest();
@@ -56,6 +59,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
         });
         ws.on('close', () => {
             clearTimeout(handshake);
+            clearTimeout(wake);
             peer = undefined;
             synced = false;
             if (active) {
@@ -123,17 +127,35 @@ function broker({dir, path, token, php, cli}, run = async id => {
     }
 
     function nextJob() {
+        clearTimeout(wake);
         const online = synced && peer.readyState === WebSocket.OPEN;
         const queues = {ready: new Map(), pending: new Map()};
-        for (const file of fs.readdirSync(dir).sort()) {
+        const now = Date.now();
+        let earliest = Infinity;
+        const files = fs.readdirSync(dir).sort();
+        starts.refresh(now, files);
+        for (const file of files) {
             if (!jobName.test(file) || blocked.has(file)) continue;
             const ready = fs.existsSync(dir + '/' + file.slice(0, -4) + '.ready');
             if (!ready && !online) continue;
             const queue = ready ? queues.ready : queues.pending;
             try {
-                const {bot_name: owner} = JSON.parse(fs.readFileSync(dir + '/' + file, 'utf8'));
+                const data = JSON.parse(fs.readFileSync(dir + '/' + file, 'utf8'));
+                const owner = data.bot_name;
                 if (typeof owner !== 'string' || !owner) throw Error();
-                if (!queue.has(owner)) queue.set(owner, file);
+                const requester = data.requester ?? digest().update('telegram:' + data.chat_id).digest('hex');
+                const chat = digest().update('chat:' + data.chat_id).digest('hex');
+                const job = {file, owner, requester, chat};
+                if (!ready) {
+                    const at = starts.eligibleAt(job, now);
+                    if (at > now) {
+                        earliest = Math.min(earliest, at);
+                        continue;
+                    }
+                }
+                if (!queue.has(owner)) queue.set(owner, new Map());
+                const users = queue.get(owner);
+                if (!users.has(requester)) users.set(requester, job);
             } catch {
                 blocked.add(file);
                 console.error('youtube_job=deferred');
@@ -142,17 +164,12 @@ function broker({dir, path, token, php, cli}, run = async id => {
 
         // Drain uploads first, even offline. Keep the two rotations independent
         // so finishing an upload cannot advance another bot's download turn.
-        const stage = queues.ready.size ? 'ready' : 'pending';
-        const queue = queues[stage];
-        if (!queue.size) return;
-        const owners = [...queue.keys()];
-        let next = owners[0]; // Oldest file on the first turn.
-        if (lastOwner[stage] !== null) {
-            owners.sort();
-            next = owners.find(owner => owner > lastOwner[stage]) ?? owners[0];
+        if (queues.ready.size) return rotations.ready.next(queues.ready);
+        if (queues.pending.size) return rotations.pending.next(queues.pending);
+        // A single deadline wake-up for deferred work. New files can still wake us earlier.
+        if (earliest !== Infinity) {
+            wake = setTimeout(pump, Math.max(1, earliest - Date.now()));
         }
-        lastOwner[stage] = next;
-        return queue.get(next);
     }
 
     async function pump() {
@@ -162,8 +179,9 @@ function broker({dir, path, token, php, cli}, run = async id => {
             for (;;) {
                 // Register the watcher before reconciliation. Drain again after every awaited
                 // operation, including arrivals during processing and reconnects.
-                const file = nextJob();
-                if (!file) return;
+                const job = nextJob();
+                if (!job) return;
+                const {file} = job;
                 const id = file.slice(0, -4);
                 const base = dir + '/' + id;
                 const ws = peer;
@@ -176,6 +194,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
                     if (!videoId.test(result.video)) throw Error();
                     if (!synced || peer !== ws || ws.readyState !== WebSocket.OPEN) continue;
                     const lease = randomBytes(16).toString('hex');
+                    starts.record(job);
                     fs.mkdirSync(base + '.part', {mode: 0o700});
                     active = {base, part: base + '.part', lease, timeout: setTimeout(() => ws.terminate(), 900_000)};
                     ws.send(JSON.stringify({type: 'job', lease, video: result.video}));
@@ -210,6 +229,7 @@ function broker({dir, path, token, php, cli}, run = async id => {
     pump();
     server.on('close', () => {
         clearInterval(heartbeat);
+        clearTimeout(wake);
         watcher.close();
         peer?.terminate();
         wss.close();
