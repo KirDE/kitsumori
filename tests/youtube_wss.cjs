@@ -11,11 +11,12 @@ const {execFileSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {broker} = require('../scripts/libreget/broker.cjs');
 const {session, connect, download} = require('../scripts/libreget/nas.cjs');
-const {chunk, limit} = require('../scripts/libreget/protocol.cjs');
+const {chunk, limit, digest} = require('../scripts/libreget/protocol.cjs');
 
 const token = 'a'.repeat(48);
 const video = 'TEST1234567';
 const bytes = Buffer.alloc(chunk * 2 + 41, 12);
+const audio = Buffer.alloc(chunk + 5, 37);
 const key = n => String(n).padStart(16, '0') + '-' + 'b'.repeat(32);
 
 async function until(check) {
@@ -42,7 +43,12 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
             offers.push(id);
             return {video};
         }
-        received.push({id, data: fs.existsSync(base + '.ready/media') ? fs.readFileSync(base + '.ready/media') : null});
+        const ready = base + '.ready/';
+        if (fs.existsSync(ready + 'video')) {
+            received.push({id, video: fs.readFileSync(ready + 'video'), audio: fs.readFileSync(ready + 'audio')});
+        } else {
+            received.push({id, data: fs.existsSync(ready + 'media') ? fs.readFileSync(ready + 'media') : null});
+        }
         fs.unlinkSync(base + '.job');
         return {done: true};
     };
@@ -97,15 +103,36 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     // Interrupted upload, wrong digest, oversized body and stale lease never reach the processor.
     enqueue(3);
     let old;
-    for (const fault of ['cut', 'hash', 'size', 'lease']) {
+    for (const fault of ['cut', 'hash', 'size', 'lease', 'pairSize', 'videoHash', 'earlyEnd', 'audioCut', 'audioHash']) {
         ws = client();
         await once(ws, 'open');
         ws.send('{"type":"sync"}');
         await until(() => messages.at(-1)?.type === 'job' && messages.at(-1).lease !== old);
         const lease = messages.at(-1).lease;
         const ended = once(ws, 'close');
-        ws.send(JSON.stringify({type:'begin', lease: fault === 'lease' ? old : lease,
-            size: fault === 'size' ? limit : 4, title: 'fixture'}));
+        if (['cut','hash','size','lease'].includes(fault)) {
+            ws.send(JSON.stringify({type:'begin', lease: fault === 'lease' ? old : lease,
+                size: fault === 'size' ? limit : 4, title: 'fixture'}));
+        } else {
+            ws.send(JSON.stringify({type:'beginPair', lease, videoSize:4,
+                audioSize:fault === 'pairSize' ? limit - 4 : 3, title:'fixture'}));
+            if (fault !== 'pairSize') {
+                ws.send(Buffer.alloc(4));
+                ws.send(JSON.stringify({type:fault === 'earlyEnd' ? 'end' : 'endVideo', lease,
+                    sha256:fault === 'videoHash' ? 'incorrect' : digest().update(Buffer.alloc(4)).digest('hex')}));
+            }
+            if (fault === 'audioCut' || fault === 'audioHash') {
+                await until(() => fs.existsSync(dir + '/' + key(3) + '.part/audio'));
+                assert(!fs.existsSync(dir + '/' + key(3) + '.ready'));
+                if (fault === 'audioCut') {
+                    ws.send(Buffer.alloc(2));
+                    ws.terminate();
+                } else {
+                    ws.send(Buffer.alloc(3));
+                    ws.send(JSON.stringify({type:'end', lease, sha256:'incorrect'}));
+                }
+            }
+        }
         if (fault === 'cut') {
             ws.send(Buffer.alloc(2));
             await until(() => fs.existsSync(dir + '/' + key(3) + '.part/media'));
@@ -121,8 +148,15 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
         assert.equal(received.length, 2);
     }
     ws = client();
-    closed = session(ws, acquire);
-    await until(() => received.length === 3);
+    closed = session(ws, async (id, tmp, signal, split) => {
+        assert.equal(split, true);
+        fs.writeFileSync(tmp + '/video', bytes);
+        fs.writeFileSync(tmp + '/audio', audio);
+        return 'Fixture';
+    });
+    await until(() => received.length === 3 && messages.at(-1)?.type === 'ack');
+    assert.deepEqual(received[2], {id:key(3), video:bytes, audio});
+    assert.deepEqual(messages.at(-1), {type:'ack', lease:messages.at(-2).lease});
     ws.terminate();
     await closed;
     await delay(40);
@@ -155,11 +189,14 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
         enqueue(n, n === 8 ? 'b' : 'a');
         fs.mkdirSync(dir + '/' + key(n) + '.ready');
     }
+    fs.writeFileSync(dir + '/' + key(6) + '.ready/video', bytes);
+    fs.writeFileSync(dir + '/' + key(6) + '.ready/audio', audio);
     for (const n of [9, 10, 11]) enqueue(n, 'a');
     for (const n of [12, 13]) enqueue(n, 'b');
     enqueue(14, 'c');
     server = start();
     await until(() => received.length === 8);
+    assert.deepEqual(received[5], {id:key(6), video:bytes, audio});
     assert.deepEqual(received.slice(-3).map(r => r.id), [6, 8, 7].map(key));
     const before = offers.length;
     ws = client();
@@ -183,26 +220,65 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     await closed;
 });
 
-test('downloader receives only a validated public video ID, no credentials or server context', async () => {
+test('NAS prefers 1080p and separate audio, then falls back to a combined stream', async () => {
     const dir = fs.mkdtempSync('/tmp/youtube-tool-');
     const original = process.env.PATH;
+    const originalConfig = process.env.BOT_PLATFORM_CONFIG_FILE;
     try {
         fs.writeFileSync(dir + '/yt-dlp', `#!/bin/sh
 test -z "$BOT_PLATFORM_CONFIG_FILE$YOUTUBE_NAS_TOKEN_FILE" || exit 1
-printf '%s\\n' "$@" > argv
+for arg do
+    case "$prev" in
+        -o) name="$arg";;
+        --format) format="$arg";;
+    esac
+    prev="$arg"
+done
+printf '%s\\n' "$@" > "$name.argv"
+case "$format" in
+    'bv[protocol=https][height<=1080]') printf 1080p > video;;
+    'ba[protocol=https]')
+        printf sound > audio
+        if test -f no-audio; then exit 1; fi;;
+    'b[protocol=https][height<=1080]') printf 360p > media;;
+    *) exit 2;;
+esac
 echo '"Synthetic"'
 `, {mode:0o700});
         process.env.PATH = dir + ':' + original;
         process.env.BOT_PLATFORM_CONFIG_FILE = 'secret';
         await assert.rejects(download('https://invalid/', dir));
+        const argsFor = name => fs.readFileSync(dir + '/' + name + '.argv', 'utf8').trim().split('\n');
         assert.equal(await download(video, dir), 'Synthetic');
-        const args = fs.readFileSync(dir + '/argv', 'utf8').trim().split('\n');
-        assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=' + video);
-        assert.match(args[args.indexOf('--match-filters')+1], /availability=public .*live_status=not_live .*age_limit<18/);
-        for (const flag of ['--ignore-config','--no-plugin-dirs','--no-playlist','--max-filesize']) assert(args.includes(flag));
+        assert.equal(fs.readFileSync(dir + '/video', 'utf8'), '1080p');
+        assert.equal(fs.readFileSync(dir + '/audio', 'utf8'), 'sound');
+        assert(!fs.existsSync(dir + '/media.argv'));
+        const videoArgs = argsFor('video');
+        assert(videoArgs.includes('--format-sort-force'));
+        assert.equal(videoArgs[videoArgs.indexOf('-S') + 1], 'height,vcodec:h264',
+            'Prefer H.264 only at equal height');
+        const audioArgs = argsFor('audio');
+        assert(!audioArgs.includes('-S'), 'Keep the default best-audio ranking');
+        assert.equal(Number(audioArgs[audioArgs.indexOf('--max-filesize') + 1]), limit - 1 - 5);
+
+        fs.writeFileSync(dir + '/no-audio', '');
+        assert.equal(await download(video, dir), 'Synthetic');
+        assert.equal(fs.readFileSync(dir + '/media', 'utf8'), '360p');
+        assert(!fs.existsSync(dir + '/video') && !fs.existsSync(dir + '/audio'));
+        for (const name of ['video', 'audio', 'media']) {
+            const args = argsFor(name);
+            if (name === 'media') assert(!args.includes('-S'), 'Keep the combined fallback ranking');
+            assert.equal(args.at(-1), 'https://www.youtube.com/watch?v=' + video);
+            assert.match(args[args.indexOf('--match-filters')+1], /availability=public .*live_status=not_live .*age_limit<18/);
+            for (const flag of ['--ignore-config','--no-plugin-dirs','--no-playlist','--max-filesize']) assert(args.includes(flag));
+        }
+        fs.unlinkSync(dir + '/video.argv');
+        await download(video, dir, undefined, false);
+        assert(!fs.existsSync(dir + '/video.argv'), 'An older broker only accepts combined streams');
     } finally {
         process.env.PATH = original;
-        delete process.env.BOT_PLATFORM_CONFIG_FILE;
+        if (originalConfig === undefined) delete process.env.BOT_PLATFORM_CONFIG_FILE;
+        else process.env.BOT_PLATFORM_CONFIG_FILE = originalConfig;
         fs.rmSync(dir, {recursive:true, force:true});
     }
 });

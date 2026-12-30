@@ -135,12 +135,15 @@ final class YoutubeQueue
                 self::write($path, $job);
                 return ['video'=>substr($job['canonical'], -11)];
             }
-            if (is_file("$ready/media")) {
+            $split = is_file("$ready/video") || is_file("$ready/audio");
+            if ($split || is_file("$ready/media")) {
                 try {
                     $title = file_get_contents("$ready/title");
                     $video = LibreGetJob::withSlot(RuntimeConfig::sharedPath('temp', RuntimeConfig::load()),
-                        static function (LibreGetJob $slot) use ($ready): array {
-                            $item = LibreGetMedia::prepareYoutube("$ready/media", $slot);
+                        static function (LibreGetJob $slot) use ($ready, $split): array {
+                            $item = $split
+                                ? LibreGetMedia::prepareYoutube("$ready/video", $slot, "$ready/audio")
+                                : LibreGetMedia::prepareYoutube("$ready/media", $slot);
                             $item['path'] = MediaStorage::storeDownloadedVideoFile(bin2hex(random_bytes(16)).'.mp4', $item['path']);
                             return $item;
                         });

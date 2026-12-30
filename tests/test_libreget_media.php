@@ -67,6 +67,20 @@ try {
     $silent = LibreGetMedia::validate("$dir/rotated.mp4", $run);
     $check([$silent['width'], $silent['height'], $silent['duration']] === [72, 256, 1], 'Display size and duration');
     $codecs = ['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0'];
+    $run(['ffmpeg','-v','error','-f','lavfi','-i','testsrc2=size=1920x1080:rate=3:duration=1',
+        '-an','-c:v','libx264','-preset','ultrafast',"$dir/full.mp4"]);
+    $run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=d=1','-c:a','aac',"$dir/sound.m4a"]);
+    $run(['ffmpeg','-v','error','-f','lavfi','-i','anullsrc=d=1','-c:a','libopus',"$dir/sound.webm"]);
+    LibreGetJob::withSlot($dir, static function (LibreGetJob $job) use ($dir, $check, $run, $codecs): void {
+        foreach ([['full.mp4','sound.m4a',1080], ['full.mp4','sound.webm',1080], ['incompatible.mp4','sound.m4a',72]]
+            as [$picture, $sound, $height]) {
+            copy("$dir/$picture", "$dir/video");
+            copy("$dir/$sound", "$dir/audio");
+            $item = LibreGetMedia::prepareYoutube("$dir/video", $job, "$dir/audio");
+            $check($item['height'] === $height && trim($run([...$codecs, $item['path']])) === "h264\naac",
+                'Mux independent NAS tracks and preserve video resolution');
+        }
+    });
     $check(trim($run([...$codecs, $silent['path']]), ", \n") === 'h264', 'Preserve silent video');
     $run([...$source, '-f', 'lavfi', '-i', 'anullsrc=d=1', '-c:v', 'libx264', '-c:a', 'libopus', "$dir/audio.mkv"]);
     $video = LibreGetMedia::validate("$dir/audio.mkv", $run);

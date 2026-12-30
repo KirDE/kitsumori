@@ -52,7 +52,7 @@ final class LibreGetMedia
         return ['type' => 'photo', 'path' => $path, 'extension' => $info[2] === IMAGETYPE_PNG ? 'png' : 'jpg'];
     }
 
-    private static function probe(string $path, callable $run, bool $allowTranscode = false): array
+    private static function streams(string $path, callable $run): array
     {
         clearstatcache(true, $path);
         if (!is_file($path) || is_link($path) || filesize($path) < 1) {
@@ -70,30 +70,50 @@ final class LibreGetMedia
             if ($stream['codec_type'] === 'video' && empty($stream['disposition']['attached_pic'])) { $video ??= $stream; }
             if ($stream['codec_type'] === 'audio') { $audio ??= $stream; }
         }
+        return [$video, $audio, $probe['format'] ?? []];
+    }
+
+    private static function probe(string $path, callable $run, bool $allowTranscode = false): array
+    {
+        [$video, $audio, $format] = self::streams($path, $run);
         if ($allowTranscode && (!$video || min($video['width'] ?? 0, $video['height'] ?? 0) < 1
-            || max($video['width'], $video['height']) > 4096)) {
+            || $video['height'] > 1080 || $video['width'] > 4096)) {
             throw new RuntimeException('Invalid YouTube video');
         }
         if (!$allowTranscode && ($video['codec_name'] ?? '') !== 'h264') {
             throw new LengthException('Telegram requires H.264 video');
         }
-        return [$video, $audio, $probe['format'] ?? []];
+        return [$video, $audio, $format];
     }
 
-    public static function prepareYoutube(string $path, LibreGetJob $job): array
+    public static function prepareYoutube(string $path, LibreGetJob $job, ?string $audioPath = null): array
     {
-        return self::video($path, $job->run(...), $job->directory);
+        return self::video($path, $job->run(...), $job->directory, $audioPath);
     }
 
-    private static function video(string $path, callable $run, ?string $youtubeOutput = null): array
+    private static function video(string $path, callable $run, ?string $youtubeOutput = null, ?string $audioPath = null): array
     {
         [$original, $originalAudio] = self::probe($path, $run, $youtubeOutput !== null);
+        $inputs = [...self::INPUT, '-i', $path];
+        $audioMap = '0:a:0?';
+        if ($audioPath !== null) {
+            [$extraVideo, $audio] = self::streams($audioPath, $run);
+            if ($originalAudio || $extraVideo || !$audio) {
+                throw new RuntimeException('Expected separate YouTube video and audio tracks');
+            }
+            if (filesize($path) + filesize($audioPath) >= Instagram::TELEGRAM_VIDEO_LIMIT_BYTES) {
+                throw new LengthException('YouTube tracks exceed Telegram safety limit');
+            }
+            $originalAudio = $audio;
+            $inputs = [...$inputs, ...self::INPUT, '-i', $audioPath];
+            $audioMap = '1:a:0';
+        }
         $videoCodec = $original['codec_name'] === 'h264' ? ['copy']
             : ['libx264', '-threads', '2', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'];
         $output = ($youtubeOutput ?? dirname($path)).'/'.bin2hex(random_bytes(12)).'.mp4';
         $audioCodec = $originalAudio && ($originalAudio['codec_name'] ?? '') !== 'aac' ? 'aac' : 'copy';
-        $run(['ffmpeg', '-nostdin', '-n', '-v', 'error', '-xerror', ...self::INPUT, '-i', $path,
-            '-map', '0:V:0', '-map', '0:a:0?', '-c:v', ...$videoCodec, '-c:a', $audioCodec,
+        $run(['ffmpeg', '-nostdin', '-n', '-v', 'error', '-xerror', ...$inputs,
+            '-map', '0:V:0', '-map', $audioMap, '-c:v', ...$videoCodec, '-c:a', $audioCodec,
             '-map_metadata', '-1', '-map_chapters', '-1', '-movflags', '+faststart', $output], 120);
         [$video, $audio, $format] = self::probe($output, $run);
         if (!in_array('mp4', explode(',', $format['format_name'] ?? ''), true)
