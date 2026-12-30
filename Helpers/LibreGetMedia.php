@@ -108,8 +108,10 @@ final class LibreGetMedia
             $inputs = [...$inputs, ...self::INPUT, '-i', $audioPath];
             $audioMap = '1:a:0';
         }
+        // Instagram's CPU limit counts time across decoder and encoder threads.
+        $preset = $instagram !== null ? 'ultrafast' : 'veryfast';
         $videoCodec = $original['codec_name'] === 'h264' ? ['copy']
-            : ['libx264', '-threads', '2', '-preset', 'veryfast', '-pix_fmt', 'yuv420p'];
+            : ['libx264', '-threads', '2', '-preset', $preset, '-pix_fmt', 'yuv420p'];
         $output = ($youtubeOutput ?? dirname($path)).'/'.bin2hex(random_bytes(12)).'.mp4';
         $audioCodec = $originalAudio && ($originalAudio['codec_name'] ?? '') !== 'aac' ? 'aac' : 'copy';
         // One sentinel frame detects understated metadata without delivering a truncated clip.

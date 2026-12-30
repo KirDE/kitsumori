@@ -125,9 +125,10 @@ SH);
     file_put_contents("$root/ffmpeg", <<<'SH'
 #!/bin/sh
 for arg do
-    case "$last" in -c:v) v="$arg";; -c:a) a="$arg";; esac
+    case "$last" in -c:v) v="$arg";; -c:a) a="$arg";; -preset) preset="$arg";; esac
     last="$arg"
 done
+if [ "$v" = libx264 ] && [ "$preset" != veryfast ]; then exit 6; fi
 case "$*" in
   *"-protocol_whitelist file -format_whitelist mov,matroska,webm -i "*/video" -protocol_whitelist file -format_whitelist mov,matroska,webm -i "*/audio" -map 0:V:0 -map 1:a:0 "*" -movflags +faststart "*)
     printf '%s/%s' "$v" "$a" > "$last"; exit;;
