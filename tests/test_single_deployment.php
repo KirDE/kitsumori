@@ -37,7 +37,14 @@ $callsA=[];$callsB=[];$a=new MessageCleanup($root.'/queue',function($m,$v)use(&$
 $a->schedule(5,42,1);$b->schedule(5,42,1);$a->tick(2);check(count($callsA)===1&&count(glob($root.'/queue/*.json'))===1,'shared cleanup queue filters bot identity');$b->tick(2);check(count($callsB)===1&&!glob($root.'/queue/*.json'),'other identity processes only own task');
 check(SharedPlatform::scheduled('*/10 * * * *',new DateTimeImmutable('2026-11-14 19:20:00')),'cron interval');check(!SharedPlatform::scheduled('*/10 * * * *',new DateTimeImmutable('2026-11-14 19:21:00')),'cron nonmatch');reject(fn()=>SharedPlatform::scheduled('99 * * * *',new DateTimeImmutable()),'invalid schedule rejected');
 $db->exec('CREATE TABLE u_bot_state(id INTEGER PRIMARY KEY,bot_name TEXT,state TEXT,value TEXT)');$db->exec("CREATE TABLE u_bot_platform_jobs(bot_name TEXT,job_key TEXT,slot INTEGER,script TEXT,args_json TEXT,state TEXT DEFAULT 'pending',attempts INTEGER DEFAULT 0,retry_at INTEGER DEFAULT 0,finished_at INTEGER,PRIMARY KEY(bot_name,job_key,slot))");
-$urls=[];$sets=0;$api=function($c,$method,$args)use(&$urls,&$sets){$id=$c['botName'];if($method==='getWebhookInfo')return ['ok'=>true,'result'=>['url'=>$urls[$id]??'']];check($args['drop_pending_updates']===false,'pending updates preserved');$urls[$id]=$args['url'];$sets++;return ['ok'=>true];};
+$urls=$updates=[];$sets=0;
+$api=function($c,$method,$args)use(&$urls,&$updates,&$sets){
+    $id=$c['botName'];
+    if($method==='getWebhookInfo')return ['ok'=>true,'result'=>['url'=>$urls[$id]??'','allowed_updates'=>$updates[$id]??[]]];
+    check($args['drop_pending_updates']===false,'pending updates preserved');
+    $urls[$id]=$args['url'];$updates[$id]=$args['allowed_updates'];$sets++;
+    return ['ok'=>true];
+};
 $service=new SharedPlatform($p,$db,$api);$service->reconcile();check($sets===20&&count(array_unique($urls))===1,'all 20 tokens register the ONE exact URL');$service->reconcile();check($sets===20,'unchanged config does not reregister');
 $now=1794679200;check($service->enqueue($now)===20,'new records automatically receive configured jobs');check($service->enqueue($now)===0,'same minute does not duplicate jobs');$executed=[];$service->work(function(string $id,$script,$args)use(&$executed){$executed[]=$id;return 0;},$now);check(count(array_unique($executed))===20,'one scheduler handles all identities');
 foreach(['0','42','0042'] as $key)check(in_array($key,$executed,true),'worker preserves the exact string ID');

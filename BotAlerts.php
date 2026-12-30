@@ -111,7 +111,6 @@ class BotAlerts
     {
         $stats = new Stats($this->bot);
         $this->text = $stats->generateTopMessage(24, (int)(Helpers\RuntimeConfig::load()['alertChatId']??0));
-        $this->resetMuteCounters();
     }
 
     /**
@@ -123,19 +122,6 @@ class BotAlerts
         $dateFrom = date('Y-m-d 00:00:00', strtotime('first day of last month'));
         $dateTo = date('Y-m-d 23:59:59', strtotime('last day of last month'));
         $this->text = $stats->generateTopMessage(0, (int)(Helpers\RuntimeConfig::load()['alertChatId']??0), $dateFrom, $dateTo);
-    }
-
-    /**
-     * Reset all mute escalation counters in bot_state.
-     */
-    private function resetMuteCounters()
-    {
-        $this->bot->db->delete("bot_state", [
-            "AND" => [
-                "bot_name" => $this->bot->botName,
-                "state[~]" => 'mute_count_%'
-            ]
-        ]);
     }
 
     /**

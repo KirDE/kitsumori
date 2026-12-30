@@ -33,7 +33,8 @@ final class BotGuardRepository
         return $stmt;
     }
 
-    public function locked(int $chatId, callable $fn, bool $transactionalSqlite = true): mixed
+    /** A named scope keeps per-user operations independent of the chat-wide moderation lock. */
+    public function locked(int|string $chatId, callable $fn, bool $transactionalSqlite = true): mixed
     {
         if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
             $database = $this->pdo->query('PRAGMA database_list')->fetch(PDO::FETCH_ASSOC)['file'] ?? '';

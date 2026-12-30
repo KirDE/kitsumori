@@ -11,6 +11,11 @@ final class BotGuardApi
 
     public function __invoke(string $method, array $params): array
     {
+        // Telegram expects one JSON-encoded form field per array, including [].
+        // http_build_query alone would emit indexed keys or omit an empty list.
+        foreach ($params as $key => $value) {
+            if (is_array($value)) $params[$key] = json_encode($value, JSON_THROW_ON_ERROR);
+        }
         $handle = curl_init($this->baseUrl . '/' . $method);
         curl_setopt_array($handle, [CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($params),
             CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2, CURLOPT_TIMEOUT => 8]);

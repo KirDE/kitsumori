@@ -164,16 +164,51 @@ class ChatActions
 
                 if ($matched) {
                     $this->bot->sendMessage($entry['reply'], ['reply' => true]);
-                    if (!empty($entry['mute_seconds'])) {
-                        $stateKey = 'mute_count_' . $this->bot->userId;
-                        $count = (int)$this->bot->getState($stateKey) ?: 0;
-                        $duration = $entry['mute_seconds'] * ($count + 1);
-                        $this->bot->muteUser($this->bot->userId, $duration);
-                        $this->bot->setState($stateKey, $count + 1);
+                    if ((int)($entry['mute_seconds'] ?? 0) > 0) {
+                        $this->keywordMute((int)$entry['mute_seconds']);
                     }
                     break; // Exit the inner loop to prevent multiple matches for the same entry, but continue checking other entries
                 }
             }
+        }
+    }
+
+    private function keywordMute(int $baseSeconds): void
+    {
+        $chat = (int)$this->bot->chatId;
+        $user = (int)$this->bot->userId;
+        $message = (int)($this->bot->incomingMessage->data['message']['message_id'] ?? 0);
+        if ($chat >= 0 || $user <= 0 || $message <= 0) {
+            return;
+        }
+
+        // The old mute_count_<user> had no chat identity and cannot seed this state.
+        $key = "keyword_mute_{$chat}_{$user}";
+        $ledger = new Helpers\BotGuardRepository($this->bot->db->pdo, $this->bot->getDbPrefix(), $this->bot->botName);
+        try {
+            $ledger->locked($key, function () use ($key, $chat, $user, $message, $baseSeconds): void {
+                $now = time();
+                $zone = $this->bot->chatSettingsRepository()?->get($chat)['timezone'] ?? date_default_timezone_get();
+                $day = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($zone))->format('Y-m-d');
+                $state = json_decode($this->bot->getState($key) ?: '{}', true, 16, JSON_THROW_ON_ERROR);
+                $seen = array_filter($state['seen'] ?? [], static fn(int $at) => $at > $now - 86400);
+                if (isset($seen[$message])) {
+                    return;
+                }
+
+                // Claim before the API call. A lost response must not trigger another attempt,
+                // including a retry after local midnight or another matching keyword rule.
+                $seen[$message] = $now;
+                $count = ($state['day'] ?? null) === $day ? (int)$state['count'] : 0;
+                $state = ['day' => $day, 'count' => $count, 'seen' => $seen];
+                $this->bot->setState($key, json_encode($state, JSON_THROW_ON_ERROR));
+                if ($this->bot->muteUser($user, $baseSeconds * ($count + 1), $chat)) {
+                    ++$state['count'];
+                    $this->bot->setState($key, json_encode($state, JSON_THROW_ON_ERROR));
+                }
+            }, transactionalSqlite: false);
+        } catch (\Throwable $error) {
+            $this->bot->log('keyword_mute_error=' . $error::class);
         }
     }
 

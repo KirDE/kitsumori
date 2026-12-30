@@ -340,8 +340,8 @@ class Bot
             ]);
 
         } else {
-            // we already had this message, just abort
-            exit;
+            // This delivery was already archived. Do not run module hooks twice.
+            return;
         }
 
         $this->register(); // Observe first interaction before permissions can create a settings row.
@@ -707,17 +707,7 @@ class Bot
             }
 
             $this->dispatchPassive($aliasHandled);
-		} else if( isset($this->incomingMessage->data['message']['new_chat_members'])) {
-			$new_members = $this->incomingMessage->data['message']['new_chat_members'];
-            $welcomeSettings = $this->chatSettingsRepository()->get((int)$this->chatId);
-			foreach ($new_members as $new_member) {
-				if (!empty($new_member['is_bot'])) {
-					continue;
-				}
-                $welcome = Helpers\WelcomeMessage::render($welcomeSettings,$new_member);
-                if ($welcome !== null) { $this->sendMessage($welcome); }
-			}
-		} else {
+        } elseif (!isset($this->incomingMessage->data['message']['new_chat_members'])) {
             $this->dispatchPassive();
         }
     }
@@ -2446,22 +2436,19 @@ class Bot
 
     /**
      * Mute a user in the current chat for a given number of seconds.
-     * If seconds < 30, uses sleep + manual unrestrict (Telegram ignores until_date < 30s).
-     * If seconds >= 30, sets until_date and Telegram auto-unrestricts.
-     * Skips admins/creators to avoid API errors.
+     * Only restrict confirmed, non-admin members. Telegram automatically lifts the restriction.
      *
      * @param int|string $userId   User ID to mute
      * @param int        $seconds  Duration in seconds
      * @param int|string|null $chatId  Chat ID (defaults to current chat)
-     * @return bool  True if mute was applied, false if skipped
+     * @return bool  True only if Telegram confirmed the restriction
      */
     public function muteUser($userId, int $seconds, $chatId = null): bool
     {
         $chatId = $chatId ?? $this->chatId;
 
-        // Don't mute admins or creators
-        if ($this->isAdminInChat($chatId, $userId)) {
-            $this->log("muteUser: skipping admin/creator $userId in chat $chatId");
+        if ($seconds <= 0 || !in_array($this->checkMemberStatus($chatId, $userId), ['member', 'restricted'], true)) {
+            $this->log("muteUser: skipping $userId in chat $chatId");
             return false;
         }
 
@@ -2489,8 +2476,12 @@ class Bot
             'permissions' => json_encode($restrictedPermissions),
             'until_date' => time() + $duration,
         ];
-        $this->send($url, $post);
-        $this->log("muteUser: muted $userId for {$duration}s (requested {$seconds}s)");
+        $response = $this->send($url, $post);
+        if (($response['ok'] ?? null) !== true || ($response['result'] ?? null) !== true
+            || !empty($response['delivery_uncertain'])) {
+            return false;
+        }
+        $this->log("muteUser: muted $userId in chat $chatId for {$duration}s (requested {$seconds}s)");
 
         return true;
     }

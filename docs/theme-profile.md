@@ -5,6 +5,19 @@ Add content to the selected entry in `profiles` in the
 the current chat's profile. Scheduled jobs use the bot's default profile. A
 theme supplies content only. Existing module, activation and AI policies apply.
 
+## Keyword restrictions
+
+For a matching keyword rule with positive `mute_seconds`, the requested duration
+is the base duration times one plus the number of confirmed keyword restrictions
+for this user in this chat by this bot today. The counter resets at midnight in
+the chat's configured time zone, independently of statistics alerts. The existing
+Telegram minimum and safety buffer still apply.
+
+The engine records the first matching restriction attempt per message for 24
+hours, even across midnight. Skipped administrators, failures and uncertain
+responses never increase the count. Legacy `mute_count_*` entries lack a chat
+identity and are left untouched.
+
 ## Scheduled jobs
 
 Set the profile fields before enabling a job. An enabled feed without

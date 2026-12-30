@@ -58,6 +58,16 @@ identity partitions, activation, settings and common scheduler are unchanged.
 HTTP response without publishing messages or replaying moderation. Unauthenticated
 webhook requests must remain denied (HTTP 403).
 
+Reconciliation and health compare the webhook URL and the effective Telegram
+update set for each bot. Order and duplicate names have no effect. An absent
+configuration value selects the engine subscriptions. An explicit empty list
+requests [Telegram defaults](https://core.telegram.org/bots/api#webhookinfo),
+also represented by an omitted list in `getWebhookInfo`. Reconciliation keeps
+pending updates and confirms registration before recording the fingerprint.
+If the reported list still differs, the scheduler reports the failure and
+waits 15 minutes before repeating the same repair. Health checks still inspect
+every bot and report aggregate failure categories without tokens or URLs.
+
 The deployment helper writes the root `.htaccess`. It denies every PHP file whose
 name is not listed in `public-entrypoints.json`, and all files whose names start
 with a dot. To publish a new script, add it to that list. The rules only deny, so

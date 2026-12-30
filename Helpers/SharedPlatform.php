@@ -10,6 +10,7 @@ final class SharedPlatform
     private const MAX_ATTEMPTS = 3;
     private const RETENTION_SECONDS = 7 * 86400;
     private const CATCH_UP_MINUTES = 60;
+    private const WEBHOOK_RETRY_SECONDS = 900;
     private string $table;private string $state;private \Closure $api;
     public function __construct(private array $platform,private \PDO $db,?callable $api=null)
     {
@@ -38,20 +39,43 @@ final class SharedPlatform
                 }
                 $stage='webhook_inspection';
                 $params=['url'=>$this->platform['deployment']['webhookUrl'],'secret_token'=>$c['webhookSecret'],'drop_pending_updates'=>false,
-                    'allowed_updates'=>$c['allowedUpdates']??['message','edited_message','channel_post','edited_channel_post','inline_query','chosen_inline_result','callback_query','my_chat_member','chat_member','chat_join_request','message_reaction']];
+                    'allowed_updates'=>WebhookSubscription::desired($c)];
                 $fingerprint=hash('sha256',json_encode($params,JSON_THROW_ON_ERROR));
+                // Upgrade an old order-sensitive fingerprint only after comparing
+                // the observed webhook. Never re-register every bot on rollout.
+                $legacy=array_replace($params,['allowed_updates'=>$c['allowedUpdates']??WebhookSubscription::ENGINE_UPDATES]);
+                $previous=hash('sha256',json_encode($legacy,JSON_THROW_ON_ERROR));
                 $info=($this->api)($c,'getWebhookInfo',[]);
-                if(empty($info['ok']))throw new \RuntimeException('Webhook inspection failed');
-                $changed=$this->marker($name,'platform_webhook_fingerprint')!==$fingerprint||($info['result']['url']??null)!==$params['url'];
+                $mismatch=WebhookSubscription::mismatch($info,$params['url'],$params['allowed_updates']);
+                $recorded=$this->marker($name,'platform_webhook_fingerprint');
+                $changed=!in_array($recorded,[$fingerprint,$previous],true)||$mismatch!==null;
+                $deferred=$this->marker($name,'platform_webhook_retry');
+                // Some servers keep omitting a non-default list. Report the failure
+                // on every tick, but don't keep setting the same webhook every minute.
+                if($mismatch==='allowed_updates' && $deferred!==null && str_starts_with($deferred,$fingerprint.':')
+                    && (int)substr($deferred,strlen($fingerprint)+1)>time()){
+                    $out[$id]=['error'=>'webhook_confirmation'];
+                    continue;
+                }
                 if($changed){
                     $stage='webhook_registration';
+                    // A transport failure may still rotate a secret. The old
+                    // fingerprint must not be trusted after a config rollback.
+                    if($recorded!==null)$this->query('DELETE FROM '.$this->state.' WHERE bot_name=? AND state=?',[$name,'platform_webhook_fingerprint']);
                     $reply=($this->api)($c,'setWebhook',$params);
-                    if(empty($reply['ok']))throw new \RuntimeException('Webhook registration failed');
+                    if(($reply['ok']??false)!==true || ($reply['result']??true)!==true)throw new \RuntimeException('Webhook registration failed');
                     $stage='webhook_confirmation';
                     $after=($this->api)($c,'getWebhookInfo',[]);
-                    if(empty($after['ok'])||($after['result']['url']??null)!==$params['url'])throw new \RuntimeException('Webhook registration not confirmed');
+                    $remaining=WebhookSubscription::mismatch($after,$params['url'],$params['allowed_updates']);
+                    if($remaining==='allowed_updates'){
+                        $this->remember($name,'platform_webhook_retry',$fingerprint.':'.(time()+self::WEBHOOK_RETRY_SECONDS));
+                    }
+                    if($remaining!==null)throw new \RuntimeException('Webhook registration not confirmed');
+                }
+                if($changed||$recorded!==$fingerprint){
                     $this->remember($name,'platform_webhook_fingerprint',$fingerprint);
                 }
+                if($deferred!==null)$this->query('DELETE FROM '.$this->state.' WHERE bot_name=? AND state=?',[$name,'platform_webhook_retry']);
                 $out[$id]=['changed'=>$changed,'url'=>$params['url']];
             } catch (\Throwable) {
                 // A transport exception can include a URL containing the token.
