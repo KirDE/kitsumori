@@ -144,7 +144,7 @@ final class YoutubeQueue
                             $item['path'] = MediaStorage::storeDownloadedVideoFile(bin2hex(random_bytes(16)).'.mp4', $item['path']);
                             return $item;
                         });
-                } catch (Throwable) {
+                } catch (\Throwable) {
                     $bot->log('youtube_processing=failed');
                 }
             }

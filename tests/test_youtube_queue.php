@@ -110,6 +110,7 @@ try {
     file_put_contents("$root/ffprobe", <<<'SH'
 #!/bin/sh
 for last do :; done
+if [ "$(cat "$last")" = 'invalid media' ]; then exit 1; fi
 case "$last" in
   */media) video=vp9; audio=opus;;
   *) video=h264; audio=aac;;
@@ -185,6 +186,20 @@ SH);
         YoutubeQueue::process($dir, $id, $load($id), $bot);
     }
     checkNas(!glob("$dir/*.job") && count($bot->errors) === 2 && count($bot->sent) === 2, 'Disabled work discarded silently');
+
+    $failedBot = new NasBot($config);
+    $failedBot->chatId = -321;
+    $failedBot->messageId = 24;
+    (new InstagramModule($failedBot))->instaDownload($canonical);
+    $id = $next();
+    mkdir("$dir/$id.ready");
+    file_put_contents("$dir/$id.ready/title", 'Fixture');
+    file_put_contents("$dir/$id.ready/media", 'invalid media');
+    checkNas(YoutubeQueue::process($dir, $id, $load($id), $failedBot) === ['done'=>true]
+        && !file_exists("$dir/$id.job") && !file_exists("$dir/$id.sending"), 'Retire failed media preparation');
+    checkNas(!$failedBot->sent && !$failedBot->claims && count($failedBot->errors) === 1
+        && json_decode($failedBot->errors[0]['reply_markup'], true)['inline_keyboard'][0][0]['callback_data'] === 'retry_insta',
+        'Probe failure sends no video, releases the claim and offers Retry');
 
     $bot->since = 0;
     $bot->chatId = -101;
