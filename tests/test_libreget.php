@@ -26,7 +26,8 @@ if (($argv[1] ?? '') === 'worker') {
 }
 if (($argv[1] ?? '') === 'providers') {
     exit(MediaDownloader::usesLibreGet() === ($argv[2] === 'libreget')
-        && MediaDownloader::usesSpotifyRapidApi() === ($argv[3] === 'rapidapi') ? 0 : 1);
+        && MediaDownloader::usesSpotifyRapidApi() === ($argv[3] === 'rapidapi')
+        && MediaDownloader::usesInstagramStoriesRapidApi() === ($argv[4] === 'rapidapi') ? 0 : 1);
 }
 
 $root = sys_get_temp_dir().'/libreget-tests-'.bin2hex(random_bytes(6));
@@ -44,18 +45,21 @@ putenv('LIBREGET_BIN_DIR='.$root);
 putenv('TEST_PRIVATE_KEY=fixture-private-value');
 $processes = [];
 try {
-    libreCheck(MediaDownloader::usesLibreGet() && MediaDownloader::usesSpotifyRapidApi(),
-        'Defaults select LibreGet for social media and RapidAPI for Spotify');
+    libreCheck(MediaDownloader::usesLibreGet() && MediaDownloader::usesSpotifyRapidApi()
+        && MediaDownloader::usesInstagramStoriesRapidApi(), 'Only Stories and Spotify default to RapidAPI');
     foreach (['libreget', 'rapidapi'] as $social) {
         foreach (['rapidapi', 'disabled'] as $spotify) {
-            $variant = $platform;
-            $variant['shared']['mediaDownloader'] = $social;
-            $variant['shared']['spotifyDownloader'] = $spotify;
-            $path = $root."/$social-$spotify.php";
-            file_put_contents($path, '<?php return '.var_export($variant, true).';');
-            $process = proc_open([PHP_BINARY, __FILE__, 'providers', $social, $spotify], [], $pipes, null,
-                ['BOT_PLATFORM_CONFIG_FILE'=>$path] + getenv());
-            libreCheck(proc_close($process) === 0, "Independent shared settings for $social and $spotify");
+            foreach (['rapidapi', 'disabled'] as $stories) {
+                $variant = $platform;
+                $variant['shared']['mediaDownloader'] = $social;
+                $variant['shared']['spotifyDownloader'] = $spotify;
+                $variant['shared']['instagramStoriesDownloader'] = $stories;
+                $path = $root."/$social-$spotify-$stories.php";
+                file_put_contents($path, '<?php return '.var_export($variant, true).';');
+                $process = proc_open([PHP_BINARY, __FILE__, 'providers', $social, $spotify, $stories], [], $pipes, null,
+                    ['BOT_PLATFORM_CONFIG_FILE'=>$path] + getenv());
+                libreCheck(proc_close($process) === 0, "Independent settings for $social, $spotify and $stories");
+            }
         }
     }
     $bad = $platform;
@@ -64,6 +68,12 @@ try {
     $bad = $platform;
     $bad['shared']['mediaDownloader'] = 'wrong';
     libreReject(fn()=>PlatformConfig::forBot($bad, 'one'), 'shared media downloader');
+    $bad = $platform;
+    $bad['bots']['one']['instagramStoriesDownloader'] = 'disabled';
+    libreReject(fn()=>PlatformConfig::forBot($bad, 'one'), 'shared Instagram Stories downloader');
+    $bad = $platform;
+    $bad['shared']['instagramStoriesDownloader'] = 'libreget';
+    libreReject(fn()=>PlatformConfig::forBot($bad, 'one'), 'shared Instagram Stories downloader');
 
     foreach (['https://evil.invalid/reel/a/', 'https://instagram.com.invalid/p/test/',
         'https://instagram.com:8080/p/test', 'https://other@instagram.com/p/test',
@@ -93,7 +103,8 @@ try {
     $gen = proc_open(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','color=s=80x60:r=5',
         '-t','1','-c:v','libx264','-an',$root.'/clip.mp4'], [], $pipes);
     libreCheck(proc_close($gen) === 0, 'Generate a silent synthetic clip');
-    file_put_contents($root.'/libreget-cli', <<<'CLI'
+    // The Linux shebang needs LF even when Docker mounts a Windows checkout.
+    file_put_contents($root.'/libreget-cli', str_replace("\r\n", "\n", <<<'CLI'
 #!/usr/bin/env php
 <?php
 if (getenv('TEST_PRIVATE_KEY') || getenv('BOT_PLATFORM_CONFIG_FILE') || getenv('HOME') !== getcwd()) { exit(4); }
@@ -146,7 +157,7 @@ if ($id === 'mixed') {
 }
 echo "{\"type\":\"progress\",\"percent\":95}\n";
 echo json_encode(['type'=>'complete','platform'=>$platform,'success'=>$id!=='failed','file_path'=>$path])."\n";
-CLI);
+CLI));
     chmod($root.'/libreget-cli', 0700);
     $ig = 'https://www.instagram.com/p/';
     $album = LibreGet::download($ig.'mixed/?token=do-not-log');

@@ -26,6 +26,19 @@ final class MediaLink
         return strtolower($parts['scheme']).'://'.$host.substr($url, strlen($parts['scheme']) + 3 + strlen($parts['host']));
     }
 
+    /** A single Story, never a profile or the author's entire reel. Keep the ID as a decimal string. */
+    public static function instagramStoryId(string $url): ?string
+    {
+        $url = self::normalize($url);
+        if ($url === null) { return null; }
+        $host = (string)parse_url($url, PHP_URL_HOST);
+        if ($host !== 'instagram.com' && !str_ends_with($host, '.instagram.com')) { return null; }
+        if (!preg_match('~^/stories/[A-Za-z0-9_.]+/([0-9]{1,20})/?$~D', (string)parse_url($url, PHP_URL_PATH), $match)) {
+            return null;
+        }
+        return ltrim($match[1], '0') ?: null;
+    }
+
     public static function spotify(string $url): ?string
     {
         $url = self::normalize($url);

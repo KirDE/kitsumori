@@ -55,6 +55,12 @@ verifyEdit(PlatformConfig::forBot($switched, '42')['spotifyDownloader'] === 'dis
 $switched = Editor::patch($switched, [['path'=>['shared','spotifyDownloader'],'value'=>'rapidapi']]);
 verifyEdit(PlatformConfig::forBot($switched, '42')['spotifyDownloader'] === 'rapidapi'
     && PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'libreget', 'Restore Spotify independently');
+$switched = Editor::patch($switched, [['path'=>['shared','instagramStoriesDownloader'],'value'=>'disabled']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['instagramStoriesDownloader'] === 'disabled'
+    && PlatformConfig::forBot($switched, '0042')['instagramStoriesDownloader'] === 'disabled', 'Pause Stories for every bot');
+$switched = Editor::patch($switched, [['path'=>['shared','instagramStoriesDownloader'],'value'=>'rapidapi']]);
+verifyEdit(PlatformConfig::forBot($switched, '42')['instagramStoriesDownloader'] === 'rapidapi'
+    && PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'libreget', 'Restore Stories independently');
 $original = $platform;
 $before = PlatformConfig::forBot($platform, '0042');
 $patch = [
@@ -104,6 +110,7 @@ foreach ([
     ['shared','migrationMarker'], ['shared','profileRoot'], ['shared','youtubeApiKeyFile'],
     ['shared','mediaDownloader'], ['bots','42','mediaDownloader'],
     ['shared','spotifyDownloader'], ['bots','42','spotifyDownloader'],
+    ['shared','instagramStoriesDownloader'], ['bots','42','instagramStoriesDownloader'],
 ] as $path) {
     rejectEdit(fn()=>Editor::patch($edited,[['path'=>$path, 'value'=>'fixture-private-bad']]),'restricted or malformed path');
 }

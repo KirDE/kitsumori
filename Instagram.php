@@ -94,7 +94,7 @@ class Instagram
                 : ['transport_error' => 'cURL '.$curlError.': '.curl_strerror($curlError)];
             $result = [];
             try {
-                $data = is_string($raw) ? json_decode($raw, true) : null;
+                $data = is_string($raw) ? json_decode($raw, true, flags: JSON_BIGINT_AS_STRING) : null;
                 $result = Helpers\SocialMediaV3::normalize(is_array($data) ? $data : null, $http, $curlError, $this->url);
             } finally {
                 // Log the attempt even if response normalization throws.

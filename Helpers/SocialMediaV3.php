@@ -20,11 +20,11 @@ final class SocialMediaV3
         if ($is('instagram.com') && preg_match('~^/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)/?$~', $path, $m)) {
             $endpoint = '/instagram/v3/media/post/details';
             $params = ['shortcode' => $m[1], 'renderableFormats' => 'highres'];
-        } elseif ($is('instagram.com') && preg_match('~^/stories/[A-Za-z0-9_.]+/([0-9]{1,20})/?$~', $path, $m) && trim($m[1], '0') !== '') {
+        } elseif (($storyId = MediaLink::instagramStoryId($url)) !== null) {
             // Instagram media IDs use the same base-64 shortcode for stories.
             // Resolve this single media, never the author's complete story reel.
             $endpoint = '/instagram/v3/media/post/details';
-            $params = ['shortcode' => self::mediaShortcode($m[1]), 'renderableFormats' => 'highres'];
+            $params = ['shortcode' => self::mediaShortcode($storyId), 'renderableFormats' => 'highres'];
         } elseif ($is('youtube.com') || $is('youtu.be')) {
             $id = $is('youtu.be') ? trim($path, '/') : ($query['v'] ?? '');
             if (preg_match('~^/(?:shorts|embed|live)/([^/]+)/?$~', $path, $m)) { $id = $m[1]; }

@@ -4,7 +4,7 @@ namespace kirde\KobametalBot\Helpers;
 
 require_once __DIR__.'/RuntimeConfig.php';
 
-/** One selection per platform snapshot, including queued jobs and manual retries. */
+/** Independent platform settings for new downloads, queued jobs and manual retries. */
 final class MediaDownloader
 {
     public static function usesLibreGet(): bool
@@ -15,5 +15,10 @@ final class MediaDownloader
     public static function usesSpotifyRapidApi(): bool
     {
         return (RuntimeConfig::load()['spotifyDownloader'] ?? 'rapidapi') === 'rapidapi';
+    }
+
+    public static function usesInstagramStoriesRapidApi(): bool
+    {
+        return (RuntimeConfig::load()['instagramStoriesDownloader'] ?? 'rapidapi') === 'rapidapi';
     }
 }
