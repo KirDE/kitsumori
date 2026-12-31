@@ -259,7 +259,7 @@ class InstagramModule extends Module
         $url = MediaLink::normalize($url);
         if ($url === null) { return null; }
         $threads = MediaLink::threadsPost($url) ?? MediaLink::threadsShortLink($url);
-        if ($threads !== null) { return $this->usesLibreGet() ? $threads : null; }
+        if ($threads !== null) { return $this->bot->usesYoutubeNas() || $this->usesLibreGet() ? $threads : null; }
         if (!$this->hasSupportedHost($url)) { return null; }
 
         if ($this->useNasFor($url)) {
@@ -294,7 +294,7 @@ class InstagramModule extends Module
     private function useNasFor(string $url): bool
     {
         return $this->bot->usesYoutubeNas()
-            && \kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url) === 'media_youtube';
+            && in_array(\kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($url), ['media_youtube','media_threads'], true);
     }
 
     private function downloaderFor(string $url): string
@@ -768,27 +768,34 @@ class InstagramModule extends Module
     public function youtubeAllowed(array $job): bool
     {
         $waiting = $job['attempts'] === 0 && array_key_exists('expires_at', $job) && $job['expires_at'] === null;
-        return ($waiting || ($job['expires_at'] ?? 0) > time())
+        $feature = \kirde\KobametalBot\Helpers\ChatSettings::mediaFeature($job['canonical']);
+        return in_array($feature, ['media_youtube','media_threads'], true)
+            && ($waiting || ($job['expires_at'] ?? 0) > time())
             && $this->bot->botName === $job['bot_name'] && $this->bot->usesYoutubeNas()
-            && $this->bot->featureAvailable('media_youtube', $job['chat_id'])
+            && $this->bot->featureAvailable($feature, $job['chat_id'])
             && $this->bot->downloadSourceAllowed($job['download_source'], $job['chat_id'])
             && $this->bot->chatMediaEnabled($job['canonical'], $job['chat_id'], $job['time']);
     }
 
-    public function finishYoutube(array $job, ?array $video, string $title = ''): void
+    public function finishNas(array $job, ?array $download, string $failure, bool $retryable): void
     {
-        $this->withBotContext($job['chat_id'], $job['message_id'], function () use ($job, $video, $title): void {
+        $this->withBotContext($job['chat_id'], $job['message_id'], function () use ($job, $download, $failure, $retryable): void {
             if ($this->bot->botName !== $job['bot_name']) { throw new \LogicException('Mismatched job owner'); }
             $allowed = $this->youtubeAllowed($job);
-            if ($allowed && $video !== null) {
-                $sent = $this->sendDownloadedMedia([
-                    'resolved_url'=>$job['canonical'], 'media'=>[$video], 'caption'=>$this->buildCaption(['title'=>$title]),
-                ], $job['canonical']);
+            if ($allowed && $download !== null) {
+                $download['caption'] = $this->buildCaption($download);
+                $sent = $this->sendDownloadedMedia($download, $job['canonical']);
                 if ($sent === true) { return; }
             }
             $this->bot->releaseSourceMessageAction('media_download', $job['url']);
             if (!$allowed || !$this->youtubeAllowed($job)) { return; }
-            $this->sendRetryMessage($this->lastDownloadError ?: 'Unable to prepare a public YouTube video.', $job['retry']);
+            if (!$retryable) {
+                // The normal failure heading also suggests trying again.
+                $this->bot->sendMessage($this->bot->t('downloads.error', ['error'=>$failure]),
+                    $this->pendingReplyParams + ['reply'=>true]);
+                return;
+            }
+            $this->sendRetryMessage($this->lastDownloadError ?: $failure, $job['retry']);
         }, $job['message_thread_id']);
     }
 

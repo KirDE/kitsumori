@@ -24,7 +24,7 @@ final class InstagramTranscode
 
     // The standalone smoke command has no Telegram identity or runtime registry.
     public function __construct(private readonly ?string $root = null,
-        private readonly int $requester = 0, private readonly int $chat = 0) {}
+        private readonly int|string $requester = 0, private readonly int $chat = 0) {}
 
     /** Leave one shared LibreGet slot available for other work. Charge even failed encodes. */
     private function admit(): void

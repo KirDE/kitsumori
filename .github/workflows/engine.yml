@@ -65,10 +65,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends apache2-bin ffmpeg unzip
           composer install --no-dev --no-interaction --prefer-dist
           composer audit --locked
-      - name: Verify the YouTube queue over TLS and WebSocket
+      - name: Verify NAS downloads and the shared queue over TLS and WebSocket
         run: |
           npm ci --prefix scripts/libreget --ignore-scripts --no-audit --no-fund
-          node --test tests/youtube_wss.cjs
+          node --test tests/youtube_wss.cjs tests/threads_nas.cjs
       - name: Install the shared schema and test MariaDB transactions
         env:
           TEST_MARIADB_HOST: 127.0.0.1

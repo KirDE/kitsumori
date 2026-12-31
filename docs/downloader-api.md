@@ -2,8 +2,8 @@
 
 ## Selection and rollback
 
-An optional [shared NAS queue for YouTube](youtube-nas.md) takes precedence
-over the social downloader for YouTube alone. Without `shared.youtubeNas`,
+An optional [shared NAS queue](youtube-nas.md) takes precedence over the
+social downloader for YouTube and Threads. Without `shared.youtubeNas`,
 the following defaults apply.
 
 Three independent platform settings apply to all bots, including new downloads,
@@ -152,13 +152,20 @@ Offline coverage lives in `tests/test_libreget*.php` and `tests/test_instagram_v
 
 ### Threads
 
-LibreGet handles public Threads posts at `/@example/post/Ab_C-02` and
+The bot handles public Threads posts at `/@example/post/Ab_C-02` and
 short links at `/t/Ab_C-02` and `/share/Ab_C-02`. All three forms work on
 `threads.com` and `threads.net` with or without `www.`. The bot recognizes
 these paths locally, strips tracking parameters and fragments and preserves
 the case of the link ID. Profiles, searches and other paths are ignored.
 
-Only after chat and channel checks does LibreGet resolve a short link.
+With `shared.youtubeNas` configured, the [NAS worker](youtube-nas.md#threads)
+resolves links and acquires media after chat and channel checks. The server
+validates and delivers the entire post. An offline NAS leaves the job queued.
+There is no fallback to a server-side lookup. An explicit Threads region
+restriction ends the job with a notice and no Retry prompt. A page missing
+post data alone still permits the public embed lookup and manual Retry.
+
+Without the NAS, LibreGet resolves short links after chat and channel checks.
 It follows up to three HTTPS redirects within the allowed Threads hosts.
 The CLI receives only a validated direct post URL. A failed lookup releases
 the claim and offers Retry. Short and direct links that resolve to the same
@@ -170,8 +177,7 @@ the change in the runtime settings audit. It preserves explicit opt-outs
 and chat overrides. Older database policies without this key keep Threads
 off until the migration runs.
 
-The server validates photos, videos and ordered carousels through the
-usual LibreGet path. Availability depends on access from the server.
+For server-side acquisition, availability depends on access from the server.
 A missing redirect, transient connection failure, HTTP 408, 429 or selected
 5xx responses allow one extra HEAD request across the entire chain. The bot
 waits two seconds or honors a longer Retry-After up to five seconds. Longer

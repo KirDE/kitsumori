@@ -14,7 +14,11 @@ function checkNas(bool $condition, string $reason): void
 
 class NasBot extends Bot
 {
-    public array $claims = [], $sent = [], $errors = [];
+    public array $claims = [], $sent = [], $errors = [], $messages = [], $unavailable = [];
+    public function featureAvailable(string $feature, int|string|null $chatId = null): bool
+    {
+        return !in_array($feature, $this->unavailable, true) && parent::featureAvailable($feature, $chatId);
+    }
     public int $since = 0;
     public bool $channels = true;
     public function downloadSourceAllowed(?array $message = null, int|string|null $chatId = null): bool
@@ -35,7 +39,7 @@ class NasBot extends Bot
     {
         unset($this->claims["$this->chatId/$this->messageId/$action/$payload"]);
     }
-    public function t(string $key, array $parameters = [], int|string|null $chatId = null): string { return $key; }
+    public function t(string $key, array $parameters = [], int|string|null $chatId = null): string { return $parameters['error'] ?? $key; }
     public function log($text) {}
     public function sendChatAction($action = 'typing', $params = []) {}
     public function sendVideo($path, $params = [])
@@ -43,7 +47,13 @@ class NasBot extends Bot
         $this->sent[] = [$this->chatId, $this->messageId, $params, file_get_contents($path)];
         return ['ok'=>true];
     }
-    public function sendMessage($message, $params = []) { $this->errors[] = $params; }
+    public function sendMediaGroup(array $paths, $params = [])
+    {
+        $this->sent[] = [$this->chatId, $this->messageId, $params, array_column($paths,'type')];
+        return ['ok'=>true];
+    }
+    public function sendPhoto($path, $params = []) { throw new LogicException('Unexpected single photo'); }
+    public function sendMessage($message, $params = []) { $this->errors[] = $params; $this->messages[] = $message; }
     public function editMessageText($chatId, $messageId, string $text, array $params = []) {}
     public function deleteMessage($chatId, $messageId) {}
 }
@@ -141,6 +151,7 @@ case "$*" in
     printf '%s/%s' "$v" "$a" > "$last"; exit;;
   *"-protocol_whitelist file "*" -c:v libx264 "*" -c:a aac "*" -movflags +faststart "*) ;;
   *" -i "*/compatible" -map "*" -c:v copy -c:a copy "*) ;;
+  *" -i "*/item-*.mp4" -map "*" -c:v copy -c:a copy "*) ;;
   *) exit 5;;
 esac
 printf processed > "$last"
@@ -254,6 +265,93 @@ SH);
         $pairBot->sent = $pairBot->errors = [];
     }
 
+    $threadsBot = new NasBot($config);
+    $threadsBot->chatId = -321;
+    $threadsBot->messageId = 51;
+    $threadsBot->unavailable = ['media_youtube'];
+    $threads = new class($threadsBot) extends InstagramModule {
+        protected function downloadWithLibreGet(string $url, int $requesterId, int $chatId): array
+        {
+            throw new LogicException('No foreground Threads extraction');
+        }
+    };
+    $short = 'https://www.threads.com/share/Share_01';
+    $direct = 'https://www.threads.com/@fixture.user/post/Ab_C-02';
+    $source = ['message_id'=>51, 'chat'=>['id'=>-321,'type'=>'supergroup'], 'from'=>['id'=>92],
+        'is_topic_message'=>true,'message_thread_id'=>8, 'caption'=>'Post',
+        'caption_entities'=>[['type'=>'text_link','offset'=>0,'length'=>4,'url'=>'https://threads.net/share/Share_01/?xmt=private']]];
+    $incoming = new IncomingMessage('fixture', json_encode(['message'=>$source]));
+    checkNas($threads->shouldHandle($incoming), 'Recognize a hidden Threads short link locally');
+    $threads->handle($incoming, []);
+    $threads->instaDownload($short);
+    $id = $next();
+    $pending = $load($id);
+    checkNas(count(glob("$dir/*.job")) === 1 && $pending['canonical'] === $short && $pending['service'] === 'threads'
+        && $pending['requester'] === $retryKey && !str_contains(json_encode($pending), 'private')
+        && $pending['expires_at'] === null && !$threadsBot->sent, 'Queue offline without tracking or server resolution');
+    checkNas(YoutubeQueue::process($dir, $id, $pending, $threadsBot) === ['threads'=>'/share/Share_01'],
+        'Dispatch only a safe path with the Threads feature, independently of YouTube');
+    mkdir("$dir/$id.ready");
+    file_put_contents("$dir/$id.ready/failure", 'missing');
+    YoutubeQueue::process($dir, $id, $load($id), $threadsBot);
+    checkNas(!$threadsBot->sent && !$threadsBot->claims && isset($threadsBot->errors[0]['reply_markup'])
+        && str_contains($threadsBot->messages[0], 'post data') && !str_contains($threadsBot->messages[0], 'private'),
+        'A shell is not evidence of privacy. Release and offer Retry');
+    $threadsBot->userId = 103;
+    $threads->handleCallback('retry_insta', ['message'=>['chat'=>['id'=>-321], 'message_id'=>52,'reply_to_message'=>$source]]);
+    $id = $next();
+    checkNas($load($id)['retry'] === 1 && $load($id)['requester'] !== $retryKey, 'Charge the person retrying');
+    $slide = ['type'=>'video','size'=>7];
+    $manifest = ['post'=>'/@fixture.user/post/Ab_C-02','title'=>'Post <caption>','items'=>[$slide,$slide]];
+    $album = static function (string $id, array $data) use ($dir): void {
+        mkdir("$dir/$id.ready");
+        file_put_contents("$dir/$id.ready/album.json", json_encode($data, JSON_THROW_ON_ERROR));
+        file_put_contents("$dir/$id.ready/item-0.mp4", 'fixture');
+        file_put_contents("$dir/$id.ready/item-1.mp4", 'fixture');
+    };
+    $album($id, $manifest);
+    $threadsBot->chatId = -777;
+    YoutubeQueue::process($dir, $id, $load($id), $threadsBot);
+    checkNas(count($threadsBot->sent) === 1 && $threadsBot->sent[0][0] === -321 && $threadsBot->sent[0][1] === 51
+        && $threadsBot->sent[0][2]['message_thread_id'] === 8 && str_contains($threadsBot->sent[0][2]['caption'], '&lt;caption&gt;')
+        && $threadsBot->sent[0][3] === ['video','video'] && $threadsBot->chatId === -777,
+        'Process and deliver the album in the original topic, restoring worker context');
+    $threadsBot->chatId = -321;
+    $threads->instaDownload('https://threads.net/@Fixture.User/post/Ab_C-02/');
+    $id = $next();
+    checkNas(YoutubeQueue::process($dir, $id, $load($id), $threadsBot) === ['threads'=>$manifest['post']], 'Direct path');
+    $album($id, $manifest);
+    YoutubeQueue::process($dir, $id, $load($id), $threadsBot);
+    checkNas(count($threadsBot->sent) === 1, 'Direct post edit shares the short link delivery acknowledgement');
+    ++$threadsBot->messageId;
+    $threads->handle($incoming, []);
+    $id = $next();
+    mkdir("$dir/$id.ready");
+    file_put_contents("$dir/$id.ready/failure", 'region');
+    YoutubeQueue::process($dir, $id, $load($id), $threadsBot);
+    checkNas(count($threadsBot->sent) === 1 && count($threadsBot->messages) === 2
+        && str_contains($threadsBot->messages[1], 'region')
+        && !preg_match('/retry|try again|private|downloads\.failed|attempts_exhausted/i', $threadsBot->messages[1])
+        && !isset($threadsBot->errors[1]['reply_markup']) && $threadsBot->errors[1]['message_thread_id'] === 8
+        && $threadsBot->errors[1]['reply'] && !file_exists("$dir/$id.job") && !file_exists("$dir/$id.sending")
+        && $threadsBot->claimSourceMessageAction('media_download', $short),
+        'Retire the region restriction with one topic reply, no retry prompt and no lingering claim');
+    foreach (['mismatch', 'partial', 'disabled', 'inactive'] as $fault) {
+        ++$threadsBot->messageId;
+        $threads->instaDownload($direct);
+        $id = $next();
+        $album($id, $fault === 'mismatch' ? ['post'=>'/@other/post/id'] + $manifest : $manifest);
+        if ($fault === 'partial') { unlink("$dir/$id.ready/item-1.mp4"); }
+        if ($fault === 'disabled') { $threadsBot->unavailable = ['media_threads']; }
+        if ($fault === 'inactive') { $threadsBot->since = time()+1; }
+        $before = count($threadsBot->errors);
+        YoutubeQueue::process($dir, $id, $load($id), $threadsBot);
+        checkNas(!glob("$dir/*.job") && count($threadsBot->sent) === 1
+            && count($threadsBot->errors) === $before + (int)in_array($fault, ['mismatch','partial'], true)
+            && $threadsBot->claimSourceMessageAction('media_download', $direct),
+            "Retire invalid or disabled Threads job without partial delivery: $fault");
+        $threadsBot->unavailable = [];
+    }
     $bot->since = 0;
     $bot->chatId = -101;
     // Three ordinary messages from the same user arrive before the first download finishes.
@@ -296,6 +394,8 @@ SH);
     ], 0, 'ownerA');
     foreach (range(1, 32 - count($links)) as $i) { checkNas($admit(-200-$i, 92), 'Backlog across chats'); }
     checkNas(!$admit(-102, 92), 'Changing chat cannot bypass the requester limit');
+    checkNas(!YoutubeQueue::enqueue(['url'=>'https://threads.net/t/Fixture', 'chat_id'=>-102, 'message_id'=>73,
+        'requester_id'=>92, 'time'=>time()], 0, 'ownerA'), 'Threads shares the YouTube requester budget');
     // An edit adds one new video while the requester is at the storage limit.
     $burst['text'] .= ' '.$canonical;
     $bot->incomingMessage = new IncomingMessage('fixture', json_encode(['message'=>$burst]));

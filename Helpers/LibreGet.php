@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
+use kirde\KobametalBot\Instagram;
 use LengthException;
 use RuntimeException;
 
@@ -192,6 +193,55 @@ final class LibreGet
         }
         ksort($paths, SORT_NUMERIC);
         return $paths;
+    }
+
+    /** Validate every NAS slide before publishing any of them. Leave .ready intact for crash recovery. */
+    public static function prepareThreadsAlbum(string $ready, array $job): array
+    {
+        $album = json_decode(file_get_contents("$ready/album.json"), true, 8, JSON_THROW_ON_ERROR);
+        $url = 'https://www.threads.com'.($album['post'] ?? '');
+        $items = $album['items'] ?? null;
+        if (MediaLink::threadsPost($url) !== $url
+            || (MediaLink::threadsPost($job['canonical']) !== null && $job['canonical'] !== $url)
+            || !is_array($items) || !array_is_list($items) || !$items || count($items) > 40
+            || !is_string($album['title'] ?? null) || strlen($album['title']) > 4096) {
+            throw new RuntimeException('Invalid Threads album');
+        }
+        $paths = [];
+        $bytes = 0;
+        foreach ($items as $index=>$item) {
+            $ext = match ($item['type'] ?? null) {
+                'video'=>'mp4', 'photo'=>'jpg', default=>throw new RuntimeException('Invalid Threads slide'),
+            };
+            $path = "$ready/item-$index.$ext";
+            if (!is_file($path) || is_link($path) || stat($path)['nlink'] !== 1
+                || !is_int($item['size'] ?? null) || $item['size'] < 1 || filesize($path) !== $item['size']
+                || ($bytes += $item['size']) >= Instagram::TELEGRAM_VIDEO_LIMIT_BYTES) {
+                throw new RuntimeException('Incomplete or oversized Threads album');
+            }
+            $paths[] = $path;
+        }
+        $root = RuntimeConfig::sharedPath('temp', RuntimeConfig::load());
+        $budget = new InstagramTranscode($root, $job['requester'], $job['chat_id']);
+        try {
+            return LibreGetJob::withSlot($root, static function (LibreGetJob $slot) use ($album, $paths, $url, $budget): array {
+                $bytes = 0;
+                $media = [];
+                foreach ($paths as $path) {
+                    $local = $slot->directory.'/'.basename($path);
+                    if (!copy($path, $local)) { throw new RuntimeException('Cannot stage Threads media'); }
+                    $slide = LibreGetMedia::validate($local, $slot->run(...), $budget);
+                    if (($bytes += filesize($slide['path'])) >= Instagram::TELEGRAM_VIDEO_LIMIT_BYTES) {
+                        throw new LengthException('Prepared Threads album too large');
+                    }
+                    $media[] = $slide;
+                    $slot->remaining(180);
+                }
+                return self::store(['url'=>$url, 'title'=>$album['title']], $media);
+            });
+        } finally {
+            $budget->release();
+        }
     }
 
     private static function store(array $info, array $items): array
