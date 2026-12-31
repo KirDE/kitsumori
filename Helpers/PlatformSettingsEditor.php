@@ -32,7 +32,7 @@ final class PlatformSettingsEditor
     private const JOB_SCRIPTS = [
         'cli_alert.php', 'cli_apply_decay.php', 'cli_babymetal_feed.php', 'cli_bot_guard.php',
         'cli_memory_dispatch.php', 'cli_memory_worker.php', 'cli_message_cleanup.php',
-        MusicCatalogueSync::SCRIPT,
+        'cli_chat_wrapped.php', MusicCatalogueSync::SCRIPT,
     ];
 
     private static function check(bool $valid): void
@@ -138,6 +138,9 @@ final class PlatformSettingsEditor
                 && is_array($job['args'] ?? []) && array_is_list($job['args'] ?? []));
             if ($job['script'] === MusicCatalogueSync::SCRIPT) {
                 self::check($profile !== null && $name === MusicCatalogueSync::JOB && ($job['args'] ?? []) === [$profile]);
+            }
+            if ($job['script'] === 'cli_chat_wrapped.php') {
+                self::check($name === 'chat_wrapped' && ($job['args'] ?? []) === ['--scheduled']);
             }
             foreach ($job['args'] ?? [] as $arg) {
                 self::check(is_scalar($arg) && !str_contains((string)$arg, "\0"));

@@ -10,7 +10,7 @@ use kirde\KobametalBot\Helpers\StringsHelper;
  */
 class Stats
 {
-    private const TELEGRAM_SYSTEM_USER_ID = 777000;
+    public const TELEGRAM_SYSTEM_USER_ID = 777000;
 
     // The archive stores plain text without mention entities. Skip links and email addresses before matching usernames.
     private const PING_PATTERN = '~(?:\b(?:[a-z][a-z0-9+.-]*://|www\.|t\.me/)[^\s<>]+'
@@ -720,7 +720,7 @@ class Stats
         return $chatId . ':' . $messageId;
     }
 
-    private static function buildMessageLink(int $chatId, int $messageId): ?string
+    public static function buildMessageLink(int $chatId, int $messageId): ?string
     {
         $chatIdString = (string)$chatId;
         if (!str_starts_with($chatIdString, '-100') || $messageId <= 0) {

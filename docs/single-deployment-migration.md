@@ -212,6 +212,145 @@ responses can consume up to ten seconds of combined waiting. A lost
 acknowledgement never triggers an automatic resend or a plain-text fallback.
 Alert jobs report failed or partial delivery to the scheduler with exit 70.
 
+### Annual Chat Wrapped
+
+The CLI uses the same registry, worker identity, archive and chat settings.
+No job is enabled by installing the code. Run `php tests/test_chat_wrapped.php`
+for a self-contained SQLite, GD and fake transport test. Run
+`php tests/test_chat_wrapped_stories.php` for local story selection and sources,
+and `php tests/test_chat_wrapped_coverage.php` for partial years, language
+selection, participant credits and reaction ranking.
+
+For archive inspection, use the normal operator environment with
+`BOT_PLATFORM_CONFIG_FILE`. These examples make no Telegram requests.
+
+```sh
+php cli_platform.php --all cli_chat_wrapped.php --dry-run --year="$YEAR"
+BOT_ID="$INSTANCE" php cli_chat_wrapped.php --preview --chat="$GROUP" --year="$YEAR"
+```
+
+Dry run is the default. It prints one JSON record per candidate.
+Preview also writes four to ten 1080 × 1080 JPEGs to the shared private `temp`
+directory and reports their paths. Remove those preview files after review.
+Both modes use normal platform bootstrap and require database access.
+Negative archive IDs are candidates, so previews may include former groups.
+
+The default year is the previous calendar year on the bot clock. An explicit
+current year includes only the history available at execution time. Each
+report uses the chat timezone, from January 1 inclusive to the next January 1
+exclusive. Archive DATETIME values are interpreted in the configured bot
+timezone, falling back to the PHP clock. Legacy clock changes and repeated
+wall-clock minutes during a DST change cannot be recovered from DATETIME.
+
+Counts reflect archived messages, including each photo in an album. The job
+skips commands, service events, unknown types without a value, nonpositive
+authors, the current bot and the Telegram system sender. Other bot accounts
+cannot always be identified from historical rows. Replies count positive
+reply references, including references to earlier years. The peak minute
+is a clock minute. Ties use the earliest bucket. The card reports photos
+in that minute separately. The text conversation record requires at least
+two writers. Each group's settings select the locale with the configured
+instance default as fallback. The report includes that locale and the
+inclusive calendar span (`span_days`) between the first and last eligible
+local dates. The cover compares active days with this span. If either year
+boundary is missing (`partial`), months outside the observed interval are
+marked with dashes and the bundled caption includes the dates. Custom
+captions can include `{period}` alongside `{year}`. These dates do not
+establish when a bot joined or whether the archive is complete.
+
+The four overview cards are followed by up to six additional pages, depending
+on the evidence. The bundled `wrapped` translation domain supports inline
+overrides. The first caption indexes example messages by page number.
+
+* GIF and sticker rankings read legacy and V1 media via
+  `StringsHelper::extractStoredFileId`. Telegram v4 animation and sticker
+  handles are grouped separately by the embedded 64-bit document ID.
+  Rotating references and access hashes do not affect counts. Unsupported
+  handles only contribute to the denominator. The card requires at least
+  two sends of one identified document, reports coverage and notes ties.
+  The first tied document supplies the example. The example links to the
+  latest archived send. In a basic group without message links or a target
+  topic the album can reply to that GIF. Deleted messages may be unavailable.
+  No media is downloaded or reuploaded from history.
+* The recurring phrase must have at least three words, three authors and
+  three distinct days. Case, whitespace and trailing punctuation are normalized.
+  The scan admits up to 30,000 distinct short phrase fingerprints per chat,
+  counts later matches throughout the year and flags a limited sample.
+  The widest spread across authors wins, then days and uses. Links show the
+  first recorded use, both sides of the largest calendar gap and the last use.
+  This does not establish who originally coined a phrase.
+* Friendly awards require a unique leader with at least three occurrences.
+  An author can receive one award. Only shortlisted first names from the
+  current bot's user directory are used on cards. Missing names suppress
+  that nomination. The first observed day is excluded from opening honours.
+  The regular award counts distinct days with a contribution.
+* Format leaders also require a unique lead with at least three messages.
+  A peak minute can show up to three contributors and a remaining count.
+  Other credits identify the first and last recorded media senders, the
+  first observed use and return of a phrase, the authors on both sides
+  of a delayed reply and the author of the reaction highlight. Missing names
+  leave the underlying fact intact. Names appear only on the spoiler images.
+  CLI reports, captions and the optional model request omit participant IDs
+  and names.
+* Social metrics require two different eligible authors and a parent in the
+  same bot, group and year. Mutual replies require both directions.
+  The longest chain counts messages. Reply gaps use local calendar dates.
+  Reaction highlights count distinct other users with active reactions
+  added that year. Ineligible posts are filtered before ranking. Title
+  changes, pins, video chat starts and forum topic
+  creations have separate event counts outside ordinary message totals.
+
+Local editions rank the candidates for each three-row page before resolving
+ties by count and key. A reply across at least 30 calendar days gets top
+priority in conversations. A minute with text on 30 distinct days, or on
+at least seven days covering half the active days, leads the events page.
+Reply chains and exchanges take precedence over replies from one person
+to one post. Service counts fill spare slots. Only selected rows contribute
+links. Localized lines use observed counts and dates, with consecutive days
+claimed only when every date in the range is present.
+
+#### Optional AI editor
+
+Dry runs and ordinary previews never contact a model. Publication and the
+single-group `--preview-ai --chat="$GROUP"` mode can use one structured
+request if an operator supplies the inline profile prompt
+`prompts["chat_wrapped.txt"]`, the provider key, an enabled AI policy
+and the chat's AI feature. AI previews make no Telegram requests but can
+consume the configured `chat_wrapped` AI budget.
+
+The editor receives anonymous metrics and candidate keys. The prompt should
+explain how to prioritize unusual, well-supported observations in `order`
+and choose section keys for lighthearted headings in `playful`. The ranking
+determines page order and which three entries fit each social page.
+Names, raw archive text, file handles, source links and Telegram identifiers
+stay local. Tools and provider storage are disabled for this request.
+Only validated keys can influence the output. All numbers, labels and
+links are rendered locally. Missing settings, budget limits, errors and
+invalid selections fall back to the deterministic edition. The preview
+field `edited` records whether a selection was accepted.
+
+**Publishing is explicit.** `--send` requires one negative `--chat` and
+`--send-all` processes the selected bot's archive candidates. Each nonempty
+report can only go to its source group or supergroup. The bot checks the
+chat type and its current membership before uploading. The optional
+`chatWrappedTopics` setting maps negative group IDs to positive integer
+thread IDs. Totals cover all topics in the group. Each album item has
+its own spoiler. Only the first item carries the HTML caption and source links.
+
+For recurring delivery, the operator can enable one `shared.jobs.chat_wrapped`
+entry with script `cli_chat_wrapped.php`, args `["--scheduled"]` and a schedule
+and timezone chosen after the year has ended in all participating zones.
+The existing tick runs the job for each configured bot. A bot override of
+`false` disables the job, including queued work that has yet to start.
+
+The unique `bot_state` key `chat_wrapped:<year>:<chat_id>` within each
+`bot_name` reserves the album before upload. Bots that share a group have
+independent reports and receipts. An explicit rejection releases the reservation.
+An interrupted, partial or ambiguous upload leaves it pending for operator
+review and blocks automatic resends. A confirmed single-group publication
+also counts toward the annual run. Upload files are removed after the attempt.
+Delivery failures exit with code 70 after processing the remaining groups.
+
 ### Shared music library
 
 All profiles use one storage root at `shared.runtimeRoot/songs`. To keep existing

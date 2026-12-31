@@ -88,6 +88,17 @@ $bot->sendMessage('callback');
 $bot->incomingMessage->data = ['message'=>['is_topic_message'=>false]+$topic];
 $bot->sendMessage('ordinary reply');
 check(array_map(fn($r)=>$r['message_thread_id']??null, $bot->requests) === [null,null,72,null,71,null], 'Topic scope');
+$bot->requests = [];
+$bot->sendMediaGroup([__FILE__, __FILE__]);
+$bot->sendMediaGroup([['path'=>__FILE__, 'type'=>'video'], ['path'=>__FILE__, 'has_spoiler'=>false]],
+    ['has_spoiler'=>true]);
+$bot->sendImage(array_fill(0, 11, __FILE__), ['has_spoiler'=>true]);
+$ordinary = json_decode($bot->requests[0]['media'], true);
+$mixed = json_decode($bot->requests[1]['media'], true);
+check(!array_column($ordinary, 'has_spoiler') && $mixed[0]['has_spoiler'] === true
+    && !isset($mixed[1]['has_spoiler']), 'Spoilers are opt-in and individual items may override them');
+check(count(array_column(json_decode($bot->requests[2]['media'], true), 'has_spoiler')) === 10
+    && $bot->requests[3]['has_spoiler'] === 'true', 'Spoiler survives a final single photo');
 
 foreach ([8, 32, 4040] as $limit) {
     $parts = StringsHelper::splitMarkdownMessage($fence.$body.$fence, $limit);

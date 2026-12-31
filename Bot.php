@@ -1841,6 +1841,9 @@ class Bot
     public function sendPhoto($path, $param = [])
     {
         $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
+        if (($param['has_spoiler'] ?? false) === true) {
+            $post['has_spoiler'] = 'true';
+        }
         if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
@@ -1949,7 +1952,9 @@ class Bot
     public function sendMediaGroup(array $paths, $param = [])
     {
         $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
-        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
+        if (!empty($param['reply_parameters'])) {
+            $post['reply_parameters'] = $param['reply_parameters'];
+        } elseif(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         $media = [];
@@ -1967,6 +1972,10 @@ class Bot
                 'type' => $type,
                 'media' => 'attach://' . $attachName,
             ];
+            if (in_array($type, ['photo', 'video'], true)
+                && ($pathData['has_spoiler'] ?? $param['has_spoiler'] ?? false) === true) {
+                $item['has_spoiler'] = true;
+            }
 
             if ($type === 'video') {
                 if (!empty($pathData['width'])) $item['width'] = (int)$pathData['width'];
@@ -1993,6 +2002,9 @@ class Bot
             } catch (\Throwable $error) {
                 // A failed lookup index must not trigger a duplicate delivery.
                 $this->log('Unable to record sent album caption');
+            }
+            if (!empty($param['temporary_files'])) {
+                return $response;
             }
             foreach ($response['result'] as $index => $sentMessage) {
                 $pathData = $paths[$index] ?? null;
