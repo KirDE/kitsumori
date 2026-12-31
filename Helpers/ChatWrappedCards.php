@@ -93,21 +93,45 @@ final class ChatWrappedCards
         if ($page === 1) {
             $this->page($year, 1, 0xDBCBFF, self::INK, 0x5C24E8,
                 $this->label(!empty($data['partial']) ? 'observed_messages' : 'messages'));
-            $this->text(self::number($data['messages']), 54, 490, 174, 950, $this->accent);
             $first = new DateTimeImmutable($data['first_day']);
             $last = new DateTimeImmutable($data['last_day']);
             $range = $this->label($data['span_days'] === 1 ? 'period_day' : 'period',
                 ['first'=>$first->format('d.m'), 'last'=>$last->format('d.m')]);
-            $this->text($range, 68, 546, 24, 940);
-            $this->bars($data['months'], 1, (int)$first->format('n'), (int)$last->format('n'));
+            if (!empty($data['topics'])) {
+                $this->text(self::number($data['messages']), 60, 386, 112, 950, $this->accent);
+                $this->text($range, 68, 440, 24, 940);
+                $this->calendar($data['topics']);
+            } else {
+                $this->text(self::number($data['messages']), 54, 490, 174, 950, $this->accent);
+                $this->text($range, 68, 546, 24, 940);
+                $this->bars($data['months'], 1, (int)$first->format('n'), (int)$last->format('n'));
+            }
             $this->pair(68, $data['authors'], 'authors');
             $this->pair(558, $data['days'], 'days', ' '.$this->label('out_of', ['total'=>$data['span_days']]));
+        } elseif ($page === 2 && !empty($data['lexicon'])) {
+            $this->page($year, 2, self::INK, 0xF5F1FF, 0xD4FF61, $this->label('dna'));
+            $step = intdiv(574, count($data['lexicon']));
+            foreach ($data['lexicon'] as $i => [$term, $line]) {
+                $y = 265 + $step * $i + intdiv($step, 2);
+                $this->text($term, 68, $y, min(76, intdiv($step, 3)), 940, $this->accent);
+                $this->text($line, 68, $y + 50, 25, 940);
+            }
+            imagefilledrectangle($this->image, 68, 844, 1012, 846, $this->ink);
+            $this->text(sprintf('%02d:00', $data['peak_hour']), 68, 946, 62, 442);
+            $this->text($this->label('hour_summary', ['zone'=>$data['timezone'], 'count'=>max($data['hours'])]),
+                68, 1010, 25, 442);
+            $this->pair(558, $data['night'], 'night');
         } elseif ($page === 2) {
             $this->page($year, 2, self::INK, 0xF5F1FF, 0xD4FF61, $this->label('hour'));
-            $this->text(sprintf('%02d:00', $data['peak_hour']), 56, 466, 155, 660, $this->accent);
-            $this->text($data['timezone'], 68, 520, 23, 680);
+            $dna = $data['dna'];
+            $summary = [];
+            if ($dna['shared_words']) { $summary[] = $this->label('shared_words', ['count'=>$dna['shared_words']]); }
+            if ($dna['profile']) { $summary[] = $this->label('profile_posts', ['count'=>$dna['profile_posts']]); }
+            $this->text(sprintf('%02d:00', $data['peak_hour']), 56, $summary ? 434 : 466, 155, 660, $this->accent);
+            $this->text($data['timezone'], 68, $summary ? 486 : 520, 23, 680);
             imagefilledellipse($this->image, 891, 416, 222, 222, $this->accent);
             imagefilledellipse($this->image, 942, 374, 194, 194, $this->paper);
+            if ($summary) { $this->text(implode('  ·  ', $summary), 68, 537, 23, 944); }
             $this->bars($data['hours'], 3);
             $this->pair(68, max($data['hours']), 'hour_count');
             $this->pair(558, $data['night'], 'night');
@@ -156,6 +180,23 @@ final class ChatWrappedCards
                 }
                 $y += 98;
             }
+        }
+    }
+
+    private function calendar(array $topics): void
+    {
+        $this->text($this->label('topics_by_month'), 68, 504, 27, 940);
+        $columns = count($topics) > 6 ? 2 : 1;
+        $rows = (int)ceil(count($topics) / $columns);
+        $step = intdiv(288, $rows);
+        $i = 0;
+        foreach ($topics as $month => [$term, $count]) {
+            $x = 68 + intdiv($i, $rows) * 484;
+            $y = 522 + ($i % $rows) * $step + intdiv($step, 2) + 10;
+            $size = min(36, intdiv($step, 2));
+            $this->text(ChatWrappedStories::month($this->locale, $month), $x, $y, $size, 68, $this->accent);
+            $this->text($term.'  ·  '.self::number($count), $x + 80, $y, $size, $columns === 2 ? 378 : 850);
+            ++$i;
         }
     }
 

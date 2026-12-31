@@ -84,8 +84,10 @@ final class ChatWrapped
         }
         $settings = $this->bot->chatSettingsRepository();
         $group = $settings->get($chat);
+        // Only ordinary local preview may resolve quotations. Keep them out of the report and editor.
+        $previewLabels = $mode === 'preview' ? [] : null;
         $data = $this->stats->report($chat, $year, new DateTimeZone($settings->defaultTimezone()),
-            new DateTimeZone($group['timezone']));
+            new DateTimeZone($group['timezone']), $previewLabels);
         if (!$data) { return ['status'=>'empty']; }
         $report = ['locale'=>$group['locale']] + $data;
         unset($report['credits']);
@@ -95,7 +97,7 @@ final class ChatWrapped
 
         $languages = $this->bot->languages();
         $stories = (new ChatWrappedStories($this->bot, $chat, $group['locale']))
-            ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null);
+            ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null, $previewLabels ?? []);
         $caption = $stories['caption'];
         $cards = new ChatWrappedCards($languages, $group['locale']);
         $paths = $cards->render($data + $stories['overview'], $this->directory, $stories['pages']);

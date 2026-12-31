@@ -24,6 +24,12 @@ final class ChatWrappedStories
         return substr($date, 8, 2).'.'.substr($date, 5, 2);
     }
 
+    public static function month(string $locale, int $month): string
+    {
+        return \IntlDateFormatter::formatObject(new DateTimeImmutable("2000-$month-01"), 'LLL', $locale)
+            ?: sprintf('%02d', $month);
+    }
+
     private function link(string $section, string $key, int $message): void
     {
         $url = Stats::buildMessageLink($this->chat, $message);
@@ -124,7 +130,67 @@ final class ChatWrappedStories
         return [$heading, $this->t($line, $params)];
     }
 
-    public function build(array $data, ?ChatWrappedEditor $editor): array
+    private function phraseStreak(int $days): array
+    {
+        return [$this->t('phrase_streak', ['count'=>$days]), $this->t('phrase_daily')];
+    }
+
+    /** Enrich the private images only, after selection. The index uses fixed labels, never quotations. */
+    private function localStories(array $data, #[\SensitiveParameter] array $labels, array $credits,
+        array &$pages, array &$overview): void
+    {
+        $dna = $data['dna'];
+        foreach ($dna['months'] as $month => $topic) {
+            $key = 'month'.$month;
+            if (!isset($labels[$key])) { continue; }
+            $overview['topics'][$month] = [$labels[$key], $topic['count']];
+            $this->link('calendar', $key, $topic['start']);
+        }
+        $entries = ['words0'=>$dna['words'][0] ?? null, 'profile0'=>$dna['profile'],
+            'phrases1'=>$dna['phrases'][1] ?? null, 'phrases2'=>$dna['phrases'][2] ?? null,
+            'words1'=>$dna['words'][1] ?? null];
+        foreach ($entries as $key => $entry) {
+            if (!$entry || !isset($labels[$key])) { continue; }
+            $type = match ($key) {
+                'profile0'=>'profile_term', 'words0','words1'=>'local_term', default=>'local_phrase',
+            };
+            $overview['lexicon'][] = [$labels[$key], $this->t($type, [
+                'count'=>$entry['count'], 'users'=>$entry['authors'], 'days'=>$entry['days'],
+            ])];
+            $this->link('dna', $key, $entry['start']);
+            if (count($overview['lexicon']) === 4) { break; }
+        }
+        if (!isset($labels['phrases0'], $pages['meme'])) { return; }
+        $p = $data['meme'];
+        $start = self::date($p['first']);
+        $pickup = self::date($p['pickup_day']);
+        $named = isset($credits['meme'], $credits['pickup']);
+        $peak = match (true) {
+            $p['peak'] === 1 => 'phrase_even',
+            $p['peak_ties'] > 1 => 'phrase_tied',
+            default => 'phrase_peak',
+        };
+        $pages['meme'] = [
+            'section'=>'meme', 'title'=>$this->t('quotation', ['quote'=>$labels['phrases0']]),
+            'rows'=>[
+                [$start.($start === $pickup ? '' : ' – '.$pickup), $named ? $this->t('adoption_named', [
+                    'first'=>$credits['meme'][0], 'next'=>$credits['pickup'][0],
+                ]) : $this->t('adoption')],
+                [$this->t('lines', ['count'=>$p['peak'] === 1 ? $p['count'] : $p['peak']]), $this->t($peak, [
+                    'day'=>self::date($p['peak_day']), 'count'=>$p['count'], 'ties'=>$p['peak_ties'],
+                ])],
+                $p['gap'] === 1 ? $this->phraseStreak($p['days']) : [$this->t('later', ['count'=>$p['gap']]), $named
+                    ? $this->t('comeback_named', ['day'=>self::date($p['return_day']), 'name'=>$credits['meme'][1]])
+                    : $this->t('return', ['day'=>self::date($p['return_day'])])],
+            ],
+            'note'=>$this->t('phrase_span', ['users'=>$p['authors'], 'days'=>$p['days'],
+                'last'=>self::date($p['last'])]),
+        ];
+        $this->link('meme', 'pickup', $p['pickup']);
+        if ($p['peak'] > 1) { $this->link('meme', 'phrase_peak', $p['peak_source']); }
+    }
+
+    public function build(array $data, ?ChatWrappedEditor $editor, #[\SensitiveParameter] array $previewLabels = []): array
     {
         $this->links = [];
         $candidates = [];
@@ -172,26 +238,32 @@ final class ChatWrappedStories
         }
         $phrase = $data['meme'];
         if ($phrase) {
+            $daily = $phrase['gap'] === 1;
             $candidates['meme'] = ['section'=>'meme', 'value'=>$phrase['count'], 'days'=>$phrase['days'],
                 'authors'=>$phrase['authors'], 'gap'=>$phrase['gap']];
             $pages['meme'] = ['rows'=>[
                 [$this->t('words', ['count'=>$phrase['words']]),
                     $this->t('echo', ['count'=>$phrase['count'], 'users'=>$phrase['authors']])],
                 [self::date($phrase['first']).' – '.self::date($phrase['last']), $this->t('seen', ['count'=>$phrase['days']])],
-                [$this->t('later', ['count'=>$phrase['gap']]),
+                $daily ? $this->phraseStreak($phrase['days']) : [$this->t('later', ['count'=>$phrase['gap']]),
                     $this->t($phrase['gap'] >= 30 ? 'encore' : 'return', ['day'=>self::date($phrase['return_day'])])],
             ], 'note'=>$this->t($data['phrase_limit'] ? 'sample' : 'origins')];
             if (isset($credits['meme'])) {
-                [$first, $back] = $credits['meme'];
-                $pages['meme']['rows'][1][1] = $this->t('phrase_story',
-                    ['first'=>$first, 'back'=>$back, 'count'=>$phrase['days']]);
+                [$first, $other] = $credits['meme'];
+                $pages['meme']['rows'][1][1] = $daily
+                    ? $this->t('phrase_bookends', ['first'=>$first, 'last'=>$other])
+                    : $this->t('phrase_story', ['first'=>$first, 'back'=>$other, 'count'=>$phrase['days']]);
             }
             $this->link('meme', 'meme', $phrase['start']);
-            if (isset($phrase['before']) && $phrase['before'] !== $phrase['start']) {
-                $this->link('meme', 'before', $phrase['before']);
+            if (!$daily) {
+                if (isset($phrase['before']) && $phrase['before'] !== $phrase['start']) {
+                    $this->link('meme', 'before', $phrase['before']);
+                }
+                $this->link('meme', 'again', $phrase['return']);
             }
-            $this->link('meme', 'again', $phrase['return']);
-            if ($phrase['return'] !== $phrase['end']) { $this->link('meme', 'last', $phrase['end']); }
+            if ($daily || $phrase['return'] !== $phrase['end']) {
+                $this->link('meme', 'last', $phrase['end']);
+            }
         }
 
         $rows = [];
@@ -246,6 +318,9 @@ final class ChatWrappedStories
             $page['note'] ??= $this->t('archive');
         }
         unset($page);
+        if ($previewLabels && $editor === null) {
+            $this->localStories($data, $previewLabels, $credits, $sorted, $overview);
+        }
         $this->link('minute', 'minute', $data['peak_source']);
         return ['pages'=>array_values($sorted), 'overview'=>$overview, 'caption'=>$this->caption($data, array_keys($sorted)),
             'reply'=>$reply, 'edited'=>$choice !== null];
@@ -260,10 +335,15 @@ final class ChatWrappedStories
         }
         $caption = $this->t('caption', ['year'=>(string)$data['year'], 'period'=>$period]);
         $caption = htmlspecialchars(mb_substr($caption, 0, 220), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        foreach (array_merge(['minute','formats'], $sections) as $index => $section) {
-            $separator = sprintf("\n%02d   ", $index + 3);
+        foreach (array_merge(['calendar','dna','minute','formats'], $sections) as $index => $section) {
+            $separator = sprintf("\n%02d   ", $index + 1);
             foreach ($this->links[$section] ?? [] as $key => $url) {
-                $label = htmlspecialchars($this->t($section === 'formats' ? $key : 'link_'.$key), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                $label = match ($section) {
+                    'calendar' => self::month($this->locale, (int)substr($key, 5)),
+                    'formats' => $this->t($key),
+                    default => $this->t('link_'.$key),
+                };
+                $label = htmlspecialchars($label, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                 $next = $caption.$separator.'<a href="'.$url.'">'.$label.'</a>';
                 if (strlen(mb_convert_encoding(strip_tags($next), 'UTF-16LE', 'UTF-8')) <= 2048) {
                     $caption = $next;

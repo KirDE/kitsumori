@@ -38,8 +38,10 @@ final class ChatWrappedStats
         return array_map('intval', $query->fetchAll(PDO::FETCH_COLUMN));
     }
 
-    public function report(int $chat, int $year, DateTimeZone $storage, DateTimeZone $local): ?array
+    /** A non-null output buffer requests labels for a local, non-AI preview only. */
+    public function report(int $chat, int $year, DateTimeZone $storage, DateTimeZone $local, ?array &$preview = null): ?array
     {
+        if ($preview !== null) { $preview = []; }
         if ($chat >= 0 || $year < 1000 || $year > 9998) {
             throw new \InvalidArgumentException('Invalid group or year');
         }
@@ -54,7 +56,8 @@ final class ChatWrappedStats
         $byFormat = $leaders = [];
         $total = $replies = $burst = $peak = 0;
         $lastMinute = $peakMinute = null;
-        $findings = new ChatWrappedFindings();
+        $lexicon = new ChatWrappedLexicon(BotProfile::strings($this->bot->themeProfile($chat)['stats_words'] ?? []));
+        $findings = new ChatWrappedFindings($lexicon);
         foreach ($this->rows($chat, $from, $until) as
             [$date, $sender, $type, $parent, $id, $content, $recipient, $parentType, $original]) {
             $sender = (int)$sender;
@@ -115,6 +118,9 @@ final class ChatWrappedStats
         }
         $bestDay = array_search(max($days), $days, true);
         $more = $findings->result();
+        if ($preview !== null) {
+            $preview = $this->previewLabels($lexicon, $chat, $from, $until);
+        }
         $more['credits']['minute'] = $peakPeople;
         $formatLeaders = [];
         foreach ($leaders as $format => $leader) {
@@ -144,6 +150,25 @@ final class ChatWrappedStats
             'partial'=>$first !== "$year-01-01" || $last !== "$year-12-31",
             'span_days'=>(new DateTimeImmutable($first, $local))->diff(new DateTimeImmutable($last, $local))->days + 1,
         ] + $more;
+    }
+
+    /** Recheck a bounded set of source messages. Edited or unavailable terms stay anonymous. */
+    private function previewLabels(ChatWrappedLexicon $lexicon, int $chat, string $from, string $until): array
+    {
+        $ids = $lexicon->previewSources();
+        if (!$ids) { return []; }
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $query = $this->db->prepare("SELECT message_id, user_id, type, message FROM {$this->table}
+            WHERE bot_name=? AND chat_id=? AND date>=? AND date<? AND message_id IN ({$marks})
+              AND type IN ('text','rich_message')");
+        $query->execute([$this->bot->botName, $chat, $from, $until, ...$ids]);
+        $sources = [];
+        while ([$id, $user, $type, $content] = $query->fetch(PDO::FETCH_NUM)) {
+            if ($this->eligible((int)$user, $type)) {
+                $sources[$id] = StringsHelper::getPlainMessageText((string)$content, $type);
+            }
+        }
+        return $lexicon->previewLabels($sources);
     }
 
     private function eligible(int $user, ?string $type): bool
@@ -183,7 +208,7 @@ final class ChatWrappedStats
         }
         try {
             $query = $this->db->prepare("SELECT m.date, m.user_id, m.type, m.reply_to_message_id, m.message_id,
-                    CASE WHEN m.type IN ('animation','sticker') OR (m.type='text' AND LENGTH(m.message)<=280)
+                    CASE WHEN m.type IN ('animation','sticker','text','rich_message')
                          THEN m.message END, p.user_id, p.type, p.date
                 FROM {$this->table} m LEFT JOIN {$this->table} p
                   ON p.bot_name=m.bot_name AND p.chat_id=m.chat_id AND p.message_id=m.reply_to_message_id
