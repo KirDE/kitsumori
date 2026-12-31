@@ -3,7 +3,7 @@ declare(strict_types=1);
 require dirname(__DIR__).'/vendor/autoload.php';
 
 use kirde\KobametalBot\{Bot, IncomingMessage, Instagram, Spotify};
-use kirde\KobametalBot\Helpers\{CacheHelper, ChatSettings};
+use kirde\KobametalBot\Helpers\{CacheHelper, ChatSettings, LibreGetSource, SocialMediaV3};
 use kirde\KobametalBot\Modules\{InstagramModule, SpotifyModule};
 
 function routeCheck(bool $ok, string $reason): void
@@ -161,11 +161,18 @@ if ($storiesDisabled) {
 file_put_contents($root.'/config.php', '<?php return '.var_export($platform, true).';');
 try {
     $bot = new LibreRouteBot();
+    $thread = 'https://www.threads.com/@fixture.user/post/Ab_C-02';
+    $alias = 'https://threads.net/@Fixture.User/post/Ab_C-02/?xmt=private#reply';
+    $sharedPost = 'https://www.threads.com/share/Share_01';
     $story = 'https://instagram.com/stories/fixture.user/123456/?igsh=original';
     $storyCallback = static fn(string $text) => ['message'=>['chat'=>['id'=>-12], 'message_id'=>35,
         'reply_to_message'=>['message_id'=>34, 'text'=>$text]]];
     if ($storiesDisabled) {
         $stories = new StoryRoute($bot);
+        foreach ([$alias, $sharedPost] as $link) {
+            $post = new IncomingMessage('fixture', json_encode(['message'=>['text'=>$link]]));
+            routeCheck($stories->shouldHandle($post) === ($argv[2] === 'libreget'), 'Threads requires the selected LibreGet provider');
+        }
         $stories->instaDownload($story);
         $stories->handleCallback('retry_insta', $storyCallback($story));
         routeCheck(count($bot->warnings) === 1 && isset($bot->warnings[0][1]['reply_markup'])
@@ -415,6 +422,130 @@ try {
         'Retrying the edit delivers after the first upload failed');
     $original->instaDownload($short);
     routeCheck(count($racing->uploads) === 2, 'The acknowledged direct retry also covers the short URL');
+
+    // Exercise the real adapter, bounded runner and Retry path with local tools and a fake Telegram sink.
+    $threadBot = new LibreRouteBot();
+    $threads = new InstagramModule($threadBot);
+    foreach ([$thread, $alias, 'http://threads.com/@fixture.user/post/Ab_C-02/',
+        'https://www.threads.net/@fixture.user/post/Ab_C-02'] as $link) {
+        routeCheck(ChatSettings::mediaFeature($link) === 'media_threads' && LibreGetSource::resolve($link) === $thread
+            && SocialMediaV3::requestUrl($link) === null, 'Canonical Threads post without tracking or RapidAPI');
+    }
+    foreach (['threads.com', 'www.threads.com', 'threads.net', 'www.threads.net'] as $host) {
+        foreach (['t', 'share'] as $kind) {
+            $short = "https://$host/$kind/Ab_C-02/";
+            $link = $short.'?xmt=private#reply';
+            $post = new IncomingMessage('fixture', json_encode(['message'=>['text'=>$link]]));
+            routeCheck($threads->shouldHandle($post), 'Recognize Threads short links locally');
+            $hops = [];
+            $resolved = LibreGetSource::resolve($link, static function ($url) use (&$hops, $alias) {
+                $hops[] = $url;
+                return $alias;
+            });
+            routeCheck($hops === [$short] && $resolved === $thread, 'Strip tracking before the first hop and require a direct post');
+        }
+    }
+    $chain = [$sharedPost, 'https://threads.net/t/Id_2', 'https://www.threads.com/share/Id-3', $alias];
+    routeCheck(LibreGetSource::resolve($sharedPost, fn($url) => $chain[array_search($url, $chain, true) + 1]) === $thread,
+        'Three same-service hops may end at a direct post');
+    foreach (['https://threads.com/@fixture', 'https://threads.net/search?q=hello',
+        'https://threads.com/@fixture/post/', 'https://threads.com/@fixture/post/code/other',
+        'https://threads.net/@fixture/post/code%2fother', 'https://threads.com.evil.invalid/@fixture/post/code',
+        'https://evil.threads.net/@fixture/post/code', 'https://user@threads.net/@fixture/post/code',
+        'https://threads.com:443/@fixture/post/code', 'https://threads.com/redirect?url='.$thread,
+        'https://threads.net/t/', 'https://threads.com/share/id/extra', 'https://threads.com/t/code%2fother',
+        'https://evil.threads.net/t/code', 'https://threads.net.evil.invalid/share/code',
+        'https://user@threads.com/share/id', 'https://threads.net:443/t/id'] as $link) {
+        routeCheck(!$threads->shouldHandle(new IncomingMessage('fixture', json_encode(['message'=>['text'=>$link]]))),
+            'Only supported Threads paths can trigger a download');
+        try {
+            LibreGetSource::resolve($link, fn()=>throw new LogicException('Unexpected redirect lookup'));
+            throw new LogicException('Invalid Threads URL accepted');
+        } catch (RuntimeException) {}
+    }
+    foreach (['https://instagram.com/p/fixture/', 'https://threads.net/@fixture', 'https://evil.threads.com/t/id',
+        'https://threads.net:443/t/id', 'https://threads.com/share/id/other', $sharedPost] as $target) {
+        $lookups = 0;
+        try {
+            LibreGetSource::resolve($sharedPost, static function () use (&$lookups, $target) {
+                ++$lookups;
+                return $target;
+            });
+            throw new LogicException('Invalid Threads redirect accepted');
+        }
+        catch (RuntimeException) {}
+        routeCheck($lookups === ($target === $sharedPost ? 3 : 1), 'Validate every redirect and bound loops');
+    }
+    $source['caption'] = 'Post';
+    $source['caption_entities'] = [['type'=>'text_link', 'url'=>$alias, 'offset'=>0, 'length'=>4]];
+    $incoming = new IncomingMessage('fixture', json_encode(['message'=>$source]));
+    $threadBot->disabled = ['media_threads'];
+    routeCheck(!$threads->shouldHandle($incoming), 'Respect the Threads chat switch on hidden caption links');
+    $shortBot = new LibreRouteBot();
+    $shortRoute = new LibreSocialRoute($shortBot);
+    $shortAlias = 'https://threads.net/share/Share_01/?xmt=private';
+    $shortBot->disabled = ['media_threads'];
+    $shortRoute->instaDownload($shortAlias);
+    routeCheck(!$shortRoute->requested && !$shortBot->claims, 'A disabled chat cannot start short-link resolution');
+    $shortBot->disabled = [];
+    $shortRoute->responses[$sharedPost] = new RuntimeException('Could not resolve short link');
+    $shortRoute->instaDownload("$sharedPost $shortAlias");
+    routeCheck($shortRoute->requested === [$sharedPost] && !$shortBot->claims && isset($shortBot->warnings[0][1]['reply_markup']),
+        'Short-link aliases share a claim and a failed lookup offers Retry');
+    $shortRoute->resolved[$sharedPost] = $thread;
+    $shortRoute->responses[$sharedPost] = $shortRoute->responses[$thread] = [$video];
+    routeCheck($shortRoute->retryDownload($shortAlias) === true, 'Retry can resolve the short link');
+    $shortRoute->instaDownload("$shortAlias $alias");
+    routeCheck($shortRoute->requested === [$sharedPost, $sharedPost, $thread] && count($shortBot->uploads) === 1,
+        'A direct post edit shares the resolved short-link delivery acknowledgement');
+    $threadBot->disabled = ['media_instagram'];
+    routeCheck($threads->shouldHandle($incoming) && !$threads->shouldHandle(new IncomingMessage('fixture',
+        json_encode(['message'=>$source + ['sender_chat'=>['id'=>-123]]]))), 'Independent Threads switch and channel policy');
+    $albumBot = new LibreRouteBot();
+    $albumRoute = new LibreSocialRoute($albumBot);
+    $albumRoute->responses[$thread] = [$photo(1), $video, $photo(2)];
+    $albumRoute->afterDownload = static function () use ($albumBot): void { $albumBot->disabled = ['media_threads']; };
+    $albumRoute->instaDownload($thread);
+    routeCheck(!$albumBot->uploads && !$albumBot->claims, 'Recheck the Threads switch before delivery');
+    $albumBot->disabled = [];
+    $albumRoute->afterDownload = null;
+    $albumRoute->instaDownload("$alias $thread");
+    routeCheck(count($albumBot->uploads) === 1 && $albumBot->uploads[0][0] === ['1.jpg','clip.mp4','2.jpg'],
+        'Keep Threads photos and videos together in source order');
+    putenv('LIBREGET_BIN_DIR='.$root);
+    $tools = [
+        'libreget-cli'=><<<'SH'
+dir=$(dirname "$0")
+[ "$3" = 'https://www.threads.com/@fixture.user/post/Ab_C-02' ] || exit 2
+echo "$2" >> "$dir/calls"
+if [ ! -f "$dir/allow" ]; then echo "HTTP 429 https://invalid.example/?token=private" >&2; exit 1; fi
+if [ "$2" = info ]; then
+    printf '{"url":"%s","platform":"threads","media_type":"Video","title":"Post"}\n' "$3"
+else
+    echo video > "$5/clip.mp4"
+    printf '{"type":"complete","success":true,"platform":"threads","file_path":"%s/clip.mp4"}\n' "$5"
+fi
+SH,
+        'ffprobe'=><<<'SH'
+echo '{"streams":[{"codec_type":"video","codec_name":"h264","width":720,"height":1280,"duration":2}],"format":{"format_name":"mp4"}}'
+SH,
+        'ffmpeg'=>'for last do :; done; echo processed > "$last"',
+    ];
+    foreach ($tools as $name=>$script) {
+        file_put_contents("$root/$name", "#!/bin/sh\nset -eu\n".str_replace("\r\n", "\n", $script));
+        chmod("$root/$name", 0700);
+    }
+    $threads->handle($incoming, []);
+    routeCheck(!$threadBot->uploads && !$threadBot->claims && count($threadBot->warnings) === 1
+        && str_contains($threadBot->warnings[0][0], 'rate limited') && !str_contains($threadBot->warnings[0][0], 'private')
+        && isset($threadBot->warnings[0][1]['reply_markup']) && file_get_contents("$root/calls") === "info\n",
+        'A 429 releases the claim, offers Retry and avoids automatic retries');
+    touch("$root/allow");
+    $threads->handleCallback('retry_insta', ['message'=>['chat'=>['id'=>-12], 'message_id'=>35, 'reply_to_message'=>$source]]);
+    $threads->instaDownload("$thread $alias");
+    routeCheck(count($threadBot->uploads) === 1 && $threadBot->deletions === [35]
+        && $threadBot->uploads[0][1]['height'] === '1280' && file_get_contents($threadBot->uploads[0][0][0]) === "processed\n"
+        && file_get_contents("$root/calls") === "info\ninfo\ndownload\n", 'Retry the hidden post once and deduplicate domain aliases');
     echo "libreget_routing=passed\n";
 } finally {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),

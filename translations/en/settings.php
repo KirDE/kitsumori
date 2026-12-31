@@ -55,6 +55,7 @@ Disabled downloaders ignore links. Settings do not change personal permissions o
     'media_facebook' => '📘 Facebook',
     'media_twitter' => '𝕏 X / Twitter',
     'media_pinterest' => '📌 Pinterest',
+    'media_threads' => '🧵 Threads',
     'permission_granted' => 'Permission for {name} to use {feature} was granted.',
     'permission_revoked' => 'Permission for {name} to use {feature} was revoked.',
     'user_unconfirmed' => 'Could not confirm that {name} is the current username of a user known to the bot. Use the numeric Telegram ID.',

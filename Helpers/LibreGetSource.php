@@ -27,7 +27,7 @@ final class LibreGetSource
                 'www.tiktok.com', 'tiktok.com' => preg_match('~^/t/[a-zA-Z0-9_-]+/?$~D', $path),
                 'api.pinterest.com' => $hop > 0 && preg_match('~^/url_shortener/[\w-]+(?:/redirect)?/?$~D', $path),
                 'www.facebook.com', 'facebook.com', 'm.facebook.com' => preg_match('~^/share/[vr]/[a-zA-Z0-9_-]+/?$~D', $path),
-                default => false,
+                default => $feature === 'media_threads' && MediaLink::threadsShortLink($url) !== null,
             };
             if ($short) {
                 if ($hop === 3) { break; }
@@ -59,6 +59,10 @@ final class LibreGetSource
                     }
                     if (preg_match('~^/(?:p|reels?|tv)/[\w-]+/?$~D', $path)) { return $base.$path; }
                     break;
+                case 'media_threads':
+                    $post = MediaLink::threadsPost($url);
+                    if ($post !== null) { return $post; }
+                    break;
                 case 'media_facebook':
                     if (!in_array($host, ['facebook.com','www.facebook.com','m.facebook.com','web.facebook.com'], true)) { break; }
                     if ($id && ctype_digit($id)) { return $base.'/watch/?v='.$id; }
@@ -89,6 +93,10 @@ final class LibreGetSource
     private static function redirect(string $url): string
     {
         $ch = curl_init($url);
+        // Threads redirects anonymous HEAD requests without a User-Agent to an unsupported-browser page.
+        if (MediaLink::threadsShortLink($url) !== null) {
+            curl_setopt($ch, CURLOPT_USERAGENT, 'KitsuMori/1.0');
+        }
         curl_setopt_array($ch, [
             CURLOPT_NOBODY => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,

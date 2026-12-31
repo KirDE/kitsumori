@@ -55,6 +55,7 @@ return [
     'media_facebook' => '📘 Facebook',
     'media_twitter' => '𝕏 X / Twitter',
     'media_pinterest' => '📌 Pinterest',
+    'media_threads' => '🧵 Threads',
     'permission_granted' => 'Права для {name} на функцию {feature} были предоставлены.',
     'permission_revoked' => 'Права для {name} на функцию {feature} были отозваны.',
     'user_unconfirmed' => 'Не удалось подтвердить, что {name} — текущее имя известного боту пользователя. Укажите числовой Telegram ID.',

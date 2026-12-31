@@ -28,7 +28,11 @@ checkRuntime($pdo->query('SELECT COUNT(*) FROM rp_bot_runtime_settings_audit')->
 $config=['botProfile'=>'assistant','runtimePolicies'=>$r->all()];
 $profile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
 checkRuntime(in_array('summary',$profile['modules'],true)&&in_array('translate',$profile['modules'],true),'PMN exposes summary/translation from DB');
-foreach(['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
+foreach(['spotify','instagram','youtube','tiktok','facebook','twitter','pinterest','threads'] as $site){checkRuntime($profile['features']['media_'.$site],'DB enables '.$site);}
+$old=$base;
+unset($old['features']['media_threads']);
+checkRuntime(!RuntimePolicy::forChat(['runtimePolicies'=>[0=>$old]],-100)['runtimeSettings']['features']['media_threads'],
+    'Legacy policies remain valid with Threads off before initialization');
 $scoped=$base['modules'];$scoped=array_values(array_diff($scoped,['summary','instagram','spotify']));
 checkRuntime($r->write(-100,['modules'=>$scoped,'ai'=>['model'=>ChatAiPolicy::ASTRA,'web_search'=>false]],7,0),'write destination override');
 $config['runtimePolicies']=$r->all();$scopeProfile=BotProfile::resolve(RuntimePolicy::forChat($config,-100));
@@ -46,6 +50,9 @@ $repo=new ChatSettingsRepository($pdo,'rp_','@A',[],$config);
 checkRuntime($repo->enabled(-100,'media_youtube'),'DB default features reach chat repository');
 checkRuntime($repo->change(-100,'media_youtube',false,7,0),'existing chat override can disable media');
 checkRuntime(!$repo->enabled(-100,'media_youtube'),'chat override wins over DB instance default');
+checkRuntime($repo->change(-100,'media_threads',false,7,1) && !$repo->enabled(-100,'media_threads')
+    && $repo->enabled(-101,'media_threads') && $repo->enabled(-100,'media_instagram'),
+    'Threads opt-out is independent of Instagram and other chats');
 foreach([
  ['modules'=>['unknown']],['modules'=>['summary']],['modules'=>['psycho']],['modules'=>['music']],['modules'=>['user']],['modules'=>['ai','ai']],
  ['ai'=>['model'=>'not-a-model']],['ai'=>['web_search'=>'yes']],['features'=>['unknown'=>true]],

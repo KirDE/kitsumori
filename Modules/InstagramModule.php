@@ -257,9 +257,10 @@ class InstagramModule extends Module
     private function normalizeDownloadableUrl(string $url): ?string
     {
         $url = MediaLink::normalize($url);
-        if ($url === null || !$this->hasSupportedHost($url)) {
-            return null;
-        }
+        if ($url === null) { return null; }
+        $threads = MediaLink::threadsPost($url) ?? MediaLink::threadsShortLink($url);
+        if ($threads !== null) { return $this->usesLibreGet() ? $threads : null; }
+        if (!$this->hasSupportedHost($url)) { return null; }
 
         if ($this->useNasFor($url)) {
             try { return YoutubeQueue::canonical($url); }

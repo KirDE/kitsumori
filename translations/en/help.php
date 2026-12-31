@@ -9,7 +9,7 @@ return [
     'intro' => 'Here is what I can do:
 
 ',
-    'links' => '<i>Send me an Instagram, YouTube or TikTok link and I will try to download the video!</i>',
+    'links' => '<i>Send me an Instagram, Threads, YouTube or TikTok link and I will try to download the video!</i>',
     'empty' => 'You have no available commands.',
     'ai' => 'Internal AI provider module.',
     'chatsettings' => 'Current chat settings for its administrators.',
@@ -20,7 +20,7 @@ return [
     'imageedit' => 'Edit images with AI.',
     'imagefile' => 'Reply to a Bot image to get its original file.',
     'image' => 'Generate images with AI.',
-    'instagram' => 'Download videos/photos from Instagram, YouTube, TikTok, Facebook, X/Twitter and Pinterest.',
+    'instagram' => 'Download videos/photos from Instagram, Threads, YouTube, TikTok, Facebook, X/Twitter and Pinterest.',
     'meme' => 'Meme generator: /meme &lt;description&gt; (AI) or /meme &lt;text 1&gt; | &lt;text 2&gt; | &lt;text 3&gt;',
     'music' => 'Get a song’s audio file.',
     'psycho' => 'Explore what a song says about its listener.',

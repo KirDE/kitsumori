@@ -11,7 +11,7 @@ edits, Retry callbacks and queued work. There is no automatic provider fallback.
 
 | Key | Default | Other value |
 | --- | --- | --- |
-| `shared.mediaDownloader` | `libreget` for Instagram posts and Reels, TikTok, YouTube, Facebook, X/Twitter and Pinterest | `rapidapi` restores the legacy social client for those links |
+| `shared.mediaDownloader` | `libreget` for Instagram posts and Reels, Threads, TikTok, YouTube, Facebook, X/Twitter and Pinterest | `rapidapi` restores the legacy social client and skips Threads |
 | `shared.instagramStoriesDownloader` | `rapidapi` for [individual Instagram Stories](instagram-stories.md) with the existing `shared.instaDownloaderRapidApiKeys` pool | `disabled` pauses Story downloads |
 | `shared.spotifyDownloader` | `rapidapi` with the existing `shared.rapidApiSpotifyKey` | `disabled` pauses Spotify downloads, including short links |
 
@@ -149,6 +149,31 @@ the CLI title, which may be shorter than the source description.
 `libreget_download` records in the bot-scoped Instagram log contain the
 service, elapsed time and item count or a controlled failure reason.
 Offline coverage lives in `tests/test_libreget*.php` and `tests/test_instagram_video.php`.
+
+### Threads
+
+LibreGet handles public Threads posts at `/@example/post/Ab_C-02` and
+short links at `/t/Ab_C-02` and `/share/Ab_C-02`. All three forms work on
+`threads.com` and `threads.net` with or without `www.`. The bot recognizes
+these paths locally, strips tracking parameters and fragments and preserves
+the case of the link ID. Profiles, searches and other paths are ignored.
+
+Only after chat and channel checks does LibreGet resolve a short link.
+It follows up to three HTTPS redirects within the allowed Threads hosts.
+The CLI receives only a validated direct post URL. A failed lookup releases
+the claim and offers Retry. Short and direct links that resolve to the same
+post share delivery acknowledgements for the source message, including edits.
+
+The shared social module uses the independent `media_threads` switch
+in chat settings. Migration 032 enables missing bot defaults and records
+the change in the runtime settings audit. It preserves explicit opt-outs
+and chat overrides. Older database policies without this key keep Threads
+off until the migration runs.
+
+The server validates photos, videos and ordered carousels through the
+usual LibreGet path. Availability depends on access from the server.
+An HTTP 429 releases the source claim and offers manual Retry without
+calling another provider or starting an automatic retry loop.
 
 ### Compatibility check on 2026-12-30
 
