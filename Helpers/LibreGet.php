@@ -56,8 +56,8 @@ final class LibreGet
     {
         return LibreGetJob::withSlot($root, static function (LibreGetJob $job) use ($url, $consume, $instagram): array {
             $url = LibreGetSource::resolve($url);
-            $info = json_decode($job->run(['libreget-cli','--json','info',$url], 40), true);
             $platform = substr(ChatSettings::mediaFeature($url), strlen('media_'));
+            $info = json_decode($job->info($url, $platform), true);
             $type = $info['media_type'] ?? '';
             if (($info['url'] ?? null) !== $url || !in_array($info['platform'] ?? '', [$platform,'generic'], true)
                 || !in_array($type, ['Photo','Carousel','Video','Gif'], true)) {

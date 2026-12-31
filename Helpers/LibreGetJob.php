@@ -78,6 +78,24 @@ final class LibreGetJob
         return $remaining;
     }
 
+    public function info(string $url, string $platform): string
+    {
+        $args = ['libreget-cli','--json','info',$url];
+        $deadline = hrtime(true) / 1e9 + 40;
+        try {
+            return $this->run($args, 40);
+        } catch (RuntimeException $error) {
+            // Both attempts and the pause share the original metadata budget.
+            if ($platform !== 'threads' || $error->getCode() !== 429 || $deadline - hrtime(true) / 1e9 < 4) {
+                throw $error;
+            }
+            sleep(3);
+            $remaining = (int)($deadline - hrtime(true) / 1e9);
+            if ($remaining < 1) { throw $error; }
+            return $this->run($args, $remaining);
+        }
+    }
+
     /** No inherited tokens, user cookies or shell. GNU timeout supervises the whole process group. */
     public function run(array $argv, int $seconds, bool $limitTranscode = false): string
     {
@@ -138,7 +156,8 @@ final class LibreGetJob
             stripos($diagnostic, 'no video in this post') !== false => 'could not extract images from this post',
             $status['termsig'] === 25, preg_match('/file too large|file size limit/i', $diagnostic) === 1 =>
                 throw new LengthException("$tool file size exceeded"),
-            preg_match('/429|rate.limit|too many requests/i', $diagnostic) === 1 => 'rate limited. Retry later',
+            preg_match('/\b429\b|rate.limit|too many requests/i', $diagnostic) === 1 =>
+                throw new RuntimeException("$tool rate limited. Retry later", 429),
             preg_match('/\b403\b|forbidden/i', $diagnostic) === 1 => 'access denied (HTTP 403)',
             preg_match('/login|sign.?in|private|cookies|age.restricted/i', $diagnostic) === 1 => 'requires access to a restricted post',
             preg_match('/not available|unavailable|not found|404|deleted/i', $diagnostic) === 1 => 'could not find a public post',

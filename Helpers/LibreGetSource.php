@@ -13,6 +13,8 @@ final class LibreGetSource
     public static function resolve(string $url, ?callable $redirect = null): string
     {
         $feature = ChatSettings::mediaFeature($url);
+        // Share one extra HEAD request across the whole Threads redirect chain.
+        $mayRetry = $feature === 'media_threads';
         for ($hop = 0; $hop <= 3; $hop++) {
             $url = MediaLink::normalize($url);
             if (!$url || strlen($url) > 2048 || !$feature || ChatSettings::mediaFeature($url) !== $feature
@@ -31,7 +33,8 @@ final class LibreGetSource
             };
             if ($short) {
                 if ($hop === 3) { break; }
-                $url = ($redirect ?? self::redirect(...))('https://'.$host.$path);
+                $target = 'https://'.$host.$path;
+                $url = $redirect ? $redirect($target) : self::redirect($target, $mayRetry);
                 continue;
             }
             $base = 'https://'.$host;
@@ -90,20 +93,37 @@ final class LibreGetSource
         throw new RuntimeException('Unsupported media link or redirect. Send the direct link to one public post.');
     }
 
-    private static function redirect(string $url): string
+    private static function redirect(string $url, bool &$mayRetry): string
     {
         $ch = curl_init($url);
         // Threads redirects anonymous HEAD requests without a User-Agent to an unsupported-browser page.
-        if (MediaLink::threadsShortLink($url) !== null) {
+        $threads = MediaLink::threadsShortLink($url) !== null;
+        if ($threads) {
             curl_setopt($ch, CURLOPT_USERAGENT, 'KitsuMori/1.0');
         }
         curl_setopt_array($ch, [
             CURLOPT_NOBODY => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_TIMEOUT => 5, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
         ]);
-        if (curl_exec($ch) === false || !($next = curl_getinfo($ch, CURLINFO_REDIRECT_URL))) {
-            throw new RuntimeException('Could not resolve short link. Send the direct post link.');
+        while (true) {
+            $ok = curl_exec($ch) !== false;
+            $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            if ($ok && (!$threads || ($status >= 300 && $status < 400))
+                && ($next = curl_getinfo($ch, CURLINFO_REDIRECT_URL))) {
+                return $next;
+            }
+            $errno = curl_errno($ch);
+            $transient = $ok
+                ? ($status >= 200 && $status < 400) || in_array($status, [408, 429, 500, 502, 503, 504], true)
+                : in_array($errno, [CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT, CURLE_OPERATION_TIMEDOUT,
+                    CURLE_GOT_NOTHING, CURLE_SEND_ERROR, CURLE_RECV_ERROR], true);
+            $delay = max(2, (int)curl_getinfo($ch, CURLINFO_RETRY_AFTER));
+            if (!$mayRetry || !$transient || $delay > 5) {
+                $detail = $threads ? ($ok ? " (HTTP $status)" : " (cURL $errno)") : '';
+                throw new RuntimeException("Could not resolve short link$detail. Send the direct post link.");
+            }
+            $mayRetry = false;
+            sleep($delay);
         }
-        return $next;
     }
 }
