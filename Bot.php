@@ -1952,7 +1952,9 @@ class Bot
     public function sendMediaGroup(array $paths, $param = [])
     {
         $post = ['chat_id' => $param['chatId'] ?? $this->chatId];
-        if(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
+        if (!empty($param['reply_parameters'])) {
+            $post['reply_parameters'] = $param['reply_parameters'];
+        } elseif(!empty($param['reply']) && (string)$post['chat_id'] === (string)$this->chatId) {
             $post['reply_to_message_id'] = $this->messageId;
         }
         $media = [];

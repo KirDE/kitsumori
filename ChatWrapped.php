@@ -6,7 +6,7 @@ namespace kirde\KobametalBot;
 
 use DateTimeZone;
 use InvalidArgumentException;
-use kirde\KobametalBot\Helpers\{ChatWrappedCards, ChatWrappedStats, Localization};
+use kirde\KobametalBot\Helpers\{ChatWrappedCards, ChatWrappedEditor, ChatWrappedStats, ChatWrappedStories};
 use RuntimeException;
 
 /** One immutable worker identity. Source and destination are always the same group. */
@@ -14,7 +14,8 @@ final class ChatWrapped
 {
     private ChatWrappedStats $stats;
 
-    public function __construct(private Bot $bot, private string $directory, private array $topics = [])
+    public function __construct(private Bot $bot, private string $directory, private array $topics = [],
+        private ?ChatWrappedEditor $editor = null)
     {
         $this->stats = new ChatWrappedStats($bot);
         foreach ($topics as $chat => $topic) {
@@ -43,13 +44,13 @@ final class ChatWrapped
             } elseif ($chat === null && preg_match('/^--chat=(-[1-9][0-9]*)$/D', $arg, $match)
                 && (string)(int)$match[1] === $match[1]) {
                 $chat = (int)$match[1];
-            } elseif ($mode === null && in_array($arg, ['--dry-run','--preview','--send','--send-all'], true)) {
+            } elseif ($mode === null && in_array($arg, ['--dry-run','--preview','--preview-ai','--send','--send-all'], true)) {
                 $mode = substr($arg, 2);
             } else {
                 throw new InvalidArgumentException('Invalid Wrapped arguments');
             }
         }
-        if (($mode === 'send' && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
+        if ((in_array($mode, ['send','preview-ai'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
             throw new InvalidArgumentException('Invalid Wrapped destination');
         }
         return ['year'=>$year, 'chat'=>$chat, 'mode'=>$mode ?? 'dry-run'];
@@ -58,8 +59,8 @@ final class ChatWrapped
     public function run(int $year, ?int $chat, string $mode): \Generator
     {
         if ($year < 1000 || $year > (int)date('Y') || ($chat !== null && $chat >= 0)
-            || !in_array($mode, ['dry-run','preview','send','send-all'], true)
-            || ($mode === 'send' && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
+            || !in_array($mode, ['dry-run','preview','preview-ai','send','send-all'], true)
+            || (in_array($mode, ['send','preview-ai'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
             throw new InvalidArgumentException('Invalid Wrapped request');
         }
         $chats = $chat === null ? $this->stats->candidates($year) : [$chat];
@@ -86,15 +87,20 @@ final class ChatWrapped
         $data = $this->stats->report($chat, $year, new DateTimeZone($settings->defaultTimezone()),
             new DateTimeZone($group['timezone']));
         if (!$data) { return ['status'=>'empty']; }
-        if ($mode === 'dry-run') { return ['status'=>'dry-run', 'report'=>$data]; }
+        $report = $data;
+        foreach (array_keys($report['facts']) as $keyName) { unset($report['facts'][$keyName]['people']); }
+        if ($mode === 'dry-run') { return ['status'=>'dry-run', 'report'=>$report]; }
         if ($publish && !$this->canPublish($chat)) { return ['status'=>'unavailable']; }
 
         $languages = $this->bot->languages();
-        $caption = Localization::text('wrapped.caption', ['year'=>(string)$year], $group['locale'], $languages);
+        $stories = (new ChatWrappedStories($this->bot, $chat, $group['locale']))
+            ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null);
+        $caption = $stories['caption'];
         $cards = new ChatWrappedCards($languages, $group['locale']);
-        $paths = $cards->render($data, $this->directory);
+        $paths = $cards->render($data, $this->directory, $stories['pages']);
         if (!$publish) {
-            return ['status'=>'preview', 'report'=>$data, 'caption'=>$caption, 'files'=>$paths];
+            return ['status'=>'preview', 'report'=>$report, 'caption'=>$caption, 'files'=>$paths,
+                'edited'=>$stories['edited'], 'reply'=>$stories['reply']];
         }
         try {
             // Reserve before the network call. The unique (bot_name, state) key also fences
@@ -106,7 +112,9 @@ final class ChatWrapped
             }
             $response = $this->bot->sendMediaGroup($paths, [
                 'chatId'=>$chat, 'message_thread_id'=>$this->topics[$chat] ?? null,
-                'has_spoiler'=>true, 'caption'=>$caption, 'temporary_files'=>true,
+                'has_spoiler'=>true, 'caption'=>$caption, 'parse_mode'=>'HTML', 'temporary_files'=>true,
+                'reply_parameters'=>$stories['reply'] && !isset($this->topics[$chat])
+                    ? ['message_id'=>$stories['reply'], 'allow_sending_without_reply'=>true] : null,
             ]);
             if (empty($response['ok'])) {
                 if (($response['ok'] ?? null) === false && empty($response['delivery_uncertain'])) {

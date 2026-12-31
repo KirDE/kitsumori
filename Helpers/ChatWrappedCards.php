@@ -8,7 +8,7 @@ use DateTimeImmutable;
 use GdImage;
 use RuntimeException;
 
-/** Four square photos, also readable as a two-by-two album. */
+/** Four overview photos and up to six evidence-backed stories in one album. */
 final class ChatWrappedCards
 {
     private const FONT = __DIR__.'/../assets/Roboto-Bold.ttf';
@@ -17,12 +17,13 @@ final class ChatWrappedCards
     private int $ink;
     private int $accent;
     private int $paper;
+    private int $total;
 
     public function __construct(private LanguageCatalogue $languages, private string $locale) {}
 
-    private function label(string $key): string
+    private function label(string $key, array $params = []): string
     {
-        return Localization::text('wrapped.'.$key, [], $this->locale, $this->languages);
+        return trim(Localization::text('wrapped.'.$key, $params, $this->locale, $this->languages));
     }
 
     private function text(string $value, int $x, int $y, int $size, int $width, ?int $color = null, bool $center = false): void
@@ -52,20 +53,21 @@ final class ChatWrappedCards
         $this->image = imagecreatetruecolor(1080, 1080);
         imagefill($this->image, 0, 0, $paper);
         imageantialias($this->image, true);
-        $this->text("CHAT WRAPPED    /    $year", 68, 96, 25, 680);
-        for ($i = 1; $i <= 4; ++$i) {
-            $x = 864 + ($i - 1) * 44;
+        $this->text("CHAT WRAPPED    /    $year", 68, 96, 25, 414);
+        $this->text(sprintf('%02d', $index), 534, 96, 25, 70);
+        for ($i = 1; $i <= $this->total; ++$i) {
+            $x = 996 - ($this->total - $i) * 40;
             imagefilledellipse($this->image, $x, 84, 26, 26, $ink);
             if ($i !== $index) { imagefilledellipse($this->image, $x, 84, 18, 18, $paper); }
         }
         imagefilledrectangle($this->image, 68, 137, 1012, 139, $ink);
-        $this->text($this->label($title), 64, 250, 58, 940);
+        $this->text($title, 64, 250, 58, 940);
     }
 
-    private function pair(int $x, string $number, string $key, string $suffix = ''): void
+    private function pair(int $x, int $number, string $key, string $suffix = ''): void
     {
-        $this->text($number, $x, 946, 62, 442);
-        $this->text($this->label($key).$suffix, $x, 1010, 26, 442);
+        $this->text(self::number($number), $x, 946, 62, 442);
+        $this->text($this->label($key, ['count'=>$number]).$suffix, $x, 1010, 26, 442);
     }
 
     private function bars(array $counts, int $step): void
@@ -85,22 +87,26 @@ final class ChatWrappedCards
     {
         $year = $data['year'];
         if ($page === 1) {
-            $this->page($year, 1, 0xDBCBFF, self::INK, 0x5C24E8, 'messages');
+            $this->page($year, 1, 0xDBCBFF, self::INK, 0x5C24E8, $this->label('messages'));
             $this->text(self::number($data['messages']), 54, 490, 174, 950, $this->accent);
+            $range = array_map(static fn($date) => (new DateTimeImmutable($date))->format('d.m'),
+                [$data['first_day'], $data['last_day']]);
+            $this->text($this->label('archive').'   /   '.implode(' – ', $range), 68, 546, 22, 940);
             $this->bars($data['months'], 1);
-            $this->pair(68, self::number($data['authors']), 'authors');
-            $this->pair(558, (string)$data['days'], 'days');
+            $this->pair(68, $data['authors'], 'authors');
+            $this->pair(558, $data['days'], 'days');
         } elseif ($page === 2) {
-            $this->page($year, 2, self::INK, 0xF5F1FF, 0xD4FF61, 'hour');
+            $this->page($year, 2, self::INK, 0xF5F1FF, 0xD4FF61, $this->label('hour'));
             $this->text(sprintf('%02d:00', $data['peak_hour']), 56, 466, 155, 660, $this->accent);
             $this->text($data['timezone'], 68, 520, 23, 680);
             imagefilledellipse($this->image, 891, 416, 222, 222, $this->accent);
             imagefilledellipse($this->image, 942, 374, 194, 194, $this->paper);
             $this->bars($data['hours'], 3);
-            $this->pair(68, self::number(max($data['hours'])), 'hour_count');
-            $this->pair(558, self::number($data['night']), 'night');
+            $this->pair(68, max($data['hours']), 'hour_count');
+            $this->pair(558, $data['night'], 'night');
         } elseif ($page === 3) {
-            $this->page($year, 3, 0xFF886B, self::INK, 0xFFF7D6, 'minute');
+            $gallery = $data['peak_minute_photos'] >= 10 && $data['peak_minute_photos'] * 2 > $data['peak_minute_count'];
+            $this->page($year, 3, 0xFF886B, self::INK, 0xFFF7D6, $this->label($gallery ? 'photo_finish' : 'minute'));
             $points = [];
             for ($i = 0; $i < 36; ++$i) {
                 $radius = $i % 2 ? 132 : 188;
@@ -110,18 +116,21 @@ final class ChatWrappedCards
             }
             imagefilledpolygon($this->image, $points, $this->accent);
             $this->text((string)$data['peak_minute_authors'], 824, 484, 66, 196, center: true);
-            $this->text($this->label('authors'), 824, 536, 22, 185, center: true);
+            $this->text($this->label('authors', ['count'=>$data['peak_minute_authors']]), 824, 536, 22, 185, center: true);
             $this->text(self::number($data['peak_minute_count']), 54, 540, 204, 554);
-            $this->text($this->label('at'), 68, 636, 33, 555);
+            $this->text($this->label('at', ['count'=>$data['peak_minute_count']]), 68, 636, 33, 555);
+            if ($data['peak_minute_photos']) {
+                $this->text($this->label('photos', ['n'=>$data['peak_minute_photos']]), 624, 755, 30, 388);
+            }
             $this->text($data['peak_minute'], 68, 756, 60, 928);
             imagefilledrectangle($this->image, 68, 816, 1012, 818, $this->ink);
             $day = (new DateTimeImmutable($data['peak_day']))->format('d.m');
-            $this->pair(68, self::number($data['peak_day_count']), 'day', '  /  '.$day);
-            $this->pair(558, (string)$data['streak'], 'streak');
+            $this->pair(68, $data['peak_day_count'], 'day', '  /  '.$day);
+            $this->pair(558, $data['streak'], 'streak');
         } else {
-            $this->page($year, 4, 0xD4FF61, self::INK, 0x5C24E8, 'formats');
+            $this->page($year, 4, 0xD4FF61, self::INK, 0x5C24E8, $this->label('formats'));
             $this->text(self::number($data['replies']), 60, 445, 134, 932, $this->accent);
-            $this->text($this->label('replies'), 68, 516, 33, 944);
+            $this->text($this->label('replies', ['count'=>$data['replies']]), 68, 516, 33, 944);
             $counts = $data['formats'];
             arsort($counts);
             $y = 626;
@@ -137,13 +146,68 @@ final class ChatWrappedCards
         }
     }
 
-    /** Caller owns the finished files. Roll back even a partially rendered album. */
-    public function render(array $data, string $directory): array
+    /** Keep a punchline together when possible. Measure the actual translated text. */
+    private static function storyLines(string $text): array
     {
+        $width = static function (string $line): int {
+            $box = imagettfbbox(26, 0, self::FONT, $line);
+            return $box[2] - $box[0];
+        };
+        if ($width($text) <= 850) { return [$text]; }
+        $best = [$text];
+        $cost = PHP_INT_MAX;
+        foreach (explode(' ', $text) as $i => $word) {
+            if (!$i) { $left = $word; continue; }
+            $right = substr($text, strlen($left) + 1);
+            $longest = max($width($left), $width($right));
+            if ($longest <= 850 && preg_match('/[.!?]$/u', $left)) { return [$left, $right]; }
+            if ($longest < $cost) {
+                $best = [$left, $right];
+                $cost = $longest;
+            }
+            $left .= ' '.$word;
+        }
+        return $best;
+    }
+
+    private function story(int $year, int $index, array $page): void
+    {
+        [$paper, $ink, $accent] = match ($page['section']) {
+            'gif' => [0x5C24E8, 0xFFFFFF, 0xD4FF61],
+            'sticker' => [0xFFC9DF, self::INK, 0xA12552],
+            'meme' => [0xFFE28B, self::INK, 0x913521],
+            'awards' => [self::INK, 0xFFFFFF, 0xFFBA89],
+            'talk' => [0xA3EDE6, self::INK, 0x2141B4],
+            'events' => [0xDBCBFF, self::INK, 0x5C24E8],
+        };
+        $this->page($year, $index, $paper, $ink, $accent, $page['title']);
+        $step = intdiv(642, count($page['rows']));
+        foreach ($page['rows'] as $i => [$value, $label]) {
+            $y = 290 + $step * $i;
+            $lines = self::storyLines($label);
+            $baseline = $y + intdiv($step, 2) - (count($lines) === 2 ? 18 : 0);
+            imagefilledellipse($this->image, 94, $baseline - 35, 40, 40, $accent);
+            $this->text(is_int($value) ? self::number($value) : $value, 146, $baseline,
+                min(136, intdiv($step, 3)), 854, $accent);
+            foreach ($lines as $j => $line) {
+                $this->text($line, 150, $baseline + 53 + $j * 40, 26, 850);
+            }
+            if ($i > 0) { imagefilledrectangle($this->image, 68, $y - 16, 1012, $y - 14, $ink); }
+        }
+        imagefilledrectangle($this->image, 68, 942, 1012, 944, $ink);
+        $this->text($page['note'], 68, 1010, 24, 944);
+    }
+
+    /** Caller owns the finished files. Roll back even a partially rendered album. */
+    public function render(array $data, string $directory, array $stories = []): array
+    {
+        $this->total = 4 + count($stories);
+        if ($this->total > 10) { throw new RuntimeException('Too many album items'); }
         $paths = [];
         try {
-            for ($page = 1; $page <= 4; ++$page) {
-                $this->draw($page, $data);
+            for ($page = 1; $page <= $this->total; ++$page) {
+                if ($page <= 4) { $this->draw($page, $data); }
+                else { $this->story($data['year'], $page, $stories[$page - 5]); }
                 $path = $directory.'/wrapped-'.bin2hex(random_bytes(12))."-$page.jpg";
                 $file = fopen($path, 'xb');
                 if (!$file) { throw new RuntimeException('Cannot create card'); }

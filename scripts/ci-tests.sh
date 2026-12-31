@@ -78,6 +78,7 @@ php tests/test_babymetal_feed.php
 php tests/test_message_reaction.php
 php tests/test_stats_social_highlights.php
 php tests/test_chat_wrapped.php
+php tests/test_chat_wrapped_stories.php
 php tests/test_chat_member_user_sync.php
 php tests/test_user_registration.php
 php tests/test_bot_guard.php
