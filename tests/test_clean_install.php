@@ -66,6 +66,33 @@ try {
         }
     };
     $migrate();
+    // Upgrade existing bot defaults without overwriting explicit choices or chat overrides.
+    foreach (['bot_runtime_settings','bot_runtime_settings_audit'] as $table) {
+        $db->exec("CREATE TEMPORARY TABLE th_$table LIKE ci_$table");
+    }
+    $seed = $db->prepare('INSERT INTO th_bot_runtime_settings (bot_name,chat_id,config_json,revision) VALUES (?,?,?,4)');
+    $before = ['features'=>['media_instagram'=>false]];
+    $disabled = ['features'=>['media_threads'=>false]];
+    $seed->execute(['threads-a', 0, json_encode($before)]);
+    $seed->execute(['threads-a', -10, json_encode($disabled)]);
+    $seed->execute(['threads-b', 0, json_encode($disabled)]);
+    $migration = str_replace('{{prefix}}', 'th_', file_get_contents($root.'/migrations/032_threads_downloads.sql'));
+    $db->exec($migration);
+    $db->exec($migration);
+    $after = $before;
+    $after['features']['media_threads'] = true;
+    foreach ($db->query("SELECT * FROM th_bot_runtime_settings") as $row) {
+        $changed = $row['bot_name'] === 'threads-a' && (int)$row['chat_id'] === 0;
+        if ((int)$row['revision'] !== ($changed ? 5 : 4)
+            || json_decode($row['config_json'], true) !== ($changed ? $after : $disabled)) {
+            throw new RuntimeException('Unexpected Threads migration change');
+        }
+    }
+    $audit = $db->query("SELECT * FROM th_bot_runtime_settings_audit")->fetchAll();
+    if (count($audit) !== 1 || (int)$audit[0]['revision'] !== 5 || json_decode($audit[0]['old_json'], true) !== $before
+        || json_decode($audit[0]['new_json'], true) !== $after) {
+        throw new RuntimeException('Threads migration must audit the missing default once');
+    }
     $process = proc_open([PHP_BINARY, $root . '/cli_set_eva_title.php', '--chat-id=-42', '--title=Fixture title'],
         [STDIN, STDOUT, STDERR], $pipes, $root, ['BOT_PLATFORM_CONFIG_FILE' => $file, 'BOT_ID' => 'fixture']);
     if (!is_resource($process) || proc_close($process) !== 0) {

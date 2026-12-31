@@ -9,7 +9,7 @@ return [
     'intro' => 'Esto es lo que puedo hacer:
 
 ',
-    'links' => '<i>¡Envíame un enlace de Instagram, YouTube o TikTok e intentaré descargar el vídeo!</i>',
+    'links' => '<i>¡Envíame un enlace de Instagram, Threads, YouTube o TikTok e intentaré descargar el vídeo!</i>',
     'empty' => 'No tienes comandos disponibles.',
     'ai' => 'Módulo interno de proveedores de IA.',
     'chatsettings' => 'Ajustes de este chat para sus administradores.',
@@ -20,7 +20,7 @@ return [
     'imageedit' => 'Editar imágenes con IA.',
     'imagefile' => 'Responde a una imagen de Bot para obtener el archivo original.',
     'image' => 'Generar imágenes con IA.',
-    'instagram' => 'Descargar vídeos y fotos de Instagram, YouTube, TikTok, Facebook, X/Twitter y Pinterest.',
+    'instagram' => 'Descargar vídeos y fotos de Instagram, Threads, YouTube, TikTok, Facebook, X/Twitter y Pinterest.',
     'meme' => 'Generador de memes: /meme &lt;descripción&gt; (IA) o /meme &lt;texto 1&gt; | &lt;texto 2&gt; | &lt;texto 3&gt;',
     'music' => 'Obtener el archivo de audio de una canción.',
     'psycho' => 'Explorar qué dice una canción sobre quien la escucha.',

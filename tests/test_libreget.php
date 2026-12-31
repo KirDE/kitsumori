@@ -119,7 +119,9 @@ if ($argv[1] === 'info') {
 [$exe, $json, $action, $url] = $argv;
 if ($json !== '--json' || str_contains($url,'?')) { exit(5); }
 $id = basename($url);
-$platform = str_contains($url,'tiktok') ? 'tiktok' : 'instagram';
+$platform = match (parse_url($url, PHP_URL_HOST)) {
+    'www.threads.com' => 'threads', 'www.tiktok.com' => 'tiktok', default => 'instagram',
+};
 $type = match($id) { 'mixed','123','124','partial'=>'Carousel', 'large','456'=>'Video', default=>'Photo' };
 if ($action === 'info') {
     if ($id === 'denied') { fwrite(STDERR,"HTTP 403 https://invalid.example/path?secret=hidden /tmp/private"); exit(1); }
@@ -136,7 +138,7 @@ $dir = $argv[array_search('-o',$argv)+1];
 if ($action !== 'download' || dirname($dir) !== getcwd() || !is_dir($dir)) { exit(6); }
 if ($id === 'mixed') {
     foreach ([11,10,8,7,6,5,4,3,2,1] as $i) { copy(__DIR__.'/slide.jpg', "$dir/item_$i.jpg"); }
-    copy(__DIR__.'/portrait.mp4', "$dir/item_9.mp4");
+    copy(__DIR__.($platform === 'threads' ? '/clip.mp4' : '/portrait.mp4'), "$dir/item_9.mp4");
     $path = "$dir/item_11.jpg";
 } elseif ($id === '123') {
     foreach ([1,2] as $i) { copy(__DIR__.'/slide.jpg', $path = "$dir/post_photo_$i.jpg"); }
@@ -175,6 +177,10 @@ CLI));
     $codecs = stream_get_contents($pipes[1]);
     fclose($pipes[1]);
     libreCheck(proc_close($probe) === 0 && trim($codecs) === 'h264', 'Transcode the silent slide without adding audio');
+    $thread = LibreGet::download('https://threads.net/@fixture/post/mixed?xmt=do-not-log');
+    libreCheck($thread['resolved_url'] === 'https://www.threads.com/@fixture/post/mixed'
+        && array_column($thread['media'], 'type') === array_column($album['media'], 'type')
+        && $thread['media'][8]['width'] === 80, 'Threads mixed carousel preserves slide order and video dimensions');
     $photos = LibreGet::download('https://www.tiktok.com/@example/photo/123');
     libreCheck(array_column($photos['media'], 'type') === ['photo','photo'], 'Both TikTok photos kept');
     $tiktok = LibreGet::download('https://www.tiktok.com/@example/video/456');

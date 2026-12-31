@@ -40,6 +40,7 @@ final class ModuleRegistry
                 'media_facebook'=>['default'=>true, 'order'=>130],
                 'media_twitter'=>['default'=>true, 'legacy'=>false, 'order'=>140],
                 'media_pinterest'=>['default'=>true, 'legacy'=>false, 'order'=>150],
+                'media_threads'=>['default'=>true, 'legacy'=>false, 'order'=>160],
             ]],
         'meme' => ['class'=>Modules\MemeModule::class, 'requires'=>['ai', 'wallet'], 'commands'=>['/meme'],
             'imagePolicy'=>'images', 'callbacks'=>['meme_ai_gen|', 'meme_ai_regen|', 'meme_cancel|']],

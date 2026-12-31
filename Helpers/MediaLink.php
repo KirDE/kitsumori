@@ -39,6 +39,33 @@ final class MediaLink
         return ltrim($match[1], '0') ?: null;
     }
 
+    private static function threadsPath(string $url): ?string
+    {
+        if (strlen($url) > 2048 || preg_match('/[\x00-\x20\x7f\\\\]/', $url)
+            || !preg_match('~^https?://(?:www\.)?threads\.(?:com|net)(/[^?#]*)(?:[?#].*)?$~D', $url, $match)) {
+            return null;
+        }
+        return $match[1];
+    }
+
+    /** Both domains identify the same post. Keep the case-sensitive shortcode intact. */
+    public static function threadsPost(string $url): ?string
+    {
+        if (!preg_match('~^/@([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)/post/([A-Za-z0-9_-]+)/?$~D', self::threadsPath($url) ?? '', $match)) {
+            return null;
+        }
+        return 'https://www.threads.com/@'.strtolower($match[1]).'/post/'.$match[2];
+    }
+
+    /** Normalize the source claim locally. Only LibreGetSource follows redirects. */
+    public static function threadsShortLink(string $url): ?string
+    {
+        if (!preg_match('~^/((?:t|share)/[A-Za-z0-9_-]+)/?$~D', self::threadsPath($url) ?? '', $match)) {
+            return null;
+        }
+        return 'https://www.threads.com/'.$match[1];
+    }
+
     public static function spotify(string $url): ?string
     {
         $url = self::normalize($url);

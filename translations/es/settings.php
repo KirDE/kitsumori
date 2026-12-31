@@ -55,6 +55,7 @@ Los descargadores desactivados ignoran los enlaces. Los ajustes no cambian los p
     'media_facebook' => '📘 Facebook',
     'media_twitter' => '𝕏 X / Twitter',
     'media_pinterest' => '📌 Pinterest',
+    'media_threads' => '🧵 Threads',
     'permission_granted' => 'Se ha concedido a {name} permiso para usar {feature}.',
     'permission_revoked' => 'Se ha revocado a {name} el permiso para usar {feature}.',
     'user_unconfirmed' => 'No se pudo confirmar que {name} sea el nombre de usuario actual de alguien conocido por el bot. Usa el ID numérico de Telegram.',
