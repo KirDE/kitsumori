@@ -66,6 +66,7 @@ final class ModuleRegistry
         'wallet' => ['class'=>Modules\WalletModule::class,
             'commands'=>['/balance', '/b', '/rebuild_wallets', '/topcoins', '/bottomcoins', '/bd',
                 '/balancedetail', '/topspend', '/toppenalty', '/topshit']],
+        'wrapped' => ['class'=>Modules\WrappedModule::class, 'commands'=>['/wrapped_me','/wrapped_owner']],
         'welcome' => ['class'=>Modules\WelcomeModule::class, 'commands'=>['/setwelcome'],
             'features'=>['welcome_enabled'=>['default'=>true, 'order'=>40]]],
         'code' => ['class'=>Modules\CodeModule::class, 'commands'=>['/code']],

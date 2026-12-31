@@ -54,7 +54,7 @@ final class ChatWrappedFindings
     }
 
     public function record(int $user, int $id, string $type, string $content, DateTimeImmutable $time,
-        int $parent, int $recipient, ?DateTimeImmutable $original): void
+        int $parent, int $recipient, ?DateTimeImmutable $original, #[\SensitiveParameter] ?string $plain = null): void
     {
         $day = $time->format('Y-m-d');
         $minute = $time->format('H:i');
@@ -95,7 +95,7 @@ final class ChatWrappedFindings
             if (($tick['day'] ?? null) !== $day) {
                 $tick = ['day'=>$day, 'value'=>($tick['value'] ?? 0) + 1, 'source'=>$id];
             }
-            $this->lexicon->record(StringsHelper::getPlainMessageText($content, $type), $user, $id, $time);
+            $this->lexicon->record($plain ?? StringsHelper::getPlainMessageText($content, $type), $user, $id, $time);
         }
         if ($original === null || $recipient === $user || $time < $original) { return; }
         ++$this->otherReplies;
@@ -129,10 +129,25 @@ final class ChatWrappedFindings
             $facts[$key] = ['section'=>'awards', 'value'=>$max, 'people'=>[array_key_first($leaders)],
                 'sources'=>[reset($leaders)['source']]];
         }
+        $network = [];
         foreach ($this->pairs as $key => [$count, $a, $b]) {
+            foreach (explode(':',$key) as $person) {
+                $network[$person] ??= ['degree'=>0,'first'=>$a ?: $b];
+                ++$network[$person]['degree'];
+                $network[$person]['last'] = $b ?: $a;
+            }
             if ($a && $b && $count > ($facts['duet']['value'] ?? 2)) {
                 $facts['duet'] = ['section'=>'talk', 'value'=>$count,
                     'people'=>array_map('intval', explode(':', $key)), 'sources'=>[$a, $b]];
+            }
+        }
+        if ($network) {
+            $max = max(array_column($network,'degree'));
+            $hubs = array_filter($network,static fn($u) => $u['degree'] === $max);
+            if ($max >= 3 && count($hubs) === 1) {
+                $hub = reset($hubs);
+                $facts['hub'] = ['section'=>'awards','value'=>$max,'people'=>[array_key_first($hubs)],
+                    'sources'=>[$hub['first'],$hub['last']]];
             }
         }
         if ($this->depth && ($max = max($this->depth)) >= 4) {
@@ -163,14 +178,31 @@ final class ChatWrappedFindings
         }
         if (($this->crowd['value'] ?? 0) >= 3) { $facts['crowd'] = ['section'=>'events'] + $this->crowd; }
         $media = ['gif'=>$this->gif->result(), 'sticker'=>$this->sticker->result()];
-        [$dna, $people] = $this->lexicon->result();
-        $credits = $this->credits;
+        [$dna, $people, $speaker, $speech, $topicAuthors] = $this->lexicon->result();
+        $facts += $speech;
+        if ($speaker && ($this->crowd['value'] ?? 0) >= 2) {
+            $word = $dna['signature'];
+            $facts['signature'] = ['section'=>'awards','value'=>$word['count'],'people'=>[$speaker],
+                'sources'=>[$word['start'],$word['end']],'params'=>['days'=>$word['days']]];
+        }
+        $credits = $this->credits + $topicAuthors;
         foreach (array_keys($media) as $key) {
             $credits[$key] = $media[$key]['leader']['people'] ?? [];
             unset($media[$key]['leader']['people']);
         }
         $credits['meme'] = array_slice($people, 0, 2);
-        $credits['pickup'] = array_slice($people, 2);
+        $credits['pickup'] = array_slice($people, 2, 1);
+        if ($ambassador = $people[3] ?? null) {
+            $facts['ambassador'] = ['section'=>'awards','value'=>$ambassador['count'],'people'=>[$ambassador['author']],
+                'sources'=>[$ambassador['source']],'params'=>['total'=>$dna['phrases'][0]['count']]];
+        }
+        if (isset($dna['shift'])) {
+            ['a'=>$a,'b'=>$b] = $dna['shift'];
+            $first = $dna['months'][$a];
+            $next = $dna['months'][$b];
+            $facts['shift'] = ['section'=>'events','value'=>$next['count'],'sources'=>[$first['start'],$next['start']],
+                'params'=>['a'=>$a,'b'=>$b,'old'=>$first['count'],'users'=>$next['authors']]];
+        }
         return $media + ['meme'=>$dna['phrases'][0] ?? null, 'dna'=>$dna,
             'phrase_limit'=>false, 'facts'=>$facts, 'credits'=>$credits];
     }

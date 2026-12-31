@@ -482,6 +482,11 @@ class Bot
         return $this->modules;
     }
 
+    public function wrappedDirectory(): string
+    {
+        return Helpers\RuntimeConfig::sharedPath('temp', $this->config);
+    }
+
     public function getDbPrefix(): string
     {
         return $this->config['dbPrefix'] ?? '';
@@ -1994,6 +1999,14 @@ class Bot
             $post[$attachName] = new CurlFile($path);
         }
         $post['media'] = json_encode($media);
+        if (!empty($param['private_wrapped'])) {
+            // Neither Telegram payload logs, the caption index nor original-media recovery may keep a private report.
+            if (!is_int($post['chat_id']) || $post['chat_id'] < 1 || $post['chat_id'] !== $this->userId) {
+                throw new \InvalidArgumentException('Invalid private recipient');
+            }
+            $post['protect_content'] = true;
+            return $this->telegram()->request('sendMediaGroup', $post);
+        }
         $url = $this->urlBase . "/sendMediaGroup";
         $response = $this->send($url, $this->withTopic($post, $param));
         if (!empty($response['ok']) && is_array($response['result'] ?? null)) {

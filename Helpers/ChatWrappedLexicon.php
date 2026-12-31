@@ -57,6 +57,7 @@ final class ChatWrappedLexicon
     private const KEY_BYTES = 24;
     private const RECORD = self::KEY_BYTES + 19;
     private const LENGTH_MASK = 7;
+    private const FIRST_WORD = 8;
     private const PROFILE_ONLY = 32;
     private const LONG_TERM = 64;
     private const PROFILE = 128;
@@ -83,6 +84,21 @@ final class ChatWrappedLexicon
         }
     }
 
+    /** Standalone tokens only. The personal edition never joins words into quotations. */
+    public function personalWords(#[\SensitiveParameter] string $text): array
+    {
+        if (str_starts_with(ltrim($text), '/') || str_contains($text, '`')) { return []; }
+        $tokens = preg_split('/[\s,!?¿¡;:"“”«»()]+/u', self::lower($text));
+        $words = [];
+        foreach ($tokens as $token) {
+            $word = trim($token, '.');
+            if (!isset($this->stop[$word]) && preg_match('/^[\p{Latin}\p{Cyrillic}]{4,18}$/uD', $word)) {
+                $words[$word] = true;
+            }
+        }
+        return array_keys($words);
+    }
+
     private static function normalize(string $text): string
     {
         return trim(preg_replace('/\h+/u', ' ', $text) ?? '');
@@ -105,8 +121,14 @@ final class ChatWrappedLexicon
         if ($text === '' || str_starts_with($text, '/') || str_contains($text, '`')) { return []; }
         $text = preg_replace('~(?<!\S)\S*(?:[@#/\d_=]|\w\.\w)\S*~u', '|', $text) ?? '';
         // Break the run at this discourse marker without excluding either word in other contexts.
-        $text = preg_replace('/\b(?:по )?крайней мере\b/iu', '|', $text) ?? '';
+        $text = preg_replace('/\b(?:(?:по )?крайней мере|(?:до )?сих пор)\b/iu', '|', $text) ?? '';
         $terms = $seen = [];
+        // Initial discourse markers are meaningful here even when excluded from the group vocabulary.
+        if (preg_match('/^[«“¿¡"… -]*([\p{Latin}\p{Cyrillic}]{2,18})(?=[\s,.!?…].*\p{L})/u',$text,$match)) {
+            $word = self::lower($match[1]);
+            // A zero token cannot be part of an ordinary term.
+            $terms[pack('V',0).self::key($word)] = [self::FIRST_WORD | 5,$word];
+        }
         foreach (preg_split('/[^\p{Latin}\p{Cyrillic} \x{2019}\x27-]+/u', $text) as $run) {
             $words = explode(' ', trim($run));
             $ids = $edges = [];
@@ -250,6 +272,29 @@ final class ChatWrappedLexicon
             * (0.6 + 0.4 * $density) * (1 + 0.22 * ($n - 2));
     }
 
+    /** Reuse one partition at a time for habits, including expressions used by only one writer. */
+    private function speech(string $key,string $list,string $role,float $quality): void
+    {
+        $byUser = [];
+        for ($offset=1; $offset < strlen($list); $offset += self::RECORD-self::KEY_BYTES) {
+            [$day,$user,$id] = array_values(unpack('vday/Puser/Pid',$list,$offset));
+            $item = &$byUser[$user];
+            $item ??= ['count'=>0,'days'=>0,'start'=>$id];
+            if (($item['last'] ?? null) !== $day) { ++$item['days']; }
+            $item['last'] = $day;
+            $item['end'] = $id;
+            ++$item['count'];
+            unset($item);
+        }
+        $total = array_sum(array_column($byUser,'count'));
+        foreach ($byUser as $user=>$item) {
+            if ($role === 'catchline' && 2*$item['count'] <= $total) { continue; }
+            if ($item['days'] < 3 || $item['count'] < 3) { continue; }
+            unset($item['last']);
+            $this->consider($role,$key,[$quality*sqrt($item['days']*$item['count']),-($item['start'])],$item,[$user]);
+        }
+    }
+
     private function score(string $key, string $list): void
     {
         $flags = ord($list[0]);
@@ -261,6 +306,10 @@ final class ChatWrappedLexicon
         $profile = (bool)($flags & self::PROFILE);
         $topic = !($flags & self::LONG_TERM) && ($words <= 2 || $profile);
         if ($count < 3 && !$topic && !$profile) { return; }
+        if ($flags & self::FIRST_WORD) {
+            $this->speech($key,$list,'opening',1.0);
+            return;
+        }
         $quality = $words > 1 ? $this->association($key, $count) : 1.0;
         if (!$quality && !$profile) { return; }
         if (!$quality || ($flags & self::PROFILE_ONLY)) { $topic = false; }
@@ -272,7 +321,8 @@ final class ChatWrappedLexicon
                 $picked = $user;
                 $pickupDay = $day;
             }
-            $authors[$user] = true;
+            $authors[$user] = ($authors[$user] ?? 0) + 1;
+            $sample[$user] = $id;
             if ($last !== $day) {
                 if ($last !== null && $day - $last > $gap) {
                     $gap = $day - $last;
@@ -296,6 +346,8 @@ final class ChatWrappedLexicon
                 $month = (int)substr($this->dates[$day], 5, 2);
                 $months[$month] ??= ['count'=>0, 'days'=>0, 'users'=>[], 'start'=>$id];
                 ++$months[$month]['count'];
+                $months[$month]['end'] = $id;
+                $months[$month]['last_user'] = $user;
                 if ($last !== $day) { ++$months[$month]['days']; }
                 $months[$month]['users'][$user] = true;
             }
@@ -303,6 +355,15 @@ final class ChatWrappedLexicon
             $last = $day;
         }
         $users = count($authors);
+        // A signature needs repeated use on separate dates and a single writer in this archive.
+        if ($users === 1 && $words === 1 && $count >= 5 && $days >= 3 && $topic) {
+            $this->consider('signature', $key, [$days,$count,-$start],
+                ['start'=>$start,'end'=>$previous,'count'=>$count,'days'=>$days], [$origin]);
+        }
+        if ($words >= 2 && $days >= 3 && $quality && !($flags & self::PROFILE_ONLY)
+            && max($authors) * 2 > $count && max($authors) >= 3) {
+            $this->speech($key,$list,'catchline',$quality);
+        }
         if ($users < 2 || $days < 2) { return; }
         $summary = compact('start', 'count', 'days') + ['authors'=>$users, 'end'=>$previous];
         if ($profile) {
@@ -318,9 +379,9 @@ final class ChatWrappedLexicon
             if ($baseline < 1 && $share - $baseline < 0.25 * min($baseline, 1 - $baseline)) { continue; }
             $strength = $share * $breadth * sqrt($m['days']) * ($words > 1 ? 1.25 * $quality : 1);
             $this->consider('month'.$month, $key, [$strength, $m['count'], -$m['start']], [
-                'month'=>$month, 'start'=>$m['start'], 'count'=>$m['count'], 'authors'=>$breadth,
+                'month'=>$month, 'start'=>$m['start'], 'end'=>$m['end'], 'count'=>$m['count'], 'authors'=>$breadth,
                 'days'=>$m['days'], 'annual'=>$count, 'messages'=>$this->months[$month],
-            ]);
+            ],[array_key_first($m['users']),$m['last_user']]);
         }
         if ($users < 3 || $days < 3 || ($flags & self::PROFILE_ONLY)) { return; }
         if ($words === 1) {
@@ -334,13 +395,17 @@ final class ChatWrappedLexicon
         $rank = [$quality * $support, $days, $users, $count, -$start];
         // A maximum date difference of one means every observed date is consecutive.
         // In that case the second credit belongs to the final use, not a comeback.
+        $leader = max($authors);
+        $solo = array_keys($authors, $leader, true);
+        $ambassador = $leader >= 3 && count($solo) === 1
+            ? ['count'=>$leader, 'source'=>$sample[$solo[0]], 'author'=>$solo[0]] : null;
         $pause = $gap > 1 ? ['before'=>$before, 'return'=>$return, 'return_day'=>$this->dates[$returnDay]] : [];
         $this->consider('phrases', $key, $rank, $summary + $pause + [
             'words'=>$words, 'first'=>$this->dates[$first], 'last'=>$this->dates[$last],
             'pickup'=>$pickup, 'pickup_day'=>$this->dates[$pickupDay],
             'peak'=>$peak, 'peak_ties'=>$peakTies, 'peak_day'=>$this->dates[$peakDay], 'peak_source'=>$peakSource,
             'gap'=>$gap,
-        ], [$origin, $gap > 1 ? $back : $user, $picked]);
+        ], [$origin, $gap > 1 ? $back : $user, $picked, $ambassador]);
     }
 
     /** Return only aggregate facts and source references. Keep lookup keys private. */
@@ -371,14 +436,37 @@ final class ChatWrappedLexicon
         }
         // Retain aggregate profile evidence even when its label is already part of a winning expression.
         $dna['profile'] ??= $this->shortlist['profile'][0]['fact'] ?? null;
+        $lastTopic = null;
+        $topicAuthors = [];
         foreach (array_keys($this->months) as $month) {
             $label = 'month'.$month;
             $item = array_values($this->shortlist[$label] ?? [])[0] ?? null;
             if (!$item) { continue; }
             $this->selected[$label] = [$item['key'], $item['fact']['start']];
             $dna['months'][$month] = $item['fact'];
+            $topicAuthors['topic'.$month] = $item['people'];
+            if ($lastTopic && !self::nested($item['key'], $lastTopic['key'])) {
+                $support = min($lastTopic['fact']['count'], $item['fact']['count']);
+                if ($support > ($dna['shift']['support'] ?? 2)) {
+                    $dna['shift'] = ['a'=>$lastTopic['fact']['month'],'b'=>$month,'support'=>$support];
+                }
+            }
+            $lastTopic = $item;
         }
-        return [$dna, $credits];
+        $signature = array_values($this->shortlist['signature'] ?? [])[0] ?? null;
+        if ($signature) {
+            $this->selected['signature'] = [$signature['key'], $signature['fact']['start']];
+            $dna['signature'] = $signature['fact'];
+        }
+        $speech = [];
+        foreach (['opening','catchline'] as $role) {
+            $item = array_values($this->shortlist[$role] ?? [])[0] ?? null;
+            if (!$item) { continue; }
+            $this->selected[$role] = [$item['key'],$item['fact']['start']];
+            $speech[$role] = ['section'=>'awards','people'=>$item['people'],'value'=>$item['fact']['count'],
+                'params'=>['days'=>$item['fact']['days']],'sources'=>[$item['fact']['start'],$item['fact']['end']]];
+        }
+        return [$dna, $credits, $signature['people'][0] ?? null, $speech, $topicAuthors];
     }
 
     /** Only the local preview caller supplies the shortlisted, scoped source messages. */

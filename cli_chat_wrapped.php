@@ -17,7 +17,7 @@ try {
     $botId = getenv('BOT_ID');
     if ($botId === false || $botId === '') { throw new InvalidArgumentException(); }
 } catch (InvalidArgumentException) {
-    fwrite(STDERR, "Usage: BOT_ID=... php cli_chat_wrapped.php [--year=YYYY] [--chat=-ID] [--dry-run|--preview|--preview-ai|--send|--send-all]\n");
+    fwrite(STDERR, "Usage: BOT_ID=... php cli_chat_wrapped.php [--year=YYYY] [--chat=-ID] [--exclude=KEY,...] [--dry-run|--preview|--preview-full|--preview-ai|--send|--send-all]\n");
     exit(2);
 }
 
@@ -33,7 +33,7 @@ try {
     $bot = new Bot($config);
     $bot->db = $bot->initDatabase();
     $directory = $options['mode'] === 'dry-run' ? '' : RuntimeConfig::sharedPath('temp', $config);
-    $wrapped = new ChatWrapped($bot, $directory, $config['chatWrappedTopics'] ?? [], new ChatWrappedEditor($config));
+    $wrapped = new ChatWrapped($bot, $directory, $config['chatWrappedTopics'] ?? [], new ChatWrappedEditor($config), $options['exclude'] ?? []);
     foreach ($wrapped->run($year, $options['chat'], $options['mode']) as $chat => $result) {
         if (in_array($result['status'], ['failed', 'uncertain'], true)) { $failed = true; }
         echo json_encode(['chat'=>$chat, 'year'=>$year] + $result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR).PHP_EOL;
