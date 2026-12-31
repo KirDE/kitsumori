@@ -212,6 +212,64 @@ responses can consume up to ten seconds of combined waiting. A lost
 acknowledgement never triggers an automatic resend or a plain-text fallback.
 Alert jobs report failed or partial delivery to the scheduler with exit 70.
 
+### Annual Chat Wrapped
+
+The CLI uses the same registry, worker identity, archive and chat settings.
+No job is enabled by installing the code. Run `php tests/test_chat_wrapped.php`
+for a self-contained SQLite, GD and fake transport test.
+
+For archive inspection, use the normal operator environment with
+`BOT_PLATFORM_CONFIG_FILE`. These examples make no Telegram requests.
+
+```sh
+php cli_platform.php --all cli_chat_wrapped.php --dry-run --year="$YEAR"
+BOT_ID="$INSTANCE" php cli_chat_wrapped.php --preview --chat="$GROUP" --year="$YEAR"
+```
+
+Dry run is the default. It prints one JSON record per candidate.
+Preview also writes four 1080 × 1080 JPEGs to the shared private `temp`
+directory and reports their paths. Remove those preview files after review.
+Both modes use normal platform bootstrap and require database access.
+Negative archive IDs are candidates, so previews may include former groups.
+
+The default year is the previous calendar year on the bot clock. An explicit
+current year includes only the history available at execution time. Each
+report uses the chat timezone, from January 1 inclusive to the next January 1
+exclusive. Archive DATETIME values are interpreted in the configured bot
+timezone, falling back to the PHP clock. Legacy clock changes and repeated
+wall-clock minutes during a DST change cannot be recovered from DATETIME.
+
+Counts reflect archived messages, including each photo in an album. The job
+skips commands, service events, unknown types without a value, nonpositive
+authors, the current bot and the Telegram system sender. Other bot accounts
+cannot always be identified from historical rows. Replies count positive
+reply references, including references to earlier years. The peak minute
+is a clock minute. Ties use the earliest bucket. No names, message bodies,
+links or media from the archive appear in the report. The bundled
+`wrapped` translation domain supports the usual inline overrides.
+
+**Publishing is explicit.** `--send` requires one negative `--chat` and
+`--send-all` processes the selected bot's archive candidates. Each nonempty
+report can only go to its source group or supergroup. The bot checks the
+chat type and its current membership before uploading. The optional
+`chatWrappedTopics` setting maps negative group IDs to positive integer
+thread IDs. Totals cover all topics in the group. Each album item has
+its own spoiler. Only the first item carries the generic caption.
+
+For recurring delivery, the operator can enable one `shared.jobs.chat_wrapped`
+entry with script `cli_chat_wrapped.php`, args `["--scheduled"]` and a schedule
+and timezone chosen after the year has ended in all participating zones.
+The existing tick runs the job for each configured bot. A bot override of
+`false` disables the job, including queued work that has yet to start.
+
+The unique `bot_state` key `chat_wrapped:<year>:<chat_id>` within each
+`bot_name` reserves the album before upload. Bots that share a group have
+independent reports and receipts. An explicit rejection releases the reservation.
+An interrupted, partial or ambiguous upload leaves it pending for operator
+review and blocks automatic resends. A confirmed single-group publication
+also counts toward the annual run. Upload files are removed after the attempt.
+Delivery failures exit with code 70 after processing the remaining groups.
+
 ### Shared music library
 
 All profiles use one storage root at `shared.runtimeRoot/songs`. To keep existing

@@ -44,6 +44,13 @@ $platform = [
     ],
 ];
 Editor::validate($platform);
+$wrapped = Editor::patch($platform, [['path'=>['shared','jobs','chat_wrapped'], 'value'=>[
+    'script'=>'cli_chat_wrapped.php', 'schedule'=>'0 12 1 1 *', 'args'=>['--scheduled'],
+]]]);
+verifyEdit(isset($wrapped['shared']['jobs']['chat_wrapped']), 'One annual Wrapped job for every bot');
+rejectEdit(fn()=>Editor::patch($wrapped, [
+    ['path'=>['shared','jobs','chat_wrapped','args'], 'value'=>['--send-all']],
+]), 'Scheduled delivery must recheck the effective job');
 $switched = Editor::patch($platform, [['path'=>['shared','mediaDownloader'],'value'=>'rapidapi']]);
 verifyEdit(PlatformConfig::forBot($switched, '42')['mediaDownloader'] === 'rapidapi'
     && PlatformConfig::forBot($switched, '0042')['mediaDownloader'] === 'rapidapi', 'One downloader switch for every bot');
