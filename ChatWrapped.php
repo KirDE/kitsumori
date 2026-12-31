@@ -87,7 +87,8 @@ final class ChatWrapped
         $data = $this->stats->report($chat, $year, new DateTimeZone($settings->defaultTimezone()),
             new DateTimeZone($group['timezone']));
         if (!$data) { return ['status'=>'empty']; }
-        $report = $data;
+        $report = ['locale'=>$group['locale']] + $data;
+        unset($report['credits']);
         foreach (array_keys($report['facts']) as $keyName) { unset($report['facts'][$keyName]['people']); }
         if ($mode === 'dry-run') { return ['status'=>'dry-run', 'report'=>$report]; }
         if ($publish && !$this->canPublish($chat)) { return ['status'=>'unavailable']; }
@@ -97,7 +98,7 @@ final class ChatWrapped
             ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null);
         $caption = $stories['caption'];
         $cards = new ChatWrappedCards($languages, $group['locale']);
-        $paths = $cards->render($data, $this->directory, $stories['pages']);
+        $paths = $cards->render($data + $stories['overview'], $this->directory, $stories['pages']);
         if (!$publish) {
             return ['status'=>'preview', 'report'=>$report, 'caption'=>$caption, 'files'=>$paths,
                 'edited'=>$stories['edited'], 'reply'=>$stories['reply']];

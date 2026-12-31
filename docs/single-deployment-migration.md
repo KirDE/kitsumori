@@ -217,7 +217,9 @@ Alert jobs report failed or partial delivery to the scheduler with exit 70.
 The CLI uses the same registry, worker identity, archive and chat settings.
 No job is enabled by installing the code. Run `php tests/test_chat_wrapped.php`
 for a self-contained SQLite, GD and fake transport test. Run
-`php tests/test_chat_wrapped_stories.php` for local story selection and sources.
+`php tests/test_chat_wrapped_stories.php` for local story selection and sources,
+and `php tests/test_chat_wrapped_coverage.php` for partial years, language
+selection, participant credits and reaction ranking.
 
 For archive inspection, use the normal operator environment with
 `BOT_PLATFORM_CONFIG_FILE`. These examples make no Telegram requests.
@@ -247,8 +249,14 @@ cannot always be identified from historical rows. Replies count positive
 reply references, including references to earlier years. The peak minute
 is a clock minute. Ties use the earliest bucket. The card reports photos
 in that minute separately. The text conversation record requires at least
-two writers. The cover gives the first and last observed dates. The archive
-can have gaps between them.
+two writers. Each group's settings select the locale with the configured
+instance default as fallback. The report includes that locale and the
+inclusive calendar span (`span_days`) between the first and last eligible
+local dates. The cover compares active days with this span. If either year
+boundary is missing (`partial`), months outside the observed interval are
+marked with dashes and the bundled caption includes the dates. Custom
+captions can include `{period}` alongside `{year}`. These dates do not
+establish when a bot joined or whether the archive is complete.
 
 The four overview cards are followed by up to six additional pages, depending
 on the evidence. The bundled `wrapped` translation domain supports inline
@@ -275,11 +283,21 @@ overrides. The first caption indexes example messages by page number.
   An author can receive one award. Only shortlisted first names from the
   current bot's user directory are used on cards. Missing names suppress
   that nomination. The first observed day is excluded from opening honours.
+  The regular award counts distinct days with a contribution.
+* Format leaders also require a unique lead with at least three messages.
+  A peak minute can show up to three contributors and a remaining count.
+  Other credits identify the first and last recorded media senders, the
+  first observed use and return of a phrase, the authors on both sides
+  of a delayed reply and the author of the reaction highlight. Missing names
+  leave the underlying fact intact. Names appear only on the spoiler images.
+  CLI reports, captions and the optional model request omit participant IDs
+  and names.
 * Social metrics require two different eligible authors and a parent in the
   same bot, group and year. Mutual replies require both directions.
   The longest chain counts messages. Reply gaps use local calendar dates.
   Reaction highlights count distinct other users with active reactions
-  added that year. Title changes, pins, video chat starts and forum topic
+  added that year. Ineligible posts are filtered before ranking. Title
+  changes, pins, video chat starts and forum topic
   creations have separate event counts outside ordinary message totals.
 
 Local editions rank the candidates for each three-row page before resolving

@@ -31,9 +31,9 @@ final class ChatWrappedStories
     }
 
     /** Resolve only shortlisted authors from this partition. Never send names to the editor. */
-    private function names(array $facts): array
+    private function names(array $facts, array $credits): array
     {
-        $ids = array_unique(array_merge(...array_column($facts, 'people')));
+        $ids = array_unique(array_merge(...array_column($facts, 'people'), ...array_values($credits)));
         if (!$ids) { return []; }
         $rows = $this->bot->db->select('bot_users', ['user_id','user_first_name'], [
             'bot_name'=>$this->bot->botName, 'user_id'=>array_values($ids),
@@ -41,9 +41,36 @@ final class ChatWrappedStories
         $names = [];
         foreach ($rows as $row) {
             $name = trim(preg_replace('/[^\p{Latin}\p{Cyrillic}\p{N} -]+/u', ' ', (string)$row['user_first_name']) ?? '');
-            if ($name !== '') { $names[$row['user_id']] = mb_substr($name, 0, 20); }
+            $name = trim(mb_substr($name, 0, 20));
+            if (preg_match('/\p{L}/u', $name)) { $names[$row['user_id']] = $name; }
         }
         return $names;
+    }
+
+    /** Optional credits are kept separate from required award and duet names. */
+    private function credits(array $groups, array $names): array
+    {
+        $credits = [];
+        foreach ($groups as $key => $ids) {
+            if (in_array($key, ['minute', 'typing'], true)) {
+                // Lists can count unnamed participants in the remainder. Ordered roles need both names.
+                $ids = array_values(array_intersect($ids, array_keys($names)));
+            }
+            if (!$ids || array_diff_key(array_flip($ids), $names)) { continue; }
+            $labels = array_map(static fn($id) => $names[$id], $ids);
+            if (count(array_unique($labels)) !== count(array_unique($ids))) { continue; }
+            $credits[$key] = $labels;
+        }
+        return $credits;
+    }
+
+    private function participants(array $names, int $total): string
+    {
+        // Leave room for the localized remainder even with three wide, long display names.
+        if (count($names) === 3 && mb_strlen(implode(', ', $names)) > 42) { array_pop($names); }
+        $list = implode(', ', $names);
+        $more = $total - count($names);
+        return $more > 0 ? $this->t('others', ['names'=>$list, 'count'=>$more]) : $list;
     }
 
     /** Compare evidence within a section. A number of pins is not a measure of how unusual a habit is. */
@@ -58,7 +85,7 @@ final class ChatWrappedStories
             'typing' => ($fact['params']['users'] ?? 0) >= 3 ? 4 : 2,
             'applause', 'crowd' => $n >= 5 ? 3 : 2,
             'opener', 'owl', 'radio', 'projection' => $n >= 10 ? 3 : 2,
-            'pairs', 'bridge' => 1,
+            'pairs', 'bridge', 'regular' => 1,
             default => 0,
         };
     }
@@ -103,6 +130,19 @@ final class ChatWrappedStories
         $candidates = [];
         $pages = [];
         $reply = null;
+        $names = $this->names($data['facts'], $data['credits'] ?? []);
+        $credits = $this->credits($data['credits'] ?? [], $names);
+        $overview = [];
+        if (isset($credits['minute'])) {
+            $overview['minute_names'] = $this->participants($credits['minute'], $data['peak_minute_authors']);
+        }
+        foreach ($data['format_leaders'] ?? [] as $format => $leader) {
+            if (isset($credits['format_'.$format])) {
+                $overview['format_names'][$format] = $this->t('format_leader',
+                    ['name'=>$credits['format_'.$format][0], 'count'=>$leader['count']]);
+                $this->link('formats', $format, $leader['source']);
+            }
+        }
         foreach (['gif','sticker'] as $key) {
             $ranking = $data[$key];
             $leader = $ranking['leader'];
@@ -114,16 +154,20 @@ final class ChatWrappedStories
             $dates = self::date($leader['first']).($sameDay ? '' : ' – '.self::date($leader['last']));
             $span = (new DateTimeImmutable($leader['first']))->diff(new DateTimeImmutable($leader['last']))->days + 1;
             $daily = $span >= 3 && $span === $leader['days'];
-            $senders = ($leader['authors'] === 1 ? 'solo_' : 'spread_').$key;
+            $senders = $this->t(($leader['authors'] === 1 ? 'solo_' : 'spread_').$key);
+            if (isset($credits[$key])) {
+                [$first, $last] = $credits[$key];
+                $senders = $this->t($first === $last ? 'bookends' : 'relay', ['first'=>$first, 'last'=>$last]);
+            }
             $pages[$key] = ['rows'=>[
                 [$this->t('times', ['count'=>$leader['count']]), $this->t($line, ['count'=>$ranking['ties']])],
-                [$this->t('people', ['count'=>$leader['authors']]),
-                    $this->t($senders)],
+                [$this->t('people', ['count'=>$leader['authors']]), $senders],
                 [$dates, $this->t($sameDay ? 'one_day' : ($daily ? 'daily' : 'observed'), ['count'=>$leader['days']])],
             ], 'note'=>$this->t('identified', ['n'=>$ranking['identified'], 'total'=>$ranking['total'],
                 'unique'=>$ranking['unique']])];
             $complete = $ranking['identified'] === $ranking['total'] && $ranking['ties'] === 1;
             $this->link($key, $key === 'gif' && !$complete ? 'example' : $key, $leader['source']);
+            if (isset($credits[$key])) { $this->link($key, 'debut', $leader['start']); }
             if ($key === 'gif' && !isset($this->links[$key])) { $reply = $leader['source']; }
         }
         $phrase = $data['meme'];
@@ -137,6 +181,11 @@ final class ChatWrappedStories
                 [$this->t('later', ['count'=>$phrase['gap']]),
                     $this->t($phrase['gap'] >= 30 ? 'encore' : 'return', ['day'=>self::date($phrase['return_day'])])],
             ], 'note'=>$this->t($data['phrase_limit'] ? 'sample' : 'origins')];
+            if (isset($credits['meme'])) {
+                [$first, $back] = $credits['meme'];
+                $pages['meme']['rows'][1][1] = $this->t('phrase_story',
+                    ['first'=>$first, 'back'=>$back, 'count'=>$phrase['days']]);
+            }
             $this->link('meme', 'meme', $phrase['start']);
             if (isset($phrase['before']) && $phrase['before'] !== $phrase['start']) {
                 $this->link('meme', 'before', $phrase['before']);
@@ -145,7 +194,6 @@ final class ChatWrappedStories
             if ($phrase['return'] !== $phrase['end']) { $this->link('meme', 'last', $phrase['end']); }
         }
 
-        $names = $this->names($data['facts']);
         $rows = [];
         foreach (self::localOrder($data['facts'], $data['days']) as $key) {
             $fact = $data['facts'][$key];
@@ -175,6 +223,18 @@ final class ChatWrappedStories
             }
             $people = array_map(static fn($id) => $names[$id], $fact['people'] ?? []);
             if ($people) { $rows[$key][0] = implode(' + ', $people); }
+            // Personalize only after the anonymous editorial step. Missing names keep the fact intact.
+            if (isset($credits[$key])) {
+                $by = $credits[$key];
+                $params = $fact['params'] ?? [];
+                $rows[$key][1] = match ($key) {
+                    'revival' => $this->t($fact['value'] >= 30 ? 'named_sequel' : 'named_reply',
+                        $params + ['first'=>$by[0], 'last'=>$by[1]]),
+                    'applause' => $this->t('named_applause', ['name'=>$by[0]]),
+                    'typing' => $this->t('named_typing', $params + ['names'=>$this->participants($by, $params['users'])]),
+                    default => $rows[$key][1],
+                };
+            }
             $sorted[$section]['rows'][] = $rows[$key];
             $this->link($section, $key, $fact['sources'][0]);
             if (isset($fact['sources'][1])) { $this->link($section, $key.'_reply', $fact['sources'][1]); }
@@ -187,18 +247,23 @@ final class ChatWrappedStories
         }
         unset($page);
         $this->link('minute', 'minute', $data['peak_source']);
-        return ['pages'=>array_values($sorted), 'caption'=>$this->caption($data['year'], array_keys($sorted)),
+        return ['pages'=>array_values($sorted), 'overview'=>$overview, 'caption'=>$this->caption($data, array_keys($sorted)),
             'reply'=>$reply, 'edited'=>$choice !== null];
     }
 
-    private function caption(int $year, array $sections): string
+    private function caption(array $data, array $sections): string
     {
-        $caption = $this->t('caption', ['year'=>(string)$year]);
+        $period = '';
+        if (!empty($data['partial'])) {
+            $period = ' '.$this->t($data['span_days'] === 1 ? 'period_day' : 'period',
+                ['first'=>self::date($data['first_day']), 'last'=>self::date($data['last_day'])]);
+        }
+        $caption = $this->t('caption', ['year'=>(string)$data['year'], 'period'=>$period]);
         $caption = htmlspecialchars(mb_substr($caption, 0, 220), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-        foreach (array_merge(['minute'], $sections) as $index => $section) {
-            $separator = sprintf("\n%02d   ", $index === 0 ? 3 : $index + 4);
+        foreach (array_merge(['minute','formats'], $sections) as $index => $section) {
+            $separator = sprintf("\n%02d   ", $index + 3);
             foreach ($this->links[$section] ?? [] as $key => $url) {
-                $label = htmlspecialchars($this->t('link_'.$key), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                $label = htmlspecialchars($this->t($section === 'formats' ? $key : 'link_'.$key), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
                 $next = $caption.$separator.'<a href="'.$url.'">'.$label.'</a>';
                 if (strlen(mb_convert_encoding(strip_tags($next), 'UTF-16LE', 'UTF-8')) <= 2048) {
                     $caption = $next;

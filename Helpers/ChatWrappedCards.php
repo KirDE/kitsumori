@@ -70,12 +70,16 @@ final class ChatWrappedCards
         $this->text($this->label($key, ['count'=>$number]).$suffix, $x, 1010, 26, 442);
     }
 
-    private function bars(array $counts, int $step): void
+    private function bars(array $counts, int $step, int $first = 0, int $last = 23): void
     {
         $max = max($counts);
         $width = intdiv(944, count($counts));
         foreach ($counts as $i => $count) {
             $x = 68 + ($i - array_key_first($counts)) * $width;
+            if ($i < $first || $i > $last) {
+                $this->text('–', $x, 802, 20, 58);
+                continue;
+            }
             $height = max(4, (int)round(196 * $count / $max));
             imagefilledrectangle($this->image, $x, 758 - $height, $x + $width - 8, 758,
                 $count === $max ? $this->accent : $this->ink);
@@ -87,14 +91,17 @@ final class ChatWrappedCards
     {
         $year = $data['year'];
         if ($page === 1) {
-            $this->page($year, 1, 0xDBCBFF, self::INK, 0x5C24E8, $this->label('messages'));
+            $this->page($year, 1, 0xDBCBFF, self::INK, 0x5C24E8,
+                $this->label(!empty($data['partial']) ? 'observed_messages' : 'messages'));
             $this->text(self::number($data['messages']), 54, 490, 174, 950, $this->accent);
-            $range = array_map(static fn($date) => (new DateTimeImmutable($date))->format('d.m'),
-                [$data['first_day'], $data['last_day']]);
-            $this->text($this->label('archive').'   /   '.implode(' – ', $range), 68, 546, 22, 940);
-            $this->bars($data['months'], 1);
+            $first = new DateTimeImmutable($data['first_day']);
+            $last = new DateTimeImmutable($data['last_day']);
+            $range = $this->label($data['span_days'] === 1 ? 'period_day' : 'period',
+                ['first'=>$first->format('d.m'), 'last'=>$last->format('d.m')]);
+            $this->text($range, 68, 546, 24, 940);
+            $this->bars($data['months'], 1, (int)$first->format('n'), (int)$last->format('n'));
             $this->pair(68, $data['authors'], 'authors');
-            $this->pair(558, $data['days'], 'days');
+            $this->pair(558, $data['days'], 'days', ' '.$this->label('out_of', ['total'=>$data['span_days']]));
         } elseif ($page === 2) {
             $this->page($year, 2, self::INK, 0xF5F1FF, 0xD4FF61, $this->label('hour'));
             $this->text(sprintf('%02d:00', $data['peak_hour']), 56, 466, 155, 660, $this->accent);
@@ -119,10 +126,13 @@ final class ChatWrappedCards
             $this->text($this->label('authors', ['count'=>$data['peak_minute_authors']]), 824, 536, 22, 185, center: true);
             $this->text(self::number($data['peak_minute_count']), 54, 540, 204, 554);
             $this->text($this->label('at', ['count'=>$data['peak_minute_count']]), 68, 636, 33, 555);
+            if (isset($data['minute_names'])) {
+                $this->text($data['minute_names'], 68, 688, 26, 944);
+            }
             if ($data['peak_minute_photos']) {
                 $this->text($this->label('photos', ['n'=>$data['peak_minute_photos']]), 624, 755, 30, 388);
             }
-            $this->text($data['peak_minute'], 68, 756, 60, 928);
+            $this->text($data['peak_minute'], 68, 767, 60, 530);
             imagefilledrectangle($this->image, 68, 816, 1012, 818, $this->ink);
             $day = (new DateTimeImmutable($data['peak_day']))->format('d.m');
             $this->pair(68, $data['peak_day_count'], 'day', '  /  '.$day);
@@ -133,7 +143,7 @@ final class ChatWrappedCards
             $this->text($this->label('replies', ['count'=>$data['replies']]), 68, 516, 33, 944);
             $counts = $data['formats'];
             arsort($counts);
-            $y = 626;
+            $y = 594;
             foreach ($counts as $key => $count) {
                 $this->text($this->label($key), 68, $y, 28, 410);
                 $this->text(self::number($count), 792, $y, 28, 220);
@@ -141,7 +151,10 @@ final class ChatWrappedCards
                     $length = max(3, (int)round(240 * $count / max($counts)));
                     imagefilledrectangle($this->image, 505, $y - 28, 505 + $length, $y - 3, $this->ink);
                 }
-                $y += 94;
+                if (isset($data['format_names'][$key])) {
+                    $this->text($data['format_names'][$key], 68, $y + 40, 23, 944, $this->accent);
+                }
+                $y += 98;
             }
         }
     }

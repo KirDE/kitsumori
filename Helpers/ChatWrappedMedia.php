@@ -60,11 +60,12 @@ final class ChatWrappedMedia
         if ($key === null) { return; }
         ++$this->identified;
         $item = &$this->documents[$key];
-        $item ??= ['count'=>0, 'authors'=>[], 'first'=>$day, 'days'=>0, 'last'=>null];
+        $item ??= ['count'=>0, 'authors'=>[], 'first'=>$day, 'days'=>0, 'last'=>null, 'start'=>$message];
         ++$item['count'];
         $item['authors'][$user] = true;
         if ($item['last'] !== $day) { ++$item['days']; }
         $item['last'] = $day;
+        $item['last_user'] = $user;
         $item['source'] = $message;
     }
 
@@ -80,7 +81,11 @@ final class ChatWrappedMedia
                 ++$ties;
             }
         }
-        if ($winner !== null) { $winner['authors'] = count($winner['authors']); }
+        if ($winner !== null) {
+            $winner['people'] = [array_key_first($winner['authors']), $winner['last_user']];
+            unset($winner['last_user']);
+            $winner['authors'] = count($winner['authors']);
+        }
         return ['total'=>$this->total, 'identified'=>$this->identified, 'unique'=>count($this->documents),
             'ties'=>$ties, 'leader'=>$winner];
     }

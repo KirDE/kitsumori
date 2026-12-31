@@ -22,6 +22,7 @@ final class ChatWrappedFindings
     private array $clock = [];
     private array $crowd = [];
     private array $revival = [];
+    private array $credits = [];
     private array $textPeak = [];
     private array $speakers = [];
     private array $writers = [];
@@ -66,6 +67,7 @@ final class ChatWrappedFindings
             $this->speakers = [];
             $this->lastMinute = null;
         }
+        if (!isset($this->speakers[$user])) { $this->award('regular', $user, $id); }
         $this->speakers[$user] = true;
         if (count($this->speakers) > ($this->crowd['value'] ?? 0)) {
             $this->crowd = ['value'=>count($this->speakers), 'params'=>['day'=>$time->format('d.m')], 'sources'=>[$id]];
@@ -89,6 +91,7 @@ final class ChatWrappedFindings
             if (count($this->writers) >= 2 && $this->texts > ($this->textPeak['value'] ?? 0)) {
                 $this->textPeak = ['value'=>$this->texts,
                     'params'=>['time'=>$time->format('d.m H:i'), 'users'=>count($this->writers)], 'sources'=>[$id]];
+                $this->credits['typing'] = array_keys(array_slice($this->writers, 0, 3, true));
             }
             $tick = &$this->clock[$minute];
             if (($tick['day'] ?? null) !== $day) {
@@ -111,6 +114,7 @@ final class ChatWrappedFindings
         $this->depth[$id] = ($this->depth[$parent] ?? 1) + 1;
         $days = $original->setTime(0, 0)->diff($time->setTime(0, 0))->days;
         if ($days > ($this->revival['value'] ?? 0)) {
+            $this->credits['revival'] = [$recipient, $user];
             $this->revival = ['value'=>$days, 'sources'=>[$parent, $id],
                 'params'=>['from'=>$original->format('d.m'), 'to'=>$time->format('d.m')]];
         }
@@ -146,6 +150,7 @@ final class ChatWrappedFindings
                 $p['before'] = $p['end'] ?? $p['start'];
                 $p['return'] = $id;
                 $p['return_day'] = $day;
+                $p['return_author'] = $user;
             }
         }
         $p['last'] = $day;
@@ -157,6 +162,8 @@ final class ChatWrappedFindings
         $best = null;
         foreach ($this->phrases as $item) {
             if (is_string($item) || count($item['authors']) < 3 || $item['days'] < 3) { continue; }
+            $item['people'] = [array_key_first($item['authors']), $item['return_author']];
+            unset($item['return_author']);
             $item['authors'] = count($item['authors']);
             if (!$best || [$item['authors'], $item['days'], $item['count']] >
                 [$best['authors'], $best['days'], $best['count']]) {
@@ -210,7 +217,15 @@ final class ChatWrappedFindings
             }
         }
         if (($this->crowd['value'] ?? 0) >= 3) { $facts['crowd'] = ['section'=>'events'] + $this->crowd; }
-        return ['gif'=>$this->gif->result(), 'sticker'=>$this->sticker->result(),
-            'meme'=>$this->meme(), 'phrase_limit'=>$this->limited, 'facts'=>$facts];
+        $media = ['gif'=>$this->gif->result(), 'sticker'=>$this->sticker->result()];
+        $meme = $this->meme();
+        $credits = $this->credits;
+        foreach (array_keys($media) as $key) {
+            $credits[$key] = $media[$key]['leader']['people'] ?? [];
+            unset($media[$key]['leader']['people']);
+        }
+        $credits['meme'] = $meme['people'] ?? [];
+        unset($meme['people']);
+        return $media + ['meme'=>$meme, 'phrase_limit'=>$this->limited, 'facts'=>$facts, 'credits'=>$credits];
     }
 }
