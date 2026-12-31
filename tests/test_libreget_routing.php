@@ -1,5 +1,33 @@
 <?php
 declare(strict_types=1);
+
+namespace kirde\KobametalBot\Helpers {
+    // Intercept the actual short-link requests and delays without network access.
+    final class ThreadsWire
+    {
+        public static array $responses = [], $requests = [], $delays = [], $reply = [];
+    }
+    function sleep(int $seconds): int { ThreadsWire::$delays[] = $seconds; return 0; }
+    function curl_exec($ch): string|false
+    {
+        ThreadsWire::$requests[] = \curl_getinfo($ch, CURLINFO_EFFECTIVE_URL);
+        if (!ThreadsWire::$responses) { throw new \LogicException('Unexpected redirect lookup'); }
+        ThreadsWire::$reply = array_shift(ThreadsWire::$responses);
+        return curl_errno($ch) ? false : '';
+    }
+    function curl_errno($ch): int { return ThreadsWire::$reply[3] ?? 0; }
+    function curl_getinfo($ch, $key): mixed
+    {
+        return match ($key) {
+            CURLINFO_HTTP_CODE => ThreadsWire::$reply[0],
+            CURLINFO_REDIRECT_URL => ThreadsWire::$reply[1] ?? null,
+            CURLINFO_RETRY_AFTER => ThreadsWire::$reply[2] ?? 0,
+        };
+    }
+}
+
+namespace {
+use kirde\KobametalBot\Helpers\ThreadsWire;
 require dirname(__DIR__).'/vendor/autoload.php';
 
 use kirde\KobametalBot\{Bot, IncomingMessage, Instagram, Spotify};
@@ -476,6 +504,29 @@ try {
         catch (RuntimeException) {}
         routeCheck($lookups === ($target === $sharedPost ? 3 : 1), 'Validate every redirect and bound loops');
     }
+    foreach ([[200], [0, null, 0, CURLE_OPERATION_TIMEDOUT], [503], [429, null, 4]] as $failure) {
+        ThreadsWire::$requests = ThreadsWire::$delays = [];
+        ThreadsWire::$responses = [$failure, [302, $alias]];
+        routeCheck(LibreGetSource::resolve($sharedPost.'?xmt=private') === $thread
+            && ThreadsWire::$requests === [$sharedPost, $sharedPost]
+            && ThreadsWire::$delays === [max(2, $failure[2] ?? 0)], 'Retry the same sanitized Threads hop once');
+    }
+    foreach ([
+        [$sharedPost, [[403]], []], [$sharedPost, [[404]], []], [$sharedPost, [[429, null, 60]], []],
+        ['https://pin.it/abc', [[503]], []],
+        [$sharedPost, [[503], [302, $chain[1]], [503]], [2]],
+        [$sharedPost, [[200], [302, 'https://example.invalid/']], [2]],
+    ] as [$url, $responses, $delays]) {
+        ThreadsWire::$responses = $responses;
+        ThreadsWire::$delays = [];
+        try {
+            LibreGetSource::resolve($url);
+            throw new LogicException('Expected short-link failure');
+        } catch (RuntimeException) {}
+        routeCheck(!ThreadsWire::$responses && ThreadsWire::$delays === $delays,
+            'Keep retry bounded across hops and validate the target after a retry');
+    }
+    ThreadsWire::$delays = [];
     $source['caption'] = 'Post';
     $source['caption_entities'] = [['type'=>'text_link', 'url'=>$alias, 'offset'=>0, 'length'=>4]];
     $incoming = new IncomingMessage('fixture', json_encode(['message'=>$source]));
@@ -518,7 +569,11 @@ try {
 dir=$(dirname "$0")
 [ "$3" = 'https://www.threads.com/@fixture.user/post/Ab_C-02' ] || exit 2
 echo "$2" >> "$dir/calls"
-if [ ! -f "$dir/allow" ]; then echo "HTTP 429 https://invalid.example/?token=private" >&2; exit 1; fi
+if [ ! -f "$dir/allow" ]; then
+    if [ -f "$dir/recover" ]; then touch "$dir/allow"; fi
+    echo "HTTP 429 https://invalid.example/?token=private" >&2
+    exit 1
+fi
 if [ "$2" = info ]; then
     printf '{"url":"%s","platform":"threads","media_type":"Video","title":"Post"}\n' "$3"
 else
@@ -538,18 +593,28 @@ SH,
     $threads->handle($incoming, []);
     routeCheck(!$threadBot->uploads && !$threadBot->claims && count($threadBot->warnings) === 1
         && str_contains($threadBot->warnings[0][0], 'rate limited') && !str_contains($threadBot->warnings[0][0], 'private')
-        && isset($threadBot->warnings[0][1]['reply_markup']) && file_get_contents("$root/calls") === "info\n",
-        'A 429 releases the claim, offers Retry and avoids automatic retries');
+        && isset($threadBot->warnings[0][1]['reply_markup']) && file_get_contents("$root/calls") === "info\ninfo\n"
+        && ThreadsWire::$delays === [3], 'Repeated 429 releases the claim and offers manual Retry');
     touch("$root/allow");
     $threads->handleCallback('retry_insta', ['message'=>['chat'=>['id'=>-12], 'message_id'=>35, 'reply_to_message'=>$source]]);
     $threads->instaDownload("$thread $alias");
     routeCheck(count($threadBot->uploads) === 1 && $threadBot->deletions === [35]
         && $threadBot->uploads[0][1]['height'] === '1280' && file_get_contents($threadBot->uploads[0][0][0]) === "processed\n"
-        && file_get_contents("$root/calls") === "info\ninfo\ndownload\n", 'Retry the hidden post once and deduplicate domain aliases');
+        && file_get_contents("$root/calls") === "info\ninfo\ninfo\ndownload\n", 'Retry the hidden post once and deduplicate domain aliases');
+    unlink("$root/allow");
+    touch("$root/recover");
+    file_put_contents("$root/calls", '');
+    ThreadsWire::$responses = [[200], [302, $alias]];
+    ThreadsWire::$delays = [];
+    $recovered = new LibreRouteBot();
+    (new InstagramModule($recovered))->instaDownload("$sharedPost $shortAlias");
+    routeCheck(ThreadsWire::$delays === [2, 3] && !$recovered->warnings && count($recovered->uploads) === 1
+        && file_get_contents("$root/calls") === "info\ninfo\ndownload\n", 'Recover both lookups without replaying delivery');
     echo "libreget_routing=passed\n";
 } finally {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),
         RecursiveIteratorIterator::CHILD_FIRST);
     foreach ($files as $file) { $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname()); }
     rmdir($root);
+}
 }

@@ -172,8 +172,15 @@ off until the migration runs.
 
 The server validates photos, videos and ordered carousels through the
 usual LibreGet path. Availability depends on access from the server.
-An HTTP 429 releases the source claim and offers manual Retry without
-calling another provider or starting an automatic retry loop.
+A missing redirect, transient connection failure, HTTP 408, 429 or selected
+5xx responses allow one extra HEAD request across the entire chain. The bot
+waits two seconds or honors a longer Retry-After up to five seconds. Longer
+delays go straight to manual Retry. Redirect targets still pass all checks.
+
+If LibreGet reports a rate limit during `info`, the bot waits three seconds
+and retries metadata once within the same 40-second budget. Both retries
+stay in the original job and hold its claim. Neither repeats media transfer
+or delivery. On failure the bot releases the claim and offers manual Retry.
 
 ### Compatibility check on 2026-12-30
 
