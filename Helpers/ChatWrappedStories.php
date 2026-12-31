@@ -51,7 +51,17 @@ final class ChatWrappedStories
         ]);
         $names = [];
         foreach ($rows as $row) {
-            $name = trim(preg_replace('/[^\p{Latin}\p{Cyrillic}\p{N} -]+/u', ' ', (string)$row['user_first_name']) ?? '');
+            // Fold decorative alphabets before the card font's script filter can discard them.
+            $name = \Normalizer::normalize((string)$row['user_first_name'], \Normalizer::FORM_KC);
+            if ($name === false) { continue; }
+            // Negative circled and squared A–Z have no Unicode compatibility decomposition.
+            $name = preg_replace_callback('/[\x{1F150}-\x{1F169}\x{1F170}-\x{1F189}]/u', static function (array $match): string {
+                $code = mb_ord($match[0]);
+                return chr(ord('A') + $code - ($code >= 0x1F170 ? 0x1F170 : 0x1F150));
+            }, $name) ?? '';
+            // Drop remaining overlay marks without splitting words, then collapse decorative separators.
+            $name = preg_replace('/\p{M}+/u', '', $name) ?? '';
+            $name = trim(preg_replace('/[^\p{Latin}\p{Cyrillic}\p{N}-]+/u', ' ', $name) ?? '');
             $name = trim(mb_substr($name, 0, 20));
             if (preg_match('/\p{L}/u', $name)) { $names[$row['user_id']] = $name; }
         }
