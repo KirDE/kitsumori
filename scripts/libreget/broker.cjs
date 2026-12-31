@@ -6,13 +6,13 @@ const {randomBytes, timingSafeEqual} = require('node:crypto');
 const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const {WebSocketServer, WebSocket} = require('ws');
-const {limit, chunk, videoId, tokenPattern, digest} = require('./protocol.cjs');
+const {limit, chunk, videoId, tokenPattern, digest, threadsPath, threadsFailures, itemName, albumManifest} = require('./protocol.cjs');
 const {DispatchWindow, Rotation} = require('./dispatch.cjs');
 
 const jobName = /^\d{16}-[a-f0-9]{32}\.job$/;
 
 function broker({dir, path, token, php, cli}, run = async id => {
-    const {stdout} = await promisify(execFile)(php, [cli, '--job', id], {timeout: 800_000, maxBuffer: 1024});
+    const {stdout} = await promisify(execFile)(php, [cli, '--job', id], {timeout: 800_000, maxBuffer: 4096});
     return JSON.parse(stdout);
 }) {
     if (!tokenPattern.test(token)) throw Error('Invalid credentials');
@@ -44,11 +44,13 @@ function broker({dir, path, token, php, cli}, run = async id => {
             if (ws.readyState !== WebSocket.OPEN) return;
             try {
                 if (!synced) {
-                    if (binary || JSON.parse(data).type !== 'sync') throw Error();
+                    const hello = JSON.parse(data);
+                    if (binary || hello.type !== 'sync') throw Error();
+                    ws.threads = hello.threads === true;
                     clearTimeout(handshake);
                     synced = true;
                     blocked.clear();
-                    ws.send('{"type":"synced","split":true}');
+                    ws.send(JSON.stringify({type:'synced', split:true, threads:ws.threads}));
                     pump();
                     return;
                 }
@@ -78,6 +80,11 @@ function broker({dir, path, token, php, cli}, run = async id => {
         a.hash = digest();
     }
 
+    function openItem(a) {
+        const {type, size} = a.items[a.index];
+        openTrack(a, itemName(a.index, type), size);
+    }
+
     // Only the current socket may finish its single lease. Paths and destinations are server-owned.
     function receive(ws, data, binary) {
         const a = active;
@@ -91,7 +98,15 @@ function broker({dir, path, token, php, cli}, run = async id => {
         }
         const msg = JSON.parse(data);
         if (msg.lease !== a.lease) throw Error();
-        if ((msg.type === 'begin' || msg.type === 'beginPair') && !a.track) {
+        if (a.threads && msg.type === 'beginAlbum' && !a.track) {
+            const album = albumManifest(a.threads, msg);
+            fs.writeFileSync(a.part + '/album.json', JSON.stringify(album), {flag: 'wx', mode: 0o600});
+            a.items = album.items;
+            a.index = 0;
+            openItem(a);
+            return;
+        }
+        if (!a.threads && (msg.type === 'begin' || msg.type === 'beginPair') && !a.track) {
             const pair = msg.type === 'beginPair';
             const size = pair ? msg.videoSize : msg.size;
             if (!Number.isSafeInteger(size) || size <= 0 || size >= limit ||
@@ -106,17 +121,23 @@ function broker({dir, path, token, php, cli}, run = async id => {
         }
         if (a.track) {
             const video = a.track === 'video';
-            if (msg.type !== (video ? 'endVideo' : 'end') || a.remaining !== 0 ||
+            if (msg.type !== (a.items ? 'endItem' : video ? 'endVideo' : 'end') || a.remaining !== 0 ||
                 msg.sha256 !== a.hash.digest('hex')) throw Error();
             fs.fsyncSync(a.fd);
             fs.closeSync(a.fd);
             delete a.fd;
+            if (a.items && ++a.index < a.items.length) {
+                openItem(a);
+                return;
+            }
             if (video) {
                 openTrack(a, 'audio', a.audioSize);
                 return;
             }
         } else if (msg.type !== 'failed') {
             throw Error();
+        } else if (a.threads && threadsFailures.has(msg.reason)) {
+            fs.writeFileSync(a.part + '/failure', msg.reason, {flag: 'wx', mode: 0o600});
         }
         // An empty ready directory denotes a terminal acquisition failure.
         fs.renameSync(a.part, a.base + '.ready');
@@ -141,11 +162,14 @@ function broker({dir, path, token, php, cli}, run = async id => {
             const queue = ready ? queues.ready : queues.pending;
             try {
                 const data = JSON.parse(fs.readFileSync(dir + '/' + file, 'utf8'));
+                // An older worker must not spend attempts or start the Threads deadline.
+                const threads = data.service === 'threads';
+                if (!ready && threads && !peer.threads) continue;
                 const owner = data.bot_name;
                 if (typeof owner !== 'string' || !owner) throw Error();
                 const requester = data.requester ?? digest().update('telegram:' + data.chat_id).digest('hex');
                 const chat = digest().update('chat:' + data.chat_id).digest('hex');
-                const job = {file, owner, requester, chat};
+                const job = {file, owner, requester, chat, threads};
                 if (!ready) {
                     const at = starts.eligibleAt(job, now);
                     if (at > now) {
@@ -191,13 +215,15 @@ function broker({dir, path, token, php, cli}, run = async id => {
                         fs.rmSync(base + '.ready', {recursive: true, force: true});
                         continue;
                     }
-                    if (!videoId.test(result.video)) throw Error();
+                    if (job.threads ? !threadsPath(result.threads)
+                        : typeof result.video !== 'string' || !videoId.test(result.video)) throw Error();
                     if (!synced || peer !== ws || ws.readyState !== WebSocket.OPEN) continue;
                     const lease = randomBytes(16).toString('hex');
                     starts.record(job);
                     fs.mkdirSync(base + '.part', {mode: 0o700});
-                    active = {base, part: base + '.part', lease, timeout: setTimeout(() => ws.terminate(), 900_000)};
-                    ws.send(JSON.stringify({type: 'job', lease, video: result.video}));
+                    const source = job.threads ? {threads: result.threads} : {video: result.video};
+                    active = {base, part: base + '.part', lease, ...source, timeout: setTimeout(() => ws.terminate(), 900_000)};
+                    ws.send(JSON.stringify({type: 'job', lease, ...source}));
                     return;
                 } catch {
                     // A broken tenant must not hold up the rest. Reconcile on next sync.

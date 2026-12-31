@@ -12,6 +12,7 @@ const {setTimeout: delay} = require('node:timers/promises');
 const {broker} = require('../scripts/libreget/broker.cjs');
 const {DispatchWindow} = require('../scripts/libreget/dispatch.cjs');
 const {session, connect, download} = require('../scripts/libreget/nas.cjs');
+const {downloadThreads} = require('../scripts/libreget/threads.cjs');
 const {chunk, limit, digest} = require('../scripts/libreget/protocol.cjs');
 
 const token = 'a'.repeat(48);
@@ -36,16 +37,25 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
         '-keyout', dir + '/key', '-out', dir + '/cert'], {stdio: 'ignore'});
     const cert = fs.readFileSync(dir + '/cert');
     const received = [], offers = [], messages = [];
+    const short = '/share/Share_01';
+    const post = '/@fixture.user/post/Ab_C-02';
+    const enqueueThreads = n => fs.writeFileSync(dir + '/' + key(n) + '.job',
+        JSON.stringify({bot_name:'threads-fixture', requester:String(n), chat_id:-n, service:'threads'}));
     const enqueue = (n, owner = 'fixture', requester = String(n)) =>
         fs.writeFileSync(dir + '/' + key(n) + '.job', JSON.stringify({bot_name: owner, requester, chat_id: -n}));
     const run = async id => {
         const base = dir + '/' + id;
         if (!fs.existsSync(base + '.ready')) {
             offers.push(id);
-            return {video};
+            return JSON.parse(fs.readFileSync(base + '.job')).service === 'threads' ? {threads:short} : {video};
         }
         const ready = base + '.ready/';
-        if (fs.existsSync(ready + 'video')) {
+        if (fs.existsSync(ready + 'album.json')) {
+            received.push({id, album:JSON.parse(fs.readFileSync(ready + 'album.json')),
+                photo:fs.readFileSync(ready + 'item-0.jpg'), video:fs.readFileSync(ready + 'item-1.mp4')});
+        } else if (fs.existsSync(ready + 'failure')) {
+            received.push({id, failure:fs.readFileSync(ready + 'failure', 'utf8')});
+        } else if (fs.existsSync(ready + 'video')) {
             received.push({id, video: fs.readFileSync(ready + 'video'), audio: fs.readFileSync(ready + 'audio')});
         } else {
             received.push({id, data: fs.existsSync(ready + 'media') ? fs.readFileSync(ready + 'media') : null});
@@ -263,6 +273,96 @@ test('reconciliation, push, reconnect, upload integrity and restart', {timeout: 
     assert.deepEqual(offers.slice(offset), [15, 16, 18, 17].map(key));
     ws.terminate();
     await closed;
+    await delay(40);
+    t.mock.timers.reset();
+
+    // A legacy worker still receives video jobs, but cannot consume a Threads attempt.
+    enqueueThreads(101);
+    ws = client();
+    await once(ws, 'open');
+    ws.send('{"type":"sync"}');
+    await until(() => messages.at(-1)?.type === 'synced');
+    enqueue(102, 'legacy');
+    await until(() => messages.at(-1)?.type === 'job');
+    assert.equal(messages.at(-1).video, video);
+    assert(!offers.includes(key(101)));
+    ws.send(JSON.stringify({type:'failed',lease:messages.at(-1).lease}));
+    await until(() => received.at(-1)?.id === key(102));
+    ws.terminate();
+    await delay(40);
+
+    const album = {post, title:'Album', items:[{type:'photo',size:audio.length},{type:'video',size:bytes.length}]};
+    for (const fault of ['crossProtocol','size','hash','cut']) {
+        ws = client();
+        await once(ws, 'open');
+        const before = offers.length;
+        ws.send('{"type":"sync","threads":true}');
+        await until(() => offers.length > before && messages.at(-1)?.type === 'job');
+        const offer = messages.at(-1);
+        const lease = offer.lease;
+        assert.deepEqual(offer, {type:'job',lease,threads:short});
+        const ended = once(ws, 'close');
+        if (fault === 'crossProtocol') {
+            ws.send(JSON.stringify({type:'begin', lease, title:'Video', size:1}));
+        } else if (fault === 'size') {
+            ws.send(JSON.stringify({type:'beginAlbum',lease,...album,items:[album.items[0],{type:'video',size:limit-audio.length}]}));
+        } else {
+            ws.send(JSON.stringify({type:'beginAlbum',lease,...album}));
+            ws.send(audio.subarray(0,chunk));
+            ws.send(audio.subarray(chunk));
+            ws.send(JSON.stringify({type:'endItem',lease,sha256:digest().update(audio).digest('hex')}));
+            await until(() => fs.existsSync(dir + '/' + key(101) + '.part/item-1.mp4'));
+            if (fault === 'cut') ws.terminate();
+            else {
+                for (let i=0; i<bytes.length; i+=chunk) ws.send(bytes.subarray(i,i+chunk));
+                ws.send(JSON.stringify({type:'endItem',lease,sha256:'wrong'}));
+            }
+        }
+        await ended;
+        await until(() => !fs.existsSync(dir + '/' + key(101) + '.part'));
+        assert(!fs.existsSync(dir + '/' + key(101) + '.ready'));
+        assert(!received.some(r => r.id === key(101)));
+    }
+
+    ws = client();
+    const page = {code:'Ab_C-02', user:{username:'fixture.user'}, caption:{text:'Album'}, carousel_media:[
+        {media_type:1,image_versions2:{candidates:[{url:'https://example.cdninstagram.com/photo?token=private'}]}},
+        {media_type:2,video_versions:[{url:'https://example.fbcdn.net/movie'}]},
+    ]};
+    const request = async url => {
+        if (url.endsWith(short)) return new Response(null, {status:302, headers:{location:post}});
+        if (received.at(-1)?.id === key(101)) return new Response('<html></html>');
+        if (received.at(-1)?.id === key(103)) return new Response('<html>BarcelonaGeoBlockRoute BarcelonaGeoBlockedErrorRoot</html>');
+        if (url.endsWith(post)) return new Response('<script>'+JSON.stringify(page)+'</script>');
+        if (url.endsWith('token=private')) return new Response(audio, {headers:{'content-type':'image/jpeg'}});
+        if (url.endsWith('movie')) return new Response(bytes, {headers:{'content-type':'video/mp4'}});
+        throw Error('Unexpected request');
+    };
+    closed = session(ws, acquire, (path, tmp, signal) => downloadThreads(path, tmp, signal, request));
+    await until(() => received.at(-1)?.id === key(101));
+    assert.deepEqual(received.at(-1), {id:key(101), album, photo:audio, video:bytes});
+    enqueueThreads(103);
+    await until(() => received.at(-1)?.id === key(103));
+    assert.deepEqual(received.at(-1), {id:key(103), failure:'missing'});
+    enqueueThreads(105);
+    await until(() => received.at(-1)?.id === key(105));
+    assert.deepEqual(received.at(-1), {id:key(105), failure:'region'});
+    ws.terminate();
+    await closed;
+    await delay(40);
+    server.close();
+    await delay(20);
+
+    // A fully verified album survives restart without another NAS connection.
+    enqueueThreads(104);
+    const ready = dir + '/' + key(104) + '.ready';
+    fs.mkdirSync(ready);
+    fs.writeFileSync(ready + '/album.json', JSON.stringify(album));
+    fs.writeFileSync(ready + '/item-0.jpg', audio);
+    fs.writeFileSync(ready + '/item-1.mp4', bytes);
+    server = start();
+    await until(() => received.at(-1)?.id === key(104));
+    assert.deepEqual(received.at(-1), {id:key(104), album, photo:audio, video:bytes});
 });
 
 test('download starts are bounded across requesters, chats, bots and restarts', t => {

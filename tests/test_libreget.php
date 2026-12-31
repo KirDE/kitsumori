@@ -181,6 +181,18 @@ CLI));
     libreCheck($thread['resolved_url'] === 'https://www.threads.com/@fixture/post/mixed'
         && array_column($thread['media'], 'type') === array_column($album['media'], 'type')
         && $thread['media'][8]['width'] === 80, 'Threads mixed carousel preserves slide order and video dimensions');
+    $ready = $root.'/threads.ready';
+    mkdir($ready);
+    copy("$root/slide.jpg", "$ready/item-0.jpg");
+    copy("$root/portrait.mp4", "$ready/item-1.mp4");
+    file_put_contents("$ready/album.json", json_encode(['post'=>'/@fixture/post/mixed', 'title'=>'Album',
+        'items'=>[['type'=>'photo','size'=>filesize("$root/slide.jpg")],
+                  ['type'=>'video','size'=>filesize("$root/portrait.mp4")]]], JSON_THROW_ON_ERROR));
+    $nas = LibreGet::prepareThreadsAlbum($ready, ['canonical'=>'https://www.threads.com/share/example',
+        'requester'=>hash('sha256','fixture'), 'chat_id'=>-100]);
+    libreCheck($nas['resolved_url'] === $thread['resolved_url'] && array_column($nas['media'],'type') === ['photo','video']
+        && $nas['media'][1]['height'] === 1920 && count(scandir($ready)) === 5
+        && array_all($nas['media'], fn($item)=>is_file($item['path'])), 'Prepare an ordered NAS album and keep ready inputs intact');
     $photos = LibreGet::download('https://www.tiktok.com/@example/photo/123');
     libreCheck(array_column($photos['media'], 'type') === ['photo','photo'], 'Both TikTok photos kept');
     $tiktok = LibreGet::download('https://www.tiktok.com/@example/video/456');

@@ -26,6 +26,13 @@ final class YoutubeQueue
 
     public static function canonical(string $url): string
     {
+        // A short Threads link must reach the NAS without a server-side lookup.
+        if (ChatSettings::mediaFeature($url) === 'media_threads') {
+            $url = MediaLink::normalize($url) ?? '';
+            $link = MediaLink::threadsPost($url) ?? MediaLink::threadsShortLink($url);
+            if ($link === null || strlen($link) > 2048) { throw new RuntimeException('Invalid Threads link'); }
+            return $link;
+        }
         if (ChatSettings::mediaFeature($url) !== 'media_youtube') {
             throw new RuntimeException('Expected one YouTube video');
         }
@@ -56,6 +63,9 @@ final class YoutubeQueue
             'time'=>(int)($item['time'] ?? 1), 'url'=>$item['url'], 'canonical'=>self::canonical($item['url']),
             'retry'=>$retry, 'attempts'=>0, 'expires_at'=>null, 'download_source'=>[],
         ];
+        if (ChatSettings::mediaFeature($job['canonical']) === 'media_threads') {
+            $job['service'] = 'threads';
+        }
         foreach (['chat','sender_chat'] as $field) {
             if (isset($source[$field]['type'])) {
                 $job['download_source'][$field] = ['type'=>$source[$field]['type']];
@@ -128,18 +138,38 @@ final class YoutubeQueue
         $module = new InstagramModule($bot);
         $path = "$dir/$id.job";
         $ready = "$dir/$id.ready";
-        $video = null;
-        $title = '';
+        $threads = ChatSettings::mediaFeature($job['canonical']) === 'media_threads';
+        $download = null;
+        $retryable = true;
+        $failure = $threads ? 'Unable to prepare public Threads media.' : 'Unable to prepare a public YouTube video.';
         if ($module->youtubeAllowed($job)) {
             if (!is_dir($ready) && $job['attempts'] < 3) {
                 // Start the deadline on first dispatch. Never extend an existing deadline.
                 $job['expires_at'] ??= time() + 86400;
                 ++$job['attempts'];
                 self::write($path, $job);
-                return ['video'=>substr($job['canonical'], -11)];
+                return $threads ? ['threads'=>parse_url($job['canonical'], PHP_URL_PATH)]
+                    : ['video'=>substr($job['canonical'], -11)];
             }
             $split = is_file("$ready/video") || is_file("$ready/audio");
-            if ($split || is_file("$ready/media")) {
+            if ($threads && is_file("$ready/failure")) {
+                $reason = file_get_contents("$ready/failure");
+                $retryable = $reason !== 'region';
+                $failure = match ($reason) {
+                    'region' => 'Threads restricts access to this post in the download region.',
+                    'rate' => 'Threads rate limited the request. Retry later.',
+                    'redirect' => 'Could not resolve the Threads link. Send the direct post link.',
+                    'missing' => 'Threads did not return the requested post data. Retry later.',
+                    'media' => 'No supported public media found in this Threads post.',
+                    default => $failure,
+                };
+            } elseif ($threads && is_file("$ready/album.json")) {
+                try {
+                    $download = LibreGet::prepareThreadsAlbum($ready, $job);
+                } catch (\Throwable) {
+                    $bot->log('threads_processing=failed');
+                }
+            } elseif (!$threads && ($split || is_file("$ready/media"))) {
                 try {
                     $title = file_get_contents("$ready/title");
                     $video = LibreGetJob::withSlot(RuntimeConfig::sharedPath('temp', RuntimeConfig::load()),
@@ -150,6 +180,7 @@ final class YoutubeQueue
                             $item['path'] = MediaStorage::storeDownloadedVideoFile(bin2hex(random_bytes(16)).'.mp4', $item['path']);
                             return $item;
                         });
+                    $download = ['resolved_url'=>$job['canonical'], 'media'=>[$video], 'title'=>$title];
                 } catch (\Throwable) {
                     $bot->log('youtube_processing=failed');
                 }
@@ -157,7 +188,7 @@ final class YoutubeQueue
         }
         // A crash after this point can have an ambiguous Telegram result. Do not replay.
         if (!rename($path, "$dir/$id.sending")) { throw new RuntimeException('Cannot reserve delivery'); }
-        $module->finishYoutube($job, $video, $title);
+        $module->finishNas($job, $download, $failure, $retryable);
         unlink("$dir/$id.sending");
         return ['done'=>true];
     }

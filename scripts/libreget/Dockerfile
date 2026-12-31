@@ -19,9 +19,9 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
  && apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=tools /tools/yt-dlp /usr/local/bin/yt-dlp
-COPY protocol.cjs nas.cjs ./
+COPY protocol.cjs threads.cjs nas.cjs ./
 # Container Manager can use the classic builder, without BuildKit COPY flags.
-RUN chmod 0444 package.json package-lock.json protocol.cjs nas.cjs
+RUN chmod 0444 package.json package-lock.json protocol.cjs threads.cjs nas.cjs
 USER 65534:65534
 CMD ["node", "nas.cjs"]
 

@@ -57,7 +57,7 @@ final class MediaLink
         return 'https://www.threads.com/@'.strtolower($match[1]).'/post/'.$match[2];
     }
 
-    /** Normalize the source claim locally. Only LibreGetSource follows redirects. */
+    /** Normalize the source claim locally. Only the selected downloader follows redirects. */
     public static function threadsShortLink(string $url): ?string
     {
         if (!preg_match('~^/((?:t|share)/[A-Za-z0-9_-]+)/?$~D', self::threadsPath($url) ?? '', $match)) {
