@@ -90,7 +90,8 @@ class ChatGPT
         array $schema,
         string $schemaName,
         $model = self::CURRENT_MODEL,
-        ?HistoryTools $historyTools = null
+        ?HistoryTools $historyTools = null,
+        bool $allowTools = true
     ): array {
         $data = [
             'model' => $model,
@@ -125,6 +126,11 @@ class ChatGPT
             $data['instructions'] = $fixedPrompt;
         }
 
+        if (!$allowTools) {
+            $data['store'] = false;
+            $data['tools'] = [];
+            $historyTools = null;
+        }
         $data = self::applyModelPolicy($data);
         $trace = self::logRequest($data);
         return self::structuredRequest($data, $historyTools, $trace);

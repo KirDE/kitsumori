@@ -8,6 +8,7 @@ use kirde\KobametalBot\Helpers\StringsHelper;
 use kirde\KobametalBot\Helpers\CacheHelper;
 use kirde\KobametalBot\Helpers\DownloadError;
 use kirde\KobametalBot\Helpers\LibreGet;
+use kirde\KobametalBot\Helpers\LibreGetJob;
 use kirde\KobametalBot\Helpers\MediaDownloader;
 use kirde\KobametalBot\Helpers\MediaLink;
 use kirde\KobametalBot\Helpers\YoutubeQueue;
@@ -17,6 +18,7 @@ class InstagramModule extends Module
 {
     private const RETRY_LIMIT = 5;
     private string $lastDownloadError = '';
+    private ?string $lastRestriction = null;
     private array $pendingReplyParams = [];
     private const PENDING_DOWNLOADS_CACHE_KEY = 'pending_quota_downloads';
     private const PENDING_DOWNLOADS_TTL = 86400 * 30;
@@ -114,6 +116,9 @@ class InstagramModule extends Module
 
         if ($success) {
             $this->bot->deleteMessage($errorChatId, $errorMsgId);
+        } elseif ($this->lastRestriction !== null) {
+            $this->bot->editMessageText($errorChatId, $errorMsgId,
+                $this->bot->t('downloads.error', ['error'=>$this->lastRestriction], $errorChatId));
         } else {
             $nextRetry = $retryCount + 1;
             if ($nextRetry > self::RETRY_LIMIT) {
@@ -131,6 +136,7 @@ class InstagramModule extends Module
     public function instaDownload($message, ?IncomingMessage $incomingMessage = null)
     {
         $failure = null;
+        $restriction = null;
         foreach ($this->extractUrls($message, $incomingMessage) as $url) {
             if (!$this->bot->chatMediaEnabled($url)) { continue; }
             if (!$this->bot->claimSourceMessageAction('media_download', $url)) {
@@ -147,6 +153,8 @@ class InstagramModule extends Module
                     $this->rememberQuotaRejection(new CacheHelper());
                     $keep = $this->queuePendingDownload($url);
                     if (!$keep) { $failure = [$url, 'The download queue is full. Retry later.']; }
+                } elseif ($download['status'] === 'restricted') {
+                    $restriction = [$url, $download['message']];
                 } elseif ($download['status'] !== 'success') {
                     $failure = [$url, $download['message']];
                 } else {
@@ -162,6 +170,8 @@ class InstagramModule extends Module
         // after all foreground deliveries have settled.
         if ($failure !== null && $this->bot->chatMediaEnabled($failure[0])) {
             $this->sendRetryMessage($failure[1]);
+        } elseif ($restriction !== null && $this->bot->chatMediaEnabled($restriction[0])) {
+            $this->sendRestrictionMessage($restriction[1]);
         }
     }
 
@@ -177,6 +187,7 @@ class InstagramModule extends Module
     public function retryDownload(string $text, ?callable $onStart = null, int $retry = 1, ?array $source = null): ?bool
     {
         $this->lastDownloadError = '';
+        $this->lastRestriction = null;
         $urls = $this->extractUrls($text);
         if (!$urls) { return null; }
         $reserved = [];
@@ -203,7 +214,9 @@ class InstagramModule extends Module
                 $download = $this->downloadMediaForUrl($url, source: $source, retry: $retry);
                 if ($download['status'] === 'queued') { unset($reserved[$url]); continue; }
                 if ($download['status'] === 'unsupported' || !$this->bot->chatMediaEnabled($url)) { continue; }
-                if ($download['status'] !== 'success') {
+                if ($download['status'] === 'restricted') {
+                    $this->lastRestriction = $download['message'];
+                } elseif ($download['status'] !== 'success') {
                     $this->lastDownloadError = DownloadError::text($download['message'], $this->bot->t('downloads.unknown_error'));
                     $failed = true;
                 } elseif ($this->sendDownloadedMedia($download, $url)) {
@@ -212,7 +225,9 @@ class InstagramModule extends Module
                     $failed = true;
                 }
             }
-            return !$failed;
+            // A restriction must not hide a retryable failure on another link.
+            if ($failed) { $this->lastRestriction = null; }
+            return !$failed && $this->lastRestriction === null;
         } finally {
             foreach ($reserved as $url) {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
@@ -583,7 +598,11 @@ class InstagramModule extends Module
         $this->withBotContext($item['chat_id'], $item['message_id'], function () use ($download, $url): void {
             if ($download['status'] !== 'success') {
                 $this->bot->releaseSourceMessageAction('media_download', $url);
-                $this->sendRetryMessage($download['message']);
+                if ($download['status'] === 'restricted') {
+                    $this->sendRestrictionMessage($download['message']);
+                } else {
+                    $this->sendRetryMessage($download['message']);
+                }
                 return;
             }
 
@@ -616,8 +635,7 @@ class InstagramModule extends Module
         ?array $source = null, int $retry = 0, ?array $pending = null): array
     {
         try {
-            // Revalidate old queue entries too. Extraction failures for an
-            // admitted link must keep Retry available, never switch providers.
+            // Revalidate old queue entries too. Never switch providers on failure.
             $downloader = $this->downloaderFor($url);
             if ($downloader === 'nas') {
                 $source ??= $this->bot->incomingMessage->data['message'] ?? [];
@@ -718,6 +736,10 @@ class InstagramModule extends Module
                 'caption' => $this->buildCaption($meta),
             ];
         } catch (\Throwable $error) {
+            if (($downloader ?? null) === 'libreget' && $error instanceof \RuntimeException
+                && $error->getCode() === LibreGetJob::AUDIENCE_RESTRICTED) {
+                return ['status'=>'restricted', 'message'=>$error->getMessage()];
+            }
             return ['status' => 'error', 'message' => DownloadError::text($error, $this->bot->t('downloads.unknown_error'))];
         }
     }
@@ -790,13 +812,18 @@ class InstagramModule extends Module
             $this->bot->releaseSourceMessageAction('media_download', $job['url']);
             if (!$allowed || !$this->youtubeAllowed($job)) { return; }
             if (!$retryable) {
-                // The normal failure heading also suggests trying again.
-                $this->bot->sendMessage($this->bot->t('downloads.error', ['error'=>$failure]),
-                    $this->pendingReplyParams + ['reply'=>true]);
+                $this->sendRestrictionMessage($failure);
                 return;
             }
             $this->sendRetryMessage($this->lastDownloadError ?: $failure, $job['retry']);
         }, $job['message_thread_id']);
+    }
+
+    private function sendRestrictionMessage(string $message): void
+    {
+        // The normal failure heading also suggests trying again.
+        $this->bot->sendMessage($this->bot->t('downloads.error', ['error'=>$message]),
+            $this->pendingReplyParams + ['reply'=>true]);
     }
 
     private function sendRetryMessage(string $message, int $retry = 0): void

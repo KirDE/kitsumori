@@ -64,6 +64,10 @@ try{
     $result=$ai->queryStructured('Hello','',$schema,'fixture','gemini','gpt-6-astra');$r=end(PolicyTransport::$requests);
     demand(($result['reply']??'')==='Fixture answer'&&$r['model']==='gpt-6-luna'&&$r['tools']===[],'structured replies preserve schema without web search');
     $history=new HistoryTools($bot->db,'test_','@fixture',-999,20);
+    ChatGPT::setOperationalPolicy(ChatAiPolicy::resolve($config,-1001));
+    PolicyTransport::queryStructured('Metrics','Edit',$schema,'fixture',historyTools:$history,allowTools:false);
+    $r=end(PolicyTransport::$requests);
+    demand($r['tools']===[] && $r['store']===false,'editor disables web, history and storage even when available');
     $ai->queryWithHistory('Hello','',$history);$r=end(PolicyTransport::$requests);
     demand($r['model']==='gpt-6-luna'&&count($r['tools'])===count(HistoryTools::definitions())&&array_unique(array_column($r['tools'],'type'))===['function'],'Luna history exposes only local functions, never web search');
     $before=count(PolicyTransport::$requests);

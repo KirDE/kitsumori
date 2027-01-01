@@ -68,6 +68,7 @@ php tests/test_q_service_reply_chain.php
 php tests/test_dispatch_topics.php
 php tests/test_media_reliability.php
 php tests/test_libreget.php
+php tests/test_instagram_photo.php
 php tests/test_instagram_video.php
 php tests/test_libreget_media.php
 php tests/test_libreget_routing.php
@@ -77,6 +78,9 @@ php tests/test_theme_feed.php
 php tests/test_babymetal_feed.php
 php tests/test_message_reaction.php
 php tests/test_stats_social_highlights.php
+php tests/test_chat_wrapped.php
+php tests/test_chat_wrapped_stories.php
+php tests/test_chat_wrapped_coverage.php
 php tests/test_chat_member_user_sync.php
 php tests/test_user_registration.php
 php tests/test_bot_guard.php
