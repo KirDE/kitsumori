@@ -7,6 +7,7 @@ use LengthException;
 use RuntimeException;
 
 require_once __DIR__.'/LibreGetSource.php';
+require_once __DIR__.'/InstagramPhoto.php';
 require_once __DIR__.'/InstagramTranscode.php';
 require_once __DIR__.'/LibreGetJob.php';
 require_once __DIR__.'/LibreGetMedia.php';
@@ -58,7 +59,18 @@ final class LibreGet
         return LibreGetJob::withSlot($root, static function (LibreGetJob $job) use ($url, $consume, $instagram): array {
             $url = LibreGetSource::resolve($url);
             $platform = substr(ChatSettings::mediaFeature($url), strlen('media_'));
-            $info = json_decode($job->info($url, $platform), true);
+            $infoDeadline = hrtime(true) / 1e9 + LibreGetJob::INFO_SECONDS;
+            try {
+                $info = json_decode($job->info($url, $platform), true);
+            } catch (RuntimeException $error) {
+                if ($error->getCode() !== LibreGetJob::NO_VIDEO || $platform !== 'instagram'
+                    || !preg_match('~^/p/([a-zA-Z0-9_-]+)/?$~D', parse_url($url, PHP_URL_PATH), $match)) {
+                    throw $error;
+                }
+                $photo = InstagramPhoto::download($job, $match[1], $infoDeadline);
+                $item = LibreGetMedia::validate($photo['path'], $job->run(...));
+                return $consume(['url'=>$url, 'platform'=>$platform, 'media_type'=>'Photo', 'title'=>$photo['title']], [$item]);
+            }
             $type = $info['media_type'] ?? '';
             if (($info['url'] ?? null) !== $url || !in_array($info['platform'] ?? '', [$platform,'generic'], true)
                 || !in_array($type, ['Photo','Carousel','Video','Gif'], true)) {

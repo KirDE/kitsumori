@@ -8,6 +8,8 @@ use RuntimeException;
 /** A non-waiting slot shared across PHP workers, with private data, cache and outputs. */
 final class LibreGetJob
 {
+    public const INFO_SECONDS = 40;
+    public const NO_VIDEO = 1001;
     private const MAX_BYTES = 4_000_000_000;
     private const MAX_OUTPUT = 262144;
     private float $deadline;
@@ -81,9 +83,9 @@ final class LibreGetJob
     public function info(string $url, string $platform): string
     {
         $args = ['libreget-cli','--json','info',$url];
-        $deadline = hrtime(true) / 1e9 + 40;
+        $deadline = hrtime(true) / 1e9 + self::INFO_SECONDS;
         try {
-            return $this->run($args, 40);
+            return $this->run($args, self::INFO_SECONDS);
         } catch (RuntimeException $error) {
             // Both attempts and the pause share the original metadata budget.
             if ($platform !== 'threads' || $error->getCode() !== 429 || $deadline - hrtime(true) / 1e9 < 4) {
@@ -153,7 +155,6 @@ final class LibreGetJob
             $status['termsig'] === 9, in_array($status['exitcode'], [124,137], true) => 'timed out',
             in_array($status['exitcode'], [126,127], true) => 'executable unavailable',
             stripos($diagnostic, 'file name too long') !== false => 'could not save the post because its filename is too long',
-            stripos($diagnostic, 'no video in this post') !== false => 'could not extract images from this post',
             $status['termsig'] === 25, preg_match('/file too large|file size limit/i', $diagnostic) === 1 =>
                 throw new LengthException("$tool file size exceeded"),
             preg_match('/\b429\b|rate.limit|too many requests/i', $diagnostic) === 1 =>
@@ -162,6 +163,8 @@ final class LibreGetJob
             preg_match('/login|sign.?in|private|cookies|age.restricted/i', $diagnostic) === 1 => 'requires access to a restricted post',
             preg_match('/not available|unavailable|not found|404|deleted/i', $diagnostic) === 1 => 'could not find a public post',
             preg_match('/unsupported|not supported|DRM/i', $diagnostic) === 1 => 'does not support this media',
+            stripos($diagnostic, 'no video in this post') !== false =>
+                throw new RuntimeException("$tool could not extract images from this post", self::NO_VIDEO),
             preg_match('/timed out|timeout|connect|network|dns/i', $diagnostic) === 1 => 'network error. Retry later',
             default => 'failed (exit '.$status['exitcode'].')',
         };
