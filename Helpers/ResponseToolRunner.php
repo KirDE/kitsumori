@@ -22,7 +22,10 @@ final class ResponseToolRunner
             $finalRound = $round >= $maxRounds || $calls >= $maxCalls || $resultBytes >= $maxBytes || microtime(true) - $started > $maxTime;
             if ($finalRound) {
                 $request['tool_choice'] = 'none';
-                $request['input'][] = ['role' => 'user', 'content' => 'Tool budget exhausted for this request. Answer using only evidence already returned; explicitly label verification as stopped by the request limit. This does NOT mean the saved archive is missing, unprocessed or still being indexed.'];
+                $request['input'][] = ['role' => 'user', 'content' =>
+                    'Tool budget exhausted for this request. This does NOT mean the saved archive is missing, unprocessed or still being indexed. ' .
+                    'Answer using only evidence already returned. Briefly explain in your own words how the request limit left verification incomplete and what may remain unchecked. ' .
+                    'Make this a natural part of the answer, consistent with your role and the language and tone of the conversation.'];
             }
             if(!$finalRound&&$deep&&$requiredResearchTool!==null){
                 $required=$requiredResearchTool();
