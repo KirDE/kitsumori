@@ -11,7 +11,7 @@ require_once dirname(__DIR__).'/Instagram.php';
 /** Validate a single CLI output inside its private job, before publishing any slide. */
 final class LibreGetMedia
 {
-    private const PHOTO_LIMIT = 10_000_000;
+    public const PHOTO_LIMIT = 10_000_000;
     // Neither playlists nor network protocols are valid inputs to local processing.
     private const INPUT = ['-protocol_whitelist', 'file', '-format_whitelist', 'mov,matroska,webm'];
 

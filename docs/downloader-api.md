@@ -107,7 +107,7 @@ across the installation. Each job gets 180 seconds including up to 40 for
 metadata, a per-file size limit and a monitored 4 GB workspace. Use an
 additional filesystem quota for a hard aggregate disk ceiling.
 
-Only a completed CLI result with matching output files is published.
+CLI downloads require a completed result with matching output files.
 Numbered slides must be complete and unique, with at most 40 items. The
 TikTok extractor appends a suffix after truncating long captions. To avoid
 the Linux filename limit on those posts, the adapter reads LibreGet's
@@ -148,7 +148,43 @@ use the existing shared media storage and video rotation. Captions use
 the CLI title, which may be shorter than the source description.
 `libreget_download` records in the bot-scoped Instagram log contain the
 service, elapsed time and item count or a controlled failure reason.
-Offline coverage lives in `tests/test_libreget*.php` and `tests/test_instagram_video.php`.
+Offline coverage lives in `tests/test_libreget*.php`, `tests/test_instagram_photo.php`
+and `tests/test_instagram_video.php`.
+
+### Instagram audience restrictions
+
+When yt-dlp explicitly reports that Instagram limits a post or Reel to
+certain audiences, the bot releases the source claim and explains that
+the post is unavailable for public download. It skips the photo lookup
+and offers no Retry for that restriction. An existing Retry warning is
+updated in place without a button. Pending work leaves the queue.
+
+An exit code alone, missing video or a generic availability error does
+not establish an audience restriction. If another link in the same
+message has a recoverable failure, its error takes priority and the
+message keeps its shared Retry button.
+
+### Single Instagram photos
+
+For an Instagram `/p/<code>/` link, yt-dlp can report `No video in this post`
+during LibreGet metadata extraction even when the public post contains a
+photo. Only this failure triggers one anonymous page lookup in the existing
+LibreGet job. It uses `KitsuMori/1.0`, `Accept: text/html` and
+`Accept-Language: en-GB,en;q=0.9`. The lookup uses the remaining metadata
+budget and reads at most 8 MiB.
+
+The adapter reads only `application/json` scripts. Both
+`result.data.xig_polaris_media.code` and the code inside
+`if_not_gated_logged_out` must match the requested shortcode exactly.
+Only a single photo (`media_type = 1`) qualifies. Recommendations,
+video covers, carousels and gated data cannot supply a substitute.
+
+The adapter selects the largest eligible `image_versions2.candidates`
+entry or uses `display_uri` if no eligible candidate exists. It requests
+one image over HTTPS from a subdomain of `cdninstagram.com` or `fbcdn.net`.
+Neither request follows redirects. The 10,000,000-byte photo limit, GD
+validation, shared storage, delivery acknowledgements and manual Retry
+still apply. No provider switch or additional credentials are involved.
 
 ### Threads
 
