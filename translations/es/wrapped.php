@@ -107,6 +107,7 @@ return [
     'link_calls' => 'Videochat',
     'link_pins' => 'Mensaje fijado',
     'sample' => 'Basado en una muestra de frases',
+    'lexicon_limited' => 'Análisis incompleto. Se omite la lista de palabras y frases frecuentes.',
     'link_example' => 'Ver GIF',
     'daily' => '{count, plural, one {# día seguido} other {# días seguidos}}. ¡Una serie diaria!',
     'link_before' => 'Antes de la pausa',

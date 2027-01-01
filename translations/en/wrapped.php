@@ -107,6 +107,7 @@ return [
     'link_calls' => 'Video chat',
     'link_pins' => 'Pinned post',
     'sample' => 'Based on a subset of recorded phrases',
+    'lexicon_limited' => 'Text analysis incomplete. Word and phrase rankings omitted.',
     'link_example' => 'Open GIF',
     'daily' => '{count, plural, one {# day} other {# days}} in a row. A daily series!',
     'link_before' => 'Before the break',

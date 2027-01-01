@@ -204,6 +204,6 @@ final class ChatWrappedFindings
                 'params'=>['a'=>$a,'b'=>$b,'old'=>$first['count'],'users'=>$next['authors']]];
         }
         return $media + ['meme'=>$dna['phrases'][0] ?? null, 'dna'=>$dna,
-            'phrase_limit'=>false, 'facts'=>$facts, 'credits'=>$credits];
+            'phrase_limit'=>isset($dna['limit']), 'facts'=>$facts, 'credits'=>$credits];
     }
 }

@@ -297,8 +297,16 @@ overrides. The first caption indexes example messages by page number.
   and expressions up to 48 characters, once per message. It keeps a local
   dictionary of word fingerprints and message frequencies in memory.
   Numeric token sequences and evidence are partitioned into temporary streams
-  that spill to local temporary storage for larger archives. Streams close
-  after ranking. There is no chronological admission cutoff.
+  that spill to local temporary storage for larger archives. Each scan allows
+  250,000 nonempty messages, 16 KiB per text and 16 MiB of text in total.
+  The token dictionary and the private word counter each allow 131,072
+  entries. The profile list allows 4,096 entries of up to 1 KiB each.
+  Evidence occupies at most 128 MiB including pending writes, with at most
+  98,304 records per partition to bound memory during ranking.
+  Streams close after ranking or on exhaustion. If the scan cannot finish,
+  the edition drops all lexical rankings and awards, flags `phrase_limit`
+  with the reason in `dna.limit` and shows a notice on the card and in the
+  caption. Independent statistics still cover the available archive.
 * Shared words and expressions require three authors on at least three
   distinct days in total. Expressions need two distinct content words
   covering at least half the tokens. Multilingual filters reject common
@@ -442,6 +450,11 @@ previous year on the requesting chat's clock. They require an original
 message from a user. Files are temporary and delivery uses a protected
 spoiler album with no topic, group fallback, caption indexing, payload
 logging or original-media retention. These editions do not use AI.
+Both private commands share a 60-second cooldown per bot and requester
+across groups and years. The command reserves the slot in `bot_state`
+before the archive scan, including scans that find no data. Repeat requests
+during that interval are ignored. Scheduled and local group editions are
+independent of this cooldown.
 
 * `/wrapped_me` runs in a group and addresses only the authenticated
   sender by DM. Start the bot privately first. The command accepts no

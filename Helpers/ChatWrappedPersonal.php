@@ -30,7 +30,7 @@ final class ChatWrappedPersonal
         [$from,$until] = ChatWrappedArchive::bounds($chat,$year,$storage,$local);
         $details = new ChatWrappedDetails();
         $lexicon = new ChatWrappedLexicon();
-        $authors = $partners = $days = $monthly = $hours = $words = $emoji = [];
+        $authors = $partners = $days = $monthly = $hours = $emoji = [];
         $outgoing = $incoming = $night = $burst = $peak = $questions = 0;
         $first = $minute = null;
         foreach ($scope->rows($chat,$from,$until,$user) as [$date,$sender,$type,,$id,$body,$recipient,$parentType]) {
@@ -60,9 +60,8 @@ final class ChatWrappedPersonal
             $details->record((int)$id,$month,$type,(string)$body);
             if (!$body || $type === 'voice') { continue; }
             $text = $type === 'emoji' ? explode('|',$body,2)[0] : StringsHelper::getPlainMessageText($body,$type);
-            if ($type !== 'emoji') { $lexicon->record($text,$user,(int)$id,$time); }
+            if ($type !== 'emoji') { $lexicon->record($text,$user,(int)$id,$time,personal:true); }
             if (preg_match('/[?？]\s*$/u',$text)) { ++$questions; }
-            foreach ($lexicon->personalWords($text) as $word) { $words[$word] = ($words[$word] ?? 0) + 1; }
             foreach (ChatWrappedDetails::emoji($text) as $symbol) {
                 $emoji[$symbol] = ($emoji[$symbol] ?? 0) + 1;
             }
@@ -85,7 +84,7 @@ final class ChatWrappedPersonal
         $rx = $scope->reactions($chat,$from,$until,$user);
         arsort($partners);
         arsort($emoji);
-        arsort($words);
+        [$dna,,, $habits] = $lexicon->result();
         $names = ChatWrappedStories::displayNames($this->bot,array_slice(array_keys($partners),0,3));
         $t = fn($key,$params=[]) => Localization::text('wrapped.'.$key,$params,$group['locale'],$this->bot->languages());
         $dateLabel = static fn($date) => (new DateTimeImmutable($date,$storage))->setTimezone($local)->format('d.m');
@@ -124,7 +123,7 @@ final class ChatWrappedPersonal
         $rows = [[sprintf('%02d:00',array_search(max($hours),$hours,true)),$t('hour_summary',
             ['count'=>max($hours),'zone'=>$group['timezone']])]];
         $terms = [];
-        foreach (array_slice($words,0,3,true) as $word => $n) { if ($n >= 2) { $terms[] = $word.' × '.$n; } }
+        foreach ($lexicon->topPersonalWords() as $word => $n) { if ($n >= 2) { $terms[] = $word.' × '.$n; } }
         if (mb_strlen(implode(' · ',$terms)) > 52) { array_pop($terms); }
         if ($terms) { $rows[] = [implode(' · ',$terms),$t('me_words')]; }
         $rows[] = [ChatWrappedStories::month($group['locale'],array_search(max($monthly),$monthly,true)).
@@ -133,7 +132,6 @@ final class ChatWrappedPersonal
         $pages[] = ['section'=>'finale','title'=>$t('me_style'),'note'=>$t('me_badge_'.$role),'rows'=>$rows,'trend'=>$monthly];
         $extra = ChatWrappedDetails::rows($metrics,$t,$group['locale']);
         // Personal habits have direct proof in the group. Never resolve a verbatim phrase for a DM.
-        [,,, $habits] = $lexicon->result();
         foreach ($habits as $role=>$fact) {
             $extra[$role] = [$t('link_'.$role),$t($role,['count'=>$fact['value']]+$fact['params']),$fact['sources']];
         }
@@ -152,6 +150,10 @@ final class ChatWrappedPersonal
         $symbols = [];
         foreach (array_slice($emoji,0,3,true) as $symbol => $n) { $symbols[] = $symbol.' × '.$n; }
         $caption = htmlspecialchars($t('me_title',['year'=>(string)$year]),ENT_QUOTES);
+        if (isset($dna['limit'])) {
+            $pages[2]['note'] = $t('lexicon_limited');
+            $caption .= "\n".htmlspecialchars($pages[2]['note'],ENT_QUOTES);
+        }
         if ($symbols) { $caption .= "\n".implode('  ·  ',$symbols); }
         foreach (['minute'=>$peakSource,'applause'=>(int)($rx['leader']['message_id'] ?? 0)] as $key=>$id) {
             if ($url = Stats::buildMessageLink($chat,$id)) {

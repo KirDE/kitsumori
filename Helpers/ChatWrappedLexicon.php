@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace kirde\KobametalBot\Helpers;
 
 use DateTimeImmutable;
-use RuntimeException;
 
 /** One chronological scan of one group's local year. Only fingerprints and evidence enter the buckets. */
 final class ChatWrappedLexicon
@@ -56,6 +55,20 @@ final class ChatWrappedLexicon
     // Six local 32-bit token IDs, flags, local day of year, author and source message.
     private const KEY_BYTES = 24;
     private const RECORD = self::KEY_BYTES + 19;
+    // Per edition. Bound work before tokenization and before expanding the disk-backed index.
+    private const MAX_MESSAGES = 250_000;
+    private const MAX_MESSAGE_BYTES = 16_384;
+    private const MAX_INPUT_BYTES = 16 * 1024 * 1024;
+    private const MAX_WORDS = 131_072;
+    private const MAX_TEMP_BYTES = 128 * 1024 * 1024;
+    // One partition is expanded in PHP during scoring. Hash distribution is not a memory bound.
+    private const MAX_BUCKET_RECORDS = 98_304;
+    private int $messages = 0;
+    private int $inputBytes = 0;
+    private int $tempBytes = 0;
+    private array $bucketRecords = [];
+    private ?string $limit = null;
+    private array $personal = [];
     private const LENGTH_MASK = 7;
     private const FIRST_WORD = 8;
     private const PROFILE_ONLY = 32;
@@ -78,15 +91,35 @@ final class ChatWrappedLexicon
     public function __construct(array $profileWords = [])
     {
         $this->stop = array_fill_keys(explode(' ', implode(' ', self::STOP)), true);
+        if (count($profileWords) > 4096) { $this->stopIndex('profile'); return; }
         foreach ($profileWords as $word) {
+            if (strlen($word) > 1024) { $this->stopIndex('profile'); return; }
             $word = self::lower(self::normalize($word));
             if ($word !== '' && mb_strlen($word) <= 48) { $this->profile[self::key($word)] = true; }
         }
     }
 
+    private function closeStreams(): void
+    {
+        foreach ($this->streams as $stream) {
+            if (is_resource($stream)) { fclose($stream); }
+        }
+        $this->streams = $this->pending = [];
+    }
+
+    /** A prefix cannot establish a winner, a trend or an exclusive habit for the year. */
+    private function stopIndex(string $reason): void
+    {
+        $this->limit = $reason;
+        $this->closeStreams();
+        $this->tokenIds = $this->frequency = $this->profile = $this->personal = [];
+        $this->shortlist = $this->selected = [];
+    }
+
     /** Standalone tokens only. The personal edition never joins words into quotations. */
     public function personalWords(#[\SensitiveParameter] string $text): array
     {
+        if ($this->limit !== null || strlen($text) > self::MAX_MESSAGE_BYTES) { return []; }
         if (str_starts_with(ltrim($text), '/') || str_contains($text, '`')) { return []; }
         $tokens = preg_split('/[\s,!?¿¡;:"“”«»()]+/u', self::lower($text));
         $words = [];
@@ -97,6 +130,12 @@ final class ChatWrappedLexicon
             }
         }
         return array_keys($words);
+    }
+
+    public function topPersonalWords(): array
+    {
+        arsort($this->personal);
+        return array_slice($this->personal, 0, 3, true);
     }
 
     private static function normalize(string $text): string
@@ -139,6 +178,10 @@ final class ChatWrappedLexicon
                 $content = mb_strlen($word) >= 3 && !isset($this->stop[$lower]);
                 if (!isset($this->tokenIds[$hash])) {
                     if (!$index) { continue; }
+                    if (count($this->tokenIds) >= self::MAX_WORDS) {
+                        $this->stopIndex('dictionary');
+                        return [];
+                    }
                     $this->tokenIds[$hash] = count($this->frequency);
                     $this->frequency[] = $content ? 0 : null;
                 }
@@ -174,20 +217,47 @@ final class ChatWrappedLexicon
         return $terms;
     }
 
-    public function record(#[\SensitiveParameter] string $text, int $user, int $id, DateTimeImmutable $time): void
+    public function record(#[\SensitiveParameter] string $text, int $user, int $id, DateTimeImmutable $time,
+        bool $personal = false): void
     {
-        if ($id <= 0 || $text === '') { return; }
+        if ($this->limit !== null || $id <= 0 || $text === '') { return; }
+        if (strlen($text) > self::MAX_MESSAGE_BYTES) { $this->stopIndex('message_bytes'); return; }
+        if (++$this->messages > self::MAX_MESSAGES) { $this->stopIndex('messages'); return; }
+        $this->inputBytes += strlen($text);
+        if ($this->inputBytes > self::MAX_INPUT_BYTES) { $this->stopIndex('input_bytes'); return; }
+        if ($personal) {
+            foreach ($this->personalWords($text) as $word) {
+                if (!isset($this->personal[$word]) && count($this->personal) >= self::MAX_WORDS) {
+                    $this->stopIndex('dictionary');
+                    return;
+                }
+                $this->personal[$word] = ($this->personal[$word] ?? 0) + 1;
+            }
+        }
         $day = (int)$time->format('z');
         $month = (int)$time->format('n');
         $this->dates[$day] ??= $time->format('Y-m-d');
         $this->months[$month] = ($this->months[$month] ?? 0) + 1;
         $inProfile = false;
-        foreach ($this->terms($text, true) as $key => [$flags]) {
+        $terms = $this->terms($text, true);
+        if ($this->limit !== null) { return; }
+        // Charge pending buffers too, including partial batches that have not spilled yet.
+        $this->tempBytes += count($terms) * self::RECORD;
+        if ($this->tempBytes > self::MAX_TEMP_BYTES) { $this->stopIndex('temp_bytes'); return; }
+        foreach ($terms as $key => [$flags]) {
             if ($flags & self::PROFILE) { $inProfile = true; }
             $bucket = crc32($key) % 64;
+            $this->bucketRecords[$bucket] ??= 0;
+            if (++$this->bucketRecords[$bucket] > self::MAX_BUCKET_RECORDS) {
+                $this->stopIndex('bucket');
+                return;
+            }
             $this->pending[$bucket] ??= '';
             $this->pending[$bucket] .= pack('a24CvPP', $key, $flags, $day, $user, $id);
-            if (strlen($this->pending[$bucket]) >= 256 * self::RECORD) { $this->flush($bucket); }
+            if (strlen($this->pending[$bucket]) >= 256 * self::RECORD) {
+                $this->flush($bucket);
+                if ($this->limit !== null) { return; }
+            }
         }
         if ($inProfile) { ++$this->profilePosts; }
     }
@@ -198,21 +268,25 @@ final class ChatWrappedLexicon
         $stream = $this->streams[$bucket] ??= fopen('php://temp/maxmemory:65536', 'w+b');
         $bytes = $this->pending[$bucket];
         if (!$stream || fwrite($stream, $bytes) !== strlen($bytes)) {
-            throw new RuntimeException('Cannot buffer Wrapped evidence');
+            $this->stopIndex('storage');
+            return;
         }
         unset($this->pending[$bucket]);
     }
 
     /** Keep compact chronological postings for one partition at a time. */
-    private function postings($stream): \Generator
+    private function postings($stream, int $records): \Generator
     {
-        if (!rewind($stream)) { throw new RuntimeException('Cannot read Wrapped evidence'); }
+        if (!rewind($stream)) { $this->stopIndex('storage'); return; }
         $lists = [];
-        while (!feof($stream)) {
-            $bytes = fread($stream, self::RECORD * 1024);
-            if ($bytes === false || strlen($bytes) % self::RECORD !== 0) {
-                throw new RuntimeException('Incomplete Wrapped evidence');
+        while ($records > 0) {
+            $batch = min($records, 1024);
+            $bytes = fread($stream, self::RECORD * $batch);
+            if ($bytes === false || strlen($bytes) !== self::RECORD * $batch) {
+                $this->stopIndex('storage');
+                return;
             }
+            $records -= $batch;
             for ($offset = 0; $offset < strlen($bytes); $offset += self::RECORD) {
                 $length = ord($bytes[$offset + self::KEY_BYTES]) & self::LENGTH_MASK;
                 $key = substr($bytes, $offset, $length * 4);
@@ -411,12 +485,24 @@ final class ChatWrappedLexicon
     /** Return only aggregate facts and source references. Keep lookup keys private. */
     public function result(): array
     {
-        foreach (array_keys($this->pending) as $bucket) { $this->flush($bucket); }
-        foreach ($this->streams as $stream) {
-            foreach ($this->postings($stream) as $key => $list) { $this->score($key, $list); }
-            fclose($stream);
+        try {
+            foreach (array_keys($this->pending) as $bucket) {
+                $this->flush($bucket);
+                if ($this->limit !== null) { break; }
+            }
+            foreach ($this->streams as $bucket => $stream) {
+                foreach ($this->postings($stream, $this->bucketRecords[$bucket]) as $key => $list) {
+                    $this->score($key, $list);
+                }
+                if ($this->limit !== null) { break; }
+            }
+        } finally {
+            $this->closeStreams();
         }
-        $this->streams = [];
+        if ($this->limit !== null) {
+            return [['phrases'=>[], 'words'=>[], 'months'=>[], 'profile'=>null, 'shared_words'=>null,
+                'profile_posts'=>null, 'limit'=>$this->limit], [], null, [], []];
+        }
         $dna = ['phrases'=>[], 'words'=>[], 'months'=>[], 'profile'=>null,
             'shared_words'=>$this->sharedWords, 'profile_posts'=>$this->profilePosts];
         $credits = [];
@@ -479,7 +565,7 @@ final class ChatWrappedLexicon
     {
         $labels = [];
         foreach ($this->selected as $label => [$key, $id]) {
-            if (isset($sources[$id])) {
+            if (isset($sources[$id]) && strlen($sources[$id]) <= self::MAX_MESSAGE_BYTES) {
                 $terms = $this->terms($sources[$id]);
                 if (isset($terms[$key])) { $labels[$label] = $terms[$key][1]; }
             }

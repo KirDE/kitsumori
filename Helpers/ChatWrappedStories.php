@@ -714,6 +714,9 @@ final class ChatWrappedStories
         }
         $caption = $this->t('caption', ['year'=>(string)$data['year'], 'period'=>$period]);
         $caption = htmlspecialchars(mb_substr($caption, 0, 220), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        if (!empty($data['phrase_limit'])) {
+            $caption .= "\n".htmlspecialchars($this->t('lexicon_limited'), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
         $indexLines = $compact = $caption;
         foreach (array_merge(['calendar','dna','minute','formats'], $sections) as $index => $section) {
             $separator = sprintf("\n%02d   ", $index + 1);

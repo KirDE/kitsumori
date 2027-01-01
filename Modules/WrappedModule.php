@@ -12,6 +12,8 @@ use kirde\KobametalBot\IncomingMessage;
 /** Only an original authenticated message can request a private edition. Never fall back to the group. */
 final class WrappedModule extends Module
 {
+    private const COOLDOWN_SECONDS = 60;
+
     public function getDescription(): string
     {
         return $this->bot->t('wrapped.me_help');
@@ -36,7 +38,9 @@ final class WrappedModule extends Module
             $settings = $this->bot->chatSettingsRepository()->get($chat);
             $current = (int)(new DateTimeImmutable('now',new DateTimeZone($settings['timezone'])))->format('Y');
             $year = isset($match[2]) ? (int)$match[2] : $current - 1;
-            if ($year > $current) { return; }
+            if ($year > $current || !$this->bot->claimUserCooldown('wrapped', $user, self::COOLDOWN_SECONDS)) {
+                return;
+            }
             if ($owner) {
                 $summary = new ChatWrappedOwner($this->bot);
                 $report = $summary->report(PlatformConfig::readFile(RuntimeConfig::registryFile()), $year);

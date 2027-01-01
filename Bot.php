@@ -2299,11 +2299,31 @@ class Bot
      */
     public function claimCooldown(string $action, int $userId, int $seconds): bool
     {
-        $state = "cooldown_{$action}_{$this->chatId}_{$userId}";
-        $repository = new Helpers\BotGuardRepository($this->db->pdo, $this->getDbPrefix(), (string)$this->botName);
-        return $repository->locked($userId, function () use ($state, $seconds): bool {
-            if ((int)$this->getState($state) > time() - $seconds) { return false; }
-            $this->setState($state, (string)time());
+        return $this->reserveCooldown("cooldown_{$action}_{$this->chatId}_{$userId}", $userId, $seconds);
+    }
+
+    /** One reservation across all chats of this bot. */
+    public function claimUserCooldown(string $action, int $userId, int $seconds): bool
+    {
+        return $this->reserveCooldown("user_cooldown_{$action}_{$userId}", $userId, $seconds);
+    }
+
+    private function reserveCooldown(string $state, int $userId, int $seconds): bool
+    {
+        $prefix = $this->getDbPrefix();
+        $repository = new Helpers\BotGuardRepository($this->db->pdo, $prefix, (string)$this->botName);
+        return $repository->locked($userId, function () use ($state, $seconds, $prefix): bool {
+            // Only transient SQLite archives can bootstrap state here. Persistent stores use the baseline.
+            $pdo = $this->db->pdo;
+            if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                && $pdo->query('PRAGMA database_list')->fetchColumn(2) === '') {
+                $pdo->exec("CREATE TABLE IF NOT EXISTS `{$prefix}bot_state` (
+                    id INTEGER PRIMARY KEY, bot_name TEXT NOT NULL, state TEXT NOT NULL,
+                    value TEXT, UNIQUE(bot_name, state))");
+            }
+            $now = time();
+            if ((int)$this->getState($state) > $now - $seconds) { return false; }
+            $this->setState($state, (string)$now);
             return true;
         });
     }

@@ -130,6 +130,9 @@ final class ChatWrappedCards
                 $this->text(self::number($data['messages']), 54, 490, 174, 950, $this->accent);
                 $this->text($range, 68, 546, 24, 940);
                 $this->bars($data['months'], 1, (int)$first->format('n'), (int)$last->format('n'));
+                if (!empty($data['phrase_limit'])) {
+                    $this->text($this->label('lexicon_limited'), 68, 852, 23, 944);
+                }
             }
             $this->pair(68, $data['authors'], 'authors');
             $this->pair(558, $data['days'], 'days', ' '.$this->label('out_of', ['total'=>$data['span_days']]));
