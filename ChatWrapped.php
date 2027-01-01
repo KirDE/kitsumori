@@ -15,7 +15,7 @@ final class ChatWrapped
     private ChatWrappedStats $stats;
 
     public function __construct(private Bot $bot, private string $directory, private array $topics = [],
-        private ?ChatWrappedEditor $editor = null)
+        private ?ChatWrappedEditor $editor = null, private array $exclude = [])
     {
         $this->stats = new ChatWrappedStats($bot);
         foreach ($topics as $chat => $topic) {
@@ -38,29 +38,35 @@ final class ChatWrapped
     public static function options(array $args): array
     {
         $year = $chat = $mode = null;
+        $extra = [];
         foreach ($args as $arg) {
             if ($year === null && preg_match('/^--year=([1-9][0-9]{3})$/D', $arg, $match)) {
                 $year = (int)$match[1];
             } elseif ($chat === null && preg_match('/^--chat=(-[1-9][0-9]*)$/D', $arg, $match)
                 && (string)(int)$match[1] === $match[1]) {
                 $chat = (int)$match[1];
-            } elseif ($mode === null && in_array($arg, ['--dry-run','--preview','--preview-ai','--send','--send-all'], true)) {
+            } elseif (!$extra && preg_match('/^--exclude=([a-z][a-z0-9]*(?:,[a-z][a-z0-9]*)*)$/D', $arg, $match)) {
+                $extra['exclude'] = explode(',', $match[1]);
+            } elseif ($mode === null && in_array($arg, ['--dry-run','--preview','--preview-full','--preview-ai','--send','--send-all'], true)) {
                 $mode = substr($arg, 2);
             } else {
                 throw new InvalidArgumentException('Invalid Wrapped arguments');
             }
         }
-        if ((in_array($mode, ['send','preview-ai'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
+        if ((in_array($mode, ['send','preview-ai','preview-full'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
             throw new InvalidArgumentException('Invalid Wrapped destination');
         }
-        return ['year'=>$year, 'chat'=>$chat, 'mode'=>$mode ?? 'dry-run'];
+        if ($extra && (!$chat || !in_array($mode, ['preview','preview-full','preview-ai','send'], true))) {
+            throw new InvalidArgumentException('Exclusions require one edition');
+        }
+        return $extra + ['year'=>$year, 'chat'=>$chat, 'mode'=>$mode ?? 'dry-run'];
     }
 
     public function run(int $year, ?int $chat, string $mode): \Generator
     {
-        if ($year < 1000 || $year > (int)date('Y') || ($chat !== null && $chat >= 0)
-            || !in_array($mode, ['dry-run','preview','preview-ai','send','send-all'], true)
-            || (in_array($mode, ['send','preview-ai'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
+        if (($this->exclude && $chat === null) || $year < 1000 || $year > (int)date('Y') || ($chat !== null && $chat >= 0)
+            || !in_array($mode, ['dry-run','preview','preview-full','preview-ai','send','send-all'], true)
+            || (in_array($mode, ['send','preview-ai','preview-full'], true) && $chat === null) || ($mode === 'send-all' && $chat !== null)) {
             throw new InvalidArgumentException('Invalid Wrapped request');
         }
         $chats = $chat === null ? $this->stats->candidates($year) : [$chat];
@@ -84,23 +90,27 @@ final class ChatWrapped
         }
         $settings = $this->bot->chatSettingsRepository();
         $group = $settings->get($chat);
+        // Only local non-AI previews may resolve quotations. Keep them out of the report and editor.
+        $previewLabels = in_array($mode,['preview','preview-full'],true) ? [] : null;
         $data = $this->stats->report($chat, $year, new DateTimeZone($settings->defaultTimezone()),
-            new DateTimeZone($group['timezone']));
+            new DateTimeZone($group['timezone']), $previewLabels);
         if (!$data) { return ['status'=>'empty']; }
         $report = ['locale'=>$group['locale']] + $data;
-        unset($report['credits']);
+        $report['reactions'] = $data['reaction_total'];
+        unset($report['reaction_total'], $report['credits'], $report['diary']['command']['key']);
         foreach (array_keys($report['facts']) as $keyName) { unset($report['facts'][$keyName]['people']); }
         if ($mode === 'dry-run') { return ['status'=>'dry-run', 'report'=>$report]; }
         if ($publish && !$this->canPublish($chat)) { return ['status'=>'unavailable']; }
 
         $languages = $this->bot->languages();
         $stories = (new ChatWrappedStories($this->bot, $chat, $group['locale']))
-            ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null);
+            ->build($data, $publish || $mode === 'preview-ai' ? $this->editor : null, $previewLabels ?? [], $this->exclude,
+                $mode === 'preview-full', $mode === 'preview-ai');
         $caption = $stories['caption'];
         $cards = new ChatWrappedCards($languages, $group['locale']);
-        $paths = $cards->render($data + $stories['overview'], $this->directory, $stories['pages']);
+        $paths = $cards->render($data + $stories['overview'], $this->directory, $stories['pages'], $stories['chapters']);
         if (!$publish) {
-            return ['status'=>'preview', 'report'=>$report, 'caption'=>$caption, 'files'=>$paths,
+            return ($mode === 'preview-full' ? ['sources'=>$stories['sources']] : []) + ['status'=>'preview', 'report'=>$report, 'caption'=>$caption, 'files'=>$paths,
                 'edited'=>$stories['edited'], 'reply'=>$stories['reply']];
         }
         try {

@@ -20,6 +20,8 @@ final class CommandCatalogue
             if (!$module->getCommands() || !$module->isEnabledForUser($actor)) continue;
             foreach ($module->getCommands() as $command) {
                 $visible = match ($command) {
+                    '/wrapped_me' => $bot->chatId <= 0,
+                    '/wrapped_owner' => false,
                     '/joinrequests' => $actor > 0 && \kirde\KobametalBot\Modules\JoinRequestsModule::canReview($bot, (int)$bot->chatId, $actor),
                     '/user', '/u', '/rebuild_wallets' => $super,
                     '/settings' => $super || $bot->checkPermissions('admin'),
@@ -43,6 +45,7 @@ final class CommandCatalogue
                 // Local aliases can use Unicode. Telegram only accepts ASCII menu commands.
                 if (!preg_match('~^/([a-z0-9_]{1,32})$~D', $name, $match)) continue;
                 if ($description === '') throw new \RuntimeException('Empty command description');
+                if (!$group && $name === '/wrapped_me') { continue; }
                 $item = ['command' => $match[1], 'description' => $description];
                 if ($group && in_array($name, ['/joinrequests', '/chatsettings', '/settings', '/spam', '/unspam'], true)) {
                     $item['is_ephemeral'] = true;

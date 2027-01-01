@@ -218,8 +218,16 @@ The CLI uses the same registry, worker identity, archive and chat settings.
 No job is enabled by installing the code. Run `php tests/test_chat_wrapped.php`
 for a self-contained SQLite, GD and fake transport test. Run
 `php tests/test_chat_wrapped_stories.php` for local story selection and sources,
-and `php tests/test_chat_wrapped_coverage.php` for partial years, language
-selection, participant credits and reaction ranking.
+`php tests/test_chat_wrapped_coverage.php` for partial years, language
+selection, participant credits and reaction ranking,
+`php tests/test_chat_wrapped_dna.php` for phrase discovery and quote isolation,
+`php tests/test_chat_wrapped_ranking.php` for multilingual filtering,
+word association and nested expressions, `php tests/test_chat_wrapped_streak.php`
+for consecutive dates, and `php tests/test_chat_wrapped_editions.php` for
+chronicles, exclusions, private delivery and owner isolation.
+Run `php tests/test_chat_wrapped_extended.php` for full rendered reviews,
+evidence coverage, private drafts and command menu order. These tests
+use synthetic data and local transports.
 
 For archive inspection, use the normal operator environment with
 `BOT_PLATFORM_CONFIG_FILE`. These examples make no Telegram requests.
@@ -227,12 +235,22 @@ For archive inspection, use the normal operator environment with
 ```sh
 php cli_platform.php --all cli_chat_wrapped.php --dry-run --year="$YEAR"
 BOT_ID="$INSTANCE" php cli_chat_wrapped.php --preview --chat="$GROUP" --year="$YEAR"
+BOT_ID="$INSTANCE" php cli_chat_wrapped.php --preview-full --chat="$GROUP" --year="$YEAR"
 ```
 
 Dry run is the default. It prints one JSON record per candidate.
 Preview also writes four to ten 1080 × 1080 JPEGs to the shared private `temp`
-directory and reports their paths. Remove those preview files after review.
-Both modes use normal platform bootstrap and require database access.
+directory and reports their paths. For one group, `--preview-full` appends
+expanded scenes, qualifying social findings, bot actions and available
+measurements to the album. Its `sources` field maps each additional
+one-based page number to fact keys and Telegram URLs where linkable.
+The main album keeps its own source index in the caption. The extra pages
+are never sent. Both local previews use no model.
+**Only local `--preview` and `--preview-full` images can contain excerpts
+from the chat.** Do not forward those images. Remove
+the preview files after review. The JSON report and source index omit all
+excerpts, and neither AI previews nor delivery enable excerpt lookup.
+These modes use normal platform bootstrap and require database access.
 Negative archive IDs are candidates, so previews may include former groups.
 
 The default year is the previous calendar year on the bot clock. An explicit
@@ -253,8 +271,8 @@ two writers. Each group's settings select the locale with the configured
 instance default as fallback. The report includes that locale and the
 inclusive calendar span (`span_days`) between the first and last eligible
 local dates. The cover compares active days with this span. If either year
-boundary is missing (`partial`), months outside the observed interval are
-marked with dashes and the bundled caption includes the dates. Custom
+boundary is missing (`partial`), the volume chart marks months outside the
+observed interval with dashes and the bundled caption includes the dates. Custom
 captions can include `{period}` alongside `{year}`. These dates do not
 establish when a bot joined or whether the archive is complete.
 
@@ -272,15 +290,52 @@ overrides. The first caption indexes example messages by page number.
   latest archived send. In a basic group without message links or a target
   topic the album can reply to that GIF. Deleted messages may be unavailable.
   No media is downloaded or reuploaded from history.
-* The recurring phrase must have at least three words, three authors and
-  three distinct days. Case, whitespace and trailing punctuation are normalized.
-  The scan admits up to 30,000 distinct short phrase fingerprints per chat,
-  counts later matches throughout the year and flags a limited sample.
-  The widest spread across authors wins, then days and uses. Links show the
-  first recorded use, both sides of the largest calendar gap and the last use.
-  This does not establish who originally coined a phrase.
+* Text and rich messages contribute contiguous expressions of two to six
+  words, including fragments inside longer posts. Matching ignores case
+  and horizontal whitespace. Punctuation, links, numbers and handles break
+  runs. The scanner considers Latin and Cyrillic words up to 24 characters
+  and expressions up to 48 characters, once per message. It keeps a local
+  dictionary of word fingerprints and message frequencies in memory.
+  Numeric token sequences and evidence are partitioned into temporary streams
+  that spill to local temporary storage for larger archives. Each scan allows
+  250,000 nonempty messages, 16 KiB per text and 16 MiB of text in total.
+  The token dictionary and the private word counter each allow 131,072
+  entries. The profile list allows 4,096 entries of up to 1 KiB each.
+  Evidence occupies at most 128 MiB including pending writes, with at most
+  98,304 records per partition to bound memory during ranking.
+  Streams close after ranking or on exhaustion. If the scan cannot finish,
+  the edition drops all lexical rankings and awards, flags `phrase_limit`
+  with the reason in `dna.limit` and shows a notice on the card and in the
+  caption. Independent statistics still cover the available archive.
+* Shared words and expressions require three authors on at least three
+  distinct days in total. Expressions need two distinct content words
+  covering at least half the tokens. Multilingual filters reject common
+  filler and dangling articles while allowing connectors inside a phrase.
+  Ranking compares expression frequency with each word's message frequency
+  in this group and year. Candidates need normalized pointwise mutual
+  information of at least 0.15 and a geometric mean conditional frequency
+  of at least 0.12. Content density, specificity and a capped bonus for
+  distinct writers and days determine the order. The strongest version
+  wins over nested variants even when their first and last sightings differ.
+  Up to three expressions qualify. Empty slots are allowed.
+  The first sighting does not establish authorship.
+  The local timeline links to the first occurrence, pickup by another
+  writer, the daily peak when informative, both sides of the longest gap
+  and the last occurrence. Tied peaks are identified.
+* With enough evidence the local preview replaces the volume and hourly
+  plots with monthly keywords and Chat DNA. The latter shows recurring
+  vocabulary, additional expressions and observed terms from the group's
+  resolved profile `stats_words`. Monthly keywords and profile terms need
+  two writers and two days. In multi-month archives a keyword must account
+  for a larger share of its annual mentions in that month than the month's
+  share of text messages. The required margin is a quarter of the smaller
+  of the month's and remaining year's shares. Ranking also weighs writers
+  and days. Months
+  without evidence are omitted. Keywords reflect local usage. No other
+  group is used as a reference. Only selected source messages in this bot, group and year
+  are re-read to recover matching excerpts for the local images.
 * Friendly awards require a unique leader with at least three occurrences.
-  An author can receive one award. Only shortlisted first names from the
+  The main album limits each author to one award on the awards page. Only shortlisted first names from the
   current bot's user directory are used on cards. Missing names suppress
   that nomination. The first observed day is excluded from opening honours.
   The regular award counts distinct days with a contribution.
@@ -309,6 +364,125 @@ to one post. Service counts fill spare slots. Only selected rows contribute
 links. Localized lines use observed counts and dates, with consecutive days
 claimed only when every date in the range is present.
 
+#### Chronicles and review
+
+The calendar selects a documented event per month with sufficient evidence.
+It follows explicit reply links back to a dated post and samples the root,
+penultimate and last messages for long paths. Consecutive posts alone
+cannot create a dialogue. Other candidates include simultaneous texts,
+a minute with multiple writers, service events and reaction highlights.
+Readable openings and responses get priority over long chains of
+acknowledgements. Repeated exchanges, questions and threads share one
+penalty, with an additional penalty for two consecutive months of the
+same kind. Only local image reviews can show the sampled lines of a
+conversation. A gap in a long path is marked with an ellipsis.
+A long calendar uses two cards. The peak minute then shares the format
+card. At the ten-image limit both media leaders share a card so the bot
+can close the album. Sparse four-card editions close on the format card.
+
+The signature award needs a word used by just one author in at least five
+messages on three dates. Another award credits a unique frequent user of
+the winning shared expression. Neither establishes who coined a phrase.
+The vocabulary change compares distinct month-specific terms. Media
+changes compare unique monthly leaders among photos, audio uploads, voice
+notes, GIFs and stickers. These observations describe what was posted.
+Goodbyes require a standalone farewell followed by a later post by the
+same author after at least one intervening date. Silence measures gaps
+between eligible posts and only competes in sufficiently active archives.
+A quick encore is the next post by the same author within five minutes
+of a farewell. Text monologues require four consecutive texts. A sequence
+of five or more consecutive posts including a photo also qualifies as a
+gallery. Each adjacent gap must be at most five minutes. A surge requires
+at least four active dates, ten posts on one day and at least four times
+the author's median active-day volume. A personal clock requires five
+dates with text at the same local minute. The connection award uses
+different people directly linked by a reply in either direction.
+
+Speech habits count the first word of multiword messages, including
+short discourse markers, and cohesive phrases used mostly by one author.
+Both require three days. Local badges can include the actual words.
+The automatic edition can use the numbers and the time of a ritual.
+
+Text volume counts words and Unicode characters including spaces in
+available text, rich text and emoji posts. Voice duration is the sum of
+known durations from the stored media, accompanied by the number timed
+and total voice notes. Missing durations are unknown. The reaction and
+edit windows show the earliest and latest observed records for eligible
+posts that year. Active reactions count distinct types per person and
+post. The vote count collapses types, and the number of people collapses
+posts too. Older tables without reaction keys support votes only.
+The images name common emoji in the edition language, with Unicode names
+as a fallback. Group and personal volume comparisons require both local
+calendar boundaries for the group and posts in each of the twelve months
+of both years for the respective population. These are observations only,
+with no estimates for missing periods.
+
+For a single group, `--exclude=scene3,curtain,diary` removes the March
+scene, the farewell nomination and bot activity. The option accepts fact
+keys from the report, `scene1` through `scene12` when present, `chronicle`,
+`names`, `dna`, `meme`, `gif`, `sticker`, `details` and `diary`. Use `msg` followed by
+a positive source message ID to suppress stories citing that ID across
+sections, including the GIF reply anchor. This also suppresses all local
+excerpts for the edition. Totals and the diagnostic report still describe
+the original archive. Exclusions apply before editorial selection and
+disable alternate calendar picks. They are per invocation and require
+an explicit chat and preview or single-group delivery mode. Repeat the
+same exclusions when preparing the final edition. Nothing is written to
+chat settings. Automatic and bulk jobs do not inherit local review flags.
+
+The header uses the resolved profile title and an accent derived from
+the bot username. The profile can set `wrapped.color` to a six-digit
+hex colour prefixed with `#` and `wrapped.voice` to short closing lines
+keyed by language. The diary counts observed commands from the active
+catalogue and ignores arguments and foreign targets. Confirmed assistant
+replies require the recorded Telegram reply ID and its scoped source.
+The query never selects dialogue content. A command alone does not
+establish that a feature ran. The longest recorded conversation requires
+three confirmed assistant replies sharing a positive conversation ID.
+Image delivery counts use only recorded outgoing media with known
+source categories. Paths, filenames and original assets stay unread.
+
+#### Private editions
+
+Enable the `wrapped` module in the relevant existing module selections.
+Both commands accept an optional four-digit year. They default to the
+previous year on the requesting chat's clock. They require an original
+message from a user. Files are temporary and delivery uses a protected
+spoiler album with no topic, group fallback, caption indexing, payload
+logging or original-media retention. These editions do not use AI.
+Both private commands share a 60-second cooldown per bot and requester
+across groups and years. The command reserves the slot in `bot_state`
+before the archive scan, including scans that find no data. Repeat requests
+during that interval are ignored. Scheduled and local group editions are
+independent of this cooldown.
+
+* `/wrapped_me` runs in a group and addresses only the authenticated
+  sender by DM. Start the bot privately first. The command accepts no
+  user or group selector. Equal message counts share rank. The query
+  selects message bodies only for the requester. The album can include
+  repeated individual words, frequent emoji, first names of direct reply
+  partners and links to the requester's group posts and reactions.
+  Votes and typed reactions use the same units as the group edition.
+  Monthly bars use observed activity.
+* `/wrapped_owner` runs only in the owner's private conversation. It
+  requires a positive integer `shared.wrappedOwnerId` in the shared
+  platform configuration and the same ID in `shared.superAdminIds`.
+  Bot-local privileges and other superadmins confer no access. The
+  current token and storage identity must match a registered instance.
+  The command reads the shared database under each registered storage
+  identity without switching the worker. Author IDs are used in memory
+  for distinct counts and overlaps. The owner sees aggregate numbers
+  and bot/group identifiers. Known platform bots are excluded.
+  Volumes count observations across archives, so a post recorded twice
+  contributes twice. Rankings show up to two distinct groups and name
+  the observing bot for each value. Activity divides by the observed
+  calendar span. Night covers local hours 00–05. Music counts audio
+  uploads and the meme comparison counts GIFs and stickers. Growth is
+  the change in message volume between the first and last observed
+  interior months, requiring at least four observed months. Demand
+  counts explicitly targeted commands and replies to archived bot
+  messages. Confirmed assistant replies are shown separately.
+
 #### Optional AI editor
 
 Dry runs and ordinary previews never contact a model. Publication and the
@@ -322,12 +496,23 @@ The editor receives anonymous metrics and candidate keys. The prompt should
 explain how to prioritize unusual, well-supported observations in `order`
 and choose section keys for lighthearted headings in `playful`. The ranking
 determines page order and which three entries fit each social page.
+For months with competing events, the first ranked `scene` or `alt`
+candidate for that month selects its documented episode. Calendar dates
+retain their original order. Publication always uses predefined localized copy.
 Names, raw archive text, file handles, source links and Telegram identifiers
 stay local. Tools and provider storage are disabled for this request.
-Only validated keys can influence the output. All numbers, labels and
-links are rendered locally. Missing settings, budget limits, errors and
+All numbers and links are rendered locally. Missing settings, budget limits, errors and
 invalid selections fall back to the deterministic edition. The preview
 field `edited` records whether a selection was accepted.
+
+An additional inline profile prompt `prompts["chat_wrapped_draft.txt"]`
+enables a creative draft exclusively in `--preview-ai`. Supply the profile
+voice and tone there. The optional draft refers to one verified subject
+and contains a title of up to 36 characters and a quip of up to 66.
+The local review marks this as a draft and keeps the underlying fact and
+proof. A human should check any creative wording. The draft stays out of
+the JSON report and caption. Publication neither requests nor accepts
+the draft field.
 
 **Publishing is explicit.** `--send` requires one negative `--chat` and
 `--send-all` processes the selected bot's archive candidates. Each nonempty

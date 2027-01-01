@@ -81,6 +81,14 @@ php tests/test_stats_social_highlights.php
 php tests/test_chat_wrapped.php
 php tests/test_chat_wrapped_stories.php
 php tests/test_chat_wrapped_coverage.php
+php tests/test_chat_wrapped_dna.php
+php tests/test_chat_wrapped_ranking.php
+php tests/test_chat_wrapped_streak.php
+php tests/test_chat_wrapped_editions.php
+php tests/test_chat_wrapped_extended.php
+php tests/test_chat_wrapped_names.php
+php tests/test_chat_wrapped_review.php
+php tests/test_chat_wrapped_limits.php
 php tests/test_chat_member_user_sync.php
 php tests/test_user_registration.php
 php tests/test_bot_guard.php

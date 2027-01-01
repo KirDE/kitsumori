@@ -11,8 +11,6 @@ final class ChatWrappedFindings
 {
     private ChatWrappedMedia $gif;
     private ChatWrappedMedia $sticker;
-    private array $phrases = [];
-    private bool $limited = false;
     private array $awards = [];
     private array $pairs = [];
     private array $threads = [];
@@ -31,7 +29,7 @@ final class ChatWrappedFindings
     private ?string $lastMinute = null;
     private int $otherReplies = 0;
 
-    public function __construct()
+    public function __construct(private ChatWrappedLexicon $lexicon = new ChatWrappedLexicon())
     {
         $this->gif = new ChatWrappedMedia('animation');
         $this->sticker = new ChatWrappedMedia('sticker');
@@ -56,7 +54,7 @@ final class ChatWrappedFindings
     }
 
     public function record(int $user, int $id, string $type, string $content, DateTimeImmutable $time,
-        int $parent, int $recipient, ?DateTimeImmutable $original): void
+        int $parent, int $recipient, ?DateTimeImmutable $original, #[\SensitiveParameter] ?string $plain = null): void
     {
         $day = $time->format('Y-m-d');
         $minute = $time->format('H:i');
@@ -97,7 +95,7 @@ final class ChatWrappedFindings
             if (($tick['day'] ?? null) !== $day) {
                 $tick = ['day'=>$day, 'value'=>($tick['value'] ?? 0) + 1, 'source'=>$id];
             }
-            if ($type === 'text') { $this->phrase($content, $user, $id, $day); }
+            $this->lexicon->record($plain ?? StringsHelper::getPlainMessageText($content, $type), $user, $id, $time);
         }
         if ($original === null || $recipient === $user || $time < $original) { return; }
         ++$this->otherReplies;
@@ -120,59 +118,6 @@ final class ChatWrappedFindings
         }
     }
 
-    /** Look for a recurring phrase, never quote arbitrary archive text or forward it to a model. */
-    private function phrase(string $text, int $user, int $id, string $day): void
-    {
-        if (strlen($text) > 280) { return; }
-        $phrase = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $text) ?? '', " .!?"));
-        if (!preg_match('/^\p{L}[\p{L} ,\x{2019}\x27-]{10,63}$/uD', $phrase)
-            || substr_count($phrase, ' ') < 2) { return; }
-        $key = hash('sha256', $phrase, true);
-        if (!isset($this->phrases[$key])) {
-            // Bound first sightings. Continue counting all later matches for admitted phrases.
-            if (count($this->phrases) >= 30000) { $this->limited = true; return; }
-            $this->phrases[$key] = "$day:$user:$id";
-            return;
-        }
-        $p = &$this->phrases[$key];
-        if (is_string($p)) {
-            [$first, $author, $source] = explode(':', $p);
-            $p = ['count'=>1, 'authors'=>[$author=>true], 'days'=>1, 'first'=>$first, 'last'=>$first,
-                'start'=>(int)$source, 'gap'=>0, 'words'=>substr_count($phrase, ' ') + 1];
-        }
-        ++$p['count'];
-        $p['authors'][$user] = true;
-        if ($day !== $p['last']) {
-            ++$p['days'];
-            $gap = (new DateTimeImmutable($p['last']))->diff(new DateTimeImmutable($day))->days;
-            if ($gap > $p['gap']) {
-                $p['gap'] = $gap;
-                $p['before'] = $p['end'] ?? $p['start'];
-                $p['return'] = $id;
-                $p['return_day'] = $day;
-                $p['return_author'] = $user;
-            }
-        }
-        $p['last'] = $day;
-        $p['end'] = $id;
-    }
-
-    private function meme(): ?array
-    {
-        $best = null;
-        foreach ($this->phrases as $item) {
-            if (is_string($item) || count($item['authors']) < 3 || $item['days'] < 3) { continue; }
-            $item['people'] = [array_key_first($item['authors']), $item['return_author']];
-            unset($item['return_author']);
-            $item['authors'] = count($item['authors']);
-            if (!$best || [$item['authors'], $item['days'], $item['count']] >
-                [$best['authors'], $best['days'], $best['count']]) {
-                $best = $item;
-            }
-        }
-        return $best;
-    }
-
     /** Rank only qualifying evidence. Personal awards require a unique leader. */
     public function result(): array
     {
@@ -184,10 +129,25 @@ final class ChatWrappedFindings
             $facts[$key] = ['section'=>'awards', 'value'=>$max, 'people'=>[array_key_first($leaders)],
                 'sources'=>[reset($leaders)['source']]];
         }
+        $network = [];
         foreach ($this->pairs as $key => [$count, $a, $b]) {
+            foreach (explode(':',$key) as $person) {
+                $network[$person] ??= ['degree'=>0,'first'=>$a ?: $b];
+                ++$network[$person]['degree'];
+                $network[$person]['last'] = $b ?: $a;
+            }
             if ($a && $b && $count > ($facts['duet']['value'] ?? 2)) {
                 $facts['duet'] = ['section'=>'talk', 'value'=>$count,
                     'people'=>array_map('intval', explode(':', $key)), 'sources'=>[$a, $b]];
+            }
+        }
+        if ($network) {
+            $max = max(array_column($network,'degree'));
+            $hubs = array_filter($network,static fn($u) => $u['degree'] === $max);
+            if ($max >= 3 && count($hubs) === 1) {
+                $hub = reset($hubs);
+                $facts['hub'] = ['section'=>'awards','value'=>$max,'people'=>[array_key_first($hubs)],
+                    'sources'=>[$hub['first'],$hub['last']]];
             }
         }
         if ($this->depth && ($max = max($this->depth)) >= 4) {
@@ -218,14 +178,32 @@ final class ChatWrappedFindings
         }
         if (($this->crowd['value'] ?? 0) >= 3) { $facts['crowd'] = ['section'=>'events'] + $this->crowd; }
         $media = ['gif'=>$this->gif->result(), 'sticker'=>$this->sticker->result()];
-        $meme = $this->meme();
-        $credits = $this->credits;
+        [$dna, $people, $speaker, $speech, $topicAuthors] = $this->lexicon->result();
+        $facts += $speech;
+        if ($speaker && ($this->crowd['value'] ?? 0) >= 2) {
+            $word = $dna['signature'];
+            $facts['signature'] = ['section'=>'awards','value'=>$word['count'],'people'=>[$speaker],
+                'sources'=>[$word['start'],$word['end']],'params'=>['days'=>$word['days']]];
+        }
+        $credits = $this->credits + $topicAuthors;
         foreach (array_keys($media) as $key) {
             $credits[$key] = $media[$key]['leader']['people'] ?? [];
             unset($media[$key]['leader']['people']);
         }
-        $credits['meme'] = $meme['people'] ?? [];
-        unset($meme['people']);
-        return $media + ['meme'=>$meme, 'phrase_limit'=>$this->limited, 'facts'=>$facts, 'credits'=>$credits];
+        $credits['meme'] = array_slice($people, 0, 2);
+        $credits['pickup'] = array_slice($people, 2, 1);
+        if ($ambassador = $people[3] ?? null) {
+            $facts['ambassador'] = ['section'=>'awards','value'=>$ambassador['count'],'people'=>[$ambassador['author']],
+                'sources'=>[$ambassador['source']],'params'=>['total'=>$dna['phrases'][0]['count']]];
+        }
+        if (isset($dna['shift'])) {
+            ['a'=>$a,'b'=>$b] = $dna['shift'];
+            $first = $dna['months'][$a];
+            $next = $dna['months'][$b];
+            $facts['shift'] = ['section'=>'events','value'=>$next['count'],'sources'=>[$first['start'],$next['start']],
+                'params'=>['a'=>$a,'b'=>$b,'old'=>$first['count'],'users'=>$next['authors']]];
+        }
+        return $media + ['meme'=>$dna['phrases'][0] ?? null, 'dna'=>$dna,
+            'phrase_limit'=>isset($dna['limit']), 'facts'=>$facts, 'credits'=>$credits];
     }
 }

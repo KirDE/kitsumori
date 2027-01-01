@@ -6,47 +6,31 @@ namespace kirde\KobametalBot\Helpers;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use kirde\KobametalBot\{Bot, Stats};
-use PDO;
+use kirde\KobametalBot\Bot;
 
 /** Annual archive statistics. Content is processed locally, never returned as evidence. */
 final class ChatWrappedStats
 {
-    private const EXCLUDED_TYPES = [...Bot::SERVICE_EVENT_TYPES, 'bot_command', 'community_chat_joined', '', '0'];
-    private PDO $db;
-    private string $table;
-    private int $selfId;
+    private ChatWrappedArchive $archive;
 
     public function __construct(private Bot $bot)
     {
-        $prefix = $bot->getDbPrefix();
-        if (!preg_match('/^[a-zA-Z0-9_]*$/D', $prefix)) {
-            throw new \InvalidArgumentException('Invalid database prefix');
-        }
-        $this->db = $bot->db->pdo;
-        $this->table = "`{$prefix}bot_messages`";
-        $this->selfId = (int)explode(':', $bot->botApiToken, 2)[0];
+        $this->archive = new ChatWrappedArchive($bot->db->pdo, $bot->getDbPrefix(), $bot->botName,
+            (int)explode(':', $bot->botApiToken, 2)[0]);
     }
 
-    /** Negative archive IDs are candidates only. Delivery verifies type and current membership. */
     public function candidates(int $year): array
     {
-        // Allow for different calendar boundaries in the storage and chat zones.
-        $query = $this->db->prepare("SELECT DISTINCT chat_id FROM {$this->table}
-            WHERE bot_name=? AND chat_id<0 AND date>=? AND date<? ORDER BY chat_id");
-        $query->execute([$this->bot->botName, ($year - 1).'-12-30', ($year + 1).'-01-03']);
-        return array_map('intval', $query->fetchAll(PDO::FETCH_COLUMN));
+        return $this->archive->candidates($year);
     }
 
-    public function report(int $chat, int $year, DateTimeZone $storage, DateTimeZone $local): ?array
+    /** A non-null output buffer requests labels for a local, non-AI preview only. */
+    public function report(int $chat, int $year, DateTimeZone $storage, DateTimeZone $local, ?array &$preview = null): ?array
     {
-        if ($chat >= 0 || $year < 1000 || $year > 9998) {
-            throw new \InvalidArgumentException('Invalid group or year');
-        }
+        if ($preview !== null) { $preview = []; }
+        [$from, $until] = ChatWrappedArchive::bounds($chat,$year,$storage,$local);
         $start = new DateTimeImmutable("$year-01-01 00:00:00", $local);
         $end = $start->modify('+1 year');
-        $from = $start->setTimezone($storage)->format('Y-m-d H:i:s');
-        $until = $end->setTimezone($storage)->format('Y-m-d H:i:s');
         $authors = $days = [];
         $months = array_fill(1, 12, 0);
         $hours = array_fill(0, 24, 0);
@@ -54,12 +38,30 @@ final class ChatWrappedStats
         $byFormat = $leaders = [];
         $total = $replies = $burst = $peak = 0;
         $lastMinute = $peakMinute = null;
-        $findings = new ChatWrappedFindings();
-        foreach ($this->rows($chat, $from, $until) as
+        $profile = $this->bot->themeProfile($chat);
+        $moments = new ChatWrappedMoments($profile['modules'], $this->bot->telegramUsername());
+        $lexicon = new ChatWrappedLexicon(BotProfile::strings($profile['stats_words'] ?? []));
+        $details = new ChatWrappedDetails();
+        $findings = new ChatWrappedFindings($lexicon);
+        foreach ($this->archive->rows($chat, $from, $until) as
             [$date, $sender, $type, $parent, $id, $content, $recipient, $parentType, $original]) {
             $sender = (int)$sender;
             $findings->event($type, (int)$id);
-            if (!$this->eligible($sender, $type)) { continue; }
+            $instantFull = (new DateTimeImmutable($date, $storage))->setTimezone($local);
+            if (!$this->archive->eligible($sender, $type)) {
+                if ($type === 'bot_command' && $this->archive->eligible($sender, 'text')) {
+                    $moments->command((string)$content, $sender, (int)$id);
+                } elseif ($sender === $this->archive->selfId && $this->archive->eligible((int)$recipient, $parentType)
+                    && $this->archive->eligible((int)$recipient, $type)) {
+                    $moments->contact((int)$recipient, (int)$id, 'outgoing');
+                } else {
+                    $moments->event((string)$type, (int)$id, $instantFull);
+                }
+                continue;
+            }
+            if ((int)$recipient === $this->archive->selfId && $original && $this->archive->eligible($sender, $parentType)) {
+                $moments->contact($sender, (int)$id, 'incoming');
+            }
 
             $minute = substr($date, 0, 16);
             if ($minute !== $lastMinute) {
@@ -72,10 +74,14 @@ final class ChatWrappedStats
                 $photos = 0;
                 $speakers = [];
             }
-            $origin = $original && $this->eligible((int)$recipient, $parentType)
-                ? (new DateTimeImmutable(substr($original, 0, 16), $storage))->setTimezone($local) : null;
-            $findings->record($sender, (int)$id, $type, (string)$content, $instant,
-                (int)$parent, (int)$recipient, $origin);
+            $origin = $original && $this->archive->eligible((int)$recipient, $parentType)
+                ? (new DateTimeImmutable($original, $storage))->setTimezone($local) : null;
+            $plain = in_array($type, ['text','rich_message'], true)
+                ? StringsHelper::getPlainMessageText((string)$content, $type) : '';
+            $details->record((int)$id,$month,$type,(string)$content);
+            $moments->record($sender, (int)$id, $type, $plain, $instantFull, (int)$parent, (int)$recipient, $origin);
+            $findings->record($sender, (int)$id, $type, (string)$content, $instantFull,
+                (int)$parent, (int)$recipient, $origin, $plain);
             if ($type === 'photo') { ++$photos; }
             $speakers[$sender] = true;
             if (++$burst > $peak) {
@@ -115,6 +121,37 @@ final class ChatWrappedStats
         }
         $bestDay = array_search(max($days), $days, true);
         $more = $findings->result();
+        foreach ($this->archive->answers($chat,$from,$until) as $reply => [$source,$author,$thread]) {
+            $moments->answer($author,$source,$reply,$thread);
+        }
+        $reactions = $this->archive->reactions($chat, $from, $until, onPost:
+            static function (array $row) use ($moments,$storage,$local): void {
+                $moments->reaction((new DateTimeImmutable($row['posted'],$storage))->setTimezone($local),
+                    (int)$row['n'], (int)$row['user_id'], (int)$row['message_id']);
+            });
+        $timeline = $moments->result();
+        $more['facts'] += $timeline['facts'];
+        $more['credits'] += $timeline['credits'];
+        $more['diary'] = $timeline['diary'];
+        $more['diary']['pictures'] = $this->archive->pictures($chat,$from,$until);
+        $more['chronicle'] = array_intersect_key($timeline['chronicle'], array_filter($months));
+        $more['alternatives'] = array_intersect_key($timeline['alternatives'], $more['chronicle']);
+        foreach ($more['dna']['months'] as $month => $topic) {
+            $scene = $more['chronicle'][$month] ?? null;
+            if (($scene['rank'][0] ?? 0) < 4 || $scene['kind'] === 'post') {
+                if (isset($more['chronicle'][$month])) {
+                    $more['alternatives'][$month] = $more['chronicle'][$month];
+                    $more['credits']['alt'.$month] = $more['credits']['scene'.$month];
+                }
+                $more['chronicle'][$month] = ['kind'=>'theme','count'=>$topic['count'],
+                    'authors'=>$topic['authors'],'days'=>$topic['days'],'sources'=>[$topic['start'],$topic['end']]];
+                $more['credits']['scene'.$month] = $more['credits']['topic'.$month];
+            }
+        }
+        ksort($more['chronicle']);
+        if ($preview !== null) {
+            $preview = $this->previewLabels($lexicon, $chat, $from, $until, $more['chronicle'], $more['alternatives']);
+        }
         $more['credits']['minute'] = $peakPeople;
         $formatLeaders = [];
         foreach ($leaders as $format => $leader) {
@@ -123,14 +160,20 @@ final class ChatWrappedStats
             unset($leader['user']);
             $formatLeaders[$format] = $leader;
         }
-        $reaction = $this->topReaction($chat, $from, $until);
-        if ($reaction) {
+        $more['facts'] += $reactions['awards'];
+        $more['reaction_votes'] = $reactions['count'];
+        $more['reaction_total'] = $reactions['total'];
+        // Older stores without keys can prove votes only. Keep the legacy report field compatible.
+        $more['reactions'] = $reactions['total'] ?? $reactions['count'];
+        $reaction = $reactions['leader'];
+        if ($reaction && $reaction['n'] >= 2) {
             $more['credits']['applause'] = [(int)$reaction['user_id']];
             $more['facts']['applause'] = ['section'=>'events', 'value'=>(int)$reaction['n'],
                 'sources'=>[(int)$reaction['message_id']]];
         }
         $first = array_key_first($days);
         $last = array_key_last($days);
+        $more['details'] = $details->result($this->archive,$chat,$year,$storage,$local,$first,$last,$months,$reactions);
         return [
             'year'=>$year, 'timezone'=>$local->getName(), 'messages'=>$total,
             'authors'=>count($authors), 'days'=>count($days), 'streak'=>$streak,
@@ -146,56 +189,43 @@ final class ChatWrappedStats
         ] + $more;
     }
 
-    private function eligible(int $user, ?string $type): bool
+    /** Recheck a bounded set of source messages. Edited or unavailable terms stay anonymous. */
+    private function previewLabels(ChatWrappedLexicon $lexicon, int $chat, string $from, string $until,
+        array $episodes, array $alternatives): array
     {
-        return $user > 0 && $user !== $this->selfId && !Stats::isSystemUserId($user)
-            && $type !== null && !in_array($type, self::EXCLUDED_TYPES, true);
-    }
-
-    /** Like Stats, count active reactions, never the append-only add/remove ledger. */
-    private function topReaction(int $chat, string $from, string $until): ?array
-    {
-        $table = $this->bot->getDbPrefix().'bot_message_reactions';
-        // Apply the same author and type exclusions as the archive scan before ranking.
-        $types = implode(',', array_fill(0, count(self::EXCLUDED_TYPES), '?'));
-        $excluded = [$this->selfId, Stats::TELEGRAM_SYSTEM_USER_ID];
-        $query = $this->db->prepare("SELECT m.message_id, m.user_id, COUNT(DISTINCT r.actor_id) AS n
-            FROM `{$table}` r JOIN {$this->table} m
-              ON m.bot_name=r.bot_name AND m.chat_id=r.chat_id AND m.message_id=r.message_id
-            WHERE r.bot_name=? AND r.chat_id=? AND r.created_at>=? AND r.created_at<?
-              AND m.date>=? AND m.date<? AND r.actor_type='user' AND r.actor_id>0
-              AND m.message_id>0 AND m.user_id>0 AND m.user_id NOT IN (?,?) AND m.type NOT IN ({$types})
-              AND r.actor_id<>m.user_id AND r.actor_id NOT IN (?,?)
-            GROUP BY m.message_id, m.user_id HAVING COUNT(DISTINCT r.actor_id)>=2
-            ORDER BY n DESC, m.message_id LIMIT 1");
-        $query->execute([$this->bot->botName, $chat, $from, $until, $from, $until,
-            ...$excluded, ...self::EXCLUDED_TYPES, ...$excluded]);
-        return $query->fetch(PDO::FETCH_ASSOC) ?: null;
-    }
-
-    /** PDO MySQL normally buffers the entire result even with fetch(). */
-    private function rows(int $chat, string $from, string $until): \Generator
-    {
-        $mysql = $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-        if ($mysql) {
-            $buffered = $this->db->getAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY);
-            $this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
-        }
-        try {
-            $query = $this->db->prepare("SELECT m.date, m.user_id, m.type, m.reply_to_message_id, m.message_id,
-                    CASE WHEN m.type IN ('animation','sticker') OR (m.type='text' AND LENGTH(m.message)<=280)
-                         THEN m.message END, p.user_id, p.type, p.date
-                FROM {$this->table} m LEFT JOIN {$this->table} p
-                  ON p.bot_name=m.bot_name AND p.chat_id=m.chat_id AND p.message_id=m.reply_to_message_id
-                  AND p.message_id>0 AND p.message_id<m.message_id AND p.date>=? AND p.date<=m.date
-                WHERE m.bot_name=? AND m.chat_id=? AND m.date>=? AND m.date<? ORDER BY m.date, m.message_id");
-            $query->execute([$from, $this->bot->botName, $chat, $from, $until]);
-            while ($row = $query->fetch(PDO::FETCH_NUM)) {
-                yield $row;
+        $ids = $lexicon->previewSources();
+        $context = [];
+        foreach ($episodes as $month => $scene) {
+            array_push($ids, ...$scene['sources']);
+            // A reaction highlight may lose its only quote to an edit. Check the same post's
+            // shortlisted reply chain in the same read, so its other speakers can supply context.
+            $other = $alternatives[$month] ?? null;
+            if ($scene['kind'] === 'votes' && in_array($other['kind'] ?? '', ['question','thread','exchange'],true)
+                && in_array($scene['sources'][0],$other['sources'],true)) {
+                $context[$month] = $other['sources'];
+                array_push($ids, ...$other['sources']);
             }
-        } finally {
-            if (isset($query)) { $query->closeCursor(); }
-            if ($mysql) { $this->db->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, $buffered); }
         }
+        $sources = $this->archive->previewSources($chat,$from,$until,$ids);
+        $labels = $lexicon->previewLabels($sources);
+        foreach ($episodes as $month => $scene) {
+            $quotes = self::excerpts($scene['sources'],$sources);
+            if (isset($context[$month]) && ($sources[$scene['sources'][0]] ?? null) === '') {
+                $quotes = self::excerpts($context[$month],$sources);
+                if ($quotes) { $labels['replacement'][$month] = 'alt'.$month; }
+            }
+            if ($quotes) { $labels['scene'.$month] = $quotes; }
+        }
+        return $labels;
+    }
+
+    private static function excerpts(array $ids, #[\SensitiveParameter] array $sources): array
+    {
+        $quotes = [];
+        foreach ($ids as $i => $id) {
+            $text = ChatWrappedMoments::excerpt($sources[$id] ?? '');
+            if ($text !== '') { $quotes[$i] = $text; }
+        }
+        return $quotes;
     }
 }
