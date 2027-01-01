@@ -7,7 +7,6 @@ namespace kirde\KobametalBot\Helpers;
 use DateTimeImmutable;
 use DateTimeZone;
 use kirde\KobametalBot\Bot;
-use PDO;
 
 /** Annual archive statistics. Content is processed locally, never returned as evidence. */
 final class ChatWrappedStats
@@ -151,7 +150,7 @@ final class ChatWrappedStats
         }
         ksort($more['chronicle']);
         if ($preview !== null) {
-            $preview = $this->previewLabels($lexicon, $chat, $from, $until, $more['chronicle']);
+            $preview = $this->previewLabels($lexicon, $chat, $from, $until, $more['chronicle'], $more['alternatives']);
         }
         $more['credits']['minute'] = $peakPeople;
         $formatLeaders = [];
@@ -191,31 +190,42 @@ final class ChatWrappedStats
     }
 
     /** Recheck a bounded set of source messages. Edited or unavailable terms stay anonymous. */
-    private function previewLabels(ChatWrappedLexicon $lexicon, int $chat, string $from, string $until, array $episodes): array
+    private function previewLabels(ChatWrappedLexicon $lexicon, int $chat, string $from, string $until,
+        array $episodes, array $alternatives): array
     {
         $ids = $lexicon->previewSources();
-        foreach ($episodes as $scene) {
+        $context = [];
+        foreach ($episodes as $month => $scene) {
             array_push($ids, ...$scene['sources']);
-        }
-        if (!$ids) { return []; }
-        $marks = implode(',', array_fill(0, count($ids), '?'));
-        $query = $this->bot->db->pdo->prepare("SELECT message_id, user_id, type, message FROM {$this->archive->table}
-            WHERE bot_name=? AND chat_id=? AND date>=? AND date<? AND message_id IN ({$marks})
-              AND type IN ('text','rich_message')");
-        $query->execute([$this->bot->botName, $chat, $from, $until, ...$ids]);
-        $sources = [];
-        while ([$id, $user, $type, $content] = $query->fetch(PDO::FETCH_NUM)) {
-            if ($this->archive->eligible((int)$user, $type)) {
-                $sources[$id] = StringsHelper::getPlainMessageText((string)$content, $type);
+            // A reaction highlight may lose its only quote to an edit. Check the same post's
+            // shortlisted reply chain in the same read, so its other speakers can supply context.
+            $other = $alternatives[$month] ?? null;
+            if ($scene['kind'] === 'votes' && in_array($other['kind'] ?? '', ['question','thread','exchange'],true)
+                && in_array($scene['sources'][0],$other['sources'],true)) {
+                $context[$month] = $other['sources'];
+                array_push($ids, ...$other['sources']);
             }
         }
+        $sources = $this->archive->previewSources($chat,$from,$until,$ids);
         $labels = $lexicon->previewLabels($sources);
         foreach ($episodes as $month => $scene) {
-            foreach ($scene['sources'] as $i => $id) {
-                $text = ChatWrappedMoments::excerpt($sources[$id] ?? '');
-                if ($text !== '') { $labels['scene'.$month][$i] = $text; }
+            $quotes = self::excerpts($scene['sources'],$sources);
+            if (isset($context[$month]) && ($sources[$scene['sources'][0]] ?? null) === '') {
+                $quotes = self::excerpts($context[$month],$sources);
+                if ($quotes) { $labels['replacement'][$month] = 'alt'.$month; }
             }
+            if ($quotes) { $labels['scene'.$month] = $quotes; }
         }
         return $labels;
+    }
+
+    private static function excerpts(array $ids, #[\SensitiveParameter] array $sources): array
+    {
+        $quotes = [];
+        foreach ($ids as $i => $id) {
+            $text = ChatWrappedMoments::excerpt($sources[$id] ?? '');
+            if ($text !== '') { $quotes[$i] = $text; }
+        }
+        return $quotes;
     }
 }

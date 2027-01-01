@@ -250,6 +250,39 @@ final class ChatWrappedArchive
             'change'=>array_sum($months)-array_sum($previous),'source'=>$source];
     }
 
+    /** Only re-read shortlisted text for local images. Later edits can withdraw wording from an earlier year. */
+    public function previewSources(int $chat, string $from, string $until, array $ids): array
+    {
+        if (!$ids) { return []; }
+        $ids = array_values(array_unique($ids));
+        $marks = implode(',',array_fill(0,count($ids),'?'));
+        $columns = $this->columns('bot_message_edits');
+        $args = [$this->name,$chat,$from,$until,...$ids];
+        $where = " WHERE m.bot_name=? AND m.chat_id=? AND m.date>=? AND m.date<?
+            AND m.message_id IN ({$marks}) AND m.type IN ('text','rich_message')";
+        if (!array_diff(['id','edit_date','edited_message'],$columns)) {
+            $select = MessageArchive::select($this->prefix);
+            array_unshift($args,$this->name);
+        } else {
+            $body = 'm.message';
+            if ($columns) {
+                // A metadata-only archive can identify an edit but cannot verify the current words.
+                $body = "CASE WHEN EXISTS (SELECT 1 FROM `{$this->prefix}bot_message_edits` e
+                    WHERE e.bot_name=? AND e.chat_id=m.chat_id AND e.message_id=m.message_id)
+                    THEN '' ELSE m.message END";
+                array_unshift($args,$this->name);
+            }
+            $select = "SELECT m.message_id,m.user_id,m.type,{$body} AS message FROM {$this->table} m";
+        }
+        $sources = [];
+        foreach ($this->stream($select.$where,$args,PDO::FETCH_ASSOC) as $row) {
+            if ($this->eligible((int)$row['user_id'],$row['type'])) {
+                $sources[$row['message_id']] = StringsHelper::getPlainMessageText((string)$row['message'],$row['type']);
+            }
+        }
+        return $sources;
+    }
+
     /** Null selects the group projection, zero selects the owner counters, a positive ID selects own words. */
     public function rows(int $chat, string $from, string $until, ?int $personal = null): \Generator
     {

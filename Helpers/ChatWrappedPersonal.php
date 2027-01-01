@@ -70,10 +70,14 @@ final class ChatWrappedPersonal
         if (!isset($authors[$user])) { return null; }
         $count = $authors[$user];
         $rank = 1 + count(array_filter($authors, static fn($n) => $n > $count));
-        $run = $streak = 0;
+        $run = $streak = $peakDayCount = 0;
         $prev = null;
-        foreach (array_keys($days) as $day) {
+        foreach ($days as $day => $posts) {
             $time = new DateTimeImmutable($day,$local);
+            if ($posts > $peakDayCount) {
+                $peakDayCount = $posts;
+                $peakDay = $time->format('d.m');
+            }
             $run = $prev && $prev->modify('+1 day') == $time ? $run + 1 : 1;
             $streak = max($run,$streak);
             $prev = $time;
@@ -100,8 +104,7 @@ final class ChatWrappedPersonal
         $pages = [];
         $pages[] = ['section'=>'awards','title'=>$t('me_'.$role),'note'=>$period,'rows'=>[
             ['#'.$rank.' / '.count($authors),$t('me_rank',['count'=>$count,'days'=>count($days)])],
-            [$t('phrase_streak',['count'=>$streak]),$t('me_streak',['date'=>$dateLabel(array_search(max($days),$days,true)),
-                'count'=>max($days)])],
+            [$t('phrase_streak',['count'=>$streak]),$t('me_streak',['date'=>$peakDay,'count'=>$peakDayCount])],
             [$peakTime,$t('me_minute',['count'=>$peak,'night'=>$night,'questions'=>$questions])],
         ]];
         $rows = [[$outgoing.' / '.$incoming,$t('me_replies',['total'=>count($partners)])]];

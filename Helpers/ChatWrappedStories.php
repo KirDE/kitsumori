@@ -238,7 +238,17 @@ final class ChatWrappedStories
         if ($split) { $overview['split'] = $split; }
         foreach ($data['chronicle'] ?? [] as $month => $episode) {
             $key = 'scene'.$month;
+            $quotes = $labels[$key] ?? [];
             $cast = $credits[$key] ?? [];
+            if (isset($labels['replacement'][$month])) {
+                // Never attach an alternate's lines to the original speakers after exclusions.
+                if (isset($data['alternatives'][$month])) {
+                    $episode = $data['alternatives'][$month];
+                    $cast = $credits[$labels['replacement'][$month]] ?? [];
+                } else {
+                    $quotes = [];
+                }
+            }
             $kind = $episode['kind'];
             if (count($cast) >= 3) { $cast = array_map(static fn($v) => mb_substr($v,0,13),$cast); }
             $date = $episode['day'] ?? self::month($this->locale, $month);
@@ -254,7 +264,6 @@ final class ChatWrappedStories
                 };
             }
             $line = $this->t('scene_'.$story, $params);
-            $quotes = $labels[$key] ?? [];
             $parts = $expanded = [];
             $summary = $line;
             $end = count($episode['sources'])-1;
