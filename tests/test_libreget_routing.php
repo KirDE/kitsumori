@@ -42,6 +42,7 @@ function routeCheck(bool $ok, string $reason): void
 final class LibreRouteBot extends Bot
 {
     public array $disabled = [], $claims = [], $uploads = [], $warnings = [], $edits = [], $deletions = [];
+    public array $editParams = [];
     public bool $rejectNextPhoto = false;
     public bool $allowQuotaLookup = false;
     public ?Closure $duringPhoto = null;
@@ -105,7 +106,11 @@ final class LibreRouteBot extends Bot
         return ['ok' => true];
     }
     public function sendMessage($text, $params = []) { $this->warnings[] = [$text, $params]; }
-    public function editMessageText($chatId, $messageId, string $text, array $params = []) { $this->edits[] = $text; }
+    public function editMessageText($chatId, $messageId, string $text, array $params = [])
+    {
+        $this->edits[] = $text;
+        $this->editParams[] = $params;
+    }
     public function deleteMessage($chatId, $messageId) { $this->deletions[] = $messageId; }
     public function t(string $key, array $parameters = [], int|string|null $chatId = null): string
     {
@@ -567,6 +572,14 @@ try {
     $tools = [
         'libreget-cli'=><<<'SH'
 dir=$(dirname "$0")
+case "$3" in
+    */reel/Audience01/|*/p/Audience01/|*/photo/123)
+        echo "$2" >> "$dir/restricted-calls"
+        echo "ERROR: [Instagram] Audience01: This content isn't available to everyone: It can't be seen by certain audiences. https://example.invalid/?token=hidden" >&2
+        exit 1 ;;
+    */reel/Temporary01/) exit 1 ;;
+    */reel/Missing01/) echo 'This content is not available' >&2; exit 1 ;;
+esac
 [ "$3" = 'https://www.threads.com/@fixture.user/post/Ab_C-02' ] || exit 2
 echo "$2" >> "$dir/calls"
 if [ ! -f "$dir/allow" ]; then
@@ -610,6 +623,49 @@ SH,
     (new InstagramModule($recovered))->instaDownload("$sharedPost $shortAlias");
     routeCheck(ThreadsWire::$delays === [2, 3] && !$recovered->warnings && count($recovered->uploads) === 1
         && file_get_contents("$root/calls") === "info\ninfo\ndownload\n", 'Recover both lookups without replaying delivery');
+    $restrictedBot = new LibreRouteBot();
+    $instagram = new InstagramModule($restrictedBot);
+    $restricted = 'https://instagram.com/reel/Audience01/';
+    $temporary = 'https://instagram.com/reel/Temporary01/';
+    $instagram->instaDownload($restricted);
+    [$notice, $params] = $restrictedBot->warnings[0];
+    routeCheck(count($restrictedBot->warnings) === 1 && str_starts_with($notice, 'downloads.error ')
+        && str_contains($notice, 'Instagram') && str_contains($notice, 'audience')
+        && !preg_match('/retry|exit 1|Audience01|hidden|https:/i', $notice) && !isset($params['reply_markup'])
+        && !$restrictedBot->uploads && !$restrictedBot->claims && file_get_contents("$root/restricted-calls") === "info\n",
+        'An explicit audience restriction gives a safe notice without Retry or a download');
+    $instagram->handleCallback('retry_insta_4', $storyCallback($restricted));
+    routeCheck(count($restrictedBot->edits) === 2 && end($restrictedBot->edits) === $notice
+        && !isset($restrictedBot->editParams[1]['reply_markup']) && !$restrictedBot->deletions && !$restrictedBot->claims,
+        'Replace an existing Retry warning with the restriction instead of offering attempt five');
+    $log = file_get_contents(glob("$root/logs/instaLog_*")[0]);
+    routeCheck(str_contains($log, 'audience') && !preg_match('/Audience01|token=hidden/', $log),
+        'Log the controlled restriction reason without the upstream diagnostic');
+    $instagram->handleCallback('retry_insta_4', $storyCallback('https://instagram.com/reel/Missing01/'));
+    routeCheck(str_contains(end($restrictedBot->edits), 'could not find a public post')
+        && str_contains(end($restrictedBot->editParams)['reply_markup'] ?? '', 'retry_insta_5'),
+        'Generic unavailability on the next callback is still retryable');
+
+    $post = 'https://instagram.com/p/Audience01/';
+    $restrictedBot->claimSourceMessageAction('media_download', $post);
+    $cache->set('pending_quota_downloads', [[
+        'chat_id'=>-12, 'message_id'=>34, 'message_thread_id'=>8, 'url'=>$post, 'time'=>time(),
+    ]], 300);
+    ThreadsWire::$requests = [];
+    $instagram->processPendingDownloads();
+    routeCheck($cache->get('pending_quota_downloads') === null && !$restrictedBot->claims && !ThreadsWire::$requests
+        && $restrictedBot->warnings[1][0] === $notice && $restrictedBot->warnings[1][1]['message_thread_id'] === 8
+        && !isset($restrictedBot->warnings[1][1]['reply_markup']) && !$restrictedBot->uploads,
+        'Retire a restricted pending post in its topic without photo lookup or Retry');
+
+    $instagram->instaDownload("$temporary $restricted");
+    $instagram->handleCallback('retry_insta_4', $storyCallback("$restricted $temporary"));
+    routeCheck(str_contains(end($restrictedBot->warnings)[0], 'exit 1')
+        && isset($restrictedBot->warnings[2][1]['reply_markup']) && str_contains(end($restrictedBot->edits), 'exit 1')
+        && str_contains(end($restrictedBot->editParams)['reply_markup'] ?? '', 'retry_insta_5') && !$restrictedBot->claims,
+        'An independent extraction error keeps Retry in either link order');
+    $instagram->instaDownload($photos);
+    routeCheck(isset($restrictedBot->warnings[3][1]['reply_markup']), 'Other providers retain their normal error handling');
     echo "libreget_routing=passed\n";
 } finally {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, FilesystemIterator::SKIP_DOTS),

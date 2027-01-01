@@ -5,11 +5,14 @@ namespace kirde\KobametalBot\Helpers;
 use LengthException;
 use RuntimeException;
 
+require_once __DIR__.'/ChatSettings.php';
+
 /** A non-waiting slot shared across PHP workers, with private data, cache and outputs. */
 final class LibreGetJob
 {
     public const INFO_SECONDS = 40;
     public const NO_VIDEO = 1001;
+    public const AUDIENCE_RESTRICTED = 1002;
     private const MAX_BYTES = 4_000_000_000;
     private const MAX_OUTPUT = 262144;
     private float $deadline;
@@ -157,6 +160,12 @@ final class LibreGetJob
             stripos($diagnostic, 'file name too long') !== false => 'could not save the post because its filename is too long',
             $status['termsig'] === 25, preg_match('/file too large|file size limit/i', $diagnostic) === 1 =>
                 throw new LengthException("$tool file size exceeded"),
+            $argv[0] === 'libreget-cli' && $argv[1] === '--json'
+                && ChatSettings::mediaFeature($argv[3] ?? '') === 'media_instagram'
+                && preg_match("~this content (?:isn't|is not) available to everyone|(?:can't|cannot) be seen by certain audiences~i",
+                    str_replace('’', "'", $diagnostic)) === 1 =>
+                throw new RuntimeException('Instagram restricts the audience for this post. It is unavailable for public download.',
+                    self::AUDIENCE_RESTRICTED),
             preg_match('/\b429\b|rate.limit|too many requests/i', $diagnostic) === 1 =>
                 throw new RuntimeException("$tool rate limited. Retry later", 429),
             preg_match('/\b403\b|forbidden/i', $diagnostic) === 1 => 'access denied (HTTP 403)',

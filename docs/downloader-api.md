@@ -151,6 +151,19 @@ service, elapsed time and item count or a controlled failure reason.
 Offline coverage lives in `tests/test_libreget*.php`, `tests/test_instagram_photo.php`
 and `tests/test_instagram_video.php`.
 
+### Instagram audience restrictions
+
+When yt-dlp explicitly reports that Instagram limits a post or Reel to
+certain audiences, the bot releases the source claim and explains that
+the post is unavailable for public download. It skips the photo lookup
+and offers no Retry for that restriction. An existing Retry warning is
+updated in place without a button. Pending work leaves the queue.
+
+An exit code alone, missing video or a generic availability error does
+not establish an audience restriction. If another link in the same
+message has a recoverable failure, its error takes priority and the
+message keeps its shared Retry button.
+
 ### Single Instagram photos
 
 For an Instagram `/p/<code>/` link, yt-dlp can report `No video in this post`
