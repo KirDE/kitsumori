@@ -41,4 +41,11 @@ ResponseToolRunner::run(['input'=>[]],static function($r)use(&$last,$answer){$la
 ensure($m['stop_reason']==='budget_exhausted'&&$m['search_progress']['pending_streams']===1&&$last['tool_choice']==='none','refusal to continue ends only at explicit request budget with pending search visible');
 ensure(str_contains(end($last['input'])['content'],'does NOT mean the saved archive'),'budget warning cannot imply unfinished archive ingestion');
 ensure(str_contains(HistoryTools::instructions(),'это подтверждённая подборка'),'instructions distinguish ranked selection from archive readiness');
+$finalInstruction = end($last['input'])['content'];
+ensure(str_contains($finalInstruction, 'only evidence already returned') && str_contains($finalInstruction, 'request limit')
+    && str_contains($finalInstruction, 'incomplete'), 'final answer must disclose incomplete verification and stay grounded in returned evidence');
+ensure(str_contains($finalInstruction, 'own words') && str_contains($finalInstruction, 'role')
+    && str_contains($finalInstruction, 'conversation'), 'model phrases the caveat in character and in context');
+ensure(!str_contains(mb_strtolower(HistoryTools::instructions()), 'проверка остановлена по лимиту'),
+    'history instructions do not prescribe a stock reply for exhausted requests');
 echo "history_search_completeness passed\n";
