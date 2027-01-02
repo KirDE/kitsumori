@@ -136,7 +136,9 @@ $join['message']['new_chat_members'] = [$user, ['id'=>99,'is_bot'=>true], ['id'=
 change($r,'welcome_template','<hello> {name}');
 $sent = (JoinDelivery::deliver($db,$join,true))->sent;
 jcheck(count($sent)===2 && str_contains($sent[0],'&lt;hello&gt;') && str_contains($sent[0],'Alice &lt;script&gt;')
+    && str_contains($sent[0],'tg://user?id=11')
     && str_contains($sent[1],'tg://user?id=12'),'enabled module greets each human with escaped template, skipping bots');
+$ordinaryWelcome = $sent[0];
 jcheck(!(JoinDelivery::deliver($db,$join,true))->sent, 'redelivery does not repeat greetings');
 $join['message']['message_id']++;
 jcheck(!(JoinDelivery::deliver($db,$join,false))->sent, 'removing the module stops greetings despite the saved flag');
@@ -146,10 +148,54 @@ $other['message']['chat']['id'] = J_CHAT-1;
 jcheck($r->change(J_CHAT-1,'locale','en',800,0), 'second chat selects English');
 $sent = (JoinDelivery::deliver($db,$other,false))->sent;
 jcheck(count($sent)===2 && str_starts_with($sent[0],'Welcome, '), 'second chat retains its module and locale');
+$englishWelcome = $sent[0];
 change($r,'welcome_enabled',false);
 foreach ([true,false] as $enabled) {
     $join['message']['message_id']++;
     jcheck(!(JoinDelivery::deliver($db,$join,$enabled))->sent, 'disabled chat flag always suppresses greetings');
 }
 jcheck($db->count('bot_messages')===5,'independent service messages archived once even without greetings');
+
+$community = ['message' => [
+    'message_id' => 20, 'date' => J_TIME, 'chat' => ['id'=>J_CHAT, 'type'=>'supergroup'],
+    'from' => $user,
+    'community_chat_joined' => ['community' => ['id'=>901, 'name'=>'Example Community']],
+]];
+change($r,'welcome_enabled',true);
+jcheck(JoinDelivery::deliver($db,$community,true)->sent === [$ordinaryWelcome],
+    'community join greets only the sender using the saved template and escaped mention');
+jcheck(!JoinDelivery::deliver($db,$community,true)->sent, 'community join redelivery is silent');
+$archived = $db->get('bot_messages', ['type','user_id','message'], ['chat_id'=>J_CHAT,'message_id'=>20]);
+jcheck($archived['type']==='community_chat_joined' && (int)$archived['user_id']===$user['id']
+    && json_decode($archived['message'],true)===$community['message']['community_chat_joined'],
+    'community join keeps its original type, sender and community metadata');
+
+$other = $community;
+$other['message']['chat']['id'] = J_CHAT-1;
+jcheck(JoinDelivery::deliver($db,$other,true)->sent === [$englishWelcome],
+    'same message ID in another chat uses its localized default greeting');
+$community['message']['message_id']++;
+$mixed = $community;
+$mixed['message']['new_chat_members'] = [['id'=>12,'first_name'=>'Bob','is_bot'=>false]];
+$greetings = JoinDelivery::deliver($db,$mixed,true)->sent;
+jcheck(count($greetings)===1 && str_contains($greetings[0],'tg://user?id=12'),
+    'explicit member list takes precedence over the community sender');
+
+foreach ([
+    'bot' => ['from'=>['id'=>99,'is_bot'=>true]],
+    'missing sender' => ['from'=>null],
+    'invalid sender' => ['from'=>['id'=>-1,'is_bot'=>false]],
+    'anonymous sender' => ['sender_chat'=>['id'=>J_CHAT]],
+    'private chat' => ['chat'=>['id'=>11,'type'=>'private']],
+    'missing community' => ['community_chat_joined'=>[]],
+] as $case => $override) {
+    $community['message']['message_id']++;
+    $invalid = ['message'=>$override + $community['message']];
+    jcheck(!JoinDelivery::deliver($db,$invalid,true)->sent, 'no community welcome for '.$case);
+}
+$community['message']['message_id']++;
+jcheck(!JoinDelivery::deliver($db,$community,false)->sent, 'community join respects disabled module');
+change($r,'welcome_enabled',false);
+$community['message']['message_id']++;
+jcheck(!JoinDelivery::deliver($db,$community,true)->sent, 'community join respects disabled chat flag');
 echo 'join_settings_checks='.$checks." passed\n";
