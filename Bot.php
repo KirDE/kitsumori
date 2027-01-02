@@ -1596,7 +1596,7 @@ class Bot
         $parseMode = $param['parse_mode'] ?? null;
         if ($parseMode && in_array(strtolower($parseMode), ['markdown', 'markdownv2'])) {
             // Render the whole document before deciding whether a single
-            // compact but paragraph-heavy reply needs a disclosure.
+            // compact but visually long reply needs a disclosure.
             if (StringsHelper::shouldUseLongRichTransport($text)) {
                 $param['preview_reply'] = true;
                 return $this->sendRichTextParts([StringsHelper::markdownToHtml($text)], 'html', $param);

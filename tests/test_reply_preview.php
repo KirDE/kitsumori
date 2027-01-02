@@ -49,6 +49,26 @@ verifyPreview(count($bot->posts) === 1 && substr_count($html, '<details>') === 1
 verifyPreview(str_starts_with($html, StringsHelper::markdownToHtml($lead)) && strpos($html, '<details>') < strpos($html, 'Section 1.'), 'short complete lead is visible');
 verifyPreview(str_ends_with($html, '</details>') && preg_replace('~<details><summary>[^<]+</summary>|</details>~u', '', $html) === $original, 'removing the disclosure restores every byte including both tables, code and list');
 verifyPreview(json_decode($post['reply_parameters'], true)['message_id'] === 42, 'reply target is unchanged');
+
+// Reproduce the measured reply shape using synthetic Markdown.
+$intro = '**Итоги.** ' . str_repeat('Краткий обзор. ', 9) . '[Источник](https://example.test/intro)';
+$sections = array_map(fn($i) => "Раздел $i. " . str_repeat('Описание результата. ', 5), range(1, 13));
+$items = array_map(fn($i) => "- Пункт $i. **Значение** и ||пояснение||.", range(1, 32));
+$links = array_map(fn($i) => "| $i | [Строка $i](https://example.test/$i) |", range(1, 11));
+$mixed = "$intro\n\n## Полное описание\n\n" . implode("\n\n", $sections)
+    . "\n\n## Список\n\n" . implode("\n", $items)
+    . "\n\n## Таблица\n\n| № | Ссылка |\n| --- | --- |\n" . implode("\n", $links);
+$rendered = StringsHelper::preserveHtmlLineBreaksForRichMessage(StringsHelper::markdownToHtml($mixed));
+$visible = StringsHelper::markdownToHtml($intro);
+verifyPreview(substr_count($rendered, '<p>') === 14 && substr_count($rendered, '<li>') === 32
+    && substr_count($rendered, '<tr>') === 12 && mb_strlen(strip_tags($rendered), 'UTF-8') === 2861
+    && mb_strlen(strip_tags($visible), 'UTF-8') === 150, 'mixed fixture matches the measured document and lead');
+$bot = new PreviewBot();
+$bot->sendMessage($mixed, $params);
+$html = json_decode($bot->posts[0]['rich_message'], true)['html'];
+verifyPreview(count($bot->posts) === 1 && $html === $visible . '<details><summary>Читать далее</summary>'
+    . substr($rendered, strlen($visible)) . '</details>', 'only the formatted intro stays visible and all mixed markup survives byte for byte');
+
 $bot = new PreviewBot();
 $bot->reject = true;
 $bot->sendMessage($text, $params);
@@ -69,6 +89,17 @@ foreach (['ru'=>'Читать далее', 'en'=>'Read more', 'es'=>'Leer más']
 }
 $paragraphs = str_repeat('<p>ok</p>', 40);
 verifyPreview(StringsHelper::replyPreviewOffset('<p>Привет</p>' . $paragraphs) === strlen('<p>Привет</p>'), 'UTF-8 lead uses an exact byte boundary');
+foreach ([
+    'list items' => fn($n) => '<ul>' . str_repeat('<li>item</li>', $n) . '</ul>',
+    'loose list items' => fn($n) => '<ol>' . str_repeat("<li>\n<p>item</p>\n</li>", $n) . '</ol>',
+    'table rows' => fn($n) => '<table>' . str_repeat("<tr>\n<td>a</td>\n<td>b</td>\n</tr>\n", $n) . '</table>',
+    'headings' => fn($n) => str_repeat('<h6>Title</h6>', $n),
+    'line breaks' => fn($n) => '<p>line' . str_repeat('<br />line', $n - 1) . '</p>',
+] as $kind => $body) {
+    verifyPreview(StringsHelper::replyPreviewOffset($visible . $body(38)) === null
+        && StringsHelper::replyPreviewOffset($visible . $body(39)) === strlen($visible),
+        "$kind count once per visual line at the 40-line threshold");
+}
 foreach (['existing fold'=>$paragraphs . '<details><summary>x</summary>y</details>',
     'large lead'=>'<p>' . str_repeat('x', 351) . '</p>' . $paragraphs,
     'table first'=>'<table><tr><td>first</td></tr></table>' . $paragraphs,
