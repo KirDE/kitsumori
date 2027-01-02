@@ -11,9 +11,21 @@ class WelcomeModule extends Module
 
     public function preProcess(IncomingMessage $message): void
     {
-        if ($message->type !== 'new_chat_members') { return; }
+        $event = $message->data['message'] ?? [];
+        if ($message->type === 'new_chat_members') {
+            $members = $event['new_chat_members'];
+        } elseif ($message->type === 'community_chat_joined'
+            && ($event['chat']['type'] ?? null) === 'supergroup'
+            && is_array($event['community_chat_joined']['community'] ?? null)
+            && !isset($event['sender_chat']) && $message->envelope()->senderId > 0) {
+            // The service payload describes the community. The sender is the joining user.
+            $members = [$event['from']];
+        } else {
+            return;
+        }
+
         $settings = $this->bot->chatSettingsRepository()->get((int)$this->bot->chatId);
-        foreach ($message->data['message']['new_chat_members'] as $member) {
+        foreach ($members as $member) {
             $welcome = WelcomeMessage::render($settings, $member, $this->bot->languages());
             if ($welcome !== null) { $this->bot->sendMessage($welcome); }
         }

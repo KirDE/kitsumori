@@ -64,7 +64,7 @@ final class PipelineBot extends Bot
     protected function blockedBySpam(array $message, bool $edited): bool
     {
         $this->events[] = $edited ? 'moderate-edit' : 'moderate';
-        return $message['text'] === 'blocked';
+        return ($message['text'] ?? null) === 'blocked';
     }
 
     public function register()
@@ -142,6 +142,13 @@ foreach ([$a, $b] as $bot) {
     expectPipeline($bot->events === ['moderate'] && !$bot->sent, 'duplicate repeated module side effects');
 }
 expectPipeline($db->count('bot_messages') === 2, 'one archive row per bot');
+
+$a->deliver(['message' => [
+    'message_id' => 7, 'chat' => ['id'=>-61, 'type'=>'supergroup'], 'from' => ['id'=>41, 'is_bot'=>false],
+    'community_chat_joined' => ['community'=>['id'=>901, 'name'=>'Example Community']],
+]]);
+expectPipeline(in_array('preprocess', $a->events, true) && !in_array('passive', $a->events, true),
+    'community join should stop after preprocessing like an ordinary join');
 
 $a->deliver(['message' => $message(3, '/q@SecondFixture Orbit explain')]);
 expectPipeline($a->events === ['moderate','register','modules','cleanup'], 'foreign command reached hooks');

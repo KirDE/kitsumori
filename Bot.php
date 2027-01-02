@@ -758,8 +758,8 @@ class Bot
             if (!$this->dispatchToModules($text) && str_starts_with(trim($text), '/')) {
                 $this->chatActions->suggestCommand($text);
             }
-        } elseif (isset($message['new_chat_members'])) {
-            // The welcome module already handled the service event during preprocessing.
+        } elseif (isset($message['new_chat_members']) || $this->incomingMessage->type === 'community_chat_joined') {
+            // Join events are handled during preprocessing, including optional welcomes.
             return;
         }
         $this->dispatchPassive($aliasHandled);
