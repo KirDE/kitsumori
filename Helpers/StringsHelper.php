@@ -662,14 +662,19 @@ PROMPT;
     }
 
     /**
-     * Telegram does not expose its client-side preview decision. A compact
-     * document can still occupy many screens. Only fold paragraph-heavy
-     * CommonMark output in this size range; leave larger articles to Telegram.
+     * Estimate the height of compact, rendered CommonMark replies. Leave
+     * larger articles to Telegram and return a byte offset into the original HTML.
      */
     public static function replyPreviewOffset(string $html): ?int
     {
-        if (!str_starts_with($html, '<p>') || substr_count($html, '<p>') < 40
-            || str_contains($html, '<details')
+        if (!str_starts_with($html, '<p>') || str_contains($html, '<details')) {
+            return null;
+        }
+        // Count one line per block or explicit break. In a loose list the
+        // first paragraph shares its line with the item marker. Source
+        // newlines between tags are only indentation after break conversion.
+        $visualLines = preg_match_all('~<li>\s*<p>|<(?:p|li|tr|h[1-6]|br)(?=[\s/>])~i', $html);
+        if ($visualLines < 40
             || mb_strlen(html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8'), 'UTF-8') > 6000) {
             return null;
         }
